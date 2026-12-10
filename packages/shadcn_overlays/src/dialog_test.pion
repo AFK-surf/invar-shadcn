@@ -685,3 +685,120 @@ test "a_dialog_opened_with_nothing_to_show_leaves_no_opener" {
   debug_assert(focused_label(t) == "B", "back on B: \{focused_label(t)}")
   t.dispose()
 }
+
+fn reopened(first : String, second : String, by_caller : Bool) -> String {
+  // `first` opens it, Escape, and 16 ms on (its panel on its way out) `second` (or its caller, the keys on `second`)
+  // opens it again; Escape: where the focus is. (Reduced motion: the way out a fade alone.)
+  let opened = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+      <ui::Col pad={24.0} gap={12.0}>
+        <Dialog open_by={fn() -> Bool { opened.get() }} on_open_change={fn(want : Bool) -> Unit { opened.set(want) }}>
+          <DialogTrigger as_child>
+            <shadcn_actions::Button label={first} />
+          </DialogTrigger>
+          <DialogTrigger as_child>
+            <shadcn_actions::Button label={second} />
+          </DialogTrigger>
+          <DialogContent>
+            <DialogTitle text="Edit" />
+          </DialogContent>
+        </Dialog>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.click(view::Role::Button, label=first)
+  shadcn_parts::run_ms(t, 200.0)
+  if by_caller {
+    // (the keys on `second` before it closes: the caller opens it again with them there)
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 200.0)
+    t.tab()
+    t.frame()
+    t.click(view::Role::Button, label=first)
+    shadcn_parts::run_ms(t, 200.0)
+  }
+  t.key(ui::key_escape)
+  t.frame(ms=16.0)
+  if by_caller {
+    opened.set(true)
+  } else {
+    t.click(view::Role::Button, label=second)
+  }
+  shadcn_parts::run_ms(t, 200.0)
+  let shown = panel(t).is_some()
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 200.0)
+  let at = if shown { focused_label(t) } else { "(not opened)" }
+  t.dispose()
+  at
+}
+
+test "a_dialog_opened_again_on_its_way_out_gives_the_focus_back_to_what_opened_it_then" {
+  // The opener of each opening is said to the panel, one kept on its way out too: back on the one that opened it last,
+  // whichever was made first.
+  debug_assert(reopened("A", "B", false) == "B", "A then B: back on B")
+  debug_assert(reopened("B", "A", false) == "A", "made the other way round: back on A")
+}
+
+fn reopened_by_caller(focus_on : String) -> String {
+  // A opens it, Escape, 16 ms on (its panel on its way out) the keys go to `focus_on` (or nowhere, "") and its caller
+  // opens it again; Escape: where the focus is.
+  let opened = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+      <ui::Col pad={24.0} gap={12.0}>
+        <Dialog open_by={fn() -> Bool { opened.get() }} on_open_change={fn(want : Bool) -> Unit { opened.set(want) }}>
+          <DialogTrigger as_child>
+            <shadcn_actions::Button label="A" />
+          </DialogTrigger>
+          <DialogTrigger as_child>
+            <shadcn_actions::Button label="B" />
+          </DialogTrigger>
+          <DialogContent>
+            <DialogTitle text="Edit" />
+          </DialogContent>
+        </Dialog>
+        <shadcn_actions::Button label="C" />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.click(view::Role::Button, label="A")
+  shadcn_parts::run_ms(t, 200.0)
+  t.key(ui::key_escape)
+  t.frame(ms=16.0)
+  if focus_on == "" {
+    // (a press on nothing: the keys on nothing)
+    t.touch(0, 1000.0, 740.0)
+    t.touch(2, 1000.0, 740.0)
+    t.frame(ms=16.0)
+  } else {
+    for _i in 0..<4 {
+      if focused_label(t) != focus_on {
+        t.tab()
+        t.frame(ms=16.0)
+      }
+    }
+  }
+  let before = focused_label(t)
+  opened.set(true)
+  shadcn_parts::run_ms(t, 200.0)
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 200.0)
+  let at = focused_label(t)
+  t.dispose()
+  before + ">" + at
+}
+
+test "a_dialog_opened_again_by_its_caller_on_its_way_out_gives_the_focus_back_to_what_had_it" {
+  debug_assert(reopened_by_caller("B") == "B>B", "the keys on B as it opens again: back on B: \{reopened_by_caller("B")}")
+  debug_assert(reopened_by_caller("C") == "C>C", "on C, no trigger of it: back on C: \{reopened_by_caller("C")}")
+}
+
+test "a_dialog_opened_again_by_its_caller_with_no_focus_keeps_the_last_opener" {
+  // A known gap, pinned as it is (docs/invar-gaps.md): opened again by its caller on its way out with nothing having
+  // the focus, the panel keeps where it was last told to give it back (A). Once the framework's rule is in, this turns
+  // round.
+  let r = reopened_by_caller("")
+  debug_assert(r == ">A", "as it is: back on A: \{r}")
+}

@@ -1,0 +1,60 @@
+// `w-full` is `width: 100%`: as wide as what holds it, whichever way that lays out; never grown down a column.
+
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+/// The boxes with an edge, as (width, height), in the order drawn.
+fn edged_boxes(t : ui::Tester) -> Array[(Double, Double)] {
+  let out : Array[(Double, Double)] = []
+  for d in t.drawn() {
+    if d.edge.0 > 0.0 {
+      out.push((d.w, d.h))
+    }
+  }
+  out
+}
+
+test "a_full_button_an_input_and_a_textarea_keep_their_height_down_a_tall_column" {
+  let s = shadcn_tokens::ShadcnTokens::new().scale
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.width(260.0).height(900.0)
+      shadcn_actions::Button(col, label="Full", variant=.Outline, full=true)
+      Input(col, label="Name")
+      Textarea(col, label="Note")
+    })
+  }, w=400.0, h=1000.0)
+  t.frame()
+  let e = edged_boxes(t)
+  debug_assert(e.length() == 3, "three edged: \{e.length()}")
+  debug_assert(e[0] == (260.0, s.actions.button.md.height), "the Button: 260 wide, its own height: \{e[0].0}x\{e[0].1}")
+  debug_assert(e[1] == (260.0, s.forms.input.height), "the Input: 260 wide, its own height: \{e[1].0}x\{e[1].1}")
+  debug_assert(e[2].0 == 260.0 && e[2].1 < 200.0, "the Textarea: 260 wide, its own height: \{e[2].0}x\{e[2].1}")
+  shadcn_parts::assert_craft(t, "w-full down a column")
+  t.dispose()
+}
+
+test "a_full_button_along_a_row_is_as_wide_as_the_row_and_an_input_takes_the_room_left" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.width(300.0)
+      col.box(fn(r : view::View) -> Unit {
+        r.row(true).gap(8.0)
+        shadcn_actions::Button(r, label="Full", variant=.Outline, full=true)
+      })
+      col.box(fn(r : view::View) -> Unit {
+        r.row(true).gap(8.0)
+        Input(r, label="Email")
+        shadcn_actions::Button(r, label="Go", variant=.Outline)
+      })
+    })
+  }, w=400.0, h=400.0)
+  t.frame()
+  let e = edged_boxes(t)
+  debug_assert(e[0].0 == 300.0, "the Button alone in a row: the row's width: \{e[0].0}")
+  debug_assert(e[1].0 + 8.0 + e[2].0 == 300.0, "the Input takes what the Button beside it leaves: \{e[1].0} + \{e[2].0}")
+  t.dispose()
+}

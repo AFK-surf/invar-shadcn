@@ -804,3 +804,46 @@ test "what_is_attached_goes_to_the_leaf_the_slots_hold_once_whichever_stays" {
     t.dispose()
   }
 }
+
+test "a_leaf_that_goes_closes_the_hover_card_its_successor_opened" {
+  // A known gap of `headless::HoverCard`, pinned as it is (docs/invar-gaps.md): a first leaf on its way out (600 ms), a
+  // second shown 16 ms on, the only leaf held, opens the card as it is hovered; the first let go closes it. Once a card
+  // of many triggers is in upstream, this turns round: the card stays open.
+  let card_open = signals::signal(false)
+  let card = headless::HoverCard::new(fn() -> Bool { card_open.get() }, fn(o : Bool) -> Unit { card_open.set(o) }, open_delay_ms=50.0, close_delay_ms=50.0)
+  let first = signals::signal(true)
+  let second = signals::signal(false)
+  let ran = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      Layer(col, name="card", ran~, attach=fn(v : view::View, held : () -> Bool) -> Unit { card.trigger(v, disabled=fn() -> Bool { !held() }) }, children=fn(o : view::View) -> Unit {
+        o.row(true).gap(8.0)
+        o.box(fn(a : view::View) -> Unit {
+          a.width(96.0).height(36.0)
+          a.show(fn() -> Bool { first.get() }, fn(s : view::View) -> Unit {
+            button_node(s, fn() -> String { "First" }, fn() { () })
+          }, leave=600.0)
+        })
+        o.box(fn(b : view::View) -> Unit {
+          b.width(96.0).height(36.0)
+          b.show(fn() -> Bool { second.get() }, fn(s : view::View) -> Unit {
+            button_node(s, fn() -> String { "Second" }, fn() { () })
+          }, at_once=true)
+        })
+      })
+    })
+  })
+  t.frame()
+  view::transition(fn() { first.set(false) })
+  t.frame(ms=16.0)
+  second.set(true)
+  t.frame(ms=16.0)
+  let at = shadcn_parts::need(t, "Second")
+  t.move_to(at.x + 8.0, at.y + 8.0)
+  shadcn_parts::run_ms(t, 120.0)
+  debug_assert(card_open.get(), "the second opens the card while the first is on its way out")
+  shadcn_parts::run_ms(t, 750.0)
+  debug_assert(!card_open.get(), "as it is: the first let go closes it (to stay open)")
+  t.dispose()
+}
