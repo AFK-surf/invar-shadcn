@@ -1,0 +1,236 @@
+// Card: shadcn/ui's `<Card>` and its parts (`CardHeader`, `CardTitle`, `CardDescription`, `CardAction`, `CardContent`,
+// `CardFooter`). A rounded panel on the card colour inside a hairline ring of the foreground at 10 %, its parts
+// stacked `--card-spacing` apart with that much room above and below (none below when a footer closes it: the footer
+// fills the foot on the muted wash, a hairline above it). `size={.Sm}` tightens the spacing and the title.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's card `size`.
+#derive(Eq)
+pub enum CardSize {
+  Default
+  Sm
+}
+
+/// What a card's parts read of the card they are in: its size, and whether a footer closes it.
+struct CardInfo {
+  size : CardSize
+  footed : signals::Signal[Int]
+}
+
+fn no_card() -> CardInfo {
+  CardInfo::{ size: Default, footed: signals::signal(0) }
+}
+
+fn same_card(a : CardInfo, b : CardInfo) -> Bool {
+  physical_equal(a.footed, b.footed) && a.size == b.size
+}
+
+let card_ctx : ui::Context[CardInfo] = ui::Context::new(no_card, same=same_card)
+
+/// `--card-spacing` where `v` is: the card's size's step of the style.
+pub fn card_spacing(v : view::View) -> Double {
+  let s = shadcn_tokens::scale(v).card
+  match card_ctx.get(v).size {
+    Default => s.spacing
+    Sm => s.spacing_sm
+  }
+}
+
+/// A card in `parent`, its parts made by `content`. `width` / `max_width` as said (`w-full max-w-sm`: none and 384).
+pub fn card_node(parent : view::View, content : (view::View) -> Unit, size~ : CardSize = Default, width? : Double, max_width? : Double, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(c : view::View) -> Unit {
+    let footed = signals::signal(0)
+    card_ctx.provide_is(c, CardInfo::{ size, footed })
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(c) }
+    let sp = fn() -> Double { card_spacing(c) }
+    c
+    .gap(sp)
+    .padding(fn() -> (Double, Double, Double, Double) { (0.0, sp(), 0.0, if footed.get() > 0 { 0.0 } else { sp() }) })
+    .radius(fn() -> Double { t().r(t().scale.card.radius) })
+    .ground(fn() -> Int64 { t().palette.card })
+    .ink(fn() -> Int64 { t().palette.card_foreground })
+    .ring(fn() -> (Double, Double, Int64) {
+      let tk = t()
+      (tk.scale.card.ring, 0.0, shadcn_tokens::alpha(tk.palette.foreground, tk.scale.card.ring_alpha))
+    })
+    .clips(true)
+    .shrink(0.0)
+    .width(view::Live::Is(width))
+    .max_width(view::Live::Is(max_width)) |> ignore
+    content(c)
+  })
+}
+
+/// The card's header in `parent`: its title and description stacked 4 points apart, `action` (when given) at the top
+/// right beside both; `border`: a hairline under it, with the card's spacing above that.
+pub fn card_header_node(parent : view::View, content : (view::View) -> Unit, action? : (view::View) -> Unit, border~ : Bool = false, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(h : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(h) }
+    h.shrink(0.0) |> ignore
+    h.box(fn(row : view::View) -> Unit {
+      row
+      .row(true)
+      .lines_up(Some(view::Along::Start))
+      .gap(fn() -> Double { t().scale.card.header_gap })
+      .padding(fn() -> (Double, Double, Double, Double) {
+        let sp = card_spacing(row)
+        (sp, 0.0, sp, if border { sp } else { 0.0 })
+      }) |> ignore
+      row.box(fn(texts : view::View) -> Unit {
+        texts.grow(1.0).shrink(1.0).basis(Some(0.0)).min_width(Some(0.0)).gap(fn() -> Double { t().scale.card.header_gap }) |> ignore
+        content(texts)
+      }) |> ignore
+      match action {
+        Some(a) => {
+          row.box(fn(slot : view::View) -> Unit {
+            slot.shrink(0.0) |> ignore
+            a(slot)
+          }) |> ignore
+        }
+        None => ()
+      }
+    }) |> ignore
+    if border {
+      shadcn_parts::hairline(h, fn() -> Int64 { t().palette.border }, fn() -> Double { t().scale.border }) |> ignore
+    }
+  })
+}
+
+/// The card's title: `text-base leading-snug font-medium` (`text-sm` on a small card).
+pub fn card_title_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  let node = shadcn_parts::words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep {
+      let s = shadcn_tokens::scale(parent).card
+      if card_ctx.get(parent).size == Sm { s.title_sm } else { s.title }
+    },
+    fn() -> Int64 { shadcn_tokens::palette(parent).card_foreground },
+    weight=shadcn_parts::tokens_weight(parent),
+    loc=loc,
+  )
+  node.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Heading, label=text())) }) |> ignore
+  node
+}
+
+/// The card's description: `text-muted-foreground text-sm`.
+pub fn card_description_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  shadcn_parts::words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).card.text },
+    fn() -> Int64 { shadcn_tokens::palette(parent).muted_foreground },
+    loc=loc,
+  )
+}
+
+/// The card's content: what `content` makes, the card's spacing in from each side.
+pub fn card_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(b : view::View) -> Unit {
+    b
+    .shrink(0.0)
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let sp = card_spacing(b)
+      (sp, 0.0, sp, 0.0)
+    }) |> ignore
+    content(b)
+  })
+}
+
+/// The card's footer: a row on the muted wash at the card's foot, a hairline above it, the card's spacing all round.
+pub fn card_footer_node(parent : view::View, content : (view::View) -> Unit, column~ : Bool = false, gap~ : Double = 0.0, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(f : view::View) -> Unit {
+    let info = card_ctx.untracked(f)
+    info.footed.set(info.footed.untracked() + 1)
+    f.owns(fn() -> Unit { info.footed.set(info.footed.untracked() - 1) }) |> ignore
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(f) }
+    f
+    .shrink(0.0)
+    .ground(fn() -> Int64 { shadcn_tokens::alpha(t().palette.muted, t().scale.card.footer_ground) })
+    // `rounded-b-xl`: its foot round as the card's.
+    .corners(fn() -> Option[(Double, Double, Double, Double)] {
+      let r = t().r(t().scale.card.radius)
+      Some((0.0, 0.0, r, r))
+    }) |> ignore
+    shadcn_parts::hairline(f, fn() -> Int64 { t().palette.border }, fn() -> Double { t().scale.border }) |> ignore
+    f.box(fn(row : view::View) -> Unit {
+      row
+      .row(!column)
+      .lines_up(Some(if column { view::Along::Start } else { view::Along::Middle }))
+      .gap(gap)
+      .padding(fn() -> (Double, Double, Double, Double) {
+        let sp = card_spacing(row)
+        (sp, sp, sp, sp)
+      }) |> ignore
+      if column {
+        row.fills_across(true) |> ignore
+      }
+      content(row)
+    }) |> ignore
+  })
+}
+
+fn children_or_none(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {
+  match children {
+    Some(c) => c
+    None => fn(_v : view::View) -> Unit { () }
+  }
+}
+
+/// `<Card size={.Sm} max_width={384.0}>…</Card>`
+pub fn Card(parent : view::View, size~ : CardSize = .Default, width? : Double, max_width? : Double, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  card_node(parent, children_or_none(children), size=size, width?=width, max_width?=max_width, loc=loc)
+}
+
+/// `<CardHeader border action={fn(a) { … }}>…</CardHeader>`
+pub fn CardHeader(parent : view::View, border~ : Bool = false, action? : (view::View) -> Unit, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  card_header_node(parent, children_or_none(children), action?=action, border=border, loc=loc)
+}
+
+/// `<CardTitle text="Login to your account" />`
+pub fn CardTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  card_title_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<CardDescription text="Enter your email below" />`
+pub fn CardDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  card_description_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<CardAction>…</CardAction>`: what sits at the header's top right (give it to `CardHeader`'s `action`, or put it
+/// last in the header's children, where it lines up at the right).
+pub fn CardAction(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(a : view::View) -> Unit {
+    a.shrink(0.0) |> ignore
+    (children_or_none(children))(a)
+  })
+}
+
+/// `<CardContent text="…" />` or `<CardContent>…</CardContent>`: a paragraph (`text`, `text-sm`) and / or what the
+/// children make.
+pub fn CardContent(parent : view::View, text? : String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  card_content_node(parent, fn(b : view::View) -> Unit {
+    match text {
+      Some(s) => {
+        shadcn_parts::words(
+          b,
+          fn() -> String { s },
+          fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(b).card.text },
+          fn() -> Int64 { shadcn_tokens::palette(b).card_foreground },
+        ) |> ignore
+      }
+      None => ()
+    }
+    (children_or_none(children))(b)
+  }, loc=loc)
+}
+
+/// `<CardFooter>…</CardFooter>`; `column`: its children stacked (`flex-col`), `gap` between them.
+pub fn CardFooter(parent : view::View, column~ : Bool = false, gap~ : Double = 0.0, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  card_footer_node(parent, children_or_none(children), column=column, gap=gap, loc=loc)
+}

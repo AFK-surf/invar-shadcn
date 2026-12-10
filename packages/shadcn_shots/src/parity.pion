@@ -1,0 +1,406 @@
+// The parity cells: every case of scripts/shadcn_cases.mjs drawn alone, centred in the same cell, on the theme's
+// background, with the same words, icon, variant, size and state as the live ui.shadcn.com reference, so
+// scripts/parity_report.py can set the two side by side pixel for pixel.
+//
+//   SHADCN_SHOTS_ONLY=<slug>[/<case>]  one component (or one case)
+//   SHADCN_FONT_DIR=<dir>      Geist-400/500/600.ttf to set the words in (the reference's typeface); default
+//                              $HOME/.cache/invar-shadcn-ref/fonts when it holds them, else the host's own face
+
+import "film"
+import "hostapi"
+import "shadcn"
+import "shadcn_actions"
+import "shadcn_forms"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+/// The scale every picture is drawn at.
+pub let shot_scale : Double = 3.0
+
+/// One case: its component and id (the reference's file names), the cell it is centred in, what it draws, and how it
+/// is brought into its state (`script` driven to its end, then `at` ms more).
+struct ParityCase {
+  slug : String
+  id : String
+  w : Double
+  h : Double
+  body : (view::View) -> Unit
+  script : String
+  at : Double
+  place : Option[(Double, Double)]
+}
+
+/// A case: `place` puts the body's top left there in the cell (where the reference's control is: its metrics'
+/// `controlAt`) instead of centring it.
+fn case_of(slug : String, id : String, w : Double, h : Double, body : (view::View) -> Unit, script~ : String = "", at~ : Double = 600.0, place? : (Double, Double)) -> ParityCase {
+  ParityCase::{ slug, id, w, h, body, script, at, place }
+}
+
+/// The pointer resting on the middle of a cell `w` by `h`.
+fn hover_at(w : Double, h : Double) -> String {
+  "move \{w * 0.5} \{h * 0.5}"
+}
+
+fn variant_of(name : String) -> shadcn_actions::ButtonVariant {
+  match name {
+    "secondary" => .Secondary
+    "outline" => .Outline
+    "ghost" => .Ghost
+    "destructive" => .Destructive
+    "link" => .Link
+    _ => .Default
+  }
+}
+
+fn size_of(name : String) -> shadcn_actions::ButtonSize {
+  match name {
+    "xs" => .Xs
+    "sm" => .Sm
+    "lg" => .Lg
+    "icon-xs" => .IconXs
+    "icon-sm" => .IconSm
+    "icon" => .Icon
+    "icon-lg" => .IconLg
+    _ => .Default
+  }
+}
+
+fn label_of(variant : String) -> String {
+  match variant {
+    "secondary" => "Secondary"
+    "outline" => "Outline"
+    "ghost" => "Ghost"
+    "destructive" => "Destructive"
+    "link" => "Link"
+    _ => "Default"
+  }
+}
+
+fn button_cases() -> Array[ParityCase] {
+  let out : Array[ParityCase] = []
+  let w = 200.0
+  let h = 64.0
+  let variants = ["default", "secondary", "outline", "ghost", "destructive", "link"]
+  for size in ["xs", "sm", "default", "lg"] {
+    for v in variants {
+      out.push(case_of("button", "\{v}-\{size}", w, h, fn(p : view::View) -> Unit {
+        <shadcn::Button in={p} label={label_of(v)} variant={variant_of(v)} size={size_of(size)} />
+      }))
+    }
+  }
+  for v in ["default", "outline", "secondary"] {
+    out.push(case_of("button", "\{v}-icon-end", w, h, fn(p : view::View) -> Unit {
+      <shadcn::Button in={p} label={label_of(v)} variant={variant_of(v)} icon_end="arrow-right" />
+    }))
+  }
+  out.push(case_of("button", "outline-sm-icon-end", w, h, fn(p : view::View) -> Unit {
+    <shadcn::Button in={p} label="Outline" variant={.Outline} size={.Sm} icon_end="arrow-right" />
+  }))
+  for v in ["default", "outline"] {
+    out.push(case_of("button", "\{v}-icon-start", w, h, fn(p : view::View) -> Unit {
+      <shadcn::Button in={p} label={label_of(v)} variant={variant_of(v)} icon_start="circle-arrow-left" />
+    }))
+  }
+  for size in ["icon-xs", "icon-sm", "icon", "icon-lg"] {
+    for v in ["default", "outline"] {
+      out.push(case_of("button", "\{v}-\{size}", w, h, fn(p : view::View) -> Unit {
+        <shadcn::Button in={p} label="Next" variant={variant_of(v)} size={size_of(size)} icon="arrow-right" />
+      }))
+    }
+  }
+  for v in ["default", "outline", "secondary", "ghost", "destructive"] {
+    out.push(case_of("button", "\{v}-invalid", w, h, fn(p : view::View) -> Unit {
+      <shadcn::Button in={p} label={label_of(v)} variant={variant_of(v)} invalid />
+    }))
+  }
+  for v in ["default", "outline", "destructive"] {
+    out.push(case_of("button", "\{v}-disabled", w, h, fn(p : view::View) -> Unit {
+      <shadcn::Button in={p} label={label_of(v)} variant={variant_of(v)} disabled />
+    }))
+  }
+  for v in ["default", "outline", "destructive"] {
+    out.push(case_of("button", "\{v}-focus", w, h, fn(p : view::View) -> Unit {
+      <shadcn::Button in={p} label={label_of(v)} variant={variant_of(v)} />
+    }, script="key tab"))
+  }
+  for v in variants {
+    out.push(case_of("button", "\{v}-hover", w, h, fn(p : view::View) -> Unit {
+      <shadcn::Button in={p} label={label_of(v)} variant={variant_of(v)} />
+    }, script=hover_at(w, h)))
+  }
+  out
+}
+
+fn input_cases() -> Array[ParityCase] {
+  let w = 400.0
+  let h = 64.0
+  let field = fn(body : (view::View) -> Unit) -> (view::View) -> Unit {
+    fn(p : view::View) -> Unit {
+      p.box(fn(b : view::View) -> Unit {
+        b.width(Some(352.0)).shrink(0.0) |> ignore
+        body(b)
+      }) |> ignore
+    }
+  }
+  [
+    case_of("input", "placeholder", w, h, field(fn(p : view::View) -> Unit { <shadcn::Input in={p} placeholder="Email" /> })),
+    case_of("input", "invalid", w, h, field(fn(p : view::View) -> Unit { <shadcn::Input in={p} placeholder="Error" invalid /> })),
+    case_of("input", "disabled", w, h, field(fn(p : view::View) -> Unit { <shadcn::Input in={p} placeholder="Email" disabled /> })),
+    case_of("input", "focus", w, h, field(fn(p : view::View) -> Unit { <shadcn::Input in={p} placeholder="Email" /> }), script="key tab"),
+    case_of("input", "filled", w, h, field(fn(p : view::View) -> Unit { <shadcn::Input in={p} placeholder="Email" default_value="hello@example.com" /> })),
+  ]
+}
+
+fn card_cases() -> Array[ParityCase] {
+  let w = 432.0
+  let h = 300.0
+  [
+    case_of("card", "default", w, h, fn(p : view::View) -> Unit {
+      <shadcn::Card in={p} width={352.0}>
+        <shadcn::CardHeader>
+          <shadcn::CardTitle text="Default Card" />
+          <shadcn::CardDescription text="This card uses the default size variant." />
+        </shadcn::CardHeader>
+        <shadcn::CardContent text="The card component supports a size prop that defaults to \"default\" for standard spacing and sizing." />
+        <shadcn::CardFooter>
+          <shadcn::Button label="Action" variant={.Outline} full />
+        </shadcn::CardFooter>
+      </shadcn::Card>
+    }),
+    case_of("card", "small", w, h, fn(p : view::View) -> Unit {
+      <shadcn::Card in={p} size={.Sm} width={352.0}>
+        <shadcn::CardHeader>
+          <shadcn::CardTitle text="Small Card" />
+          <shadcn::CardDescription text="This card uses the small size variant." />
+        </shadcn::CardHeader>
+        <shadcn::CardContent text="The card component supports a size prop that can be set to \"sm\" for a more compact appearance." />
+        <shadcn::CardFooter>
+          <shadcn::Button label="Action" variant={.Outline} size={.Sm} full />
+        </shadcn::CardFooter>
+      </shadcn::Card>
+    }),
+    case_of("card", "header-border", w, h, fn(p : view::View) -> Unit {
+      <shadcn::Card in={p} width={352.0}>
+        <shadcn::CardHeader border>
+          <shadcn::CardTitle text="Header with Border" />
+          <shadcn::CardDescription text="This is a card with a header that has a bottom border." />
+        </shadcn::CardHeader>
+        <shadcn::CardContent text="The header has a border-b class applied, creating a visual separation between the header and content sections." />
+      </shadcn::Card>
+    }),
+    case_of("card", "footer-border", w, h, fn(p : view::View) -> Unit {
+      <shadcn::Card in={p} width={352.0}>
+        <shadcn::CardContent text="The footer has a border-t class applied, creating a visual separation between the content and footer sections." />
+        <shadcn::CardFooter>
+          <shadcn::Button label="Footer with Border" variant={.Outline} full />
+        </shadcn::CardFooter>
+      </shadcn::Card>
+    }),
+    // The header alone, as the reference is taken (the card under it set aside: the page's ground shows).
+    case_of("card", "header-action", w, 96.0, fn(p : view::View) -> Unit {
+      p.box(fn(b : view::View) -> Unit {
+        b.width(Some(352.0)).shrink(0.0) |> ignore
+        <shadcn::CardHeader in={b} action={fn(a : view::View) -> Unit {
+          <shadcn::Button in={a} label="Transcribe" variant={.Outline} size={.Sm} icon_start="captions" />
+        }}>
+        <shadcn::CardTitle text="Meeting Notes" />
+        <shadcn::CardDescription text="Transcript from the meeting with the client." />
+        </shadcn::CardHeader>
+      }) |> ignore
+    }),
+  ]
+}
+
+/// A form field as the reference's dialog has one (shadcn's `Field`: its label 8 above the input).
+fn FormField(parent : view::View, label~ : String, value~ : String) -> view::View {
+  parent.box(fn(f : view::View) -> Unit {
+    f.gap(8.0).fills_across(true) |> ignore
+    shadcn_parts::words(
+      f,
+      fn() -> String { label },
+      fn() -> shadcn_tokens::TextStep { shadcn_tokens::TextStep::{ size: 14.0, line: 14.0 } },
+      fn() -> Int64 { shadcn_tokens::palette(f).foreground },
+      weight=500,
+    ) |> ignore
+    <shadcn::Input in={f} label={label} default_value={value} />
+  })
+}
+
+fn dialog_cases() -> Array[ParityCase] {
+  [
+    case_of("dialog", "form", 448.0, 440.0, fn(p : view::View) -> Unit {
+      <shadcn::Dialog in={p} default_open>
+        <shadcn::DialogContent>
+          <shadcn::DialogHeader>
+            <shadcn::DialogTitle text="Edit profile" />
+            <shadcn::DialogDescription text="Make changes to your profile here. Click save when you're done. Your profile will be updated immediately." />
+          </shadcn::DialogHeader>
+          <ui::Col gap={20.0}>
+            <FormField label="Name" value="Pedro Duarte" />
+            <FormField label="Username" value="@peduarte" />
+          </ui::Col>
+          <shadcn::DialogFooter>
+            <shadcn::DialogClose label="Cancel" />
+            <shadcn::Button label="Save changes" />
+          </shadcn::DialogFooter>
+        </shadcn::DialogContent>
+      </shadcn::Dialog>
+    }),
+    case_of("dialog", "no-close", 448.0, 200.0, fn(p : view::View) -> Unit {
+      <shadcn::Dialog in={p} default_open>
+        <shadcn::DialogContent show_close_button={false}>
+          <shadcn::DialogHeader>
+            <shadcn::DialogTitle text="No Close Button" />
+            <shadcn::DialogDescription text="This dialog doesn't have a close button in the top-right corner." />
+          </shadcn::DialogHeader>
+          <shadcn::DialogFooter>
+            <shadcn::DialogClose label="Close" />
+          </shadcn::DialogFooter>
+        </shadcn::DialogContent>
+      </shadcn::Dialog>
+    }),
+  ]
+}
+
+/// The reference's fruit select: five fruits, Grapes disabled.
+fn FruitSelect(parent : view::View, placeholder~ : String = "Select a fruit", size~ : shadcn_forms::SelectSize = .Default, default_value~ : String = "", invalid~ : Bool = false, disabled~ : Bool = false) -> view::View {
+  <shadcn::Select in={parent} label="Fruit" default_value={default_value} invalid={invalid} disabled={disabled}>
+    <shadcn::SelectTrigger size={size}>
+      <shadcn::SelectValue placeholder={placeholder} />
+    </shadcn::SelectTrigger>
+    <shadcn::SelectContent>
+      <shadcn::SelectGroup>
+        <shadcn::SelectItem value="apple" text="Apple" />
+        <shadcn::SelectItem value="banana" text="Banana" />
+        <shadcn::SelectItem value="blueberry" text="Blueberry" />
+        <shadcn::SelectItem value="grapes" text="Grapes" disabled />
+        <shadcn::SelectItem value="pineapple" text="Pineapple" />
+      </shadcn::SelectGroup>
+    </shadcn::SelectContent>
+  </shadcn::Select>
+}
+
+fn select_cases() -> Array[ParityCase] {
+  let w = 240.0
+  let h = 64.0
+  [
+    case_of("select", "placeholder", w, h, fn(p : view::View) -> Unit { <FruitSelect in={p} /> }),
+    case_of("select", "sm", w, h, fn(p : view::View) -> Unit { <FruitSelect in={p} placeholder="Small size" size={.Sm} /> }),
+    case_of("select", "invalid", w, h, fn(p : view::View) -> Unit { <FruitSelect in={p} invalid /> }),
+    case_of("select", "disabled", w, h, fn(p : view::View) -> Unit { <FruitSelect in={p} placeholder="Disabled" disabled /> }),
+    case_of("select", "focus", w, h, fn(p : view::View) -> Unit { <FruitSelect in={p} /> }, script="key tab"),
+    // Opened from the keyboard, the trigger where the reference's is (its metrics' controlAt).
+    case_of("select", "open", w, 260.0, fn(p : view::View) -> Unit { <FruitSelect in={p} /> }, script="key tab\nkey down", place=(58.0, 38.0)),
+    case_of("select", "open-chosen", w, 260.0, fn(p : view::View) -> Unit { <FruitSelect in={p} default_value="banana" /> }, script="key tab\nkey down", place=(74.67, 38.0)),
+    // The content alone: the trigger above the cell's top and not drawn, its content where the reference's is.
+    case_of("select", "groups-content", w, 280.0, fn(p : view::View) -> Unit {
+      p.box(fn(hide : view::View) -> Unit {
+        hide.alpha(0.0) |> ignore
+        <shadcn::Select in={hide} label="Fruit">
+          <shadcn::SelectTrigger>
+            <shadcn::SelectValue placeholder="Select a fruit" />
+          </shadcn::SelectTrigger>
+          <shadcn::SelectContent>
+            <shadcn::SelectGroup>
+              <shadcn::SelectLabel text="Fruits" />
+              <shadcn::SelectItem value="apple" text="Apple" />
+              <shadcn::SelectItem value="banana" text="Banana" />
+              <shadcn::SelectItem value="blueberry" text="Blueberry" />
+            </shadcn::SelectGroup>
+            <shadcn::SelectSeparator />
+            <shadcn::SelectGroup>
+              <shadcn::SelectLabel text="Vegetables" />
+              <shadcn::SelectItem value="carrot" text="Carrot" />
+              <shadcn::SelectItem value="broccoli" text="Broccoli" />
+              <shadcn::SelectItem value="spinach" text="Spinach" />
+            </shadcn::SelectGroup>
+          </shadcn::SelectContent>
+        </shadcn::Select>
+      }) |> ignore
+    }, script="key tab\nkey down", place=(58.0, 19.33 - 36.0)),
+  ]
+}
+
+fn cases() -> Array[ParityCase] {
+  let all = button_cases()
+  for c in input_cases() {
+    all.push(c)
+  }
+  for c in card_cases() {
+    all.push(c)
+  }
+  for c in dialog_cases() {
+    all.push(c)
+  }
+  for c in select_cases() {
+    all.push(c)
+  }
+  all
+}
+
+/// The cell's room, the case centred in it (or put at `place`).
+fn Cell(parent : view::View, w~ : Double, h~ : Double, place~ : Option[(Double, Double)], body~ : (view::View) -> Unit) -> view::View {
+  parent.box(fn(c : view::View) -> Unit {
+    c.width(Some(w)).height(Some(h)).shrink(0.0) |> ignore
+    match place {
+      Some((x, y)) => {
+        c.box(fn(b : view::View) -> Unit {
+          b.over(true, edges=(Some(x), Some(y), None, None)) |> ignore
+          body(b)
+        }) |> ignore
+      }
+      None => {
+        c.center() |> ignore
+        body(c)
+      }
+    }
+  })
+}
+
+/// The reference's typeface (Geist) set as the words' face, where its files are at hand.
+pub fn use_reference_face() -> Bool {
+  let given = ui::env("SHADCN_FONT_DIR")
+  let dir = if given != "" { given } else { ui::env("HOME") + "/.cache/invar-shadcn-ref/fonts" }
+  let mut ok = true
+  for w in [400, 500, 600] {
+    ok = ui::face_add(hostapi::face_ui, "\{dir}/Geist-\{w}.ttf", weight=w) && ok
+  }
+  ok
+}
+
+/// Draws every parity cell into `<dir>/<slug>/<theme>/<id>.png`; the number of cells that failed.
+pub fn parity_main(dir : String) -> Int {
+  let only = ui::env("SHADCN_SHOTS_ONLY")
+  let mut failed = 0
+  for dark in [false, true] {
+    let theme = if dark { "dark" } else { "light" }
+    let tokens = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    for c in cases() {
+      if only != "" && only != c.slug && only != "\{c.slug}/\{c.id}" {
+        continue
+      }
+      let path = "\{dir}/\{c.slug}/\{theme}/\{c.id}.png"
+      let body = c.body
+      let w = c.w
+      let h = c.h
+      let place = c.place
+      let tree = fn(root : view::View) -> Unit {
+        let _ = use_reference_face()
+        <shadcn::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+          <Cell w={w} h={h} place={place} body={body} />
+        </shadcn::ShadcnProvider>
+      }
+      let ok = film::picture(tree, path=path, w=w, h=h, scale=shot_scale, dark=dark, script=c.script, at=c.at, theme=fn() -> ui::Theme {
+        tokens.ui_theme()
+      })
+      if !ok {
+        film::say("shadcn_shots parity: \{path} failed")
+        failed = failed + 1
+      }
+    }
+  }
+  film::say("shadcn_shots parity: \{dir} \{if failed == 0 { "ok" } else { "\{failed} failed" }}")
+  failed
+}

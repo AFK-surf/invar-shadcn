@@ -1,0 +1,152 @@
+// The shadcn theme context (an invar `ui::Context[ShadcnTokens]`) and its provider: one token set per subtree, nested
+// providers overriding only what they say (a dark card on a light page, a page in another style).
+
+import "signals"
+import "ui"
+import "view"
+
+/// Whether two token sets are the same: their names and every colour and measure, so a set of the app's own
+/// (`tokens_by`) that changes only its scale is still told.
+pub fn same_tokens(a : ShadcnTokens, b : ShadcnTokens) -> Bool {
+  a.mode == b.mode &&
+  a.base_color == b.base_color &&
+  a.style == b.style &&
+  a.reduced_motion == b.reduced_motion &&
+  a.radius == b.radius &&
+  a.palette == b.palette &&
+  a.scale == b.scale
+}
+
+// What reads no provider gets: light, neutral, Nova. Nothing outside the tree is followed here: follow the system's
+// appearance or reduced motion with `<ShadcnProvider mode_by=>{...} reduced_motion_by=>{...}>`.
+let default_set : ShadcnTokens = ShadcnTokens::new()
+
+fn default_tokens() -> ShadcnTokens {
+  default_set
+}
+
+/// The tokens every shadcn component reads; where nothing provides them, light, neutral, Nova.
+pub let theme_ctx : ui::Context[ShadcnTokens] = ui::Context::new(default_tokens, same=same_tokens)
+
+/// The tokens `v` draws with now (followed inside bindings).
+pub fn tokens(v : view::View) -> ShadcnTokens {
+  theme_ctx.get(v)
+}
+
+/// The tokens `v` draws with, read once without following them (for what a node is made with).
+pub fn tokens_now(v : view::View) -> ShadcnTokens {
+  signals::untracked(fn() -> ShadcnTokens { theme_ctx.get(v) })
+}
+
+/// The palette `v` draws with now (followed inside bindings).
+pub fn palette(v : view::View) -> ShadcnPalette {
+  theme_ctx.get(v).palette
+}
+
+/// The scale `v` draws with now (followed inside bindings).
+pub fn scale(v : view::View) -> ShadcnScale {
+  theme_ctx.get(v).scale
+}
+
+fn pick[T](given : Option[T], by : Option[() -> T]) -> Option[() -> T] {
+  match by {
+    Some(f) => Some(f)
+    None =>
+    match given {
+      Some(x) => Some(fn() -> T { x })
+      None => None
+    }
+  }
+}
+
+/// Provide tokens to `v`'s subtree: what is said overrides, what is not is inherited from `v`'s nearest provider
+/// above (or the default). `scale_by` swaps the style's measures for the app's own; `tokens_by` replaces the whole set.
+pub fn provide_tokens(
+  v : view::View,
+  mode? : () -> ShadcnMode,
+  base_color? : () -> ShadcnBaseColor,
+  style? : () -> ShadcnStyle,
+  reduced_motion? : () -> Bool,
+  scale_by? : () -> ShadcnScale,
+  tokens_by? : () -> ShadcnTokens,
+) -> Unit {
+  let above = fn() -> ShadcnTokens {
+    match v.parent() {
+      Some(p) => theme_ctx.get(p)
+      None => default_tokens()
+    }
+  }
+  let made = fn() -> ShadcnTokens {
+    match tokens_by {
+      Some(f) => f()
+      None => {
+        let b = above()
+        let st = match style {
+          Some(f) => f()
+          None => b.style
+        }
+        let t = ShadcnTokens::new(
+          mode=match mode {
+            Some(f) => f()
+            None => b.mode
+          },
+          base_color=match base_color {
+            Some(f) => f()
+            None => b.base_color
+          },
+          style=st,
+          reduced_motion=match reduced_motion {
+            Some(f) => f()
+            None => b.reduced_motion
+          },
+        )
+        match scale_by {
+          Some(f) => t.with_scale(f())
+          // A style said here takes its own scale; none said keeps the scale above (an app's own included).
+          None => if style is Some(_) { t } else { t.with_scale(b.scale) }
+        }
+      }
+    }
+  }
+  theme_ctx.provide_by(v, made)
+}
+
+/// `<ShadcnProvider mode={.Dark} ground>…</ShadcnProvider>`: a box whose subtree reads these tokens. `ground`: paint
+/// the subtree's background and set its default ink to the foreground (shadcn's `bg-background text-foreground`).
+pub fn ShadcnProvider(
+  parent : view::View,
+  mode? : ShadcnMode,
+  mode_by? : () -> ShadcnMode,
+  base_color? : ShadcnBaseColor,
+  base_color_by? : () -> ShadcnBaseColor,
+  style? : ShadcnStyle,
+  style_by? : () -> ShadcnStyle,
+  reduced_motion? : Bool,
+  reduced_motion_by? : () -> Bool,
+  scale? : ShadcnScale,
+  scale_by? : () -> ShadcnScale,
+  tokens? : ShadcnTokens,
+  tokens_by? : () -> ShadcnTokens,
+  ground~ : Bool = false,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(b : view::View) -> Unit {
+    provide_tokens(
+      b,
+      mode?=pick(mode, mode_by),
+      base_color?=pick(base_color, base_color_by),
+      style?=pick(style, style_by),
+      reduced_motion?=pick(reduced_motion, reduced_motion_by),
+      scale_by?=pick(scale, scale_by),
+      tokens_by?=pick(tokens, tokens_by),
+    )
+    if ground {
+      b.ground(fn() -> Int64 { theme_ctx.get(b).palette.background }).ink(fn() -> Int64 { theme_ctx.get(b).palette.foreground }) |> ignore
+    }
+    match children {
+      Some(c) => c(b)
+      None => ()
+    }
+  })
+}

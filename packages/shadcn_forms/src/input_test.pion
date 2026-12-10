@@ -1,0 +1,87 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// The `i`th input frame drawn (top to bottom): the 32 pt boxes with an edge.
+fn frame_n(t : ui::Tester, i : Int) -> view::Drawn {
+  let all : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.edge.0 > 0.0 && d.h == 32.0 {
+      all.push(d)
+    }
+  }
+  debug_assert(i < all.length(), "no input frame \{i}\n\{shadcn_parts::dump(t)}")
+  all[i]
+}
+
+test "input_states_pass_craft_light_and_dark" {
+  for dark in [false, true] {
+    let filled = ui::Field::new(text="hello@example.com")
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} gap={16.0} width={320.0}>
+          <Input placeholder="Email" />
+          <Input field={filled} label="Email" />
+          <Input placeholder="Error" invalid />
+          <Input placeholder="Disabled" disabled />
+          <Input placeholder="Password" type_={.Password} />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    shadcn_parts::assert_craft(t, "inputs dark=\{dark}")
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    let rest = frame_n(t, 0)
+    debug_assert(rest.h == 32.0 && rest.radius == 10.0, "h-8 rounded-lg: \{rest.h} \{rest.radius}")
+    debug_assert(rest.w == 272.0, "w-full: \{rest.w}")
+    debug_assert(rest.edge == (1.0, p.input), "border-input")
+    debug_assert(rest.ground == (if dark { shadcn_tokens::alpha(p.input, 0.3) } else { 0L }), "bg-transparent, dark:bg-input/30")
+    // The words' line: px-2.5 inside the 1 pt edge, a 20 pt line centred in the 32 pt box.
+    let mut line_ok = false
+    for d in t.drawn() {
+      if d.x == rest.x + 11.0 && d.y == rest.y + 6.0 && d.h == 20.0 && d.w == rest.w - 22.0 {
+        line_ok = true
+      }
+    }
+    debug_assert(line_ok, "the field's line sits px-2.5 in, centred\n\{shadcn_parts::dump(t)}")
+    let bad = frame_n(t, 2)
+    debug_assert(bad.edge.1 == (if dark { shadcn_tokens::alpha(p.destructive, 0.5) } else { p.destructive }), "aria-invalid:border-destructive")
+    debug_assert(shadcn_parts::ring_on(t, bad) == Some((3.0, shadcn_tokens::alpha(p.destructive, if dark { 0.4 } else { 0.2 }))), "aria-invalid:ring-3")
+    let off = frame_n(t, 3)
+    debug_assert(off.alpha == 0.5 && off.ground == shadcn_tokens::alpha(p.input, if dark { 0.8 } else { 0.5 }), "disabled: bg-input/50, opacity-50")
+    t.dispose()
+  }
+}
+
+test "input_typing_focus_ring_and_disabled" {
+  let f = ui::Field::new()
+  let seen = ui::ref_new("")
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} gap={12.0} width={320.0}>
+      <Input field={f} placeholder="Name" disabled_by=>{ off.get() } on_value_change={fn(s : String) -> Unit { seen.v = s }} />
+    </ui::Col>
+  })
+  let ring = shadcn_tokens::alpha(shadcn_tokens::ShadcnTokens::new().palette.ring, 0.5)
+  debug_assert(shadcn_parts::ring_on(t, frame_n(t, 0)).is_none(), "no ring at rest")
+  t.tab()
+  t.frame()
+  debug_assert(f.focused(), "Tab gives it the keys")
+  let fr = frame_n(t, 0)
+  debug_assert(shadcn_parts::ring_on(t, fr) == Some((3.0, ring)), "focused: ring-3 ring/50\n\{shadcn_parts::dump(t)}")
+  debug_assert(fr.edge.1 == shadcn_tokens::ShadcnTokens::new().palette.ring, "focused: border-ring")
+  shadcn_parts::assert_craft(t, "focused")
+  t.type_text("Ada")
+  t.frame()
+  debug_assert(f.text() == "Ada" && seen.v == "Ada", "typing edits and tells: \{f.text()} / \{seen.v}")
+  f.let_go()
+  off.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  t.tab()
+  t.frame()
+  debug_assert(!f.focused(), "disabled takes no focus")
+  shadcn_parts::assert_craft(t, "disabled")
+  t.dispose()
+}

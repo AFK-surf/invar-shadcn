@@ -1,0 +1,185 @@
+// What two or more shadcn packages share, kept in one place: number helpers, the getter a JSX prop pair stands for,
+// type looks and their measure, Lucide icons, the focus ring, the press nudge, overlay presence and the layer
+// floating surfaces are hosted in, and the one craft gate every test calls. What one package alone needs stays there.
+
+import "motion"
+import "paint"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// The larger of `a` and `b`.
+pub fn dmax(a : Double, b : Double) -> Double {
+  if a > b { a } else { b }
+}
+
+/// The smaller of `a` and `b`.
+pub fn dmin(a : Double, b : Double) -> Double {
+  if a < b { a } else { b }
+}
+
+/// `x` held to 0..1.
+pub fn clamp01(x : Double) -> Double {
+  if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+}
+
+/// The getter a JSX prop pair (`x` / `x_by`) stands for: `by` when given, else the value.
+pub fn live_getter[T](v : view::Live[T], by : Option[() -> T]) -> () -> T {
+  match by {
+    Some(f) => f
+    None => v.to_getter()
+  }
+}
+
+/// A getter for a prop given as a value (`given`) or a getter (`by`), none where neither is.
+pub fn opt_getter[T](given : Option[T], by : Option[() -> T]) -> Option[() -> T] {
+  match by {
+    Some(f) => Some(f)
+    None =>
+    match given {
+      Some(x) => Some(fn() -> T { x })
+      None => None
+    }
+  }
+}
+
+/// One line of words on a type step at `weight`, its line the step's (as Tailwind's `text-sm` sets both).
+pub fn text_look(step : shadcn_tokens::TextStep, weight~ : Int = 400, wrap~ : Bool = false) -> view::WordsLook {
+  view::WordsLook::of(step.size, weight=weight, line=step.line, wrap=wrap)
+}
+
+/// How wide `s` is drawn on `step` at `weight` (fractional, as a browser lays the same words out).
+pub fn text_w(s : String, step : shadcn_tokens::TextStep, weight~ : Int = 400) -> Double {
+  if s.length() == 0 { 0.0 } else { ui::measure_text_width(s, step.size, weight=weight) }
+}
+
+/// A Lucide icon `size` points across in `ink`, stroked as Lucide is (2 of its 24 units, round caps and joins): its
+/// name as Lucide has it (`"chevron-down"`, see `lucide_names()`). Takes no pointer.
+pub fn lucide(parent : view::View, name : String, size : Double, ink : () -> Int64, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(node : view::View) -> Unit {
+    let scale = size / 24.0
+    node
+    .width(Some(size))
+    .height(Some(size))
+    .shrink(0.0)
+    .points(false)
+    .shapes(lucide_draw(name, scale, 0x01010100L, 2.0 * scale))
+    .tint(ink, loc=loc) |> ignore
+  })
+}
+
+/// The focus ring round `control` while `shown`: `focus-visible:ring-3 ring-ring/50` (3 points of the ring colour at
+/// half, outside the control's edge, round its corners). `tone` swaps its colour and strength (`(ink, alpha)`: the
+/// destructive one's `focus-visible:ring-destructive/20`); `invalid`: `aria-invalid:ring-3 ring-destructive/20` (`/40`
+/// dark), shown with or without the focus.
+pub fn focus_ring(control : view::View, shown : () -> Bool, tone? : () -> Option[(Int64, Double)], invalid? : () -> Bool) -> Unit {
+  control.ring(fn() -> (Double, Double, Int64) {
+    let t = shadcn_tokens::tokens(control)
+    let bad = match invalid {
+      Some(f) => f()
+      None => false
+    }
+    if bad {
+      (t.scale.ring, 0.0, shadcn_tokens::alpha(t.palette.destructive, t.pick(t.scale.invalid_ring_alpha)))
+    } else if shown() {
+      let (ink, k) = match tone {
+        Some(f) =>
+        match f() {
+          Some(g) => g
+          None => (t.palette.ring, t.scale.ring_alpha)
+        }
+        None => (t.palette.ring, t.scale.ring_alpha)
+      }
+      (t.scale.ring, 0.0, shadcn_tokens::alpha(ink, k))
+    } else {
+      (0.0, 0.0, 0L)
+    }
+  }) |> ignore
+}
+
+/// `active:translate-y-px`: `v` nudged down the style's press offset while it is held and `live`.
+pub fn press_nudge(v : view::View, live : () -> Bool) -> Unit {
+  v.offset(fn() -> (Double, Double) {
+    if v.pressed() && live() { (0.0, shadcn_tokens::tokens(v).scale.press_dy) } else { (0.0, 0.0) }
+  }) |> ignore
+}
+
+/// A colour that eases to what `target` says over `ms` on Tailwind's curve as it changes (`transition-colors`), there
+/// at once where motion is reduced.
+pub fn eases_colour(v : view::View, target : () -> Int64, ms~ : Double = 150.0) -> () -> Int64 {
+  let from = ui::ref_new(signals::untracked(target))
+  let to = ui::ref_new(signals::untracked(target))
+  let way = motion::NodeWay::new(1.0)
+  v.reacts(
+    target,
+    fn(c : Int64) -> Unit {
+      let now = ui::blend(from.v, to.v, clamp01(way.shown(v)))
+      from.v = now
+      to.v = c
+      if shadcn_tokens::tokens_now(v).reduced_motion {
+        way.put(1.0)
+      } else {
+        way.put(0.0)
+        way.go(v, 1.0, motion::tween_to(duration=ms, ease=shadcn_tokens::ease_tailwind))
+      }
+    },
+    at_start=false,
+  )
+  fn() -> Int64 {
+    let k = clamp01(way.shown(v))
+    if k >= 1.0 { to.v } else { ui::blend(from.v, to.v, k) }
+  }
+}
+
+/// How far in an overlay is (0 gone, 1 there) as `v` is made and as it leaves (`View::show`'s `leave`): over `ms` on
+/// CSS's `ease`, in as it is made and out from the first frame it leaves (taking no press from then: `View::leaving`).
+pub fn presence(v : view::View, ms : Double) -> () -> Double {
+  let way = motion::NodeWay::new(0.0)
+  let spec = motion::tween_to(duration=ms, ease=shadcn_tokens::ease_css)
+  way.go(v, 1.0, spec)
+  v.reacts(
+    fn() -> Bool { v.leaving() },
+    fn(gone : Bool) -> Unit { way.go(v, if gone { 0.0 } else { 1.0 }, spec) },
+    at_start=false,
+  )
+  fn() -> Double { clamp01(way.shown(v)) }
+}
+
+/// A layer the window's root holds, over everything its page holds, made in `make`: it reads `owner`'s tokens, is let
+/// go with `owner`, and takes no pointer itself (what it holds does).
+pub fn float_layer(owner : view::View, make : (view::View) -> Unit) -> Unit {
+  owner.tree.root().box(fn(layer : view::View) -> Unit {
+    layer.over(true).stacked(1).points(false) |> ignore
+    shadcn_tokens::provide_tokens(layer, tokens_by=fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(owner) })
+    layer.lives_with(owner) |> ignore
+    make(layer)
+  }) |> ignore
+}
+
+/// The craft gate every shadcn test runs, in each settled state: Invar's UI craft audit (its concentric-corner rule
+/// is Apple-style UIs' only, off by default: corners here are shadcn's own). The one entry point, so a change of policy
+/// is made here once. Never `Tester::audit` / `light_audit` / `assert_clean`: those still hold the concentric rule.
+pub fn assert_craft(t : ui::Tester, label : String) -> Unit {
+  t.assert_ui_craft(label=label)
+}
+
+/// `font-medium` as the style says it, read once for what a node is made with.
+pub fn tokens_weight(v : view::View) -> Int {
+  shadcn_tokens::tokens_now(v).scale.weight_medium
+}
+
+/// Words on a type step in `ink`, wrapping to what holds them (a `<p>`): `weight` as said.
+pub fn words(parent : view::View, text : () -> String, step : () -> shadcn_tokens::TextStep, ink : () -> Int64, weight~ : Int = 400, wrap~ : Bool = true, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(w : view::View) -> Unit {
+    let s = signals::untracked(step)
+    w.words(text, look=text_look(s, weight=weight, wrap=wrap)).ink(ink).min_width(Some(0.0)) |> ignore
+  })
+}
+
+/// A hairline `width` points thick in `ink` across what holds it (a `border-t` / `border-b` drawn as its own line).
+pub fn hairline(parent : view::View, ink : () -> Int64, width : () -> Double) -> view::View {
+  parent.box(fn(l : view::View) -> Unit {
+    l.height(fn() -> Option[Double] { Some(width()) }).fills_across(true).shrink(0.0).ground(ink).points(false) |> ignore
+  })
+}

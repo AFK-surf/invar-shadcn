@@ -1,0 +1,276 @@
+// Button: shadcn/ui's `<Button variant size>`. Six variants (default, destructive, outline, secondary, ghost, link) by
+// eight sizes (xs, sm, default, lg and their icon-only squares), an icon at the start and/or the end of the label,
+// disabled at half opacity, `aria-invalid`'s destructive ring, the keyboard's focus ring, and a press that nudges it
+// down a point. Every measure comes from the style's `ButtonScale`; every colour from the theme.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's `variant`.
+#derive(Eq)
+pub enum ButtonVariant {
+  Default
+  Destructive
+  Outline
+  Secondary
+  Ghost
+  Link
+}
+
+/// shadcn's `size`: the label sizes and the icon-only squares.
+#derive(Eq)
+pub enum ButtonSize {
+  Default
+  Xs
+  Sm
+  Lg
+  Icon
+  IconXs
+  IconSm
+  IconLg
+}
+
+/// Whether `size` is an icon-only square.
+pub fn ButtonSize::icon_only(self : ButtonSize) -> Bool {
+  match self {
+    Icon | IconXs | IconSm | IconLg => true
+    _ => false
+  }
+}
+
+/// The measures of `size` in `s`.
+pub fn button_size_of(s : shadcn_tokens::ButtonScale, size : ButtonSize) -> shadcn_tokens::ButtonSize {
+  match size {
+    Default => s.md
+    Xs => s.xs
+    Sm => s.sm
+    Lg => s.lg
+    Icon => s.icon_md
+    IconXs => s.icon_xs
+    IconSm => s.icon_sm
+    IconLg => s.icon_lg
+  }
+}
+
+/// What a variant draws with in a state: ground (inside the edge), edge, ink, and whether the label is underlined.
+pub struct ButtonPaint {
+  pub ground : Int64
+  pub edge : Int64
+  pub ink : Int64
+  pub underline : Bool
+}
+
+/// The paint of `variant` on `t`, hovered and/or focused by the keyboard (the edge turns to the ring) and/or invalid
+/// (the edge turns destructive). Disabled is drawn by the opacity of the whole, never here.
+pub fn button_paint(t : shadcn_tokens::ShadcnTokens, variant : ButtonVariant, hovered : Bool, focused : Bool, invalid : Bool) -> ButtonPaint {
+  let p = t.palette
+  let b = t.scale.button
+  let dark = t.dark()
+  let a = shadcn_tokens::alpha
+  let plain = ButtonPaint::{ ground: 0L, edge: 0L, ink: p.foreground, underline: false }
+  let base = match variant {
+    Default => { ..plain, ground: if hovered { a(p.primary, b.primary_hover) } else { p.primary }, ink: p.primary_foreground }
+    Destructive => {
+      ..plain,
+      ground: a(p.destructive, t.pick(if hovered { b.destructive_hover } else { b.destructive_ground })),
+      ink: p.destructive,
+    }
+    Outline =>
+    if dark {
+      { ..plain, ground: a(p.input, if hovered { b.outline_dark_hover } else { b.outline_dark_ground }), edge: p.input }
+    } else {
+      { ..plain, ground: if hovered { p.muted } else { p.background }, edge: p.border }
+    }
+    Secondary => {
+      ..plain,
+      ground: if hovered { shadcn_tokens::mix_oklch(p.secondary, p.foreground, b.secondary_hover_mix) } else { p.secondary },
+      ink: p.secondary_foreground,
+    }
+    Ghost => { ..plain, ground: if hovered { if dark { a(p.muted, b.ghost_dark_hover) } else { p.muted } } else { 0L } }
+    Link => { ..plain, ink: p.primary, underline: hovered }
+  }
+  if invalid {
+    { ..base, edge: if dark { a(p.destructive, t.scale.invalid_edge_dark) } else { p.destructive } }
+  } else if focused && !(dark && variant == Outline) {
+    // `focus-visible:border-ring` (the destructive variant's `focus-visible:border-destructive/40`); a dark outline
+    // keeps `dark:border-input`, which wins over it in the style's order.
+    { ..base, edge: if variant == Destructive { a(p.destructive, 0.4) } else { p.ring } }
+  } else {
+    base
+  }
+}
+
+/// The focus ring's colour and strength for `variant`: the destructive one's `focus-visible:ring-destructive/20`
+/// (`/40` dark), the ring's own otherwise.
+fn ring_tone(t : shadcn_tokens::ShadcnTokens, variant : ButtonVariant) -> Option[(Int64, Double)] {
+  if variant == Destructive { Some((t.palette.destructive, t.pick(t.scale.invalid_ring_alpha))) } else { None }
+}
+
+/// A button in `parent` named `label` (drawn unless the size is icon-only: then `icon` is drawn and `label` is only
+/// read out). `icon_start` / `icon_end`: Lucide icons beside the label (shadcn's `data-icon="inline-start"` /
+/// `"inline-end"`), its padding on that side the tighter one.
+pub fn button_node(
+  parent : view::View,
+  label : () -> String,
+  on_press : () -> Unit,
+  variant~ : () -> ButtonVariant = fn() -> ButtonVariant { ButtonVariant::Default },
+  size~ : ButtonSize = ButtonSize::Default,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  invalid~ : () -> Bool = fn() -> Bool { false },
+  icon_start? : String,
+  icon_end? : String,
+  icon? : String,
+  full~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  headless::button(
+    parent,
+    label,
+    fn(_v : view::View) -> Unit { on_press() },
+    fn(v : view::View, hb : headless::Button) -> Unit {
+      let m = fn() -> shadcn_tokens::ButtonSize { button_size_of(shadcn_tokens::scale(v).button, size) }
+      let radius = fn() -> Double { shadcn_tokens::tokens(v).r(m().radius) }
+      let border = fn() -> Double { shadcn_tokens::scale(v).border }
+      let live = fn() -> Bool { !disabled() }
+      let paint = fn() -> ButtonPaint {
+        button_paint(shadcn_tokens::tokens(v), variant(), hb.hovered() && live(), hb.focus_shown(), invalid())
+      }
+      let ground = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().ground })
+      let ink = fn() -> Int64 { paint().ink }
+      let icon_only = size.icon_only()
+      let pad = fn() -> (Double, Double) {
+        let s = m()
+        if icon_only {
+          (0.0, 0.0)
+        } else {
+          (
+            if icon_start is Some(_) { s.pad_icon } else { s.pad_x },
+            if icon_end is Some(_) { s.pad_icon } else { s.pad_x },
+          )
+        }
+      }
+      shadcn_parts::press_nudge(v, live)
+      v
+      .row(true)
+      .center()
+      .shrink(0.0)
+      .height(fn() -> Option[Double] { Some(m().height) })
+      .min_width(fn() -> Option[Double] { if icon_only { Some(m().height) } else { None } })
+      .width(fn() -> Option[Double] { if icon_only { Some(m().height) } else { None } })
+      .padding(fn() -> (Double, Double, Double, Double) {
+        let (l, r) = pad()
+        (border() + l, 0.0, border() + r, 0.0)
+      })
+      .gap(fn() -> Double { m().gap })
+      .radius(radius)
+      .edge(fn() -> (Double, Int64) { (border(), paint().edge) })
+      .alpha(fn() -> Double { if disabled() { shadcn_tokens::scale(v).disabled_alpha } else { 1.0 } }) |> ignore
+      if full {
+        // `w-full`: as wide as what holds it, across a column or along a row.
+        v.fills_across(true).grow(1.0).basis(Some(0.0)) |> ignore
+      }
+      shadcn_parts::focus_ring(
+        v,
+        fn() -> Bool { hb.focus_shown() },
+        tone=fn() -> Option[(Int64, Double)] { ring_tone(shadcn_tokens::tokens(v), variant()) },
+        invalid=invalid,
+      )
+      // `bg-clip-padding`: the ground fills inside the (transparent unless said) edge, its corners one edge in.
+      v.box(fn(fill : view::View) -> Unit {
+        fill
+        .over(true)
+        .points(false)
+        .margin(fn() -> (Double, Double, Double, Double) {
+          let k = border()
+          (k, k, k, k)
+        })
+        .radius(fn() -> Double { shadcn_parts::dmax(0.0, radius() - border()) })
+        .ground(ground) |> ignore
+      }) |> ignore
+      let glyph = fn(name : String) -> Unit {
+        shadcn_parts::lucide(v, name, signals::untracked(fn() -> Double { m().icon }), ink) |> ignore
+      }
+      if icon_only {
+        match icon {
+          Some(name) => glyph(name)
+          None => ()
+        }
+      } else {
+        match icon_start {
+          Some(name) => glyph(name)
+          None => ()
+        }
+        v.box(fn(text : view::View) -> Unit {
+          let step = signals::untracked(fn() -> shadcn_tokens::TextStep { m().text })
+          let weight = shadcn_parts::tokens_weight(text)
+          text
+          .words(label, look=shadcn_parts::text_look(step, weight=weight))
+          .ink(ink)
+          .shrink(0.0) |> ignore
+          // The link's underline (`underline-offset-4`), under the words while hovered.
+          text.show(fn() -> Bool { paint().underline }, fn(line : view::View) -> Unit {
+            line
+            .over(true)
+            .points(false)
+            .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+              let s = m().text
+              let off = shadcn_tokens::scale(line).button.underline_offset
+              (Some(0.0), Some(s.line * 0.5 + s.size * 0.36 + off - 1.0), Some(0.0), None)
+            })
+            .height(Some(1.0))
+            .ground(ink) |> ignore
+          })
+        }) |> ignore
+        match icon_end {
+          Some(name) => glyph(name)
+          None => ()
+        }
+      }
+    },
+    disabled=disabled,
+    loc=loc,
+  )
+}
+
+/// `<Button label="Save" variant={.Outline} size={.Sm} icon_start="plus" on_press=>{save()} />`;
+/// icon-only: `<Button label="Close" size={.Icon} icon="x" />`; `full`: as wide as what holds it (`w-full`).
+pub fn Button(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  variant~ : ButtonVariant = .Default,
+  variant_by? : () -> ButtonVariant,
+  size~ : ButtonSize = .Default,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  into invalid~ : view::Live[Bool] = .Is(false),
+  invalid_by? : () -> Bool,
+  icon_start? : String,
+  icon_end? : String,
+  icon? : String,
+  full~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  button_node(
+    parent,
+    shadcn_parts::live_getter(label, label_by),
+    on_press,
+    variant=match variant_by {
+      Some(f) => f
+      None => fn() -> ButtonVariant { variant }
+    },
+    size=size,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    icon_start?=icon_start,
+    icon_end?=icon_end,
+    icon?=icon,
+    full=full,
+    loc=loc,
+  )
+}

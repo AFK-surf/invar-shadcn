@@ -1,0 +1,86 @@
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+fn cards(root : view::View, dark : Bool) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={24.0} width={432.0}>
+      <Card max_width={384.0}>
+        <CardHeader>
+          <CardTitle text="Default Card" />
+          <CardDescription text="This card uses the default size variant." />
+        </CardHeader>
+        <CardContent text="The card component supports a size prop." />
+        <CardFooter>
+          <shadcn_actions::Button label="Action" variant={.Outline} full />
+        </CardFooter>
+      </Card>
+      <Card size={.Sm} max_width={384.0}>
+        <CardHeader border action={fn(a : view::View) -> Unit {
+          <shadcn_actions::Button in={a} label="Transcribe" variant={.Outline} size={.Sm} icon_start="captions" />
+        }}>
+        <CardTitle text="Small Card" />
+        <CardDescription text="This card uses the small size variant." />
+        </CardHeader>
+        <CardContent text="Compact." />
+      </Card>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn card_box(t : ui::Tester, i : Int) -> view::Drawn {
+  let all : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.ring.0 == 1.0 {
+      all.push(d)
+    }
+  }
+  debug_assert(i < all.length(), "no card \{i}\n\{shadcn_parts::dump(t)}")
+  all[i]
+}
+
+test "card_parts_measure_and_paint_light_and_dark" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { cards(root, dark) })
+    shadcn_parts::assert_craft(t, "cards dark=\{dark}")
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    let c = card_box(t, 0)
+    debug_assert(c.w == 384.0 && c.radius == 14.0 && c.ground == p.card, "max-w-sm rounded-xl bg-card: \{c.w} \{c.radius}")
+    debug_assert(c.ring == (1.0, 0.0, shadcn_tokens::alpha(p.foreground, 0.1)), "ring-1 ring-foreground/10")
+    let title = match shadcn_parts::words_node(t, "Default Card") {
+      Some(d) => d
+      None => c
+    }
+    debug_assert(title.y == c.y + 16.0 && title.x == c.x + 16.0, "py-4 px-4: \{title.x - c.x},\{title.y - c.y}")
+    debug_assert(title.words_look.size == 16.0 && title.words_look.weight == 500 && title.h == 22.0, "text-base leading-snug font-medium: \{title.h}")
+    match shadcn_parts::words_node(t, "This card uses the default size variant.") {
+      Some(d) => {
+        debug_assert(d.ink == p.muted_foreground && d.y == title.y + title.h + 4.0, "description: muted, 4 under the title")
+      }
+      None => debug_assert(false, "no description")
+    }
+    // The footer fills the foot: the muted wash, flush with the card's bottom edge, the button full width inside.
+    match shadcn_parts::ground_in(t, c, shadcn_tokens::alpha(p.muted, 0.5)) {
+      Some(f) => {
+        debug_assert(f.y + f.h == c.y + c.h && f.w == c.w, "footer flush at the foot: \{f.y + f.h} vs \{c.y + c.h}")
+        let b = shadcn_parts::need(t, "Action")
+        debug_assert(b.w == c.w - 32.0 && b.y == f.y + 1.0 + 16.0, "w-full button, p-4 under the border-t: \{b.w} \{b.y - f.y}")
+        debug_assert(f.h == 1.0 + 16.0 + 32.0 + 16.0, "footer height: \{f.h}")
+      }
+      None => debug_assert(false, "no footer wash\n\{shadcn_parts::dump(t)}")
+    }
+    // The small card: 12 spacing, the action at the header's top right, a hairline under the header.
+    let s = card_box(t, 1)
+    let st = match shadcn_parts::words_node(t, "Small Card") {
+      Some(d) => d
+      None => s
+    }
+    debug_assert(st.y == s.y + 12.0 && st.words_look.size == 14.0, "size=sm: 12 spacing, text-sm title")
+    let act = shadcn_parts::need(t, "Transcribe")
+    debug_assert(act.y == s.y + 12.0 && act.x + act.w == s.x + s.w - 12.0, "CardAction at the top right: \{act.x + act.w} vs \{s.x + s.w - 12.0}")
+    t.dispose()
+  }
+}

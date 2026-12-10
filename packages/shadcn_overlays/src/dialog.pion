@@ -1,0 +1,334 @@
+// Dialog: shadcn/ui's `<Dialog>` and its parts (`DialogTrigger`, `DialogContent`, `DialogHeader`, `DialogTitle`,
+// `DialogDescription`, `DialogFooter`, `DialogClose`). Over the window while open: a 10 % black overlay that blurs the
+// page under it a little, and the content panel in the middle on the popover colour inside a hairline ring, 384 points
+// wide at most, its ✕ at the top right. Both fade and the panel zooms from 95 % in 100 ms on CSS's `ease`, and back out
+// the same way (a fade alone where motion is reduced). Modal while open (`headless::dialog`): the focus goes in as it
+// opens and back to its trigger as it closes, Tab stays inside, Escape and a press on the overlay close it; from the
+// first frame of its way out it takes no press, so what is under it is the hand's at once.
+
+import "headless"
+import "paint"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// What a dialog's parts read of the dialog they are in.
+struct DialogInfo {
+  open : () -> Bool
+  set_open : (Bool) -> Unit
+  title : signals::Signal[String]
+  description : signals::Signal[String]
+  trigger : signals::Ref[Option[view::View]]
+}
+
+fn no_dialog() -> DialogInfo {
+  DialogInfo::{
+    open: fn() -> Bool { false },
+    set_open: fn(_o : Bool) -> Unit { () },
+    title: signals::signal(""),
+    description: signals::signal(""),
+    trigger: signals::ref_new(None),
+  }
+}
+
+fn same_dialog(a : DialogInfo, b : DialogInfo) -> Bool {
+  physical_equal(a.title, b.title)
+}
+
+let dialog_ctx : ui::Context[DialogInfo] = ui::Context::new(no_dialog, same=same_dialog)
+
+/// A dialog in `parent`: open as `open_by` says (controlled, `on_open_change` told what it is to be) or as it keeps
+/// itself (from `default_open`). Its parts (a trigger, the content) are made by `content` and find it by the tree.
+pub fn dialog_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(root : view::View) -> Unit {
+    let own = signals::signal(default_open)
+    let open = match open_by {
+      Some(f) => f
+      None => fn() -> Bool { own.get() }
+    }
+    let set_open = fn(o : Bool) -> Unit {
+      let was = signals::untracked(open)
+      if open_by is None {
+        own.set(o)
+      }
+      if was != o {
+        on_open_change(o)
+      }
+    }
+    dialog_ctx.provide_is(root, DialogInfo::{
+      open,
+      set_open,
+      title: signals::signal(""),
+      description: signals::signal(""),
+      trigger: signals::ref_new(None),
+    })
+    // Laid out as what it holds is (a trigger in a row stays in the row).
+    root.shrink(0.0) |> ignore
+    content(root)
+  })
+}
+
+/// The button that opens the nearest dialog (`<DialogTrigger asChild><Button …/></DialogTrigger>`): a shadcn Button
+/// of `variant` named `label`; the focus comes back to it as the dialog closes.
+pub fn dialog_trigger_node(
+  parent : view::View,
+  label : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = shadcn_actions::ButtonVariant::Outline,
+  size~ : shadcn_actions::ButtonSize = shadcn_actions::ButtonSize::Default,
+  loc~ : String = "",
+) -> view::View {
+  let info = dialog_ctx.untracked(parent)
+  let b = shadcn_actions::button_node(parent, label, fn() -> Unit { (info.set_open)(true) }, variant=fn() -> shadcn_actions::ButtonVariant {
+    variant
+  }, size=size, loc=loc)
+  info.trigger.v = Some(b)
+  b
+}
+
+/// The overlay and the panel of the nearest dialog, made while it is open (and its 100 ms way out): the panel holds
+/// what `content` makes (a header, the body, a footer) 16 points apart, and the ✕ at its top right unless
+/// `show_close_button` is false.
+pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, show_close_button~ : Bool = true, loc~ : String = "") -> Unit {
+  let info = dialog_ctx.untracked(parent)
+  shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
+    // (the layer hangs off the window's root: its parts find this dialog through it)
+    dialog_ctx.provide_is(layer, info)
+    let ms = shadcn_tokens::tokens_now(layer).scale.dialog.ms
+    layer.show(info.open, fn(host : view::View) -> Unit {
+      let shown = shadcn_parts::presence(host, ms)
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(host) }
+      let d = fn() -> shadcn_tokens::DialogScale { t().scale.dialog }
+      host.over(true).points(fn() -> Bool { !host.leaving() }) |> ignore
+      // The overlay: `bg-black/10 backdrop-blur-xs`, fading with the panel.
+      host.box(fn(scrim : view::View) -> Unit {
+        scrim
+        .over(true)
+        .scrim_under()
+        .glass(fn() -> Option[paint::Glass] {
+          let k = shown()
+          let s = d()
+          Some(paint::Glass::frosted(blur=s.overlay_blur, tint=shadcn_tokens::alpha(0x000000FFL, s.overlay_alpha), solid=shadcn_tokens::alpha(0x000000FFL, s.overlay_alpha), strength=k))
+        }) |> ignore
+      }) |> ignore
+      host.box(fn(stage : view::View) -> Unit {
+        stage
+        .over(true)
+        .points(false)
+        .center()
+        .padding(fn() -> (Double, Double, Double, Double) {
+          let m = d().margin
+          (m, m, m, m)
+        }) |> ignore
+        headless::dialog(
+          stage,
+          fn() -> String { info.title.get() },
+          info.open,
+          fn() -> Unit { (info.set_open)(false) },
+          fn(panel : view::View, _hd : headless::Dialog) -> Unit {
+            let reduced = fn() -> Bool { t().reduced_motion }
+            panel
+            .width(fn() -> Option[Double] { Some(d().max_w) })
+            .max_width(fn() -> Option[Double] { Some(d().max_w) }, within=true)
+            .shrink(1.0)
+            .min_height(Some(0.0))
+            .gap(fn() -> Double { d().gap })
+            .padding(fn() -> (Double, Double, Double, Double) {
+              let p = d().pad
+              (p, p, p, p)
+            })
+            .radius(fn() -> Double { t().r(d().radius) })
+            .ground(fn() -> Int64 { t().palette.popover })
+            .ink(fn() -> Int64 { t().palette.popover_foreground })
+            .ring(fn() -> (Double, Double, Int64) { (t().scale.card.ring, 0.0, shadcn_tokens::alpha(t().palette.foreground, d().ring_alpha)) })
+            .alpha(shown)
+            .scale(fn() -> Double { if reduced() { 1.0 } else { d().zoom + (1.0 - d().zoom) * shown() } }) |> ignore
+            content(panel)
+            if show_close_button {
+              panel.box(fn(corner : view::View) -> Unit {
+                corner
+                .over(true, edges=(None, Some(0.0), Some(0.0), None))
+                .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+                  let k = d().close_inset
+                  (None, Some(k), Some(k), None)
+                }) |> ignore
+                shadcn_actions::button_node(corner, fn() -> String { "Close" }, fn() -> Unit { (info.set_open)(false) }, variant=fn() -> shadcn_actions::ButtonVariant {
+                  shadcn_actions::ButtonVariant::Ghost
+                }, size=shadcn_actions::ButtonSize::IconSm, icon="x") |> ignore
+              }) |> ignore
+            }
+          },
+          description=fn() -> String { info.description.get() },
+          return_focus?=info.trigger.v,
+          loc=loc,
+        ) |> ignore
+      }) |> ignore
+    }, leave=ms)
+  })
+}
+
+/// The dialog's header: its title and description stacked 8 points apart.
+pub fn dialog_header_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(h : view::View) -> Unit {
+    h.shrink(0.0).gap(fn() -> Double { shadcn_tokens::scale(h).dialog.header_gap }) |> ignore
+    content(h)
+  })
+}
+
+/// The dialog's title (`text-base leading-none font-medium`): it names the dialog to a screen reader too.
+pub fn dialog_title_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  let info = dialog_ctx.untracked(parent)
+  parent.reacts(text, fn(s : String) -> Unit { info.title.set(s) })
+  let node = shadcn_parts::words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).dialog.title },
+    fn() -> Int64 { shadcn_tokens::palette(parent).popover_foreground },
+    weight=shadcn_parts::tokens_weight(parent),
+    loc=loc,
+  )
+  // (the dialog says its title as its name: the words themselves are not read out again)
+  node.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Heading, label=text())) }) |> ignore
+  node
+}
+
+/// The dialog's description (`text-muted-foreground text-sm`): it describes the dialog to a screen reader too.
+pub fn dialog_description_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  let info = dialog_ctx.untracked(parent)
+  parent.reacts(text, fn(s : String) -> Unit { info.description.set(s) })
+  shadcn_parts::words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).dialog.text },
+    fn() -> Int64 { shadcn_tokens::palette(parent).muted_foreground },
+    loc=loc,
+  )
+}
+
+/// The dialog's footer: its buttons in a row at the right, 8 points apart, on the muted wash across the panel's foot
+/// under a hairline (`-mx-4 -mb-4 border-t p-4`).
+pub fn dialog_footer_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(f : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(f) }
+    let d = fn() -> shadcn_tokens::DialogScale { t().scale.dialog }
+    f
+    .shrink(0.0)
+    .margin(fn() -> (Double, Double, Double, Double) {
+      let p = d().pad
+      (-p, 0.0, -p, -p)
+    })
+    .ground(fn() -> Int64 { shadcn_tokens::alpha(t().palette.muted, d().footer_ground) })
+    // `rounded-b-xl`: its foot round as the panel's.
+    .corners(fn() -> Option[(Double, Double, Double, Double)] {
+      let r = t().r(d().radius)
+      Some((0.0, 0.0, r, r))
+    }) |> ignore
+    shadcn_parts::hairline(f, fn() -> Int64 { t().palette.border }, fn() -> Double { t().scale.border }) |> ignore
+    f.box(fn(row : view::View) -> Unit {
+      row
+      .row(true)
+      .lines_up(Some(view::Along::Middle))
+      .lies_along(view::Lies::End)
+      .gap(fn() -> Double { d().footer_gap })
+      .padding(fn() -> (Double, Double, Double, Double) {
+        let p = d().pad
+        (p, p, p, p)
+      }) |> ignore
+      content(row)
+    }) |> ignore
+  })
+}
+
+/// A button that closes the nearest dialog (`<DialogClose asChild><Button …/></DialogClose>`).
+pub fn dialog_close_node(
+  parent : view::View,
+  label : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = shadcn_actions::ButtonVariant::Outline,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  let info = dialog_ctx.untracked(parent)
+  shadcn_actions::button_node(parent, label, fn() -> Unit {
+    on_press()
+    (info.set_open)(false)
+  }, variant=fn() -> shadcn_actions::ButtonVariant { variant }, loc=loc)
+}
+
+fn kids(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {
+  match children {
+    Some(c) => c
+    None => fn(_v : view::View) -> Unit { () }
+  }
+}
+
+/// `<Dialog open_by=>{…} on_open_change={…}>…</Dialog>` (or `default_open`).
+pub fn Dialog(
+  parent : view::View,
+  open? : Bool,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  dialog_node(parent, kids(children), open_by?=shadcn_parts::opt_getter(open, open_by), default_open=default_open, on_open_change=on_open_change, loc=loc)
+}
+
+/// `<DialogTrigger label="Edit profile" variant={.Outline} />`
+pub fn DialogTrigger(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = .Outline,
+  size~ : shadcn_actions::ButtonSize = .Default,
+  loc~ : String = "",
+) -> view::View {
+  dialog_trigger_node(parent, shadcn_parts::live_getter(label, label_by), variant=variant, size=size, loc=loc)
+}
+
+/// `<DialogContent show_close_button={false}>…</DialogContent>`
+pub fn DialogContent(parent : view::View, show_close_button~ : Bool = true, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  dialog_content_node(parent, kids(children), show_close_button=show_close_button, loc=loc)
+  parent
+}
+
+/// `<DialogHeader>…</DialogHeader>`
+pub fn DialogHeader(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  dialog_header_node(parent, kids(children), loc=loc)
+}
+
+/// `<DialogTitle text="Edit profile" />`
+pub fn DialogTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  dialog_title_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<DialogDescription text="Make changes to your profile here." />`
+pub fn DialogDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  dialog_description_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<DialogFooter>…</DialogFooter>`
+pub fn DialogFooter(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  dialog_footer_node(parent, kids(children), loc=loc)
+}
+
+/// `<DialogClose label="Cancel" variant={.Outline} />`
+pub fn DialogClose(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is("Close"),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = .Outline,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  dialog_close_node(parent, shadcn_parts::live_getter(label, label_by), variant=variant, on_press=on_press, loc=loc)
+}

@@ -1,0 +1,65 @@
+// What the packages' tests read of a frame: shared so every package measures the same way.
+
+import "ui"
+import "view"
+
+/// Step the clock `ms` in 16 ms frames.
+pub fn run_ms(t : ui::Tester, ms : Double) -> Unit {
+  let mut left = ms
+  while left > 0.0 {
+    let step = if left < 16.0 { left } else { 16.0 }
+    t.frame(ms=step)
+    left = left - step
+  }
+}
+
+/// Every drawn node, one a line.
+pub fn dump(t : ui::Tester) -> String {
+  let mut s = ""
+  for d in t.drawn() {
+    s = s + "[\{d.words}] \{d.x},\{d.y} \{d.w}x\{d.h} a=\{d.alpha} g=\{d.ground} r=\{d.radius} e=\{d.edge.0}/\{d.edge.1} ring=\{d.ring.0}/\{d.ring.2}\n"
+  }
+  s
+}
+
+/// The drawn node saying `name` with `role`, or a failed assertion.
+pub fn need(t : ui::Tester, name : String, role~ : view::Role = view::Role::Button) -> view::Drawn {
+  match t.drawn_by_name(name, role=role) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no drawn \{name}\n\{dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+/// The first drawn node whose words are `w`.
+pub fn words_node(t : ui::Tester, w : String) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.words == w {
+      return Some(d)
+    }
+  }
+  None
+}
+
+/// The topmost drawn node with ground `g` inside the box of `d` (half a point of slack), if any.
+pub fn ground_in(t : ui::Tester, d : view::Drawn, g : Int64) -> Option[view::Drawn] {
+  let mut found : Option[view::Drawn] = None
+  for e in t.drawn() {
+    if e.ground == g && e.x >= d.x - 0.5 && e.y >= d.y - 0.5 && e.x + e.w <= d.x + d.w + 0.5 && e.y + e.h <= d.y + d.h + 0.5 {
+      found = Some(e)
+    }
+  }
+  found
+}
+
+/// The ring drawn round the box of `d` (the node at its place and size), if any: (width, colour).
+pub fn ring_on(t : ui::Tester, d : view::Drawn) -> Option[(Double, Int64)] {
+  for e in t.drawn() {
+    if e.ring.0 > 0.0 && (e.x - d.x).abs() < 0.5 && (e.y - d.y).abs() < 0.5 && (e.w - d.w).abs() < 0.5 && (e.h - d.h).abs() < 0.5 {
+      return Some((e.ring.0, e.ring.2))
+    }
+  }
+  None
+}
