@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Generate packages/shadcn_parts/src/lucide_gen.pion from scripts/upstream/lucide.json. Standard library only.
 
-lucide.json holds the Lucide (ISC) icons shadcn/ui draws here, as lucide-static's `icon-nodes.json` gives them (each
-icon a list of SVG elements on a 24-unit grid, stroked 2 units wide, round caps and joins). Every element becomes one
-string of SVG path data; `shadcn_parts::lucide` cuts it into outlines as it draws (`pixels::svg_path`), so an icon
+lucide.json holds the Lucide (ISC) icons shadcn/ui draws here, from the very release ui.shadcn.com draws them with
+(`lucide-react` in shadcn's `apps/v4/package.json`: LUCIDE_VERSION), as that release's `dist/esm/icons/<name>.js`
+gives them (each icon a list of SVG elements on a 24-unit grid, stroked 2 units wide, round caps and joins). Lucide
+redraws icons between releases (`trash` lost its two bars), so another release is another look. Every element becomes
+one string of SVG path data; `shadcn_parts::lucide` cuts it into outlines as it draws (`pixels::svg_path`), so an icon
 costs a binary its path text alone (some 150 bytes), drawn or not.
 
   python3 scripts/gen_lucide.py          # rewrite the generated file
-  python3 scripts/gen_lucide.py --check  # fail when it is stale
-  python3 scripts/gen_lucide.py --add <icon-nodes.json> <name>...   # copy more icons in from a lucide-static release
-  python3 scripts/gen_lucide.py --scan <shadcn>/apps/v4/registry/bases/radix <lucide-static package dir>
-      # copy in every icon shadcn's components and examples name (`lucide="ChevronDownIcon"`), resolved through
-      # lucide-static's aliases (`Bold` is `LetterB`)
+  python3 scripts/gen_lucide.py --check  # fail when it is stale, or lucide.json is not of LUCIDE_VERSION
+  python3 scripts/gen_lucide.py --scan <shadcn>/apps/v4 <lucide-react package dir>
+      # take in every icon shadcn's radix components and examples name (`lucide="ChevronDownIcon"`), resolved through
+      # the release's own names (`AlertCircle` is `circle-alert`); both must say LUCIDE_VERSION
+  python3 scripts/gen_lucide.py --add <lucide-react package dir> <name>...   # take in more icons from that release
 """
 import json
 import os
@@ -20,6 +22,9 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "scripts", "upstream", "lucide.json")
+# The `lucide-react` release ui.shadcn.com draws with (shadcn's apps/v4/package.json).
+LUCIDE_VERSION = "0.474.0"
+SOURCE = f"lucide-react {LUCIDE_VERSION} dist/esm/icons (ISC)"
 OUT = os.path.join(ROOT, "packages", "shadcn_parts", "src", "lucide_gen.pion")
 
 
@@ -97,57 +102,85 @@ def kebab(pascal_name):
     return re.sub(r"(?<!^)(?=[A-Z])|(?<=[A-Za-z])(?=[0-9])", "-", pascal_name).lower()
 
 
-def scan(radix, package):
-    """The Lucide names of every icon shadcn's radix components and examples draw."""
-    nodes = json.load(open(os.path.join(package, "icon-nodes.json"), encoding="utf-8"))
-    by_pascal = {pascal(k): k for k in nodes}
-    alias = {}
-    dts = open(os.path.join(package, "dist", "lucide-static.d.ts"), encoding="utf-8").read()
-    for block in re.findall(r"export \{([^}]*)\}", dts):
-        for part in block.split(","):
-            m = re.match(r"\s*(\w+) as (\w+)\s*$", part)
-            if m:
-                alias[m.group(2)] = m.group(1)
+def release(package):
+    """The version of the lucide-react package at `package`, held to LUCIDE_VERSION."""
+    v = json.load(open(os.path.join(package, "package.json"), encoding="utf-8"))["version"]
+    if v != LUCIDE_VERSION:
+        raise SystemExit(f"lucide-react {v} at {package}, not {LUCIDE_VERSION}")
+    return v
+
+
+def icon_nodes(package, name):
+    """Icon `name`'s SVG elements as its release draws them (`dist/esm/icons/<name>.js`'s `__iconNode`)."""
+    js = open(os.path.join(package, "dist", "esm", "icons", name + ".js"), encoding="utf-8").read()
+    body = re.search(r"const __iconNode = \[(.*?)\];", js, re.S).group(1)
+    out = []
+    for kind, attrs in re.findall(r'\[\s*"(\w+)",\s*\{([^}]*)\}\s*\]', body):
+        a = {k: v for k, v in re.findall(r'(\w+):\s*"([^"]*)"', attrs) if k != "key"}
+        out.append([kind, a])
+    if not out:
+        raise SystemExit(f"no elements in {name}")
+    return out
+
+
+def exports(package):
+    """Every name the release exports an icon by (PascalCase, `Icon` and `Lucide` forms left out) -> its file name."""
+    names = {}
+    js = open(os.path.join(package, "dist", "esm", "lucide-react.js"), encoding="utf-8").read()
+    for block, f in re.findall(r"export \{([^}]*)\} from './icons/([\w-]+)\.js';", js):
+        for n in re.findall(r"default as (\w+)", block):
+            if not n.startswith("Lucide") and not n.endswith("Icon"):
+                names[n] = f
+    return names
+
+
+def scan(app, package):
+    """The Lucide names of every icon shadcn's radix components and examples draw, and the release's other names for
+    them."""
+    pkg = json.load(open(os.path.join(app, "package.json"), encoding="utf-8"))
+    want = pkg.get("dependencies", {}).get("lucide-react", "").lstrip("^~")
+    if want != LUCIDE_VERSION:
+        raise SystemExit(f"shadcn draws with lucide-react {want}: set LUCIDE_VERSION to it")
+    release(package)
+    by = exports(package)
     found, missing = set(), set()
+    radix = os.path.join(app, "registry", "bases", "radix")
     for sub in ("ui", "examples"):
         for root, _, files in os.walk(os.path.join(radix, sub)):
             for f in files:
                 for m in re.finditer(r'lucide="(\w+)"', open(os.path.join(root, f), encoding="utf-8").read()):
                     n = m.group(1)[:-4] if m.group(1).endswith("Icon") else m.group(1)
-                    n = alias.get(n, n)
-                    (found if n in by_pascal else missing).add(by_pascal.get(n, n))
+                    (found if n in by else missing).add(by.get(n, n))
     if missing:
-        raise SystemExit(f"not in lucide-static: {sorted(missing)}")
-    # Every other name Lucide gives a carried icon (`circle-alert`, `home`, `loader-2`, `bold`), as the icon's.
-    aliases = {}
-    for a, canon in alias.items():
-        k = by_pascal.get(canon)
-        if k:
-            aliases[kebab(a)] = k
-    return nodes, sorted(found), aliases
+        raise SystemExit(f"not in lucide-react {LUCIDE_VERSION}: {sorted(missing)}")
+    # Every other name the release gives a carried icon (`alert-circle`, `home`, `loader-2`), as the icon's.
+    aliases = {kebab(n): f for n, f in by.items() if f in found and kebab(n) != f}
+    return sorted(found), aliases
 
 
 def main(argv):
     if "--scan" in argv:
         i = argv.index("--scan")
-        nodes, names, aliases = scan(argv[i + 1], argv[i + 2])
-        data = json.load(open(SRC, encoding="utf-8"))
-        added = [n for n in names if n not in data["icons"]]
-        for n in names:
-            data["icons"][n] = nodes[n]
-        data["icons"] = dict(sorted(data["icons"].items()))
-        data["aliases"] = {a: k for a, k in sorted(aliases.items()) if k in data["icons"] and a not in data["icons"]}
+        app, package = argv[i + 1], argv[i + 2]
+        names, aliases = scan(app, package)
+        data = {"source": SOURCE, "icons": {n: icon_nodes(package, n) for n in names}}
+        data["aliases"] = {a: k for a, k in sorted(aliases.items()) if a not in data["icons"]}
         json.dump(data, open(SRC, "w", encoding="utf-8"), indent=1)
-        print(f"{len(added)} added, {len(data['icons'])} carried")
+        print(f"{len(data['icons'])} carried, {len(data['aliases'])} other names")
         return 0
     if "--add" in argv:
         i = argv.index("--add")
-        nodes = json.load(open(argv[i + 1], encoding="utf-8"))
+        package = argv[i + 1]
+        release(package)
         data = json.load(open(SRC, encoding="utf-8"))
         for n in argv[i + 2:]:
-            data["icons"][n] = nodes[n]
+            data["icons"][n] = icon_nodes(package, n)
+        data["icons"] = dict(sorted(data["icons"].items()))
         json.dump(data, open(SRC, "w", encoding="utf-8"), indent=1)
         return 0
+    if json.load(open(SRC, encoding="utf-8"))["source"] != SOURCE:
+        print(f"scripts/upstream/lucide.json is not {SOURCE}: take it in again with --scan", file=sys.stderr)
+        return 1
     text = render()
     if "--check" in argv:
         cur = open(OUT, encoding="utf-8").read() if os.path.exists(OUT) else ""

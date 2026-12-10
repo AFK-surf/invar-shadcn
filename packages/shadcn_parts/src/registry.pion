@@ -1,0 +1,256 @@
+// What a part keeps of the parts made in it (the controls a label or an input group holds, a group's slots, a field's
+// content, a table's cells, an accordion's items): each entry is kept while the node that made it lives and let go
+// with it, and reading the entries follows both. So a part shown, hidden and shown again (`ui::Show`) is counted once,
+// and a part let go leaves nothing behind. Read in the tree's order (`in_order`, `place_of`) where the order matters:
+// a part hidden and shown again comes last to the registry but sits where it was.
+//
+// What it costs: each entry that comes or goes works the order out again, and every entry's place is read from it
+// again, so n entries made one after another cost O(n²) re-reads as they are made: nothing felt for a few tens of
+// parts; a hundred and more have a cost to make (registry_build_test prints it), to be taken away by a later change.
+// Keep a registry's scope small: a table's cells register with their row, its rows with the table, not every cell with
+// the table.
+
+import "collections"
+import "signals"
+import "view"
+
+/// Entries kept for the nodes that made them.
+pub struct Registry[T] {
+  priv items : Array[(Int, T, view::View)]
+  priv rev : signals::Signal[Int]
+  priv next : signals::Ref[Int]
+  // The entries in the tree's order, and each owner's place in it, worked out again only as one comes or goes, starts
+  // leaving, or an owner's place changes; read when asked, so whatever is read in a frame is of that frame.
+  priv order : signals::Computed[Ordered[T]]
+  // Each owner's place read from that order (by its node's index: its generation, its place): a part reading its own
+  // place wakes only as that changes.
+  priv places : collections::OrderedMap[Int, (Int, signals::Computed[Int])]
+  // How many times the order was worked out (what the tests count).
+  priv sorts : signals::Ref[Int]
+}
+
+/// The entries in the tree's order, and each owner's place in it (by its node's index: its generation, its place).
+struct Ordered[T] {
+  list : Array[(T, view::View)]
+  place : collections::OrderedMap[Int, (Int, Int)]
+}
+
+/// None kept.
+pub fn Registry::new[T]() -> Registry[T] {
+  let items : Array[(Int, T, view::View)] = []
+  let rev = signals::signal(0)
+  let sorts = signals::ref_new(0)
+  let order = signals::computed_ref(fn(_was : Option[Ordered[T]]) -> Ordered[T] {
+    rev.get()
+    sorts.v = sorts.v + 1
+    let list = in_tree_order(staying(items))
+    let place : collections::OrderedMap[Int, (Int, Int)] = collections::ordered_map_new()
+    for i in 0..<list.length() {
+      let id = list[i].1.id()
+      collections::ordered_map_set_mapkey(place, id.at, (id.gen, i))
+    }
+    Ordered::{ list, place }
+  })
+  // (read by each owner's place: a change of order reaches each of them, which tells its readers only as it changes)
+  order.set_broadcast(true)
+  Registry::{ items, rev, next: signals::ref_new(0), order, places: collections::ordered_map_new(), sorts }
+}
+
+/// The entries whose owners are not on their way out (`View::leaving`, followed): one leaving is gone from what is read
+/// as its way out begins, as an element taken away is from CSS's `:last-child`.
+fn staying[T](items : Array[(Int, T, view::View)]) -> Array[(Int, T, view::View)] {
+  let out : Array[(Int, T, view::View)] = []
+  for e in items {
+    if !e.2.leaving() {
+      out.push(e)
+    }
+  }
+  out
+}
+
+/// `item` kept while `owner` lives.
+pub fn Registry::add[T](self : Registry[T], owner : view::View, item : T) -> Unit {
+  let id = self.next.v
+  self.next.v = id + 1
+  self.items.push((id, item, owner))
+  let node = owner.id()
+  let order = self.order
+  let place = signals::computed(fn(_was : Option[Int]) -> Int {
+    match collections::ordered_map_get_mapkey(order.get().place, node.at) {
+      Some((gen, i)) if gen == node.gen => i
+      _ => -1
+    }
+  })
+  collections::ordered_map_set_mapkey(self.places, node.at, (node.gen, place))
+  self.rev.set(self.rev.untracked() + 1)
+  owner.owns(fn() -> Unit {
+    let mut at = -1
+    for i in 0..<self.items.length() {
+      if self.items[i].0 == id {
+        at = i
+      }
+    }
+    if at >= 0 {
+      self.items.remove(at)
+      match collections::ordered_map_get_mapkey(self.places, node.at) {
+        Some((gen, _)) if gen == node.gen => collections::ordered_map_remove_mapkey(self.places, node.at)
+        _ => ()
+      }
+      self.rev.set(self.rev.untracked() + 1)
+    }
+    place.dispose()
+  })
+}
+
+/// What is kept now, in the order it came, none on its way out (followed). Where the order means anything, read `in_order`.
+pub fn Registry::items[T](self : Registry[T]) -> Array[T] {
+  if self.rev.get() < 0 {
+    return []
+  }
+  let out : Array[T] = []
+  for e in staying(self.items) {
+    out.push(e.1)
+  }
+  out
+}
+
+/// How many are kept now, none on its way out (followed).
+pub fn Registry::count[T](self : Registry[T]) -> Int {
+  if self.rev.get() < 0 { 0 } else { staying(self.items).length() }
+}
+
+/// Whether `f` holds for one kept now (followed).
+pub fn Registry::any[T](self : Registry[T], f : (T) -> Bool) -> Bool {
+  if self.rev.get() < 0 {
+    return false
+  }
+  view::array_any(staying(self.items), fn(e : (Int, T, view::View)) -> Bool { f(e.1) })
+}
+
+/// The entries' version, bumped each time one comes or goes (followed).
+pub fn Registry::rev[T](self : Registry[T]) -> Int {
+  self.rev.get()
+}
+
+/// Something changed that the entries' readers should read again (a sibling came or went).
+pub fn Registry::touch[T](self : Registry[T]) -> Unit {
+  self.rev.set(self.rev.untracked() + 1)
+}
+
+/// Where `v` is in its tree: its index among its parent's kids, and theirs up to the root, root first. `index` holds
+/// the index of every kid of a parent already looked at (`seen`), so n owners under one parent cost its kids once.
+fn tree_path(v : view::View, index : collections::OrderedMap[Int, Int], seen : collections::OrderedMap[Int, Bool]) -> Array[Int] {
+  let up : Array[Int] = []
+  let mut at = v
+  while at.parent() is Some(p) {
+    let pat = p.id().at
+    if collections::ordered_map_get_mapkey(seen, pat) is None {
+      collections::ordered_map_set_mapkey(seen, pat, true)
+      let kids = p.kids()
+      for i in 0..<kids.length() {
+        collections::ordered_map_set_mapkey(index, kids[i].id().at, i)
+      }
+    }
+    up.push(collections::ordered_map_get_mapkey(index, at.id().at).unwrap_or(0))
+    at = p
+  }
+  let path : Array[Int] = []
+  let mut i = up.length() - 1
+  while i >= 0 {
+    path.push(up[i])
+    i = i - 1
+  }
+  path
+}
+
+/// Where path `a` stands to `b` in the tree (-1 before, 1 after): a node before what it holds, what it holds before
+/// its next sibling.
+fn path_cmp(a : Array[Int], b : Array[Int]) -> Int {
+  let mut i = 0
+  while i < a.length() && i < b.length() {
+    if a[i] != b[i] {
+      return if a[i] < b[i] { -1 } else { 1 }
+    }
+    i = i + 1
+  }
+  if a.length() < b.length() {
+    -1
+  } else if a.length() > b.length() {
+    1
+  } else {
+    0
+  }
+}
+
+/// `items` in the order the tree holds their owners now, following where each owner is (`Tree::track_order_of`: its
+/// ancestors' order, an `each` reordered).
+fn in_tree_order[T](items : Array[(Int, T, view::View)]) -> Array[(T, view::View)] {
+  let index : collections::OrderedMap[Int, Int] = collections::ordered_map_new()
+  let seen : collections::OrderedMap[Int, Bool] = collections::ordered_map_new()
+  let placed : Array[(Array[Int], T, view::View)] = []
+  // (the order of every owner's ancestors followed once a parent: owners sharing one follow the same order)
+  let followed : collections::OrderedMap[Int, Bool] = collections::ordered_map_new()
+  for e in items {
+    let v = e.2
+    // (a node put by, held by no parent, is followed on its own: what it waits in is its own)
+    match v.parent() {
+      Some(p) =>
+      if collections::ordered_map_get_mapkey(followed, p.id().at) is None {
+        collections::ordered_map_set_mapkey(followed, p.id().at, true)
+        v.tree.track_order_of(v.id())
+      }
+      None => v.tree.track_order_of(v.id())
+    }
+    placed.push((tree_path(v, index, seen), e.1, v))
+  }
+  // Registered in the order they were made, so mostly in the tree's order already: put each in its place from where it
+  // is (as many steps as are out of order: none for rows added at the end), a full sort once that grows past a few a
+  // row (an order turned round).
+  let mut steps = 0
+  let mut i = 1
+  while i < placed.length() && steps <= placed.length() * 8 {
+    let mut j = i
+    while j > 0 && path_cmp(placed[j].0, placed[j - 1].0) < 0 {
+      let x = placed[j]
+      placed[j] = placed[j - 1]
+      placed[j - 1] = x
+      j = j - 1
+      steps = steps + 1
+    }
+    i = i + 1
+  }
+  if steps > placed.length() * 8 {
+    collections::arr_sort_by(placed, fn(x : (Array[Int], T, view::View), y : (Array[Int], T, view::View)) -> Int { path_cmp(x.0, y.0) })
+  }
+  let out : Array[(T, view::View)] = []
+  for p in placed {
+    out.push((p.1, p.2))
+  }
+  out
+}
+
+/// What is kept now, in the order the tree holds the nodes that made them (followed as entries come and go; owners
+/// need not share a parent: cells under rows under a body) and as they move (an `each` reordered). Worked out once
+/// for every reader till something changes.
+pub fn Registry::in_order[T](self : Registry[T]) -> Array[T] {
+  let out : Array[T] = []
+  for e in self.order.get().list {
+    out.push(e.0)
+  }
+  out
+}
+
+/// Where the entry `owner` made is in the tree's order (from 0: the first column, the first item), -1 where `owner`
+/// made none kept or is on its way out. Followed, in step with `count` / `in_order` (all read the same order): a part
+/// reading its own place wakes only as that changes.
+pub fn Registry::place_of[T](self : Registry[T], owner : view::View) -> Int {
+  let id = owner.id()
+  match collections::ordered_map_get_mapkey(self.places, id.at) {
+    Some((gen, place)) if gen == id.gen => place.get()
+    _ => {
+      // (none yet: read again as entries come)
+      self.rev.get()
+      -1
+    }
+  }
+}

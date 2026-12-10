@@ -1,0 +1,76 @@
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// A paragraph of `pieces` in a column 400 wide.
+fn paragraph(root : view::View, pieces : () -> Array[WordsPiece]) -> Unit {
+  root.box(fn(col : view::View) -> Unit {
+    col.padding((24.0, 24.0, 24.0, 24.0)).width(400.0)
+    rich_words(
+      col,
+      fn() -> String { pieces_words(pieces()) },
+      fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(col).surfaces.alert.text },
+      fn() -> Int64 { shadcn_tokens::palette(col).foreground },
+      pieces=pieces,
+    )
+    ()
+  })
+}
+
+test "pieces_that_change_are_drawn_again" {
+  let linked = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    paragraph(root, fn() -> Array[WordsPiece] {
+      if linked.get() {
+        [text_piece("Read "), link_piece("the notes", href="/notes"), text_piece(".")]
+      } else {
+        [text_piece("Read the notes.")]
+      }
+    })
+  })
+  debug_assert(t.drawn_by_name("the notes", role=view::Role::Link) is None, "no link yet")
+  linked.set(true)
+  run_ms(t, 50.0)
+  debug_assert(t.drawn_by_name("the notes", role=view::Role::Link) is Some(_), "the link comes with its piece\n\{dump(t)}")
+  let runs = match words_node(t, "Read the notes.") {
+    Some(d) => d.runs
+    None => []
+  }
+  debug_assert(runs.length() == 3 && runs[1].underline && !runs[0].underline, "the words in three pieces, the link underlined")
+  linked.set(false)
+  run_ms(t, 50.0)
+  debug_assert(t.drawn_by_name("the notes", role=view::Role::Link) is None, "and goes with it")
+  t.dispose()
+}
+
+test "pieces_follow_a_new_press_alone" {
+  let second = signals::signal(false)
+  let ran = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    paragraph(root, fn() -> Array[WordsPiece] {
+      let which = if second.get() { "second;" } else { "first;" }
+      [text_piece("See "), link_piece("the notes", href="/notes", on_press=fn() -> Unit { ran.v = ran.v + which })]
+    })
+  })
+  t.click(view::Role::Link, label="the notes")
+  second.set(true)
+  run_ms(t, 50.0)
+  t.click(view::Role::Link, label="the notes")
+  debug_assert(ran.v == "first;second;", "the same words and href, a new press: it runs the new one: \{ran.v}")
+  t.dispose()
+}
+
+test "plain_text_is_never_read_for_marks" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      rich_words(col, fn() -> String { "[a link](https://x.test) and *stars*" }, fn() -> shadcn_tokens::TextStep {
+        shadcn_tokens::scale(col).surfaces.alert.text
+      }, fn() -> Int64 { 0xff000000L })
+      ()
+    })
+  })
+  debug_assert(words_node(t, "[a link](https://x.test) and *stars*").is_some(), "the words as they are")
+  debug_assert(t.drawn_by_name("a link", role=view::Role::Link) is None, "no link made of them")
+  t.dispose()
+}

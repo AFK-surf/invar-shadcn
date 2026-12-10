@@ -288,3 +288,130 @@ test "select_motion_open_and_close_frame_by_frame" {
     t.dispose()
   }
 }
+
+/// Items made under `View::each`, by their value.
+fn EachItem(parent : view::View, items~ : signals::Signal[Array[String]]) -> view::View {
+  parent.each(fn() -> Array[String] { items.get() }, fn(k : String) -> String { k }, fn(row : view::View, k : signals::Signal[String]) -> Unit {
+    let v = signals::untracked(fn() -> String { k.get() })
+    select_item_node(row, v, fn() -> String { words_of(v) })
+  })
+  parent
+}
+
+fn words_of(v : String) -> String {
+  match v {
+    "apple" => "Apple"
+    "banana" => "Banana"
+    "cherry" => "Cherry"
+    _ => "Date"
+  }
+}
+
+/// The options drawn, top to bottom, and the one on the accent wash.
+fn options(t : ui::Tester) -> (Array[String], String) {
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let found : Array[(Double, String)] = []
+  let mut lit = ""
+  for w in ["Apple", "Banana", "Cherry", "Date"] {
+    match t.drawn_by_name(w, role=view::Role::Option) {
+      Some(d) => {
+        let mut at = 0
+        while at < found.length() && found[at].0 < d.y {
+          at = at + 1
+        }
+        found.insert(at, (d.y, w))
+        if shadcn_parts::ground_in(t, d, p.accent).is_some() {
+          lit = w
+        }
+      }
+      None => ()
+    }
+  }
+  let out : Array[String] = []
+  for f in found {
+    out.push(f.1)
+  }
+  (out, lit)
+}
+
+fn said(a : Array[String]) -> String {
+  let mut s = ""
+  for w in a {
+    s = s + w + " "
+  }
+  s
+}
+
+test "select_items_come_and_go_and_keep_their_order" {
+  let items = signals::signal(["apple", "banana"])
+  let more = signals::signal(false)
+  let value = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Select label="Fruit" on_value_change={fn(v : String) -> Unit { value.v = v }}>
+        <SelectTrigger>
+          <SelectValue placeholder="Pick one" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            <EachItem items={items} />
+            <ui::Show when={fn() -> Bool { more.get() }}>
+              <SelectItem value="cherry" text="Cherry" />
+            </ui::Show>
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </ui::Col>
+  }, w=640.0, h=480.0)
+  let through = fn() -> Array[String] {
+    // Open on the keys, walk every item with ↓, close: the order the select's keys hold.
+    t.click(view::Role::Combobox, label="Fruit")
+    shadcn_parts::run_ms(t, 200.0)
+    let (drawn, _) = options(t)
+    // Every row as wide as the list, wherever its maker holds it.
+    let w0 = shadcn_parts::need(t, drawn[0], role=view::Role::Option).w
+    for w in drawn {
+      let d = shadcn_parts::need(t, w, role=view::Role::Option)
+      debug_assert(d.w == w0 && d.w > 100.0, "\{w} \{d.w} wide, not \{w0}")
+    }
+    t.key(ui::key_code_home)
+    t.frame()
+    let walked : Array[String] = []
+    for _i in 0..<drawn.length() {
+      walked.push(options(t).1)
+      t.key(ui::key_code_down)
+      t.frame()
+    }
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(walked == drawn, "the keys go as the items are drawn: \{said(walked)}/ \{said(drawn)}")
+    walked
+  }
+  debug_assert(through() == ["Apple", "Banana"], "the items there")
+  // One shown, one added: each where its maker holds it.
+  more.set(true)
+  items.set(["apple", "banana", "date"])
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(through() == ["Apple", "Banana", "Date", "Cherry"], "added and shown")
+  // The order changed.
+  items.set(["date", "apple", "banana"])
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(through() == ["Date", "Apple", "Banana", "Cherry"], "reordered")
+  // Choose Banana, then take it away: the value stays, the trigger shows the placeholder till it comes back.
+  t.click(view::Role::Combobox, label="Fruit")
+  shadcn_parts::run_ms(t, 200.0)
+  t.click(view::Role::Option, label="Banana")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(value.v == "banana" && shadcn_parts::words_node(t, "Banana").is_some(), "Banana chosen")
+  items.set(["date", "apple"])
+  more.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(shadcn_parts::words_node(t, "Pick one").is_some() && shadcn_parts::words_node(t, "banana").is_none(), "the chosen item gone: the placeholder")
+  debug_assert(value.v == "banana", "the value is the caller's to change: \{value.v}")
+  debug_assert(through() == ["Date", "Apple"], "removed and hidden")
+  items.set(["date", "apple", "banana"])
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(shadcn_parts::words_node(t, "Banana").is_some(), "back: its words again")
+  shadcn_parts::assert_craft(t, "items come and go")
+  t.dispose()
+}

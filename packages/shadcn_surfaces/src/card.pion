@@ -228,34 +228,46 @@ pub fn CardDescription(parent : view::View, into text~ : view::Live[String] = .I
 /// `<CardAction>…</CardAction>`: made in a `CardHeader` (among its title and description, as shadcn has it), it sits
 /// at the header's top right, beside both; elsewhere, where it is made.
 pub fn CardAction(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  let at = match card_action_ctx.untracked(parent) {
-    Some(slot) => slot
-    None => parent
+  match card_action_ctx.untracked(parent) {
+    // In a header: made where it is said (a mark holding nothing), drawn in the header's action column (the grid's
+    // `col-start-2 row-span-2`, which no flex order gives), let go with that mark: hidden in a `ui::Show`, it goes; shown
+    // again, it is back in its column (a header holds one action, so no order among them is lost).
+    Some(slot) =>
+    parent.box(loc=loc, fn(mark : view::View) -> Unit {
+      mark.width(Some(0.0)).height(Some(0.0)).points(false).over(true)
+      slot.box(fn(a : view::View) -> Unit {
+        a.lives_with(mark)
+        a.shrink(0.0)
+        shadcn_parts::mark(a, slot_card_action)
+        card_action_ctx.provide_is(a, None)
+        (children_or_none(children))(a)
+      })
+      ()
+    })
+    None =>
+    parent.box(loc=loc, fn(a : view::View) -> Unit {
+      a.shrink(0.0)
+      shadcn_parts::mark(a, slot_card_action)
+      card_action_ctx.provide_is(a, None)
+      (children_or_none(children))(a)
+    })
   }
-  at.box(loc=loc, fn(a : view::View) -> Unit {
-    a.shrink(0.0)
-    shadcn_parts::mark(a, slot_card_action)
-    card_action_ctx.provide_is(a, None)
-    (children_or_none(children))(a)
-  })
 }
 
 /// `<CardContent text="…" />` or `<CardContent>…</CardContent>`: a paragraph (`text`, `text-sm`) and / or what the
 /// children make.
-pub fn CardContent(parent : view::View, text? : String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+pub fn CardContent(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let words = shadcn_parts::live_getter(text, text_by)
   card_content_node(parent, fn(b : view::View) -> Unit {
-    match text {
-      Some(s) => {
-        shadcn_parts::words(
-          b,
-          fn() -> String { s },
-          fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(b).surfaces.card.text },
-          fn() -> Int64 { shadcn_tokens::palette(b).card_foreground },
-        )
-        ()
-      }
-      None => ()
-    }
+    b.show(fn() -> Bool { words() != "" }, fn(w : view::View) -> Unit {
+      shadcn_parts::words(
+        w,
+        words,
+        fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(w).surfaces.card.text },
+        fn() -> Int64 { shadcn_tokens::palette(w).card_foreground },
+      )
+      ()
+    })
     (children_or_none(children))(b)
   }, loc=loc)
 }
