@@ -103,7 +103,9 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
 
 - Unit tests with `ui::Tester` for every component: pointer, keyboard and state transitions, disabled paths, and
   `shadcn_parts::assert_craft(t, label)` in each state that settles, light and dark. It is the only craft entry point;
-  never `Tester::audit` / `light_audit` / `assert_clean`. Anything that moves runs open and close frame by frame
+  never `Tester::audit` / `light_audit` / `assert_clean`. Its one switch, `first_line=false` (an icon beside a block of
+  lines sits on its first line), is on by default and off only where the reference itself centres its icon on the whole
+  block (a toast's): the category's parity doc names those cases and why. No other rule of it is turned off. Anything that moves runs open and close frame by frame
   (`t.frame(ms=16.0)`) and asserts no single-frame jump, and that each way has frames part of the way (a fade read
   with `shadcn_parts::group_alpha_over`: a node's own `alpha` does not show a group's). A test given as evidence says
   whether it fails with the behaviour it pins taken out; take it out and run it once.
