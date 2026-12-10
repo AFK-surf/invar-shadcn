@@ -1,0 +1,236 @@
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn seated_groups(root : view::View, dark : Bool, query : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={16.0} width={520.0}>
+      <shadcn_actions::ButtonGroup label="Input after">
+        <shadcn_actions::Button label="Go" variant={.Outline} />
+        <ui::Show when=>{ query.get() }>
+          <Input label="Query" placeholder="Type something here..." />
+        </ui::Show>
+      </shadcn_actions::ButtonGroup>
+      <shadcn_actions::ButtonGroup label="Select first">
+        <Select label="Currency" default_value="$">
+          <SelectTrigger><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="$" text="$" />
+              <SelectItem value="€" text="€" />
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+        <Input label="Amount" placeholder="Enter amount to send" />
+        <shadcn_actions::Button label="Send" variant={.Outline} size={.Icon} icon="arrow-right" />
+      </shadcn_actions::ButtonGroup>
+      <shadcn_actions::ButtonGroup label="Group in">
+        <shadcn_actions::Button label="Plus" variant={.Outline} size={.Icon} icon="plus" />
+        <InputGroup>
+          <InputGroupInput label="Message" placeholder="Send a message..." />
+          <InputGroupAddon align={.InlineEnd}><shadcn_parts::Icon name="audio-lines" /></InputGroupAddon>
+        </InputGroup>
+      </shadcn_actions::ButtonGroup>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+/// What is drawn of a part laid at `x`, `y` (its box's top left) `h` high: its edged box, at `x` or reaching back over
+/// the edge before it.
+fn edged_at(t : ui::Tester, x : Double, y : Double, h : Double) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.edge.0 == 1.0 && d.y == y && d.h == h && (d.x == x || d.x == x - 1.0) && d.ring.0 == 0.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+fn edged_after(t : ui::Tester, before : view::Drawn) -> view::Drawn {
+  match edged_at(t, before.x + before.w, before.y, before.h) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "nothing drawn after \{before.x}+\{before.w}\n\{shadcn_parts::dump(t)}")
+      before
+    }
+  }
+}
+
+fn edged_of(t : ui::Tester, v : view::Drawn) -> view::Drawn {
+  match edged_at(t, v.x, v.y, v.h) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "nothing drawn at \{v.x}\n\{shadcn_parts::dump(t)}")
+      v
+    }
+  }
+}
+
+test "inputs_select_triggers_and_input_groups_take_their_seats_in_a_button_group" {
+  for dark in [false, true] {
+    let query = signals::signal(true)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { seated_groups(root, dark, query) }, w=600.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    shadcn_parts::assert_craft(t, "seats dark=\{dark}")
+    // An input after a button: over its edge, rounded at the end; the button square at its end (an input is one of the
+    // group's own parts, `data-slot="input"`).
+    let go = shadcn_parts::need(t, "Go")
+    let q = edged_after(t, go)
+    debug_assert(q.x == go.x + go.w - 1.0 && q.corners == Some((0.0, 10.0, 10.0, 0.0)) && q.edge == (1.0, p.input), "the input over Go's edge, rounded-r-lg")
+    debug_assert(edged_of(t, go).corners == Some((10.0, 0.0, 0.0, 10.0)), "Go: rounded-r-none")
+    // Its words `px-2.5` from its box's start (no start edge: `border-l-0`).
+    let line = view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.h == 20.0 && d.x == q.x + 1.0 + 10.0 })
+    debug_assert(line, "the input's line px-2.5 in from its box, no edge before it")
+    // A select trigger first, an input between, a button last.
+    let cur = shadcn_parts::need(t, "Currency", role=view::Role::Combobox)
+    debug_assert(edged_of(t, cur).corners == Some((10.0, 0.0, 0.0, 10.0)) && edged_of(t, cur).x == cur.x, "the trigger first: rounded-l-lg")
+    let amount = edged_after(t, cur)
+    debug_assert(amount.corners == Some((0.0, 0.0, 0.0, 0.0)) && amount.x == cur.x + cur.w - 1.0, "the input between: square, over the trigger's edge")
+    let send = shadcn_parts::need(t, "Send")
+    debug_assert(edged_of(t, send).corners == Some((0.0, 10.0, 10.0, 0.0)) && edged_of(t, send).x == send.x - 1.0 && (send.x - (amount.x + amount.w)).abs() < 0.01, "the button last, over the input's edge")
+    // An input group after a button.
+    let plus = shadcn_parts::need(t, "Plus")
+    let ig = edged_after(t, plus)
+    debug_assert(ig.corners == Some((0.0, 10.0, 10.0, 0.0)) && ig.x == plus.x + plus.w - 1.0, "the input group over the button's edge")
+    t.dispose()
+  }
+}
+
+test "a_seated_inputs_ring_is_drawn_by_the_group_and_follows_it" {
+  let query = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { seated_groups(root, false, query) }, w=600.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  t.tab()
+  t.tab()
+  t.frame()
+  debug_assert(t.focus_said().contains("Query"), "Tab, Tab: the input: \{t.focus_said()}")
+  let go = shadcn_parts::need(t, "Go")
+  let q = edged_after(t, go)
+  let rings : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.ring.0 > 0.0 {
+      rings.push(d)
+    }
+  }
+  debug_assert(rings.length() == 1, "one ring, the group's: \{rings.length()}")
+  let r = rings[0]
+  debug_assert(r.x == q.x + 1.0 && r.y == q.y && r.w == q.w - 1.0 && r.h == q.h && r.corners == q.corners && r.ring.0 == 3.0, "ring-3 round its box")
+  let edged = view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.edge == (1.0, p.ring) && d.x == q.x && d.w == q.w && d.h == q.h })
+  debug_assert(edged, "border-ring where what is drawn of it is")
+  debug_assert(q.edge == (1.0, p.input), "its own edge at rest: the one it shares with Go stays Go's")
+  shadcn_parts::assert_craft(t, "seated input with the keys")
+  // Hidden and shown again: Go is last then first again, rounded as it is now.
+  for round in 0..<4 {
+    query.set(!query.get())
+    t.frame(ms=1000.0)
+    let g = edged_of(t, shadcn_parts::need(t, "Go"))
+    let want = if query.get() { Some((10.0, 0.0, 0.0, 10.0)) } else { Some((10.0, 10.0, 10.0, 10.0)) }
+    debug_assert(g.corners == want, "round \{round}: Go's corners as the input is there or not")
+  }
+  t.dispose()
+}
+
+/// What is drawn of the part right after `before` in its seam (reaching back over its end edge), however tall.
+fn drawn_after(t : ui::Tester, before : view::Drawn) -> view::Drawn {
+  for d in t.drawn() {
+    if d.edge.0 == 1.0 && d.y == before.y && d.x == before.x + before.w - 1.0 && d.ring.0 == 0.0 {
+      return d
+    }
+  }
+  debug_assert(false, "nothing drawn after \{before.x}+\{before.w}\n\{shadcn_parts::dump(t)}")
+  before
+}
+
+fn rings_drawn(t : ui::Tester) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.ring.0 > 0.0 {
+      out.push(d)
+    }
+  }
+  out
+}
+
+/// Tab until `name` has the keys.
+fn tab_to(t : ui::Tester, name : String) -> Unit {
+  for _i in 0..<12 {
+    if t.focus_said().contains(name) {
+      return
+    }
+    t.tab()
+    t.frame()
+  }
+  debug_assert(t.focus_said().contains(name), "Tab never reached \{name}: \{t.focus_said()}")
+}
+
+test "a_seated_select_trigger_and_input_group_ring_by_the_group_their_own_edges_at_rest" {
+  let query = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { seated_groups(root, false, query) }, w=600.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  // The select trigger, first in its group.
+  tab_to(t, "Currency")
+  let cur = shadcn_parts::need(t, "Currency", role=view::Role::Combobox)
+  let cf = edged_of(t, cur)
+  let rs = rings_drawn(t)
+  debug_assert(rs.length() == 1, "the trigger: one ring, the group's: \{rs.length()}")
+  debug_assert(rs[0].x == cur.x && rs[0].y == cur.y && rs[0].w == cur.w && rs[0].h == cur.h && rs[0].corners == cf.corners && rs[0].ring.0 == 3.0, "the trigger: ring-3 round its box")
+  debug_assert(view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.edge == (1.0, p.ring) && d.x == cf.x && d.w == cf.w && d.h == cf.h }), "the trigger: border-ring where it is drawn")
+  debug_assert(cf.edge == (1.0, p.input), "the trigger: its own edge at rest")
+  shadcn_parts::assert_craft(t, "seated trigger with the keys")
+  // The input group, after a button.
+  tab_to(t, "Message")
+  let plus = shadcn_parts::need(t, "Plus")
+  let ig = drawn_after(t, plus)
+  let rs2 = rings_drawn(t)
+  debug_assert(rs2.length() == 1, "the input group: one ring, the group's: \{rs2.length()}")
+  debug_assert(rs2[0].x == ig.x + 1.0 && rs2[0].y == ig.y && rs2[0].w == ig.w - 1.0 && rs2[0].h == ig.h && rs2[0].ring.0 == 3.0, "the input group: ring-3 round its box")
+  debug_assert(view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.edge == (1.0, p.ring) && d.x == ig.x && d.w == ig.w && d.h == ig.h }), "the input group: border-ring where it is drawn")
+  debug_assert(ig.edge == (1.0, p.input), "the input group: its own edge at rest")
+  shadcn_parts::assert_craft(t, "seated input group with the keys")
+  t.dispose()
+}
+
+test "what_a_seated_part_holds_takes_no_seat_and_a_tall_ones_ring_is_as_tall_as_it" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={520.0}>
+        <shadcn_actions::ButtonGroup label="Holds a button">
+          <shadcn_actions::Button label="Before" variant={.Outline} />
+          <InputGroup>
+            <InputGroupInput label="Voice" placeholder="Send a message..." />
+            <InputGroupAddon align={.InlineEnd}><InputGroupButton label="Clear" size={.IconXs} icon="x" /></InputGroupAddon>
+          </InputGroup>
+        </shadcn_actions::ButtonGroup>
+        <shadcn_actions::ButtonGroup label="Text holds an input">
+          <shadcn_actions::ButtonGroupText><Input label="Inner" /></shadcn_actions::ButtonGroupText>
+        </shadcn_actions::ButtonGroup>
+        <shadcn_actions::ButtonGroup label="Tall">
+          <shadcn_actions::Button label="Side" variant={.Outline} />
+          <InputGroup><InputGroupTextarea label="Note" placeholder="Write a note..." /></InputGroup>
+        </shadcn_actions::ButtonGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  shadcn_parts::assert_craft(t, "parts holding parts")
+  // A button in an input group in a button group: the group's own part is the input group, its end rounded and edged.
+  let ig = drawn_after(t, shadcn_parts::need(t, "Before"))
+  debug_assert(ig.corners == Some((0.0, 10.0, 10.0, 0.0)), "the input group last: rounded at its end")
+  let clear = shadcn_parts::need(t, "Clear")
+  debug_assert(clear.w == 24.0 && clear.h == 24.0, "the inner button its own size: \{clear.w}")
+  debug_assert(!view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.clips && d.y == clear.y && d.h == clear.h && (d.w == clear.w - 1.0 || d.x == clear.x - 1.0) }), "the inner button not cut as a seated part")
+  tab_to(t, "Clear")
+  debug_assert(shadcn_parts::ring_on(t, clear) is Some(_) && rings_drawn(t).length() == 1, "the inner button rings itself")
+  // An input in a text: the text alone in its group, round all about; the input its own.
+  let text_frame = view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.ground == p.muted && d.corners == Some((10.0, 10.0, 10.0, 10.0)) })
+  debug_assert(text_frame, "the text alone: rounded all about")
+  // A tall input group (round a textarea): its ring as tall as its box.
+  tab_to(t, "Note")
+  let tall = drawn_after(t, shadcn_parts::need(t, "Side"))
+  let rs = rings_drawn(t)
+  debug_assert(tall.h > 40.0 && rs.length() == 1 && rs[0].h == tall.h && rs[0].y == tall.y, "the ring as tall as the input group: \{rs[0].h} vs \{tall.h}")
+  t.dispose()
+}

@@ -116,7 +116,7 @@ pub fn button_paint(
   }
   if invalid {
     { ..base, edge: if dark { a(p.destructive, t.scale.invalid_edge_dark) } else { p.destructive } }
-  } else if focused && !(dark && variant == Outline) {
+  } else if focused && !(dark && variant == ButtonVariant::Outline) {
     // `focus-visible:border-ring` (the destructive variant's `focus-visible:border-destructive/40`); a dark outline
     // keeps `dark:border-input`, which wins over it in the style's order.
     { ..base, edge: if variant == Destructive { a(p.destructive, b.destructive_focus_edge) } else { p.ring } }
@@ -204,44 +204,93 @@ pub fn button_node(
       }
       // `active:not-aria-[haspopup]:translate-y-px`: a trigger of a popup is not nudged.
       shadcn_parts::press_nudge(v, fn() -> Bool { live() && !hb.haspopup() }, pressed=fn() -> Bool { hb.pressed() })
+      // In a button group (a seam, seam.pion): square inside it, and after its first part drawn back over the edge
+      // before it (`border-l-0`: its box one edge narrower, its drawn edge over its neighbour's), what is drawn of it a
+      // layer over its box.
+      // Its keys' ring (and an `aria-invalid` one), drawn by the group over its neighbours where the seam joins its
+      // parts (`focus-visible:z-10`).
+      let sring = seam_ring(
+        shown=fn() -> Bool { hb.focus_shown() || invalid() },
+        radius~,
+        edge=fn() -> (Double, Int64) { (border(), paint().edge) },
+        ring=fn() -> (Double, Int64) {
+          let tk = shadcn_tokens::tokens(v)
+          ring_values(tk, invalid(), tone?=ring_tone(tk, variant()))
+        },
+        height=fn() -> Double { m().height },
+      )
+      let seated = seat(parent, v, ring=sring)
+      let lead = fn() -> (Double, Double) { seated_lead(seated, border()) }
+      let corners = fn() -> (Double, Double, Double, Double) { seated_corners(seated, radius()) }
       v
       .row(true)
       .center()
       .shrink(0.0)
-      .height(fn() -> Option[Double] { Some(m().height) })
-      .min_width(fn() -> Option[Double] { if icon_only { Some(m().height) } else { None } })
-      .width(fn() -> Option[Double] { if icon_only { Some(m().height) } else { None } })
+      .height(fn() -> Option[Double] { Some(m().height - lead().1) })
+      .min_width(fn() -> Option[Double] { if icon_only { Some(m().height - lead().0) } else { None } })
+      .width(fn() -> Option[Double] { if icon_only { Some(m().height - lead().0) } else { None } })
       .padding(fn() -> (Double, Double, Double, Double) {
         let (l, r) = pad()
-        (border() + l, 0.0, border() + r, 0.0)
+        (border() - lead().0 + l, 0.0, border() + r, 0.0)
       })
       .gap(fn() -> Double { m().gap })
-      .radius(radius)
-      .edge(fn() -> (Double, Int64) { (border(), paint().edge) })
       .group_alpha(fn() -> Double { if hb.disabled() { shadcn_tokens::scale(v).disabled_alpha } else { 1.0 } })
       if full {
         // `w-full`: `width: 100%` of what holds it, whichever way that lays it out; its height its size's (never grown
         // down a column), and, `shrink-0` as shadcn's, not shrunk beside others in a row.
         v.width_share(1.0)
       }
-      shadcn_parts::focus_ring(
-        v,
-        fn() -> Bool { hb.focus_shown() },
-        tone=fn() -> Option[(Int64, Double)] { ring_tone(shadcn_tokens::tokens(v), variant()) },
-        invalid=invalid,
-      )
-      // `bg-clip-padding`: the ground fills inside the (transparent unless said) edge, its corners one edge in.
-      v.box(fn(fill : view::View) -> Unit {
-        fill
-        .over(true)
-        .points(false)
-        .margin(fn() -> (Double, Double, Double, Double) {
-          let k = border()
-          (k, k, k, k)
+      let draw = fn(frame : view::View) -> Unit {
+        if seated is Some(_) {
+          frame.corners(fn() -> Option[(Double, Double, Double, Double)] { Some(corners()) })
+        }
+        frame.edge(fn() -> (Double, Int64) {
+          if seated_by_group(seated) {
+            (border(), button_paint(shadcn_tokens::tokens(v), variant(), hb.hovered() && live(), false, false, expanded=hb.expanded(), inherited=round()).edge)
+          } else {
+            (border(), paint().edge)
+          }
         })
-        .radius(fn() -> Double { shadcn_parts::dmax(0.0, radius() - border()) })
-        .ground(ground)
-      })
+        // `bg-clip-padding`: the ground fills inside the (transparent unless said) edge, its corners one edge in.
+        frame.box(fn(fill : view::View) -> Unit {
+          fill
+          .over(true)
+          .points(false)
+          .margin(fn() -> (Double, Double, Double, Double) {
+            let k = border()
+            (k, k, k, k)
+          })
+          .ground(ground)
+          if seated is Some(_) {
+            fill.corners(fn() -> Option[(Double, Double, Double, Double)] {
+              let (a, b, c, d) = corners()
+              let k = border()
+              Some((shadcn_parts::dmax(0.0, a - k), shadcn_parts::dmax(0.0, b - k), shadcn_parts::dmax(0.0, c - k), shadcn_parts::dmax(0.0, d - k)))
+            })
+          } else {
+            fill.radius(fn() -> Double { shadcn_parts::dmax(0.0, radius() - border()) })
+          }
+        })
+      }
+      let ring = fn(r : view::View) -> Unit {
+        if seated is Some(_) {
+          r.corners(fn() -> Option[(Double, Double, Double, Double)] { Some(corners()) })
+        }
+        shadcn_parts::focus_ring(
+          r,
+          fn() -> Bool { hb.focus_shown() },
+          tone=fn() -> Option[(Int64, Double)] { ring_tone(shadcn_tokens::tokens(v), variant()) },
+          invalid=invalid,
+        )
+      }
+      match seated {
+        Some(st) => seated_frame(v, st, border, draw, ring, ring_of=sring)
+        None => {
+          v.radius(radius)
+          draw(v)
+          ring(v)
+        }
+      }
       let glyph = fn(name : String) -> Unit {
         shadcn_parts::lucide(v, name, signals::untracked(fn() -> Double { m().icon }), ink=ink)
       }

@@ -1,0 +1,115 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn toggles(root : view::View, dark : Bool, bold : signals::Signal[Bool], off : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={16.0}>
+      <ui::Row gap={8.0}>
+        <Toggle label="Toggle bold" icon="bold" pressed_by=>{ bold.get() } on_pressed_change={fn(b : Bool) -> Unit { bold.set(b) }} disabled_by=>{ off.get() } />
+        <Toggle label="Toggle italic" icon="italic" />
+        <Toggle label="Toggle outline" icon="italic" variant={.Outline} />
+        <Toggle label="Outline on" icon="italic" variant={.Outline} default_pressed />
+      </ui::Row>
+      <ui::Row gap={8.0}>
+        <Toggle label="Small" icon="bold" variant={.Outline} size={.Sm} />
+        <Toggle label="Middle" icon="bold" variant={.Outline} />
+        <Toggle label="Large" icon="bold" variant={.Outline} size={.Lg} />
+      </ui::Row>
+      <ui::Row gap={8.0}>
+        <Toggle icon="bookmark" icon_start text="Bookmark" variant={.Outline} />
+        <Toggle label="Words" text="Words" />
+        <Toggle label="Bad" icon="bold" variant={.Outline} invalid />
+        <Toggle label="Off" icon="bold" disabled />
+      </ui::Row>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+test "toggle_measures_paint_and_pass_craft" {
+  for dark in [false, true] {
+    let bold = signals::signal(true)
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { toggles(root, dark, bold, off) })
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    shadcn_parts::assert_craft(t, "toggles dark=\{dark}")
+    let d = fn(n : String) -> view::Drawn { shadcn_parts::need(t, n) }
+    // Heights 28 / 32 / 36; an icon alone: px-2.5 round a size-4 icon (size-3.5 small), the outline's edge besides.
+    debug_assert(d("Small").h == 28.0 && d("Middle").h == 32.0 && d("Large").h == 36.0, "h-7 h-8 h-9")
+    debug_assert(d("Toggle italic").w == 10.0 + 16.0 + 10.0, "default: no edge, px-2.5 round the icon: \{d("Toggle italic").w}")
+    debug_assert(d("Middle").w == 2.0 + 10.0 + 16.0 + 10.0 && d("Small").w == 2.0 + 10.0 + 14.0 + 10.0, "outline: its edge's room too: \{d("Middle").w} \{d("Small").w}")
+    debug_assert(d("Middle").corners == Some((10.0, 10.0, 10.0, 10.0)) && d("Small").corners == Some((8.0, 8.0, 8.0, 8.0)), "rounded-lg; small rounded-[min(var(--radius-md),12px)]")
+    // Default: no edge; outline: border-input.
+    debug_assert(d("Toggle italic").edge.0 == 0.0 && d("Toggle outline").edge == (1.0, p.input), "edges")
+    // Pressed: the muted ground (data-[state=on]:bg-muted); off: none.
+    debug_assert(shadcn_parts::ground_in(t, d("Toggle bold"), p.muted) is Some(_), "on: bg-muted")
+    debug_assert(shadcn_parts::ground_in(t, d("Toggle italic"), p.muted) is None, "off: no ground")
+    // The ground under the outline's edge too (no bg-clip-padding): one box, ground and edge.
+    let on = d("Outline on")
+    debug_assert(on.ground == p.muted && on.edge == (1.0, p.input), "outline on: its edge over its ground: \{on.ground} \{on.edge.1}")
+    // An icon at the start of words: pl-2 (the outline's edge besides), gap-1.
+    let words = shadcn_parts::text_w("Bookmark", tk.scale.text_sm, weight=500)
+    let bm = d("Bookmark")
+    debug_assert((bm.w - (2.0 + 8.0 + 16.0 + 4.0 + words + 10.0)).abs() < 0.6, "pl-2 beside the icon, gap-1: \{bm.w} vs \{words}")
+    // Invalid: the destructive edge and ring; disabled at half, as a group.
+    debug_assert(d("Bad").edge.1 == p.destructive, "aria-invalid:border-destructive")
+    debug_assert(shadcn_parts::ring_on(t, d("Bad")) is None, "aria-invalid: no ring without the keys' focus (its ring is focus-visible's)")
+    debug_assert(shadcn_parts::group_alpha_over(t, d("Off")) == 0.5, "disabled:opacity-50")
+    t.dispose()
+  }
+}
+
+test "toggle_pointer_keys_hover_and_disabled" {
+  let bold = signals::signal(false)
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { toggles(root, false, bold, off) })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let said_on = fn(n : String) -> Bool { t.all(view::Role::Button, label=n).length() == 1 && t.all(view::Role::Button, label=n)[0].pressed == Some(true) }
+  t.click(view::Role::Button, label="Toggle bold")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(bold.get() && said_on("Toggle bold"), "a press turns it on: aria-pressed")
+  // The keys: Tab gives each the ring in turn; Space and Enter turn it.
+  t.tab()
+  t.frame()
+  debug_assert(shadcn_parts::ring_on(t, shadcn_parts::need(t, "Toggle bold")) is Some(_), "Tab: the first rings")
+  t.tab()
+  t.frame()
+  let it = shadcn_parts::need(t, "Toggle italic")
+  debug_assert(shadcn_parts::ring_on(t, it) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))), "focus-visible:ring-[3px] ring-ring/50")
+  shadcn_parts::assert_craft(t, "toggle focused")
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(said_on("Toggle italic"), "Enter turns it on")
+  debug_assert(t.key_named("space"), "Space")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(!said_on("Toggle italic"), "Space turns it off")
+  // Hovered: the muted ground, the foreground ink; the ground eases (transition-all), some frames part of the way.
+  let w = shadcn_parts::need(t, "Toggle outline")
+  t.move_to(w.x + w.w / 2.0, w.y + w.h / 2.0)
+  let seen : Array[Int64] = []
+  for _i in 0..<12 {
+    t.frame(ms=16.0)
+    match shadcn_parts::ground_in(t, shadcn_parts::need(t, "Toggle outline"), p.muted) {
+      Some(_) => seen.push(p.muted)
+      None => seen.push(0L)
+    }
+  }
+  debug_assert(seen[seen.length() - 1] == p.muted, "hovered: bg-muted at last")
+  debug_assert(seen[0] != p.muted, "eased in, not at once")
+  // Disabled: no press, no focus.
+  off.set(true)
+  shadcn_parts::run_ms(t, 300.0)
+  t.click(view::Role::Button, label="Toggle bold")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(bold.get(), "disabled: a press turns nothing")
+  shadcn_parts::assert_craft(t, "toggle disabled")
+  t.dispose()
+}
+
+test "toggle_measures_are_the_styles_data" {
+  let s = shadcn_tokens::ShadcnScale::of(.Nova).actions.toggle
+  debug_assert(s.sm.height == 28.0 && s.md.height == 32.0 && s.lg.height == 36.0 && s.md.pad_x == 10.0 && s.md.pad_icon == 8.0 && s.sm.pad_icon == 6.0 && s.md.gap == 4.0, "cn-toggle-size-*")
+}

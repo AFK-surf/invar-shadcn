@@ -1,0 +1,273 @@
+// Toggle: shadcn/ui's `<Toggle variant size>`, a button that stays pressed (Radix's `aria-pressed`). Two variants
+// (default: no ground or edge of its own; outline: `border-input`) by three sizes (sm, default, lg); its words and icons
+// in the words' colour round it (`currentColor`; `hover:text-foreground`); on or hovered on the muted ground
+// (`data-[state=on]:bg-muted`, `hover:bg-muted`), the ground easing as `transition-all` does; the keyboard's focus ring,
+// `aria-invalid`'s destructive edge and ring, half opacity disabled. Behaviour is `headless::toggle` (a toggle button:
+// pressed by the pointer, Enter or Space, read out a button pressed or not). The look is shared with ToggleGroupItem
+// (toggle_group.pion), which sits in a seam when its group has no spacing (seam.pion).
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's toggle `variant`.
+#derive(Eq)
+pub enum ToggleVariant {
+  Default
+  Outline
+}
+
+/// shadcn's toggle `size`.
+#derive(Eq)
+pub enum ToggleSize {
+  Default
+  Sm
+  Lg
+}
+
+/// The measures of `size` in `s`.
+pub fn toggle_size_of(s : shadcn_tokens::ToggleScale, size : ToggleSize) -> shadcn_tokens::ButtonSize {
+  match size {
+    Default => s.md
+    Sm => s.sm
+    Lg => s.lg
+  }
+}
+
+/// What a toggle draws with: its ground (inside its edge), its edge's colour and its ink.
+pub struct TogglePaint {
+  pub ground : Int64
+  pub edge : Int64
+  pub ink : Int64
+}
+
+/// The paint of `variant` on `t`: `on` (pressed), `hovered`, `focused` by the keyboard (the edge turns to the ring),
+/// `invalid` (the edge turns destructive; an edge drawn by the outline variant alone); `round`: the words' colour round it (`currentColor`), kept but hovered
+/// (`hover:text-foreground`).
+pub fn toggle_paint(t : shadcn_tokens::ShadcnTokens, variant : ToggleVariant, on : Bool, hovered : Bool, focused : Bool, invalid : Bool, round : Int64) -> TogglePaint {
+  let p = t.palette
+  let edge = if invalid {
+    p.destructive
+  } else if focused {
+    p.ring
+  } else {
+    p.input
+  }
+  TogglePaint::{ ground: if on || hovered { p.muted } else { 0L }, edge, ink: if hovered { p.foreground } else { round } }
+}
+
+/// What a toggle shows: `icon` (a Lucide icon), then `text` (its words), then what `content` makes. `icon_start`: the
+/// icon is the words' inline-start icon (`data-icon="inline-start"`: the padding on that side the tighter one).
+pub struct ToggleShows {
+  icon : Option[String]
+  icon_start : Bool
+  text : () -> String
+  content : Option[(view::View) -> Unit]
+}
+
+/// What a toggle shows: see `ToggleShows`.
+pub fn toggle_shows(icon? : String, icon_start~ : Bool = false, text~ : () -> String = fn() -> String { "" }, content? : (view::View) -> Unit) -> ToggleShows {
+  ToggleShows::{ icon, icon_start, text, content }
+}
+
+/// The look of a toggle node `v` read by `tg`: `variant` and `size` (followed), `invalid`; `seat_in`: it takes a seat in
+/// the seam `seat_in` holds, if any (an item of a group with no spacing, or a toggle in a button group: `px-2`, its
+/// corners and start edge the seam's, its keys' ring the group's while the seam joins its parts); `group_item`: it is
+/// such an item.
+pub fn toggle_look(
+  v : view::View,
+  tg : headless::Toggle,
+  variant : () -> ToggleVariant,
+  size : () -> ToggleSize,
+  shows : ToggleShows,
+  invalid~ : () -> Bool = fn() -> Bool { false },
+  seat_in? : view::View,
+  group_item~ : Bool = false,
+) -> Unit {
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+  let ts = fn() -> shadcn_tokens::ToggleScale { t().scale.actions.toggle }
+  let m = fn() -> shadcn_tokens::ButtonSize { toggle_size_of(ts(), size()) }
+  // (`border` the outline's alone: the default variant has none, its `focus-visible:border-ring` and
+  // `aria-invalid:border-destructive` colouring no edge)
+  let border = fn() -> Double { if variant() == ToggleVariant::Outline { t().scale.border } else { 0.0 } }
+  // (an item of a group with no spacing: its ends `rounded-lg` whatever its size)
+  let radius = fn() -> Double { if group_item { t().r(ts().joined_radius) } else { t().r(m().radius) } }
+  let round = shadcn_parts::text_ink(v)
+  let live = fn() -> Bool { !tg.disabled() }
+  let paint = fn() -> TogglePaint {
+    toggle_paint(t(), variant(), tg.on(), tg.hovered() && live(), tg.focus_shown(), invalid(), round())
+  }
+  // `focus-visible:ring-[3px]`: a ring with the keys' focus only, `aria-invalid`'s destructive one then
+  // (`aria-invalid:ring-destructive/20`, `/40` dark, sets its colour, not its width).
+  let ring_tone = fn() -> Option[(Int64, Double)] {
+    let tk = t()
+    if invalid() { Some((tk.palette.destructive, tk.pick(tk.scale.invalid_ring_alpha))) } else { None }
+  }
+  // In a joined seam its ring is drawn by the group, over its neighbours (seam.pion).
+  let sring = seam_ring(
+    shown=fn() -> Bool { tg.focus_shown() },
+    radius~,
+    edge=fn() -> (Double, Int64) { (border(), paint().edge) },
+    ring=fn() -> (Double, Int64) { ring_values(t(), false, tone?=ring_tone()) },
+    height=fn() -> Double { m().height },
+  )
+  let seat = match seat_in {
+    Some(p) => seat(p, v, ring=sring)
+    None => None
+  }
+  let joined = seat is Some(_)
+  let ground = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().ground }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
+  let ink = fn() -> Int64 { paint().ink }
+  shadcn_parts::provide_text_ink(v, ink)
+  let icons = shadcn_parts::inline_icons(v)
+  let pad = fn() -> (Double, Double) {
+    let s = m()
+    let k = ts()
+    let wide = if joined { k.joined_pad_x } else { s.pad_x }
+    let tight = if joined { k.joined_pad_icon } else { s.pad_icon }
+    (if icons.start() { tight } else { wide }, if icons.end() { tight } else { wide })
+  }
+  let corners = fn() -> (Double, Double, Double, Double) { seated_corners(seat, radius()) }
+  // In a seam, after its first part: drawn back over the edge before it (`border-l-0`: its box one edge narrower, its
+  // drawn edge over its neighbour's), what is drawn of it a layer over its box (seam.pion).
+  let lead = fn() -> (Double, Double) { seated_lead(seat, border()) }
+  v
+  .row(true)
+  .center()
+  .shrink(0.0)
+  .height(fn() -> Option[Double] { Some(m().height - lead().1) })
+  .min_width(fn() -> Option[Double] { Some(m().height - lead().0) })
+  .padding(fn() -> (Double, Double, Double, Double) {
+    let (l, r) = pad()
+    (border() - lead().0 + l, 0.0, border() + r, 0.0)
+  })
+  .gap(fn() -> Double { m().gap })
+  .group_alpha(fn() -> Double { if tg.disabled() { t().scale.disabled_alpha } else { 1.0 } })
+  let draw = fn(frame : view::View) -> Unit {
+    // Its ground under its edge too (no `bg-clip-padding`: an outline's edge drawn over the muted ground when on).
+    frame
+    .corners(fn() -> Option[(Double, Double, Double, Double)] { Some(corners()) })
+    .edge(fn() -> (Double, Int64) {
+      if seated_by_group(seat) {
+        (border(), toggle_paint(t(), variant(), false, false, false, false, 0L).edge)
+      } else {
+        (border(), paint().edge)
+      }
+    })
+    .ground(ground)
+  }
+  let ring = fn(r : view::View) -> Unit {
+    r.corners(fn() -> Option[(Double, Double, Double, Double)] { Some(corners()) })
+    shadcn_parts::focus_ring(r, fn() -> Bool { tg.focus_shown() }, tone=ring_tone)
+  }
+  match seat {
+    Some(st) => seated_frame(v, st, border, draw, ring, ring_of=sring)
+    None => {
+      draw(v)
+      ring(v)
+    }
+  }
+  match shows.icon {
+    Some(name) => {
+      let i = shadcn_parts::lucide(v, name, signals::untracked(fn() -> Double { m().icon }), ink=ink)
+      if shows.icon_start {
+        shadcn_parts::inline_icon(i, shadcn_parts::IconSide::Start)
+      }
+    }
+    None => ()
+  }
+  v.show(fn() -> Bool { (shows.text)() != "" }, fn(host : view::View) -> Unit {
+    let step = signals::untracked(fn() -> shadcn_tokens::TextStep { m().text })
+    host.box(fn(w : view::View) -> Unit {
+      w.words(shows.text, look=shadcn_parts::text_look(step, weight=shadcn_parts::tokens_weight(w))).ink(ink).shrink(0.0)
+    })
+  })
+  match shows.content {
+    Some(make) => make(v)
+    None => ()
+  }
+}
+
+/// A toggle in `parent` called `label` (what a screen reader says; its words where `label` is empty), pressed as `on`
+/// says, `turn` told what it is to be. What it shows: `shows`.
+pub fn toggle_node(
+  parent : view::View,
+  label : () -> String,
+  on : () -> Bool,
+  turn : (Bool) -> Unit,
+  shows : ToggleShows,
+  variant~ : () -> ToggleVariant = fn() -> ToggleVariant { ToggleVariant::Default },
+  size~ : () -> ToggleSize = fn() -> ToggleSize { ToggleSize::Default },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  invalid~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  let named = fn() -> String {
+    let l = label()
+    if l != "" { l } else { (shows.text)() }
+  }
+  headless::toggle(
+    parent,
+    headless::ToggleKind::Button,
+    named,
+    on,
+    turn,
+    fn(v : view::View, tg : headless::Toggle) -> Unit {
+      toggle_look(v, tg, variant, size, shows, invalid=invalid, seat_in=parent)
+    },
+    disabled=disabled,
+    loc=loc,
+  )
+}
+
+/// `<Toggle label="Toggle bold" icon="bold" default_pressed />`, with words `<Toggle icon="bookmark" icon_start
+/// text="Bookmark" variant={.Outline} />`, or anything in it as children; controlled by `pressed` / `pressed_by`.
+pub fn Toggle(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  icon? : String,
+  icon_start~ : Bool = false,
+  pressed? : Bool,
+  pressed_by? : () -> Bool,
+  default_pressed~ : Bool = false,
+  on_pressed_change~ : (Bool) -> Unit = fn(_b : Bool) -> Unit { () },
+  variant~ : ToggleVariant = .Default,
+  variant_by? : () -> ToggleVariant,
+  size~ : ToggleSize = .Default,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  into invalid~ : view::Live[Bool] = .Is(false),
+  invalid_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let own = signals::signal(default_pressed)
+  let on = match shadcn_parts::opt_getter(pressed, pressed_by) {
+    Some(f) => f
+    None => fn() -> Bool { own.get() }
+  }
+  toggle_node(
+    parent,
+    shadcn_parts::live_getter(label, label_by),
+    on,
+    fn(b : Bool) -> Unit {
+      own.set(b)
+      on_pressed_change(b)
+    },
+    toggle_shows(icon?=icon, icon_start~, text=shadcn_parts::live_getter(text, text_by), content?=children),
+    variant=match variant_by {
+      Some(f) => f
+      None => fn() -> ToggleVariant { variant }
+    },
+    size=fn() -> ToggleSize { size },
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    loc=loc,
+  )
+}

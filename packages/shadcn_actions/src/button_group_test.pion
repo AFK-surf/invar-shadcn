@@ -1,0 +1,220 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// What is drawn of a part in a seam: its edge box, at its box or reaching back over the edge before it.
+fn seam_frame(t : ui::Tester, v : view::Drawn) -> view::Drawn {
+  for d in t.drawn() {
+    if d.edge.0 == 1.0 && d.x + d.w == v.x + v.w && d.y + d.h == v.y + v.h && (d.x == v.x || d.x == v.x - 1.0) && (d.y == v.y || d.y == v.y - 1.0) {
+      return d
+    }
+  }
+  debug_assert(false, "no frame at \{v.x},\{v.y}\n\{shadcn_parts::dump(t)}")
+  v
+}
+
+/// The clip of a part in a seam: what is drawn of it is cut to it (`View::clips`), at its box's top left or reaching
+/// back over the edge before it.
+fn seam_clip(t : ui::Tester, v : view::Drawn) -> view::Drawn {
+  for d in t.drawn() {
+    if d.clips && (d.x == v.x || d.x == v.x - 1.0) && (d.y == v.y || d.y == v.y - 1.0) && d.edge.0 == 0.0 && d.ground == 0L && (d.w - v.w).abs() <= 1.0 && (d.h - v.h).abs() <= 1.0 {
+      return d
+    }
+  }
+  debug_assert(false, "no clip at \{v.x},\{v.y}\n\{shadcn_parts::dump(t)}")
+  v
+}
+
+fn framed(t : ui::Tester, n : String) -> view::Drawn {
+  seam_frame(t, shadcn_parts::need(t, n))
+}
+
+fn bgroups(root : view::View, dark : Bool, mid : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={16.0}>
+      <ButtonGroup label="Basic">
+        <Button label="Archive" variant={.Outline} />
+        <ui::Show when=>{ mid.get() }>
+          <Button label="Report" variant={.Outline} />
+        </ui::Show>
+        <Button label="Snooze" variant={.Outline} />
+      </ButtonGroup>
+      <ButtonGroup label="Text">
+        <ButtonGroupText text="https://" />
+        <Button label="Go" variant={.Outline} />
+      </ButtonGroup>
+      <ButtonGroup label="Split">
+        <Button label="Save" variant={.Secondary} />
+        <ButtonGroupSeparator />
+        <Button label="More" variant={.Secondary} size={.Icon} icon="chevron-down" />
+      </ButtonGroup>
+      <ButtonGroup label="Outer">
+        <ButtonGroup label="Inner one">
+          <Button label="One" variant={.Outline} />
+        </ButtonGroup>
+        <ButtonGroup label="Inner two">
+          <Button label="Two" variant={.Outline} />
+          <Button label="Three" variant={.Outline} />
+        </ButtonGroup>
+      </ButtonGroup>
+      <ButtonGroup label="Solid">
+        <Button label="Left solid" variant={.Secondary} />
+        <Button label="Right solid" variant={.Secondary} />
+      </ButtonGroup>
+      <ButtonGroup label="Text after">
+        <Button label="Before text" variant={.Outline} />
+        <ButtonGroupText text="after" />
+      </ButtonGroup>
+      <ButtonGroup label="Down sep" orientation={.Vertical}>
+        <Button label="Top b" variant={.Outline} />
+        <ButtonGroupSeparator orientation={.Horizontal} />
+        <Button label="Bottom b" variant={.Outline} />
+      </ButtonGroup>
+      <ButtonGroup label="Down" orientation={.Vertical}>
+        <Button label="Up" variant={.Outline} size={.Icon} icon="arrow-up" />
+        <Button label="Down" variant={.Outline} size={.Icon} icon="arrow-down" />
+      </ButtonGroup>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+test "button_group_seams_its_parts_and_passes_craft" {
+  for dark in [false, true] {
+    let mid = signals::signal(true)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { bgroups(root, dark, mid) }, h=700.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    shadcn_parts::assert_craft(t, "button groups dark=\{dark}")
+    debug_assert(t.all(view::Role::Group, label="Basic").length() == 1, "role=group")
+    let (a, r, s) = (shadcn_parts::need(t, "Archive"), shadcn_parts::need(t, "Report"), shadcn_parts::need(t, "Snooze"))
+    // Boxes edge to edge, each after the first one edge narrower (border-l-0) with its drawn edge over the one before.
+    debug_assert(r.x == a.x + a.w && s.x == r.x + r.w, "abutting: \{a.x}+\{a.w} \{r.x}")
+    let (fa, fr, fs) = (seam_frame(t, a), seam_frame(t, r), seam_frame(t, s))
+    debug_assert(fa.x == a.x && fr.x == r.x - 1.0 && fs.x == s.x - 1.0, "shared edges")
+    debug_assert(fa.corners == Some((10.0, 0.0, 0.0, 10.0)) && fr.corners == Some((0.0, 0.0, 0.0, 0.0)) && fs.corners == Some((0.0, 10.0, 10.0, 0.0)), "rounded-l-none / rounded-r-none inside, rounded-lg at the ends")
+    // Text: bg-muted, border, px-2.5; not a part of the group's own but first: rounded at its start.
+    let go = shadcn_parts::need(t, "Go")
+    let txt = shadcn_parts::words_node(t, "https://")
+    match txt {
+      Some(w) => {
+        let box = view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool {
+          d.ground == p.muted && d.edge == (1.0, p.border) && d.corners == Some((10.0, 0.0, 0.0, 10.0)) && d.x + d.w == go.x && (w.x - d.x - 1.0 - 10.0).abs() < 0.01
+        })
+        debug_assert(box, "ButtonGroupText: bg-muted border rounded-l-lg px-2.5, the button after it")
+      }
+      None => debug_assert(false, "no text")
+    }
+    debug_assert(seam_frame(t, go).corners == Some((0.0, 10.0, 10.0, 0.0)) && seam_frame(t, go).x == go.x - 1.0, "the button after the text: over its edge, rounded at the end")
+    // A separator: bg-input, one point wide, a point short of each end; the button after it over it.
+    let save = shadcn_parts::need(t, "Save")
+    let sep = view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.w == 1.0 && d.ground == p.input && d.x == save.x + save.w && d.h == save.h - 2.0 })
+    debug_assert(sep, "ButtonGroupSeparator: w-px bg-input my-px")
+    // Groups in a group: 8 apart, each its own seam.
+    let one = shadcn_parts::need(t, "One")
+    let two = shadcn_parts::need(t, "Two")
+    debug_assert(two.x - (one.x + one.w) == 8.0, "has-[>[data-slot=button-group]]:gap-2: \{two.x - (one.x + one.w)}")
+    debug_assert(seam_frame(t, one).corners == Some((10.0, 10.0, 10.0, 10.0)) && seam_frame(t, two).corners == Some((10.0, 0.0, 0.0, 10.0)), "each group its own ends")
+    // Down a column: square at the inner top and bottom, the second over the first's bottom edge.
+    let (up, dn) = (shadcn_parts::need(t, "Up"), shadcn_parts::need(t, "Down"))
+    debug_assert(dn.y == up.y + up.h && dn.x == up.x && seam_frame(t, dn).y == dn.y - 1.0, "a column, edges shared")
+    debug_assert(seam_frame(t, up).corners == Some((10.0, 10.0, 0.0, 0.0)) && seam_frame(t, dn).corners == Some((0.0, 0.0, 10.0, 10.0)), "rounded-t-none / rounded-b-none inside")
+    // Two solid buttons: the first's end edge (transparent, `bg-clip-padding`) a column between their grounds, as in
+    // Chrome; the second has none at its start (`border-l-0`).
+    let (ls, rs) = (shadcn_parts::need(t, "Left solid"), shadcn_parts::need(t, "Right solid"))
+    match (shadcn_parts::ground_in(t, ls, p.secondary), shadcn_parts::ground_in(t, rs, p.secondary)) {
+      (Some(lg), Some(rg)) => {
+        debug_assert(rg.x - (lg.x + lg.w) == 1.0 && rg.x == rs.x && lg.x == ls.x + 1.0, "a point between solid grounds: \{lg.x}+\{lg.w} \{rg.x}")
+      }
+      _ => debug_assert(false, "no solid grounds")
+    }
+    // A text after a button: drawn as a part (over the button's edge, its own end rounded); the button the last of the
+    // group's own parts, rounded at its end too, and its end edge cut under the text's.
+    let bt = shadcn_parts::need(t, "Before text")
+    let tf = view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool {
+      d.ground == p.muted && d.edge == (1.0, p.border) && d.x == bt.x + bt.w - 1.0 && d.corners == Some((0.0, 10.0, 10.0, 0.0))
+    })
+    debug_assert(tf, "ButtonGroupText after a button: over its edge, rounded at its end")
+    debug_assert(seam_frame(t, bt).corners == Some((10.0, 10.0, 10.0, 10.0)), "the last of the group's own parts: rounded-r-lg!")
+    debug_assert(seam_clip(t, bt).w == bt.w - 1.0, "its end edge cut under the text's: \{seam_clip(t, bt).w}")
+    // Groups in a group are not joined to each other: each first part of its own at its box, no edge cut.
+    debug_assert(seam_frame(t, one).x == one.x && seam_frame(t, two).x == two.x && seam_clip(t, one).w == one.w, "nested: nothing reaches across groups")
+    debug_assert(seam_frame(t, shadcn_parts::need(t, "Three")).x == shadcn_parts::need(t, "Three").x - 1.0, "inside an inner group, joined")
+    // Across a separator: the part after it draws no start edge over it (its own cut, `border-l-0`).
+    let more = shadcn_parts::need(t, "More")
+    debug_assert(seam_clip(t, more).x == more.x && seam_clip(t, save).w == save.w, "nothing drawn over the separator: \{seam_clip(t, more).x} vs \{more.x}")
+    // Across a column, a separator one point high, a point short of each side (`mx-px`).
+    let (tb, bb) = (shadcn_parts::need(t, "Top b"), shadcn_parts::need(t, "Bottom b"))
+    let hsep = view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.h == 1.0 && d.ground == p.input && d.y == tb.y + tb.h && d.w == tb.w - 2.0 && d.x == tb.x + 1.0 })
+    debug_assert(hsep && bb.y == tb.y + tb.h + 1.0, "ButtonGroupSeparator across a column: h-px mx-px")
+    // Down a column the end edge cut is the bottom one.
+    debug_assert(seam_clip(t, up).h == up.h - 1.0 && seam_clip(t, up).w == up.w, "a column: the first's bottom edge cut under the second's")
+    t.dispose()
+  }
+}
+
+test "a_button_groups_ring_is_drawn_over_its_parts" {
+  let mid = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { bgroups(root, false, mid) }, h=700.0)
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  for n in ["Archive", "Report", "Snooze"] {
+    t.tab()
+    t.frame()
+    debug_assert(t.focus_said().contains(n), "Tab to \{n}: \{t.focus_said()}")
+    let all = t.drawn()
+    let mut found = -1
+    for i in 0..<all.length() {
+      if all[i].ring.0 > 0.0 {
+        debug_assert(found < 0, "\{n}: one ring")
+        found = i
+      }
+    }
+    debug_assert(found >= 0, "\{n}: a ring")
+    let r = all[found]
+    let f = framed(t, n)
+    let b = shadcn_parts::need(t, n)
+    debug_assert(r.x == b.x && r.y == b.y && r.w == b.w && r.h == b.h && r.corners == f.corners && r.ring.0 == 3.0, "\{n}: ring-3 round its box")
+    let mut edged = -1
+    for i in 0..<all.length() {
+      if all[i].edge == (1.0, tk.palette.ring) && all[i].x == f.x && all[i].w == f.w && all[i].y == f.y && all[i].h == f.h {
+        edged = i
+      }
+    }
+    debug_assert(edged > 0, "\{n}: border-ring where what is drawn of it is")
+    debug_assert(f.edge == (1.0, tk.palette.border), "\{n}: its own edge at rest")
+    for m in ["Archive", "Report", "Snooze"] {
+      let fm = framed(t, m)
+      for i in 0..<all.length() {
+        if all[i].id == fm.id {
+          debug_assert(found > i && edged > i, "\{n}: drawn after \{m}")
+        }
+      }
+    }
+    shadcn_parts::assert_craft(t, "button group ring on \{n}")
+  }
+  t.dispose()
+}
+
+test "a_button_groups_parts_follow_one_shown_and_hidden" {
+  let mid = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { bgroups(root, false, mid) }, h=700.0)
+  for round in 0..<4 {
+    let a = shadcn_parts::need(t, "Archive")
+    let s = shadcn_parts::need(t, "Snooze")
+    debug_assert(seam_frame(t, a).corners == Some((10.0, 0.0, 0.0, 10.0)) && seam_frame(t, s).corners == Some((0.0, 10.0, 10.0, 0.0)), "round \{round}: the ends the same")
+    if mid.get() {
+      let r = shadcn_parts::need(t, "Report")
+      debug_assert(r.x == a.x + a.w && s.x == r.x + r.w, "round \{round}: Report back between, in its place")
+    } else {
+      debug_assert(s.x == a.x + a.w && seam_frame(t, s).x == s.x - 1.0, "round \{round}: Snooze next to Archive, over its edge")
+    }
+    mid.set(!mid.get())
+    t.frame(ms=1000.0)
+  }
+  t.dispose()
+}
+
+test "button_group_measures_are_the_styles_data" {
+  let s = shadcn_tokens::ShadcnScale::of(.Nova).actions.button_group
+  debug_assert(s.nested_gap == 8.0 && s.text_gap == 8.0 && s.text_pad_x == 10.0 && s.separator_inset == 1.0, "cn-button-group*")
+}
