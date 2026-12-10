@@ -1,0 +1,100 @@
+// The trigger slot's shape is enough for a trigger that is not pressed: a hover trigger binds the hover to the Button
+// it holds through `bind` alone, without the Button knowing anything of it.
+
+import "shadcn_parts"
+import "signals"
+import "ui"
+import "view"
+
+/// A test-only hover trigger (a tooltip's would be so): `hovered` follows the pointer over whatever claims its slot.
+fn HoverTrigger(parent : view::View, hovered~ : signals::Signal[Bool], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let slot = shadcn_parts::TriggerSlot::new(bind=fn(v : view::View) -> Unit {
+    v.reacts(fn() -> Bool { v.pointed() }, fn(p : Bool) -> Unit { hovered.set(p) }, at_start=false)
+  })
+  shadcn_parts::trigger_node(
+    parent,
+    slot,
+    match children {
+      Some(c) => c
+      None => fn(_v : view::View) -> Unit { () }
+    },
+    loc=loc,
+  )
+}
+
+test "a_hover_trigger_binds_to_the_button_it_holds" {
+  let hovered = signals::signal(false)
+  let clicks = ui::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} gap={12.0}>
+      <HoverTrigger hovered={hovered}>
+        <Button label="Help" size={.Icon} icon="info" variant={.Ghost} on_press=>{ clicks.v = clicks.v + 1 } />
+        <Button label="Second" />
+      </HoverTrigger>
+    </ui::Col>
+  })
+  let help = shadcn_parts::need(t, "Help")
+  t.move_to(help.x + help.w * 0.5, help.y + help.h * 0.5)
+  t.frame()
+  debug_assert(hovered.get(), "the slot's bind follows the pointer over the claimant")
+  let second = shadcn_parts::need(t, "Second")
+  t.move_to(second.x + 4.0, second.y + 4.0)
+  t.frame()
+  debug_assert(!hovered.get(), "the second Button claimed nothing")
+  // Its own press still runs, and it stays a Button (no expanded: the slot has no press of its own).
+  t.click(view::Role::Button, label="Help")
+  debug_assert(clicks.v == 1, "its own press")
+  shadcn_parts::assert_craft(t, "hover trigger")
+  t.dispose()
+}
+
+/// A test-only trigger of something that opens (a popover's would be so): pressed, it opens or closes it; it says
+/// whether it is open (`expanded`).
+fn OpenerTrigger(parent : view::View, open~ : signals::Signal[Bool], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let slot = shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit { open.set(!open.get()) }, expanded=fn() -> Bool { open.get() })
+  shadcn_parts::trigger_node(
+    parent,
+    slot,
+    match children {
+      Some(c) => c
+      None => fn(_v : view::View) -> Unit { () }
+    },
+    loc=loc,
+  )
+}
+
+test "a_button_claiming_an_open_trigger_draws_aria_expanded" {
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let a = signals::signal(false)
+  let b = signals::signal(false)
+  let c = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} gap={12.0}>
+      <OpenerTrigger open={a}>
+        <Button label="Outline" variant={.Outline} />
+      </OpenerTrigger>
+      <OpenerTrigger open={b}>
+        <Button label="Ghost" variant={.Ghost} />
+      </OpenerTrigger>
+      <OpenerTrigger open={c}>
+        <Button label="Secondary" variant={.Secondary} />
+      </OpenerTrigger>
+    </ui::Col>
+  })
+  let o = shadcn_parts::need(t, "Outline")
+  let g = shadcn_parts::need(t, "Ghost")
+  let s = shadcn_parts::need(t, "Secondary")
+  debug_assert(shadcn_parts::ground_in(t, o, p.background).is_some() && shadcn_parts::ground_in(t, g, p.muted).is_none(), "closed: their own grounds")
+  // Opened by a press: `aria-expanded:bg-muted` (outline, ghost), `aria-expanded:bg-secondary` (secondary).
+  t.click(view::Role::Button, label="Outline")
+  t.click(view::Role::Button, label="Ghost")
+  t.click(view::Role::Button, label="Secondary")
+  t.move_to(1.0, 1.0)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(a.get() && b.get() && c.get(), "each press opens what it opens")
+  debug_assert(shadcn_parts::ground_in(t, o, p.muted).is_some(), "outline open: bg-muted\n\{shadcn_parts::dump(t)}")
+  debug_assert(shadcn_parts::ground_in(t, g, p.muted).is_some(), "ghost open: bg-muted")
+  debug_assert(shadcn_parts::ground_in(t, s, p.secondary).is_some(), "secondary open: bg-secondary")
+  shadcn_parts::assert_craft(t, "expanded triggers")
+  t.dispose()
+}

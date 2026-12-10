@@ -1,0 +1,178 @@
+// What a component's trigger (`DialogTrigger`, `PopoverTrigger`, `TooltipTrigger`, ...) or close (`DialogClose`)
+// hands the control it holds: shadcn's `asChild`, Invar's way. The trigger provides a slot down its subtree; the first
+// pressable part made in it (`pressable`: a Button, a menu item, ...) claims it, and parts deeper in that one claim
+// nothing. The component's behaviour is bound to the claimant by the component itself (`bind`: its anchor, its opener,
+// a hover, a context press); a press (`on_press`) runs after the claimant's own, and where the slot says it opens
+// something (`expanded`) the claimant is read out as a disclosure, expanded or not. Where nothing in it can be
+// pressed, the trigger's own box claims the slot (made pressable where the slot asks for presses): any content becomes
+// a trigger.
+
+import "headless"
+import "signals"
+import "ui"
+import "view"
+
+/// A trigger's slot: what its owner binds to the claimant, and what a press does and says.
+pub struct TriggerSlot {
+  bind : (view::View) -> Unit
+  on_press : Option[() -> Unit]
+  expanded : Option[() -> Bool]
+  claimed : signals::Ref[Option[view::View]]
+}
+
+/// A slot: `bind` is given the claimant once it is made; `on_press` runs when it is pressed (after its own press);
+/// `expanded`, where given, reads it out as a disclosure open or not.
+pub fn TriggerSlot::new(bind~ : (view::View) -> Unit = fn(_v : view::View) -> Unit { () }, on_press? : () -> Unit, expanded? : () -> Bool) -> TriggerSlot {
+  TriggerSlot::{ bind, on_press, expanded, claimed: signals::ref_new(None) }
+}
+
+/// The node that claimed the slot, once one has.
+pub fn TriggerSlot::claimant(self : TriggerSlot) -> Option[view::View] {
+  self.claimed.v
+}
+
+fn no_slot() -> Option[TriggerSlot] {
+  None
+}
+
+fn same_slot(a : Option[TriggerSlot], b : Option[TriggerSlot]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.claimed, y.claimed)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let trigger_ctx : ui::Context[Option[TriggerSlot]] = ui::Context::new(no_slot, same=same_slot)
+
+/// The slot `v` may claim: the nearest trigger's above it, while nothing has claimed it.
+fn open_slot(v : view::View) -> Option[TriggerSlot] {
+  match trigger_ctx.untracked(v) {
+    Some(s) if s.claimed.v is None => Some(s)
+    _ => None
+  }
+}
+
+/// `v` claims `slot`: none deeper in it claims anything, and the slot's owner binds to it.
+fn claim(v : view::View, slot : TriggerSlot) -> Unit {
+  slot.claimed.v = Some(v)
+  trigger_ctx.provide_is(v, None)
+  (slot.bind)(v)
+}
+
+/// What a pressable part's look reads of it: hovered, held, the keys' focus shown, and whether what it opens is open
+/// (`aria-expanded`: the trigger of an open popover, menu, dialog).
+pub struct Press {
+  hovered_ : () -> Bool
+  pressed_ : () -> Bool
+  focus_shown_ : () -> Bool
+  expanded_ : () -> Bool
+}
+
+fn never() -> Bool {
+  false
+}
+
+/// Whether the pointer is over it.
+pub fn Press::hovered(self : Press) -> Bool {
+  (self.hovered_)()
+}
+
+/// Whether it is held down.
+pub fn Press::pressed(self : Press) -> Bool {
+  (self.pressed_)()
+}
+
+/// Whether it has the keys' focus, shown.
+pub fn Press::focus_shown(self : Press) -> Bool {
+  (self.focus_shown_)()
+}
+
+/// Whether what it opens is open (`aria-expanded="true"`): the slot's `expanded`, where it claims a trigger's slot that
+/// says one; never otherwise.
+pub fn Press::expanded(self : Press) -> Bool {
+  (self.expanded_)()
+}
+
+/// A pressable part in `parent` called `label`, `on_press` run as it is pressed, drawn by `look`: a `headless::button`,
+/// or, where it claims a trigger's slot that opens something, a `headless::disclosure` reporting the slot's
+/// `expanded`. Every shadcn part a person presses is made by this, so any of them can be a trigger.
+pub fn pressable(
+  parent : view::View,
+  label : () -> String,
+  on_press : () -> Unit,
+  look : (view::View, Press) -> Unit,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  match open_slot(parent) {
+    Some(slot) => {
+      let press = fn(_v : view::View) -> Unit {
+        on_press()
+        match slot.on_press {
+          Some(f) => f()
+          None => ()
+        }
+      }
+      match slot.expanded {
+        Some(open) =>
+        headless::disclosure(
+          parent,
+          label,
+          open,
+          press,
+          fn(v : view::View, d : headless::Disclosure) -> Unit {
+            claim(v, slot)
+            look(v, Press::{ hovered_: fn() -> Bool { d.hovered() }, pressed_: fn() -> Bool { d.pressed() }, focus_shown_: fn() -> Bool { d.focus_shown() }, expanded_: open })
+          },
+          disabled=disabled,
+          loc=loc,
+        )
+        None =>
+        headless::button(
+          parent,
+          label,
+          press,
+          fn(v : view::View, b : headless::Button) -> Unit {
+            claim(v, slot)
+            look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() }, expanded_: never })
+          },
+          disabled=disabled,
+          loc=loc,
+        )
+      }
+    }
+    None =>
+    headless::button(
+      parent,
+      label,
+      fn(_v : view::View) -> Unit { on_press() },
+      fn(v : view::View, b : headless::Button) -> Unit {
+        look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() }, expanded_: never })
+      },
+      disabled=disabled,
+      loc=loc,
+    )
+  }
+}
+
+/// A trigger in `parent` (`XxxTrigger` / `XxxClose`): `content` made in a box that provides `slot`. Where nothing in
+/// it claimed the slot, the box claims it itself, made pressable (a `headless::button` called `label`) where the slot
+/// has a press. Not yet read out as expanded or collapsed then, whatever the slot's `expanded` says:
+/// `headless::disclosure` has no `in_node` to make the box itself one (docs/invar-gaps.md); a trigger holding a
+/// pressable part (a Button) is read out through that part.
+pub fn trigger_node(parent : view::View, slot : TriggerSlot, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(b : view::View) -> Unit {
+    b.shrink(0.0)
+    trigger_ctx.provide_is(b, Some(slot))
+    content(b)
+    if slot.claimed.v is None {
+      claim(b, slot)
+      match slot.on_press {
+        Some(f) => headless::button(b, label, fn(_v : view::View) -> Unit { f() }, fn(_v : view::View, _b : headless::Button) -> Unit { () }, in_node=true)
+        None => b
+      }
+      ()
+    }
+  })
+}

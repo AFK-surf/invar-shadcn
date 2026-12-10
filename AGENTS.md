@@ -1,0 +1,131 @@
+# Working on `invar-shadcn` (for agents)
+
+Invar shadcn rebuilds [shadcn/ui](https://ui.shadcn.com)'s components in pure Pion on Invar, in the look ui.shadcn.com
+shows by default (the Nova style on the Radix base, neutral). Read this before adding or changing a component.
+
+## 1. What a component is
+
+- **shadcn's names, one to one.** Component and part names, and the values of `variant` / `size`, are shadcn's
+  (`Button` with `.Default` / `.Destructive` / `.Outline` / `.Secondary` / `.Ghost` / `.Link` by `.Xs` / `.Sm` /
+  `.Default` / `.Lg` / `.Icon*`; `Card`, `CardHeader`, `CardTitle`, ...): people and agents who know shadcn already know
+  this library. Sizes and density are shadcn's own (desktop and web), never enlarged for touch.
+- **Read the source for the measures.** The class lists of `apps/v4/registry/bases/radix/ui/*.tsx` and the style's
+  `apps/v4/registry/styles/style-<style>.css` (MIT) give every height, padding, radius, colour and duration; restate
+  them, never guess. Note the source in `THIRD_PARTY_NOTICES.md`.
+- **Icons by their Lucide name.** `shadcn_parts::lucide(parent, "chevron-down", ...)` draws any icon shadcn's radix
+  components and examples name (`gen_lucide.py --scan` took them all in; an icon costs a binary its path text alone,
+  some 150 bytes); another goes in with `gen_lucide.py --add`.
+- **`opacity-*` is a group.** CSS's `opacity` on an element (`disabled:opacity-50`, an overlay's `fade-in`) fades it
+  and all it holds once, as one picture: `View::group_alpha`, never `View::alpha` (that fades each part on its own,
+  so white words on a half-faded ground turn grey). Tests read it with `shadcn_parts::group_layers`.
+- **`currentColor` and inline icons.** A part whose words have a colour (a Button, a Badge, an Alert, a menu item)
+  gives it to what it holds with `shadcn_parts::provide_text_ink`; an icon, a spinner or a key made in it takes it by
+  default (`shadcn_parts::text_ink`; `lucide` does). A part that tightens its padding beside an icon
+  (`has-data-[icon=inline-start]:pl-2`) counts them with `shadcn_parts::inline_icons`, and a part made in it that is
+  such an icon says so with `shadcn_parts::inline_icon(v, .Start)` (shadcn's `data-icon="inline-start"`).
+- **Parts that know of each other go through slots.** shadcn's `in-data-[slot=…]` and `has-data-[slot=…]` /
+  `has-data-[icon=…]` / `has-data-[size=…]`: an ancestor says its slot (`shadcn_parts::slot`) or counts a name
+  (`holds`, read with `Holds::any` / `count`, followed as parts come and go), a part asks (`in_slot`, read once as it
+  is made: a part moved under other ancestors is not asked again) or says it is one (`mark`); the nearest ancestor of
+  a name is the one. A name is a `shadcn_parts::SlotName`, `SlotName::slot("kbd")` (`data-slot`) or
+  `SlotName::attr("size", "sm")` (any `data-<attr>`), made once as a constant: in `shadcn_parts` when two or more
+  categories use it (`slot_kbd`, `icon_inline_start`, ...), else in the category's own package; components refer to
+  the constant, never write the words again. No category makes a context of its own for this.
+- **Reuse before writing.** Behaviour comes from `invar/headless` (`headless::button`, `TextField`, `dialog`,
+  `selector`, `overlay`, ...), placement from `View::beside`, motion from `invar/motion`. Parts two or more packages
+  share (the focus ring, Lucide icons, words, the press nudge, overlay presence, the floating layer, the craft gate,
+  test probes) live in `packages/shadcn_parts` and nowhere else. Missing framework primitives and behaviour bugs go
+  upstream into `AFK-surf/invar` first, never as a workaround here.
+- **Lines as a browser sets them.** An app of this library calls `ui::set_web_lines(true)` once as it starts: Invar's
+  native line setting grows a line shorter than its face (`leading-none`) and seats its glyphs differently from CSS.
+  The parity pictures are drawn so; a test that measures words of such a line gives its Tester the face's metrics
+  (`Tester::tree(text=...)`) and `begun=fn() { ui::set_web_lines(true) }` (`dialog_lines_test.pion`).
+- **Triggers take any child (`asChild`).** A component's `XxxTrigger` / `XxxClose` is `shadcn_parts::trigger_node`
+  with a `TriggerSlot`: the owner binds its behaviour to the claimant (`bind`: anchor, opener, hover, context press),
+  and gives `on_press` / `expanded` where a press opens or closes it. Every part a person presses is made by
+  `shadcn_parts::pressable`, so the first such part inside a trigger claims it (deeper ones do not); with none, the
+  trigger's own box does. Keep a `label` shorthand beside the children. Never give a component its own press-to-open
+  wiring outside the slot.
+- **Two entry points.** A `*_node(parent, ...) -> view::View` builder taking getters (`() -> T`) and a PascalCase
+  Pion-JSX tag whose props use `into x~ : view::Live[T]` + `x_by? : () -> T` and leading-dot enums. Run
+  `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag, the package's types its signature names, and
+  what the package marks `// @facade` on the line before it (doc lines and attributes may come between): a function that makes a
+  prop's value (`text_piece(...)` for a `pieces` prop), a type an app names. An app imports `shadcn` alone.
+- **A style is data.** Every measure that changes with the style (heights, paddings, radius steps, type, gaps,
+  shadows, durations, alphas of colour mixes) is a field of `shadcn_tokens::ShadcnScale`, read through
+  `shadcn_tokens::tokens(v)` inside bindings or `tokens_now(v)` at creation; colours come from the theme's palette. A
+  component holds no literal of its own: another style is another `ShadcnScale` value, never a change to a component
+  (`button_measures_are_the_styles_data`).
+- **One category, its own files.** Components are grouped as actions, forms, surfaces, overlays, navigation and data
+  (packages `shadcn_<category>`). A new component touches only its category's files: its package, its scale in
+  `shadcn_tokens/src/scale_<category>.pion` (a struct and a field of `<Category>Scale`), its parity cases in
+  `scripts/cases/<category>.mjs` and their twins in `packages/shadcn_shots/src/parity_<category>.pion`, its section of
+  its wave's `docs/parity/<wave>.md`; then it regenerates (`python3 scripts/gen_facade.py`: the facade and the README's
+  table). A category's first component adds its package to the workspace's members, to `gen_facade.py`'s list, and to the
+  `[dependencies]` of `packages/shadcn/pion.toml` and `packages/shadcn_shots/pion.toml` (`gen_facade.py` stops with
+  what the facade's `pion.toml` lacks).
+- **Corners are shadcn's.** The concentric-corner rule belongs to Apple-style UIs; it does not apply here.
+- **Room and focus.** Visuals keep shadcn's sizes; a press reaches a small control from round it (Invar's press reach).
+  Keyboard focus draws the ring (`shadcn_parts::focus_ring`, `focus-visible` only: never on a pointer press, always on
+  a text input that has the keys).
+- **Motion.** Overlays come and go as shadcn's `animate-in` / `animate-out` do (their duration, CSS's `ease`, fade and
+  zoom from 95 %, the side's slide); reduced motion (`tokens.reduced_motion`) keeps the fade and drops the movement.
+  Every overlay is shown with `shadcn_parts::overlay_show` (its changes told as `view::transition`s: a tree that moves
+  only for a cause said, as `ui::run` and the Tester make it, lets a plain `View::show` go at once).
+
+## 2. Gates (all must pass before a PR)
+
+- Unit tests with `ui::Tester` for every component: pointer, keyboard and state transitions, disabled paths, and
+  `shadcn_parts::assert_craft(t, label)` in each state that settles, light and dark. It is the only craft entry point;
+  never `Tester::audit` / `light_audit` / `assert_clean`. Anything that moves runs open and close frame by frame
+  (`t.frame(ms=16.0)`) and asserts no single-frame jump, and that each way has frames part of the way (a fade read
+  with `shadcn_parts::group_alpha_over`: a node's own `alpha` does not show a group's). A test given as evidence says
+  whether it fails with the behaviour it pins taken out; take it out and run it once.
+- `pionc fmt --check`, `pionc check`, `pionc test` on the workspace; iterate on one package
+  (`pionc test --package <pkg>`) and run the whole workspace once before pushing.
+- Generated files are current: `python3 scripts/gen_tokens.py --check`, `gen_lucide.py --check`,
+  `gen_facade.py --check`; `python3 scripts/check_hygiene.py`.
+- **Pixel parity with the live reference.** Every difference from ui.shadcn.com is one kept on purpose, never one
+  missed.
+  1. Add the cases to `scripts/cases/<category>.mjs` (each control in each state), and the component to its wave in
+     that file's `export const WAVES = {"<wave>": ["<slug>", ...]};` (JSON; a category's own wave is named after it,
+     `surfaces`, with its doc `docs/parity/surfaces.md`). Take the reference once: `node scripts/capture_ref.mjs --slug
+     <slug>` (local Chrome over the DevTools protocol, no npm packages; never `playwright install` on a shared
+     machine). A state the page cannot reach is set by script and marked `forced`. Every `<img>` in a case's element is
+     kept as the browser drew it, alone, in `<slug>/<theme>/img/<case>-<n>.png` (its source, box and styles in
+     `metrics.json`'s `images`); the twin shows that file (`ref_image(n)` in `packages/shadcn_shots`).
+  2. Add the twin of every case to `packages/shadcn_shots/src/parity_<category>.pion` (same words, icon, variant, size, state)
+     and draw them: `SHADCN_SHOTS_OUT=<dir> $PIONC run packages/shadcn_shots` (Geist from the reference's `fonts`, or
+     `SHADCN_FONT_DIR`: without it nothing is drawn and the run fails). A twin's top left goes where the reference's
+     control is in its cell (`controlAt`); a body that is not the control measured says `centred=true` or `place`.
+  3. Compare: `python3 scripts/parity_report.py --wave <wave> --cand <dir>`; it writes `shots/parity/` sheets
+     (reference | Invar | heat map) and per-case metrics (an `INK` line where a word or icon box holds far less ink
+     than the reference's, something not drawn; an `INK COLOUR` line where its ink's mean colour is off, words drawn
+     paler or in another colour); `scripts/pixel_compare.py` compares any two pictures. The pictures
+     for people: `--overview`, one sheet a component and theme (`<wave>-overview-<slug>-<theme>.png`, the reference's
+     cells above Invar's, rows at most 5000 pixels wide).
+  4. Read every row yourself. Fix each miss in the component (height, padding, radius, edge, ground, ink, type size and
+     weight, icon size and stroke, gap, shadow, disabled look, focus ring) with a unit test pinning the value.
+  5. Write `docs/parity/<wave>.md`: method, metrics, what was fixed, and every difference kept with its measured size
+     and why. Never commit `shots/` pictures (regenerated from the commands; `.gitignore` keeps them out).
+- One set of parity tools: give the shared scripts a case or a flag, never add a wave's own script.
+
+## 3. Repository rules
+
+- Write calls that return no `Result` as plain statements (`root.gap(8.0)`): no `|> ignore`, no `let _ =` (Invar's
+  own rule).
+- Reference and Invar pictures are both drawn on macOS, so the words are rasterised by the same system (the reference
+  in a local Chrome, Invar with Apple Metal).
+- Public MIT repository: no machine names, private paths, internal product names, tool or model names or personal
+  data in code, comments, commits or PRs (`python3 scripts/check_hygiene.py` catches the mechanical cases).
+- `AFK-surf/invar` is pinned to one revision in `pion.toml` (`[workspace.dependencies]`) and
+  `packages/shadcn_shots/pion.toml`; bump both together and keep `PION_SHA` in CI on the Pion revision that invar
+  revision's own CI uses.
+- CI: one job per OS, `timeout-minutes: 3`, aiming at 60 s; never split jobs or shard to dodge the limit. Only `main`
+  saves caches (pull requests restore them) and `main` runs are never cancelled; the `ci-policy` job runs the org's
+  pinned CI policy linter over `.github/workflows` on every push.
+- Generated files: `packages/shadcn_tokens/src/palette_gen.pion` (`scripts/gen_tokens.py` from
+  `scripts/upstream/*.css`), `packages/shadcn_parts/src/lucide_gen.pion` (`scripts/gen_lucide.py` from
+  `scripts/upstream/lucide.json`), `packages/shadcn/src/shadcn.pion` and README.md's table of components (`scripts/gen_facade.py`). Edit the inputs, never
+  the outputs.
+- One complete feature a pull request, its tests with it; run every local gate before pushing.

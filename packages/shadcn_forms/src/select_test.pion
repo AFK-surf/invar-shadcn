@@ -1,0 +1,290 @@
+import "headless_core"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn fruits(root : view::View, dark : Bool, reduced : Bool, value : signals::Ref[String], off : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} reduced_motion={reduced} ground>
+    <ui::Col pad={24.0} gap={12.0}>
+      <Select label="Fruit" disabled_by=>{ off.get() } on_value_change={fn(v : String) -> Unit { value.v = v }}>
+        <SelectTrigger>
+          <SelectValue placeholder="Select a fruit" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            <SelectLabel text="Fruits" />
+            <SelectItem value="apple" text="Apple" />
+            <SelectItem value="banana" text="Banana" />
+            <SelectItem value="blueberry" text="Blueberry" />
+            <SelectItem value="grapes" text="Grapes" disabled />
+            <SelectItem value="pineapple" text="Pineapple" />
+          </SelectGroup>
+          <SelectSeparator />
+          <SelectGroup>
+            <SelectLabel text="Vegetables" />
+            <SelectItem value="carrot" text="Carrot" />
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+/// The content panel: the drawn node with the popover ground, a hairline ring and the 10 pt corners.
+fn panel(t : ui::Tester) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.ring.0 == 1.0 && d.radius == 10.0 && d.shadow.0 > 0.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+fn trigger(t : ui::Tester) -> view::Drawn {
+  shadcn_parts::need(t, "Fruit", role=view::Role::Combobox)
+}
+
+fn row_of(t : ui::Tester, words : String) -> view::Drawn {
+  shadcn_parts::need(t, words, role=view::Role::Option)
+}
+
+test "select_trigger_and_content_measure_paint_and_pass_craft" {
+  for dark in [false, true] {
+    let value = ui::ref_new("")
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { fruits(root, dark, false, value, off) }, w=640.0, h=480.0)
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    let tr = trigger(t)
+    debug_assert(tr.h == 32.0 && tr.radius == 10.0 && tr.edge == (1.0, p.input), "h-8 rounded-lg border-input: \{tr.h} \{tr.radius}")
+    match shadcn_parts::words_node(t, "Select a fruit") {
+      Some(w) => debug_assert(w.ink == p.muted_foreground && w.x == tr.x + 11.0, "the placeholder: muted, pl-2.5 in")
+      None => debug_assert(false, "no placeholder")
+    }
+    shadcn_parts::assert_craft(t, "select closed dark=\{dark}")
+    t.click(view::Role::Combobox, label="Fruit")
+    shadcn_parts::run_ms(t, 200.0)
+    let pn = match panel(t) {
+      Some(d) => d
+      None => {
+        debug_assert(false, "a press opens it\n\{shadcn_parts::dump(t)}")
+        t.drawn()[0]
+      }
+    }
+    debug_assert(pn.y == tr.y + tr.h + 4.0, "4 under the trigger: \{pn.y - tr.y - tr.h}")
+    debug_assert(pn.w >= 144.0 && pn.w >= tr.w, "min-w-36 and the trigger's width: \{pn.w}")
+    debug_assert(pn.ground == p.popover && pn.alpha == 1.0, "bg-popover, settled")
+    let apple = row_of(t, "Apple")
+    debug_assert(apple.h == 28.0 && apple.x == pn.x + 4.0 && apple.w == pn.w - 8.0, "an item: 28 high, p-1 in: \{apple.h} \{apple.x - pn.x}")
+    match shadcn_parts::words_node(t, "Fruits") {
+      Some(l) => debug_assert(l.ink == p.muted_foreground && l.words_look.size == 12.0, "the group label: text-xs muted")
+      None => debug_assert(false, "no group label")
+    }
+    shadcn_parts::assert_craft(t, "select open dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "select_pointer_chooses_and_marks_the_choice" {
+  let value = ui::ref_new("")
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { fruits(root, false, false, value, off) }, w=640.0, h=480.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  // The pointer: open, choose, the trigger shows it, the check marks it.
+  t.click(view::Role::Combobox, label="Fruit")
+  shadcn_parts::run_ms(t, 200.0)
+  t.click(view::Role::Option, label="Banana")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(value.v == "banana" && panel(t).is_none(), "a press chooses and closes: \{value.v}")
+  debug_assert(shadcn_parts::words_node(t, "Banana").is_some(), "the trigger shows the choice")
+  // Chosen by the pointer, the keys go on from the trigger, its focus not shown (no ring on a pointer's act).
+  let focused = match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+  debug_assert(focused == "Fruit" && shadcn_parts::ring_on(t, trigger(t)).is_none(), "the focus back on the trigger, unshown: \{focused}")
+  t.click(view::Role::Combobox, label="Fruit")
+  shadcn_parts::run_ms(t, 200.0)
+  let banana = row_of(t, "Banana")
+  let mut checked = false
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.w == 16.0 && d.x + d.w == banana.x + banana.w - 8.0 {
+      checked = true
+    }
+  }
+  debug_assert(checked, "the chosen item carries the check at right-2\n\{shadcn_parts::dump(t)}")
+  debug_assert(shadcn_parts::ground_in(t, banana, p.accent).is_some(), "it opens on the chosen item, highlighted")
+  // A press on a disabled item does nothing and keeps it open.
+  let grapes = row_of(t, "Grapes")
+  // `data-disabled:opacity-50`: the item as a group at half (its words and check whole inside it), the only half layer.
+  let (layers, _) = shadcn_parts::group_layers(t)
+  debug_assert(grapes.alpha == 1.0 && layers.contains(0.5), "disabled at half, as a group: \{layers.length()} layers")
+  t.press_at(grapes.x + 10.0, grapes.y + 10.0)
+  t.release(grapes.x + 10.0, grapes.y + 10.0)
+  t.frame()
+  debug_assert(value.v == "banana" && panel(t).is_some(), "a disabled item takes nothing, and keeps it open")
+  // A press on its ground (its padding, a label) keeps it open; a press outside closes it, choosing nothing.
+  let fruits_label = shadcn_parts::words_node(t, "Fruits").unwrap_or(grapes)
+  t.press_at(fruits_label.x + 2.0, fruits_label.y + 2.0)
+  t.release(fruits_label.x + 2.0, fruits_label.y + 2.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_some(), "a press on its own label keeps it open")
+  t.press_at(600.0, 460.0)
+  t.release(600.0, 460.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_none() && value.v == "banana", "a press outside closes it, choosing nothing")
+  t.dispose()
+}
+
+test "select_keyboard_typeahead_outside_press_and_disabled" {
+  let value = ui::ref_new("")
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { fruits(root, false, false, value, off) }, w=640.0, h=480.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  // The keys: Tab to the trigger, ↓ opens on the first item, ↓ ↓ ↓ skips the disabled Grapes, Enter chooses.
+  t.tab()
+  t.frame()
+  shadcn_parts::assert_craft(t, "trigger focused")
+  t.key(ui::key_code_down)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_some(), "↓ opens it")
+  debug_assert(shadcn_parts::ground_in(t, row_of(t, "Apple"), p.accent).is_some(), "on the first item")
+  for _i in 0..<3 {
+    t.key(ui::key_code_down)
+    t.frame()
+  }
+  debug_assert(shadcn_parts::ground_in(t, row_of(t, "Pineapple"), p.accent).is_some(), "↓ ↓ ↓: Banana, Blueberry, Pineapple (Grapes is disabled)")
+  t.key(ui::key_enter)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(value.v == "pineapple" && panel(t).is_none(), "Enter chooses and closes: \{value.v}")
+  debug_assert(shadcn_parts::words_node(t, "Pineapple").is_some(), "the trigger shows the choice")
+  // Home / End and Escape.
+  t.key(ui::key_code_down)
+  shadcn_parts::run_ms(t, 200.0)
+  t.key(ui::key_code_end)
+  t.frame()
+  debug_assert(shadcn_parts::ground_in(t, row_of(t, "Carrot"), p.accent).is_some(), "End: the last item")
+  t.key(ui::key_code_home)
+  t.frame()
+  debug_assert(shadcn_parts::ground_in(t, row_of(t, "Apple"), p.accent).is_some(), "Home: the first item")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_none() && value.v == "pineapple", "Escape closes it, the choice kept")
+  // Typeahead on the closed trigger: "c" picks Carrot, "b" Banana, "b" again Blueberry.
+  t.key(headless_core::key_char_base + 99)
+  t.frame()
+  debug_assert(value.v == "carrot", "a letter on the closed trigger picks by its start: \{value.v}")
+  // (past the typeahead's half second: a new search)
+  shadcn_parts::run_ms(t, 600.0)
+  t.key(headless_core::key_char_base + 98)
+  t.frame()
+  debug_assert(value.v == "banana", "b: Banana: \{value.v}")
+  t.key(headless_core::key_char_base + 98)
+  t.frame()
+  debug_assert(value.v == "blueberry", "b again: the next starting with b: \{value.v}")
+  // A press outside closes it.
+  t.key(ui::key_code_down)
+  shadcn_parts::run_ms(t, 200.0)
+  t.press_at(600.0, 460.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_none(), "a press outside closes it")
+  // Disabled: no key or press opens it, at half opacity.
+  off.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  t.key(ui::key_code_down)
+  t.press_at(trigger(t).x + 10.0, trigger(t).y + 10.0)
+  shadcn_parts::run_ms(t, 200.0)
+  let (layers, _) = shadcn_parts::group_layers(t)
+  debug_assert(panel(t).is_none() && trigger(t).alpha == 1.0 && layers == [0.5], "disabled opens nothing, at half as a group: \{layers.length()} layers")
+  shadcn_parts::assert_craft(t, "disabled")
+  t.dispose()
+}
+
+fn frames_of(t : ui::Tester, n : Int) -> Array[(Double, Double, Double, Double, Double)] {
+  let out : Array[(Double, Double, Double, Double, Double)] = []
+  for _i in 0..<n {
+    t.frame(ms=16.0)
+    // Its opacity is a group's (`View::group_alpha`: no single node's `alpha` shows it): the group layer holding the
+    // panel, whole where none does; none while the panel is not drawn.
+    match panel(t) {
+      Some(d) => out.push((shadcn_parts::group_alpha_over(t, d), d.x, d.y, d.w, d.h))
+      None => out.push((0.0, 0.0, 0.0, 0.0, 0.0))
+    }
+  }
+  out
+}
+
+/// Whether some frame of `a` is drawn part of the way in (or out): `0 < alpha < 1`.
+fn on_its_way(a : Array[(Double, Double, Double, Double, Double)]) -> Bool {
+  for f in a {
+    if f.0 > 0.0 && f.0 < 1.0 {
+      return true
+    }
+  }
+  false
+}
+
+fn frs(a : Array[(Double, Double, Double, Double, Double)]) -> String {
+  let mut s = ""
+  for f in a {
+    s = s + "a\{f.0} x\{f.1} y\{f.2} w\{f.3} h\{f.4}; "
+  }
+  s
+}
+
+test "select_motion_open_and_close_frame_by_frame" {
+  for reduced in [false, true] {
+    let value = ui::ref_new("")
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { fruits(root, false, reduced, value, off) }, w=640.0, h=480.0)
+    t.click(view::Role::Combobox, label="Fruit")
+    let opening = frames_of(t, 12)
+    let last = opening[opening.length() - 1]
+    debug_assert(last.0 == 1.0, "in within 12 frames: \{frs(opening)}")
+    // `fade-in-0`: drawn part of the way in on some frame (reduced motion keeps the fade).
+    debug_assert(on_its_way(opening), "fades in, some frame part of the way: \{frs(opening)}")
+    let first = opening[0]
+    if reduced {
+      debug_assert(first.3 == last.3 && first.2 == last.2, "reduced: a fade alone: \{frs(opening)}")
+    } else {
+      debug_assert(first.3 < last.3 && first.2 < last.2, "zooms from 95 % and slides down: \{frs(opening)}")
+    }
+    for i in 1..<opening.length() {
+      let a = opening[i - 1]
+      let b = opening[i]
+      debug_assert(b.0 >= a.0 && b.0 - a.0 <= 0.5, "fades in without a jump at \{i}: \{frs(opening)}")
+      if a.0 > 0.0 {
+        debug_assert((b.2 - a.2).abs() <= 4.0 && (b.3 - a.3).abs() <= 6.0, "no jump at \{i}: \{frs(opening)}")
+      }
+    }
+    t.key(ui::key_escape)
+    let closing = frames_of(t, 12)
+    debug_assert(closing[closing.length() - 1].0 == 0.0, "gone within 12 frames: \{frs(closing)}")
+    // `fade-out-0`: still drawn as it goes, part of the way out on some frame, gone only after.
+    debug_assert(closing[0].0 > 0.0 && on_its_way(closing), "fades out, drawn on its way: \{frs(closing)}")
+    for i in 1..<closing.length() {
+      let a = closing[i - 1]
+      let b = closing[i]
+      debug_assert(b.0 <= a.0 && a.0 - b.0 <= 0.5, "fades out without a jump at \{i}: \{frs(closing)}")
+      if b.0 > 0.0 {
+        debug_assert((b.2 - a.2).abs() <= 4.0 && (b.3 - a.3).abs() <= 6.0, "no jump closing at \{i}: \{frs(closing)}")
+      }
+    }
+    // On its way out it is drawn yet takes no press: a press where an item was chooses nothing.
+    t.click(view::Role::Combobox, label="Fruit")
+    shadcn_parts::run_ms(t, 200.0)
+    let item = match t.drawn_by_name("Banana", role=view::Role::Option) {
+      Some(d) => d
+      None => t.drawn()[0]
+    }
+    t.key(ui::key_escape)
+    t.frame(ms=16.0)
+    debug_assert(panel(t).is_some(), "on its way out it is still drawn")
+    t.press_at(item.x + 10.0, item.y + item.h * 0.5)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(value.v == "" && panel(t).is_none(), "a leaving content chooses nothing, and is let go once out: \{value.v}")
+    t.dispose()
+  }
+}

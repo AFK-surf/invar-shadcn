@@ -1,0 +1,178 @@
+// How parts know of each other, as shadcn's classes do: a part inside a slot of some name reads that it is
+// (`in-data-[slot=tooltip-content]:…`), and a part reads whether it holds parts of some name (`has-data-[slot=kbd]:
+// pr-1.5`, `has-data-[icon=inline-start]:pl-2`). An ancestor says its slot (`slot`) or that it counts a name
+// (`holds`); a part asks (`in_slot`) or says it is one (`mark`). Each looks to the nearest ancestor of that name: one
+// that says the same name again shadows the one above it for all it holds. The names are shadcn's own `data-slot` /
+// `data-icon` values (any `data-<attr>`), as constants (`SlotName`): the words only where the constant is made.
+
+import "signals"
+import "ui"
+import "view"
+
+/// A name parts look for: shadcn's `data-<attr>="<value>"` (`data-slot="kbd"`, `data-icon="inline-start"`,
+/// `data-size="sm"`), equal where both are. Made once as a constant where it is used (here when two or more
+/// categories use it, else in the category's own package), and referred to by that constant: the words of a name are
+/// written only where its constant is.
+#derive(Eq)
+pub struct SlotName {
+  attr : String
+  value : String
+}
+
+/// `data-slot="<value>"`.
+pub fn SlotName::slot(value : String) -> SlotName {
+  SlotName::{ attr: "slot", value }
+}
+
+/// `data-<attr>="<value>"` (`attr("size", "sm")` for `has-data-[size=sm]`).
+pub fn SlotName::attr(attr : String, value : String) -> SlotName {
+  SlotName::{ attr, value }
+}
+
+/// What shadcn writes: `data-<attr>="<value>"`.
+pub fn SlotName::to_string(self : SlotName) -> String {
+  "data-\{self.attr}=\"\{self.value}\""
+}
+
+/// `data-icon="inline-start"`: an icon at the start of a part's words.
+pub let icon_inline_start : SlotName = SlotName::attr("icon", "inline-start")
+
+/// `data-icon="inline-end"`: an icon at the end of a part's words.
+pub let icon_inline_end : SlotName = SlotName::attr("icon", "inline-end")
+
+/// `data-slot="kbd"`.
+pub let slot_kbd : SlotName = SlotName::slot("kbd")
+
+/// `data-slot="tooltip-content"`.
+pub let slot_tooltip_content : SlotName = SlotName::slot("tooltip-content")
+
+/// `data-slot="button"`.
+pub let slot_button : SlotName = SlotName::slot("button")
+
+/// `data-slot="button-group"`.
+pub let slot_button_group : SlotName = SlotName::slot("button-group")
+
+/// `data-slot="input-group"`.
+pub let slot_input_group : SlotName = SlotName::slot("input-group")
+
+/// `data-slot="select-trigger"`.
+pub let slot_select_trigger : SlotName = SlotName::slot("select-trigger")
+
+/// `data-slot="card"`.
+pub let slot_card : SlotName = SlotName::slot("card")
+
+/// `data-slot="dropdown-menu-content"`.
+pub let slot_dropdown_menu_content : SlotName = SlotName::slot("dropdown-menu-content")
+
+/// `data-slot="item"`.
+pub let slot_item : SlotName = SlotName::slot("item")
+
+/// What an ancestor counts of a name: how many parts of it it holds now.
+pub struct Holds {
+  n : signals::Signal[Int]
+}
+
+/// Whether it holds any part of the name now (followed).
+pub fn Holds::any(self : Holds) -> Bool {
+  self.n.get() > 0
+}
+
+/// How many parts of the name it holds now (followed).
+pub fn Holds::count(self : Holds) -> Int {
+  self.n.get()
+}
+
+/// One name's entry down a subtree: the slot it is in (none: not in one), and what counts it (none: nothing).
+struct Entry {
+  name : SlotName
+  in_slot : Bool
+  holds : Option[signals::Signal[Int]]
+}
+
+fn no_entries() -> Array[Entry] {
+  []
+}
+
+fn same_entries(a : Array[Entry], b : Array[Entry]) -> Bool {
+  physical_equal(a, b)
+}
+
+let slots_ctx : ui::Context[Array[Entry]] = ui::Context::new(no_entries, same=same_entries)
+
+/// The entry of `name` above `v`: its ancestors' alone, whatever `v` says of itself (a group nested in one of its
+/// own kind counts in the outer one, not in itself).
+fn entry_above(v : view::View, name : SlotName) -> Option[Entry] {
+  match v.parent() {
+    Some(p) => entry_of(p, name)
+    None => None
+  }
+}
+
+fn entry_of(v : view::View, name : SlotName) -> Option[Entry] {
+  for e in slots_ctx.untracked(v) {
+    if e.name == name {
+      return Some(e)
+    }
+  }
+  None
+}
+
+/// `v` and all it holds have `e` for its name, the rest of what is above as it is.
+fn put(v : view::View, e : Entry) -> Unit {
+  let out : Array[Entry] = [e]
+  for x in slots_ctx.untracked(v) {
+    if x.name != e.name {
+      out.push(x)
+    }
+  }
+  slots_ctx.provide_is(v, out)
+}
+
+/// `v` is the slot `name` for all it holds (`data-slot="tooltip-content"`): what `in_slot` asks. Said before what it
+/// holds is made.
+pub fn slot(v : view::View, name : SlotName) -> Unit {
+  let held = match entry_of(v, name) {
+    Some(e) => e.holds
+    None => None
+  }
+  put(v, Entry::{ name, in_slot: true, holds: held })
+}
+
+/// Whether `v` is in the slot `name` (`in-data-[slot=…]`): the nearest ancestor saying it (`v` itself not one). Read once, as `v` is made
+/// (where it is then); a part moved under other ancestors later is not asked again.
+pub fn in_slot(v : view::View, name : SlotName) -> Bool {
+  match entry_above(v, name) {
+    Some(e) => e.in_slot
+    None => false
+  }
+}
+
+/// `v` counts the parts of `name` made in it (`has-data-[slot=kbd]`), nearer counts of the same name excepted (a
+/// part that says `holds` of it again keeps its own). Said before what it holds is made; read with `Holds::any` /
+/// `count`, followed as they come and go.
+pub fn holds(v : view::View, name : SlotName) -> Holds {
+  let n = signals::signal(0)
+  let was = match entry_of(v, name) {
+    Some(e) => e.in_slot
+    None => false
+  }
+  put(v, Entry::{ name, in_slot: was, holds: Some(n) })
+  Holds::{ n, }
+}
+
+/// `v` is a part of `name` (`data-slot="kbd"`, `data-icon="inline-start"`): counted by the nearest ancestor that
+/// `holds` it (`v` itself not one, though it `holds` the name for what it holds), while `v` is there.
+pub fn mark(v : view::View, name : SlotName) -> Unit {
+  match entry_above(v, name) {
+    Some(e) =>
+    match e.holds {
+      Some(n) => {
+        n.update(fn(k : Int) -> Int { k + 1 })
+        v.owns(fn() { n.update(fn(k : Int) -> Int { k - 1 }) })
+        ()
+      }
+      None => ()
+    }
+    None => ()
+  }
+}

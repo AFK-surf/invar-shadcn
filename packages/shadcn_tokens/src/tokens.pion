@@ -1,0 +1,333 @@
+// shadcn/ui design tokens: the theme's CSS variables (generated, palette_gen.pion), the style's scale (every measure a
+// component reads: heights, paddings, radius steps, type, gaps, shadows, motion), and the motion they make. A style is
+// data: another one (Vega, the classic look) is another `ShadcnScale` value, never a change to a component.
+
+import "color"
+import "motion"
+import "ui"
+
+/// Light or dark (shadcn's `.dark` class).
+#derive(Eq)
+pub enum ShadcnMode {
+  Light
+  Dark
+}
+
+/// The base colour a theme is built on (shadcn's `baseColor`).
+#derive(Eq)
+pub enum ShadcnBaseColor {
+  Neutral
+}
+
+/// Every base colour carried, in the order upstream lists them.
+pub fn ShadcnBaseColor::all() -> Array[ShadcnBaseColor] {
+  [Neutral]
+}
+
+/// The base colour's name as shadcn writes it (`"neutral"`).
+pub fn ShadcnBaseColor::name(self : ShadcnBaseColor) -> String {
+  match self {
+    Neutral => "neutral"
+  }
+}
+
+/// The style: how dense, how round, how components are drawn (shadcn's `style`). Nova is ui.shadcn.com's default.
+#derive(Eq)
+pub enum ShadcnStyle {
+  Nova
+}
+
+/// The style's name as shadcn writes it (`"nova"`).
+pub fn ShadcnStyle::name(self : ShadcnStyle) -> String {
+  match self {
+    Nova => "nova"
+  }
+}
+
+/// The theme's colours, one per shadcn CSS variable (`--card-foreground` is `card_foreground`), sRGB 0xRRGGBBAA.
+#derive(Eq)
+pub struct ShadcnPalette {
+  pub background : Int64
+  pub foreground : Int64
+  pub card : Int64
+  pub card_foreground : Int64
+  pub popover : Int64
+  pub popover_foreground : Int64
+  pub primary : Int64
+  pub primary_foreground : Int64
+  pub secondary : Int64
+  pub secondary_foreground : Int64
+  pub muted : Int64
+  pub muted_foreground : Int64
+  pub accent : Int64
+  pub accent_foreground : Int64
+  pub destructive : Int64
+  pub border : Int64
+  pub input : Int64
+  pub ring : Int64
+  pub chart_1 : Int64
+  pub chart_2 : Int64
+  pub chart_3 : Int64
+  pub chart_4 : Int64
+  pub chart_5 : Int64
+  pub sidebar : Int64
+  pub sidebar_foreground : Int64
+  pub sidebar_primary : Int64
+  pub sidebar_primary_foreground : Int64
+  pub sidebar_accent : Int64
+  pub sidebar_accent_foreground : Int64
+  pub sidebar_border : Int64
+  pub sidebar_ring : Int64
+}
+
+/// A corner radius as a `rounded-*` class says it: `step` times the theme's `--radius` (`rounded-lg` 1.0,
+/// `rounded-md` 0.8, `rounded-xl` 1.4), held to `cap` points where one is given (`rounded-[min(var(--radius-md),10px)]`).
+#derive(Eq)
+pub struct Radius {
+  pub step : Double
+  pub cap : Double
+}
+
+/// `step` times the theme's radius, no cap.
+pub fn Radius::of(step : Double) -> Radius {
+  Radius::{ step, cap: 0.0 }
+}
+
+/// `step` times the theme's radius, at most `cap` points.
+pub fn Radius::capped(step : Double, cap : Double) -> Radius {
+  Radius::{ step, cap }
+}
+
+/// The radius in points on a theme whose `--radius` is `base`.
+pub fn Radius::at(self : Radius, base : Double) -> Double {
+  let r = base * self.step
+  if self.cap > 0.0 && r > self.cap { self.cap } else { r }
+}
+
+/// A type step: its size and its line's height in points (`text-sm`: 14 / 20).
+#derive(Eq)
+pub struct TextStep {
+  pub size : Double
+  pub line : Double
+}
+
+/// A box shadow as Invar draws one: its blur sigma, how far down, its colour (`shadow-md`).
+#derive(Eq)
+pub struct Shadow {
+  pub sigma : Double
+  pub dy : Double
+  pub ink : Int64
+}
+
+/// Every measure a style gives its components. Components read these and never a literal of their own.
+#derive(Eq)
+pub struct ShadcnScale {
+  pub text_xs : TextStep
+  pub text_sm : TextStep
+  pub text_base : TextStep
+  pub weight_normal : Int
+  pub weight_medium : Int
+  /// Letter spacing in points (0: the face's own).
+  pub tracking : Double
+  /// A control's edge (`border`).
+  pub border : Double
+  /// The focus ring: `focus-visible:ring-3 ring-ring/50` and `border-ring`.
+  pub ring : Double
+  pub ring_alpha : Double
+  /// `aria-invalid:ring-destructive/20` (dark `/40`).
+  pub invalid_ring_alpha : (Double, Double)
+  /// `dark:aria-invalid:border-destructive/50`.
+  pub invalid_edge_dark : Double
+  /// `disabled:opacity-50`.
+  pub disabled_alpha : Double
+  /// `active:translate-y-px`.
+  pub press_dy : Double
+  /// A control's colour change (`transition-all`, Tailwind's 150 ms).
+  pub control_ms : Double
+  /// Each category's own (scale_<category>.pion).
+  pub actions : ActionsScale
+  pub forms : FormsScale
+  pub surfaces : SurfacesScale
+  pub overlays : OverlaysScale
+  pub navigation : NavigationScale
+  pub data : DataScale
+}
+
+/// The scale of `style`.
+pub fn ShadcnScale::of(style : ShadcnStyle) -> ShadcnScale {
+  let common = match style {
+    Nova => nova_common()
+  }
+  {
+    ..common,
+    actions: ActionsScale::of(style),
+    forms: FormsScale::of(style),
+    surfaces: SurfacesScale::of(style),
+    overlays: OverlaysScale::of(style),
+    navigation: NavigationScale::of(style),
+    data: DataScale::of(style),
+  }
+}
+
+// The type steps and radii every style shares (Tailwind's): text-xs, text-sm, text-base, text-[0.8rem], rounded-lg.
+fn xs() -> TextStep {
+  TextStep::{ size: 12.0, line: 16.0 }
+}
+
+fn sm() -> TextStep {
+  TextStep::{ size: 14.0, line: 20.0 }
+}
+
+fn base() -> TextStep {
+  TextStep::{ size: 16.0, line: 24.0 }
+}
+
+// `text-[0.8rem]` keeps `text-sm`'s line height ratio (20 / 14).
+fn sm8() -> TextStep {
+  TextStep::{ size: 12.8, line: 12.8 * 20.0 / 14.0 }
+}
+
+fn lg() -> Radius {
+  Radius::of(1.0)
+}
+
+// Nova (`registry/styles/style-nova.css`): the measures every category shares, restated in points (1rem = 16, one
+// spacing step = 4); each category's own are in its file.
+fn nova_common() -> ShadcnScale {
+  ShadcnScale::{
+    text_xs: xs(),
+    text_sm: sm(),
+    text_base: base(),
+    weight_normal: 400,
+    weight_medium: 500,
+    tracking: 0.0,
+    border: 1.0,
+    ring: 3.0,
+    ring_alpha: 0.5,
+    invalid_ring_alpha: (0.2, 0.4),
+    invalid_edge_dark: 0.5,
+    disabled_alpha: 0.5,
+    press_dy: 1.0,
+    control_ms: 150.0,
+    actions: ActionsScale::of(Nova),
+    forms: FormsScale::of(Nova),
+    surfaces: SurfacesScale::of(Nova),
+    overlays: OverlaysScale::of(Nova),
+    navigation: NavigationScale::of(Nova),
+    data: DataScale::of(Nova),
+  }
+}
+
+/// CSS's `ease` (cubic-bezier(0.25, 0.1, 0.25, 1)): what `animate-in` / `animate-out` and every `transition-*` without
+/// an easing of its own run on... except Tailwind's transitions, which use `ease_tailwind`.
+pub let ease_css : (Double) -> Double = motion::cubic_bezier(0.25, 0.1, 0.25, 1.0)
+
+/// Tailwind's default transition curve (cubic-bezier(0.4, 0, 0.2, 1)).
+pub let ease_tailwind : (Double) -> Double = motion::cubic_bezier(0.4, 0.0, 0.2, 1.0)
+
+/// Everything a component reads to draw itself.
+pub struct ShadcnTokens {
+  pub mode : ShadcnMode
+  pub base_color : ShadcnBaseColor
+  pub style : ShadcnStyle
+  pub palette : ShadcnPalette
+  pub scale : ShadcnScale
+  /// The theme's `--radius` in points.
+  pub radius : Double
+  /// Reduced motion: what moves or zooms appears in place (fades keep their time, so a change still reads).
+  pub reduced_motion : Bool
+}
+
+/// Tokens for `mode` on `base_color` in `style`.
+pub fn ShadcnTokens::new(
+  mode~ : ShadcnMode = Light,
+  base_color~ : ShadcnBaseColor = Neutral,
+  style~ : ShadcnStyle = Nova,
+  reduced_motion~ : Bool = false,
+) -> ShadcnTokens {
+  ShadcnTokens::{
+    mode,
+    base_color,
+    style,
+    palette: palette_of(mode, base_color),
+    scale: ShadcnScale::of(style),
+    radius: radius_of(base_color),
+    reduced_motion,
+  }
+}
+
+/// The same tokens in another mode.
+pub fn ShadcnTokens::with_mode(self : ShadcnTokens, mode : ShadcnMode) -> ShadcnTokens {
+  { ..self, mode, palette: palette_of(mode, self.base_color) }
+}
+
+/// The same tokens with another scale (a style of the app's own).
+pub fn ShadcnTokens::with_scale(self : ShadcnTokens, scale : ShadcnScale) -> ShadcnTokens {
+  { ..self, scale }
+}
+
+/// The same tokens with motion reduced or not.
+pub fn ShadcnTokens::with_reduced_motion(self : ShadcnTokens, reduced : Bool) -> ShadcnTokens {
+  { ..self, reduced_motion: reduced }
+}
+
+/// Whether these tokens are dark.
+pub fn ShadcnTokens::dark(self : ShadcnTokens) -> Bool {
+  self.mode == Dark
+}
+
+/// `r` in points on these tokens' theme.
+pub fn ShadcnTokens::r(self : ShadcnTokens, r : Radius) -> Double {
+  r.at(self.radius)
+}
+
+/// The light or the dark of a pair (`(light, dark)`) as these tokens are.
+pub fn ShadcnTokens::pick[T](self : ShadcnTokens, pair : (T, T)) -> T {
+  if self.dark() { pair.1 } else { pair.0 }
+}
+
+/// `c` at `k` of its alpha: Tailwind's `bg-x/k` (`color-mix(in oklab, x k%, transparent)`).
+pub fn alpha(c : Int64, k : Double) -> Int64 {
+  color::fade_alpha(c, k)
+}
+
+/// `a` mixed toward `b` by `t` in OKLCH (`color-mix(in oklch, a, b t%)`).
+pub fn mix_oklch(a : Int64, b : Int64, t : Double) -> Int64 {
+  let ca = color::oklab_to_oklch(color::srgb_to_oklab(color::unpack_rgba8(a)))
+  let cb = color::oklab_to_oklch(color::srgb_to_oklab(color::unpack_rgba8(b)))
+  color::pack_rgba8(color::oklab_to_srgb_clip(color::oklch_to_oklab(color::mix_oklch(ca, None, cb, Some(t * 100.0)))))
+}
+
+/// An invar `ui::Theme` carrying these tokens' colours (for hosts, offscreen pictures and invar widgets mixed in).
+pub fn ShadcnTokens::ui_theme(self : ShadcnTokens) -> ui::Theme {
+  let p = self.palette
+  let base = if self.dark() { ui::Theme::dark() } else { ui::Theme::light() }
+  {
+    ..base,
+    bg: p.background,
+    surface: p.card,
+    fg: p.foreground,
+    muted: p.muted_foreground,
+    subtle: p.muted_foreground,
+    border: p.border,
+    line: p.border,
+    accent: p.primary,
+    on_accent: p.primary_foreground,
+    primary: p.primary,
+    on_primary: p.primary_foreground,
+    danger: p.destructive,
+    focus: alpha(p.ring, self.scale.ring_alpha),
+    raised: p.popover,
+    card: p.card,
+    neutral: p.muted,
+    radius: self.radius,
+    radius_lg: self.radius * 1.4,
+    radius_dialog: self.radius * 1.4,
+    font: self.scale.text_sm.size,
+    font_sm: self.scale.text_xs.size,
+    control_h: self.scale.actions.button.md.height,
+    // CSS's figures are proportional (`font-variant-numeric: normal`); a part with tabular figures (`tabular-nums`: a
+    // table's number column, an OTP) asks for them itself.
+    tabular: false,
+  }
+}

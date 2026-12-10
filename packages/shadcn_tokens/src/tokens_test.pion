@@ -1,0 +1,109 @@
+// The tokens: the generated palette against upstream's values, the Nova scale, the subtree override.
+
+import "signals"
+import "ui"
+import "view"
+
+test "palette_neutral_matches_upstream" {
+  // shadcn/ui neutral (registry/themes.ts) as a browser draws it: Tailwind's neutral ramp and red-600 / red-400.
+  let l = ShadcnTokens::new().palette
+  debug_assert(l.background == 0xFFFFFFFFL, "light background")
+  debug_assert(l.foreground == 0x0A0A0AFFL, "light foreground (oklch 0.145)")
+  debug_assert(l.primary == 0x171717FFL && l.primary_foreground == 0xFAFAFAFFL, "light primary")
+  debug_assert(l.secondary == 0xF5F5F5FFL && l.muted == 0xF5F5F5FFL && l.accent == 0xF5F5F5FFL, "light secondary/muted/accent")
+  debug_assert(l.muted_foreground == 0x737373FFL, "light muted foreground")
+  debug_assert(l.border == 0xE5E5E5FFL && l.input == 0xE5E5E5FFL, "light border/input")
+  debug_assert(l.ring == 0xA1A1A1FFL, "light ring")
+  debug_assert(l.destructive == 0xE7000BFFL, "light destructive (red-600)")
+  debug_assert(l.chart_1 == 0xD4D4D4FFL && l.chart_5 == 0x262626FFL, "light charts")
+  debug_assert(l.sidebar == 0xFAFAFAFFL, "light sidebar")
+  let d = ShadcnTokens::new(mode=Dark).palette
+  debug_assert(d.background == 0x0A0A0AFFL && d.foreground == 0xFAFAFAFFL, "dark ground and ink")
+  debug_assert(d.card == 0x171717FFL && d.popover == 0x171717FFL, "dark card/popover (oklch 0.205)")
+  debug_assert(d.primary == 0xE5E5E5FFL && d.primary_foreground == 0x171717FFL, "dark primary")
+  debug_assert(d.secondary == 0x262626FFL && d.muted_foreground == 0xA1A1A1FFL, "dark secondary / muted ink")
+  debug_assert(d.destructive == 0xFF6467FFL, "dark destructive (red-400): \{d.destructive}")
+  debug_assert(d.border == 0xFFFFFF1AL, "dark border: white at 10 %")
+  debug_assert(d.input == 0xFFFFFF26L, "dark input: white at 15 %")
+  debug_assert(d.ring == 0x737373FFL, "dark ring")
+  debug_assert(d.sidebar_primary != l.sidebar_primary, "dark sidebar primary is its own (blue)")
+  debug_assert(ShadcnTokens::new().radius == 10.0, "--radius 0.625rem")
+}
+
+test "nova_scale_and_radius_steps" {
+  let t = ShadcnTokens::new()
+  let b = t.scale.actions.button
+  debug_assert(b.xs.height == 24.0 && b.sm.height == 28.0 && b.md.height == 32.0 && b.lg.height == 36.0, "button heights")
+  debug_assert(t.r(b.md.radius) == 10.0, "rounded-lg is --radius")
+  debug_assert(t.r(b.sm.radius) == 8.0, "rounded-[min(var(--radius-md),12px)] is 8")
+  debug_assert(t.r(t.scale.surfaces.card.radius) == 14.0, "rounded-xl is 1.4 --radius")
+  debug_assert(Radius::capped(0.8, 6.0).at(10.0) == 6.0, "a cap holds")
+  debug_assert(t.scale.forms.select.content_min_w == 144.0 && t.scale.overlays.dialog.max_w == 384.0, "min-w-36, max-w-sm")
+  debug_assert(alpha(0xE7000BFFL, 0.1) == 0xE7000B1AL, "bg-destructive/10")
+  debug_assert(alpha(0xFFFFFF26L, 0.3) == 0xFFFFFF0BL, "bg-input/30 on an input already at 15 %")
+  let hover = mix_oklch(0xF5F5F5FFL, 0x0A0A0AFFL, 0.05)
+  debug_assert(hover != 0xF5F5F5FFL && (hover & 0xFFL) == 0xFFL, "secondary hover mixes 5 % of the foreground in")
+  debug_assert(t.with_mode(Dark).dark() && t.with_mode(Dark).scale == t.scale, "with_mode keeps the scale")
+}
+
+test "tokens_override_down_the_subtree_light_and_dark_side_by_side" {
+  let dark_outer = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ShadcnProvider in={root} mode_by=>{ if dark_outer.get() { .Dark } else { .Light } } ground>
+      <ui::Row gap={8.0}>
+        <Probe name="outer" />
+        <ShadcnProvider mode={.Dark} ground>
+          <Probe name="inner" />
+        </ShadcnProvider>
+      </ui::Row>
+    </ShadcnProvider>
+  })
+  debug_assert(t.find("outer light").is_some(), "outer reads light")
+  debug_assert(t.find("inner dark").is_some(), "the nested provider overrides only its subtree")
+  dark_outer.set(true)
+  t.frame()
+  debug_assert(t.find("outer dark").is_some(), "the outer follows its mode")
+  debug_assert(t.find("inner dark").is_some(), "the inner keeps its own")
+  t.dispose()
+}
+
+test "a_scale_of_the_apps_own_passes_down" {
+  let own = { ..ShadcnScale::of(Nova), border: 2.0 }
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ShadcnProvider in={root} scale={own}>
+      <ShadcnProvider mode={.Dark}>
+        <Probe name="deep" />
+      </ShadcnProvider>
+    </ShadcnProvider>
+  })
+  debug_assert(t.find("deep dark border 2").is_some(), "a nested provider keeps the scale above it")
+  t.dispose()
+}
+
+fn Probe(parent : view::View, name~ : String, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(k : view::View) -> Unit {
+    k.words(fn() -> String {
+      let tk = tokens(k)
+      let m = if tk.dark() { "dark" } else { "light" }
+      if tk.scale.border != 1.0 { "\{name} \{m} border \{tk.scale.border.to_int()}" } else { "\{name} \{m}" }
+    })
+  })
+}
+
+test "a_nested_provider_changes_only_what_it_says" {
+  let base = ShadcnTokens::new()
+  let own = { ..base, palette: { ..base.palette, primary: 0xff3366ccL }, radius: 4.0 }
+  let seen : Array[ShadcnTokens] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ShadcnProvider in={root} tokens={own}>
+      <ShadcnProvider reduced_motion children={fn(v : view::View) -> Unit { seen.push(tokens_now(v)) }} />
+      <ShadcnProvider style={.Nova} children={fn(v : view::View) -> Unit { seen.push(tokens_now(v)) }} />
+    </ShadcnProvider>
+  })
+  debug_assert(seen.length() == 2, "both read")
+  // reduced motion said: the app's palette and radius kept.
+  debug_assert(seen[0].reduced_motion && seen[0].palette.primary == 0xff3366ccL && seen[0].radius == 4.0, "reduced motion keeps the rest")
+  // a style said: its own scale, the palette and radius above kept.
+  debug_assert(seen[1].palette.primary == 0xff3366ccL && seen[1].radius == 4.0 && !seen[1].reduced_motion, "a style keeps the palette")
+  t.dispose()
+}
