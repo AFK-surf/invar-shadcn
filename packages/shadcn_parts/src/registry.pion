@@ -1,0 +1,146 @@
+// What a part keeps of the parts made in it (the controls a label or an input group holds, a group's slots, a field's
+// content, a table's cells, an accordion's items): each entry is kept while the node that made it lives and let go
+// with it, and reading the entries follows both. So a part shown, hidden and shown again (`ui::Show`) is counted once,
+// and a part let go leaves nothing behind. Read in the tree's order (`in_order`, `place_of`) where the order matters:
+// a part hidden and shown again comes last to the registry but sits where it was.
+
+import "signals"
+import "view"
+
+/// Entries kept for the nodes that made them.
+pub struct Registry[T] {
+  priv items : Array[(Int, T, view::View)]
+  priv rev : signals::Signal[Int]
+  priv next : signals::Ref[Int]
+}
+
+/// None kept.
+pub fn Registry::new[T]() -> Registry[T] {
+  Registry::{ items: [], rev: signals::signal(0), next: signals::ref_new(0) }
+}
+
+/// `item` kept while `owner` lives.
+pub fn Registry::add[T](self : Registry[T], owner : view::View, item : T) -> Unit {
+  let id = self.next.v
+  self.next.v = id + 1
+  self.items.push((id, item, owner))
+  self.rev.set(self.rev.untracked() + 1)
+  owner.owns(fn() -> Unit {
+    let mut at = -1
+    for i in 0..<self.items.length() {
+      if self.items[i].0 == id {
+        at = i
+      }
+    }
+    if at >= 0 {
+      self.items.remove(at)
+      self.rev.set(self.rev.untracked() + 1)
+    }
+  })
+}
+
+/// What is kept now, in the order it came (followed). Where the order means anything, read `in_order`.
+pub fn Registry::items[T](self : Registry[T]) -> Array[T] {
+  if self.rev.get() < 0 {
+    return []
+  }
+  let out : Array[T] = []
+  for e in self.items {
+    out.push(e.1)
+  }
+  out
+}
+
+/// How many are kept now (followed).
+pub fn Registry::count[T](self : Registry[T]) -> Int {
+  if self.rev.get() < 0 { 0 } else { self.items.length() }
+}
+
+/// Whether `f` holds for one kept now (followed).
+pub fn Registry::any[T](self : Registry[T], f : (T) -> Bool) -> Bool {
+  if self.rev.get() < 0 {
+    return false
+  }
+  view::array_any(self.items, fn(e : (Int, T, view::View)) -> Bool { f(e.1) })
+}
+
+/// The entries' version, bumped each time one comes or goes (followed).
+pub fn Registry::rev[T](self : Registry[T]) -> Int {
+  self.rev.get()
+}
+
+/// Something changed that the entries' readers should read again (a sibling came or went).
+pub fn Registry::touch[T](self : Registry[T]) -> Unit {
+  self.rev.set(self.rev.untracked() + 1)
+}
+
+/// Where `v` is in its tree: its index among its parent's kids, and theirs up to the root, root first.
+fn tree_path(v : view::View) -> Array[Int] {
+  let up : Array[Int] = []
+  let mut at = v
+  while at.parent() is Some(p) {
+    let kids = p.kids()
+    let mut i = 0
+    while i < kids.length() && kids[i].id() != at.id() {
+      i = i + 1
+    }
+    up.insert(0, i)
+    at = p
+  }
+  up
+}
+
+/// Whether path `a` comes before `b` in the tree (a node before what it holds, what it holds before its next sibling).
+fn path_before(a : Array[Int], b : Array[Int]) -> Bool {
+  let mut i = 0
+  while i < a.length() && i < b.length() {
+    if a[i] != b[i] {
+      return a[i] < b[i]
+    }
+    i = i + 1
+  }
+  a.length() < b.length()
+}
+
+/// The entries with their owners' places in the tree, in the tree's order now.
+fn Registry::sorted[T](self : Registry[T]) -> Array[(Array[Int], T, view::View)] {
+  let out : Array[(Array[Int], T, view::View)] = []
+  for e in self.items {
+    let path = tree_path(e.2)
+    let mut at = out.length()
+    while at > 0 && path_before(path, out[at - 1].0) {
+      at = at - 1
+    }
+    out.insert(at, (path, e.1, e.2))
+  }
+  out
+}
+
+/// What is kept now, in the order the tree holds the nodes that made them (followed as entries come and go; owners
+/// need not share a parent: cells under rows under a body). A node moved without coming or going (an `each`
+/// reordered) is read where it is now, but what reads this is not told it moved (docs/invar-gaps.md).
+pub fn Registry::in_order[T](self : Registry[T]) -> Array[T] {
+  if self.rev.get() < 0 {
+    return []
+  }
+  let out : Array[T] = []
+  for e in self.sorted() {
+    out.push(e.1)
+  }
+  out
+}
+
+/// Where the entry `owner` made is in the tree's order now (from 0: the first column, the first item), -1 where
+/// `owner` made none kept (followed as `in_order` is).
+pub fn Registry::place_of[T](self : Registry[T], owner : view::View) -> Int {
+  if self.rev.get() < 0 {
+    return -1
+  }
+  let all = self.sorted()
+  for i in 0..<all.length() {
+    if all[i].2.id() == owner.id() {
+      return i
+    }
+  }
+  -1
+}

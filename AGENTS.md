@@ -32,6 +32,11 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   `SlotName::attr("size", "sm")` (any `data-<attr>`), made once as a constant: in `shadcn_parts` when two or more
   categories use it (`slot_kbd`, `icon_inline_start`, ...), else in the category's own package; components refer to
   the constant, never write the words again. No category makes a context of its own for this.
+- **A part that tells an ancestor it is there goes with its node.** To be counted, `mark` / `holds`; to bring data
+  (its value, words, size) or where it is, `shadcn_parts::Registry` (`add(owner, item)`: kept while `owner` lives, let
+  go with it). What depends on the order (the n-th column, the first item, the last row, a panel's index) reads
+  `Registry::in_order` / `place_of`, the tree's order now, never the order the parts were made in. Each such part has
+  a test where the container lives on and one part, inside a `ui::Show`, is hidden and shown again.
 - **Reuse before writing.** Behaviour comes from `invar/headless` (`headless::button`, `TextField`, `dialog`,
   `selector`, `overlay`, ...), placement from `View::beside`, motion from `invar/motion`. Parts two or more packages
   share (the focus ring, Lucide icons, words, the press nudge, overlay presence, the floating layer, the craft gate,

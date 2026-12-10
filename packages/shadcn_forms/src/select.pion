@@ -37,81 +37,23 @@ enum SelectPass {
   Popup
 }
 
-/// An item in the catalogue: its node there, its value, words, and whether it is disabled.
+/// An item in the catalogue: its value, words, and whether it is disabled.
 struct Entry {
-  node : view::NodeId
   key : String
   label : String
   off : Bool
 }
 
-/// The items a select has now: those made in its catalogue and not yet let go (`told` moves as one comes or goes).
-struct Catalog {
-  root : signals::Ref[Option[view::View]]
-  entries : Array[Entry]
-  told : signals::Signal[Int]
-}
-
-fn Catalog::new() -> Catalog {
-  Catalog::{ root: signals::ref_new(None), entries: [], told: signals::signal(0) }
-}
-
-fn Catalog::add(self : Catalog, e : Entry) -> Unit {
-  self.entries.push(e)
-  self.told.update(fn(n : Int) -> Int { n + 1 })
-}
-
-fn Catalog::drop(self : Catalog, node : view::NodeId) -> Unit {
-  let mut i = 0
-  while i < self.entries.length() {
-    if self.entries[i].node != node {
-      i = i + 1
-      continue
-    }
-    self.entries.remove(i)
-  }
-  self.told.update(fn(n : Int) -> Int { n + 1 })
-}
-
-fn Catalog::entry(self : Catalog, node : view::NodeId) -> Option[Entry] {
-  for e in self.entries {
-    if e.node == node {
-      return Some(e)
-    }
-  }
-  None
-}
-
-/// Its items in the order the catalogue holds them now (read where they come or go).
-fn Catalog::items(self : Catalog) -> Array[Entry] {
-  self.told.get()
-  let out : Array[Entry] = []
-  match self.root.v {
-    Some(r) => self.walk(r, out)
-    None => ()
-  }
-  out
-}
-
-fn Catalog::walk(self : Catalog, v : view::View, out : Array[Entry]) -> Unit {
-  for k in v.kids() {
-    match self.entry(k.id()) {
-      Some(e) => out.push(e)
-      None => self.walk(k, out)
-    }
-  }
-}
-
-fn Catalog::keys(self : Catalog) -> Array[String] {
+fn cat_keys(cat : shadcn_parts::Registry[Entry]) -> Array[String] {
   let out : Array[String] = []
-  for e in self.items() {
+  for e in cat.in_order() {
     out.push(e.key)
   }
   out
 }
 
-fn Catalog::find(self : Catalog, key : String) -> Option[Entry] {
-  for e in self.items() {
+fn cat_find(cat : shadcn_parts::Registry[Entry], key : String) -> Option[Entry] {
+  for e in cat.items() {
     if e.key == key {
       return Some(e)
     }
@@ -122,16 +64,20 @@ fn Catalog::find(self : Catalog, key : String) -> Option[Entry] {
 /// What a select's parts read of the select they are in.
 struct SelectInfo {
   pass : SelectPass
-  cat : Catalog
+  cat : shadcn_parts::Registry[Entry]
   sel : signals::Ref[Option[headless::Selector[String]]]
   trigger : signals::Ref[Option[view::View]]
   invalid : () -> Bool
 }
 
+fn no_catalog() -> shadcn_parts::Registry[Entry] {
+  shadcn_parts::Registry::new()
+}
+
 fn no_select() -> SelectInfo {
   SelectInfo::{
     pass: Catalog,
-    cat: Catalog::new(),
+    cat: no_catalog(),
     sel: signals::ref_new(None),
     trigger: signals::ref_new(None),
     invalid: fn() -> Bool { false },
@@ -139,21 +85,21 @@ fn no_select() -> SelectInfo {
 }
 
 fn same_select(a : SelectInfo, b : SelectInfo) -> Bool {
-  physical_equal(a.cat.entries, b.cat.entries) && a.pass == b.pass
+  physical_equal(a.cat, b.cat) && a.pass == b.pass
 }
 
 let select_ctx : ui::Context[SelectInfo] = ui::Context::new(no_select, same=same_select)
 
 /// The words of the item of `key` the select has now; "" where it has none.
 fn label_of(info : SelectInfo, key : String) -> String {
-  match info.cat.find(key) {
+  match cat_find(info.cat, key) {
     Some(e) => e.label
     None => ""
   }
 }
 
 fn off_of(info : SelectInfo, key : String) -> Bool {
-  match info.cat.find(key) {
+  match cat_find(info.cat, key) {
     Some(e) => e.off
     None => false
   }
@@ -174,13 +120,13 @@ pub fn select_node(
   invalid~ : () -> Bool = fn() -> Bool { false },
   loc~ : String = "",
 ) -> view::View {
-  let cat = Catalog::new()
+  // The items a select has now, in the order its children hold them: those made in its catalogue and not yet let go.
+  let cat : shadcn_parts::Registry[Entry] = shadcn_parts::Registry::new()
   let sel : signals::Ref[Option[headless::Selector[String]]] = signals::ref_new(None)
   let trigger : signals::Ref[Option[view::View]] = signals::ref_new(None)
   let info = fn(pass : SelectPass) -> SelectInfo { SelectInfo::{ pass, cat, sel, trigger, invalid } }
   // The catalogue: the items, in a box laid out nowhere that draws nothing, kept as they come and go.
   parent.box(fn(c : view::View) -> Unit {
-    cat.root.v = Some(c)
     select_ctx.provide_is(c, info(Catalog))
     c.over(true).size(0.0, 0.0).points(false).hides(true)
     content(c)
@@ -191,8 +137,8 @@ pub fn select_node(
       let n = label()
       if n != "" { n } else { "Select" }
     },
-    fn() -> Array[String] { cat.keys() },
-    fn() -> Array[String] { cat.keys() },
+    fn() -> Array[String] { cat_keys(cat) },
+    fn() -> Array[String] { cat_keys(cat) },
     fn(k : String) -> String {
       let l = label_of(info(Live), k)
       if l != "" { l } else { k }
@@ -444,10 +390,7 @@ pub fn select_item_node(parent : view::View, value : String, text : String, disa
       // Its place in the catalogue: there while it is, in the order the children hold it.
       parent.box(fn(e : view::View) -> Unit {
         e.points(false)
-        let id = e.id()
-        info.cat.add(Entry::{ node: id, key: value, label: text, off: disabled })
-        e.owns(fn() -> Unit { info.cat.drop(id) })
-        ()
+        info.cat.add(e, Entry::{ key: value, label: text, off: disabled })
       })
       return
     }

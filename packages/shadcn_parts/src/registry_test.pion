@@ -1,0 +1,108 @@
+import "signals"
+import "ui"
+import "view"
+
+/// A part that says it is there: a node of its own, kept in `reg` as `name` while it lives.
+fn entry(parent : view::View, reg : Registry[String], name : String) -> Unit {
+  parent.box(fn(e : view::View) -> Unit {
+    e.height(4.0)
+    reg.add(e, name)
+  })
+}
+
+fn said(a : Array[String]) -> String {
+  let mut s = ""
+  for w in a {
+    s = s + w + " "
+  }
+  s
+}
+
+test "an_entry_goes_with_its_node_and_comes_back_once" {
+  let reg : Registry[String] = Registry::new()
+  let on = signals::signal(true)
+  let counted = ui::ref_new(-1)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(holder : view::View) -> Unit {
+      holder.reacts(fn() -> Int { reg.count() }, fn(n : Int) -> Unit { counted.v = n })
+      entry(holder, reg, "a")
+      holder.show(fn() -> Bool { on.get() }, fn(v : view::View) -> Unit { entry(v, reg, "b") })
+    })
+  })
+  t.frame()
+  debug_assert(counted.v == 2 && reg.items() == ["a", "b"], "both: \{counted.v}")
+  on.set(false)
+  shadcn_frames(t)
+  debug_assert(counted.v == 1 && reg.items() == ["a"], "hidden: its entry gone with it: \{counted.v}")
+  on.set(true)
+  shadcn_frames(t)
+  debug_assert(counted.v == 2 && reg.items() == ["a", "b"], "shown again: counted once: \{counted.v} \{said(reg.items())}")
+  t.dispose()
+}
+
+fn shadcn_frames(t : ui::Tester) -> Unit {
+  run_ms(t, 50.0)
+}
+
+test "entries_read_in_the_trees_order_where_a_hidden_one_comes_back" {
+  let reg : Registry[String] = Registry::new()
+  let on = signals::signal(true)
+  let order = ui::ref_new("")
+  let mid : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(holder : view::View) -> Unit {
+      holder.reacts(fn() -> String { said(reg.in_order()) }, fn(s : String) -> Unit { order.v = s })
+      entry(holder, reg, "first")
+      holder.show(fn() -> Bool { on.get() }, fn(v : view::View) -> Unit {
+        v.box(fn(e : view::View) -> Unit {
+          mid.v = Some(e)
+          reg.add(e, "middle")
+        })
+      })
+      entry(holder, reg, "last")
+    })
+  })
+  t.frame()
+  debug_assert(order.v == "first middle last ", "as made: \{order.v}")
+  on.set(false)
+  shadcn_frames(t)
+  debug_assert(order.v == "first last ", "the middle hidden: \{order.v}")
+  on.set(true)
+  shadcn_frames(t)
+  // It came to the registry last, and sits in the middle.
+  debug_assert(reg.items() == ["first", "last", "middle"], "registered last: \{said(reg.items())}")
+  debug_assert(order.v == "first middle last ", "read where it sits: \{order.v}")
+  match mid.v {
+    Some(m) => debug_assert(reg.place_of(m) == 1, "its place: \{reg.place_of(m)}")
+    None => debug_assert(false, "the middle was made")
+  }
+  t.dispose()
+}
+
+test "entries_under_other_parents_read_in_the_trees_order" {
+  // Cells under rows under a body: owners of one registry that share no parent.
+  let reg : Registry[String] = Registry::new()
+  let second = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(body : view::View) -> Unit {
+      body.box(fn(row : view::View) -> Unit {
+        entry(row, reg, "r1c1")
+        entry(row, reg, "r1c2")
+      })
+      body.show(fn() -> Bool { second.get() }, fn(v : view::View) -> Unit {
+        v.box(fn(row : view::View) -> Unit {
+          entry(row, reg, "r2c1")
+          row.box(fn(deeper : view::View) -> Unit { entry(deeper, reg, "r2c2") })
+        })
+      })
+      body.box(fn(row : view::View) -> Unit { entry(row, reg, "r3c1") })
+    })
+  })
+  t.frame()
+  second.set(false)
+  shadcn_frames(t)
+  second.set(true)
+  shadcn_frames(t)
+  debug_assert(said(reg.in_order()) == "r1c1 r1c2 r2c1 r2c2 r3c1 ", "row by row: \{said(reg.in_order())}")
+  t.dispose()
+}
