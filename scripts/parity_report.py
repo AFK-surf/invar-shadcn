@@ -28,6 +28,8 @@ import pixel_compare as pc  # noqa: E402
 
 # Below this share of the reference's ink in a word or icon box, a case is called out (INK).
 INK_LOW = 0.6
+# Above this many of 255 (any channel) between the mean colours of a box's ink, a case is called out (INK COLOUR).
+INK_COLOUR = 24
 
 # Pictures are this many device pixels a point.
 S = 3
@@ -256,13 +258,15 @@ def main(argv=None):
         c = list(r["changed_pct"].values())
         og = r.get("outside_glyphs") or {}
         gi = r.get("glyph_ink") or {}
-        print(f"{r['theme']:<5} {r['slug'] + '/' + r['case']:<40} rmse {r['rmse']:6.2f}  max {r['max_delta']:3d}  t2 {c[0]:6.2f}%  t16 {c[1]:6.2f}%  outside-glyphs t16 {og.get('t16', 0):6.3f}% ({og.get('pixels', 0)} px) {og.get('bbox')}  ink {gi.get('min', '-')}..{gi.get('max', '-')}")
+        print(f"{r['theme']:<5} {r['slug'] + '/' + r['case']:<40} rmse {r['rmse']:6.2f}  max {r['max_delta']:3d}  t2 {c[0]:6.2f}%  t16 {c[1]:6.2f}%  outside-glyphs t16 {og.get('t16', 0):6.3f}% ({og.get('pixels', 0)} px) {og.get('bbox')}  ink {gi.get('min', '-')}..{gi.get('max', '-')} colour {gi.get('colour', '-')}")
     # Words or an icon drawn with far less ink than the reference's (missing, or another glyph): the changes outside
     # the word and icon boxes cannot show it.
     for r in summary["cases"]:
         gi = r.get("glyph_ink")
         if gi and gi["min"] < INK_LOW:
             print(f"INK {r['theme']} {r['slug']}/{r['case']}: a word or icon box holds {gi['min']:.2f} of the reference's ink")
+        if gi and gi.get("colour") is not None and gi["colour"] > INK_COLOUR:
+            print(f"INK COLOUR {r['theme']} {r['slug']}/{r['case']}: a word or icon box's ink is {gi['colour']:.0f} of 255 off the reference's in its mean colour")
     for m in missing:
         print("MISSING", m)
     return 1 if missing else 0

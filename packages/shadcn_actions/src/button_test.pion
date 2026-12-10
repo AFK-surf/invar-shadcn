@@ -71,7 +71,8 @@ test "button_variants_sizes_icons_pass_craft_light_and_dark" {
     let words = shadcn_parts::text_w("Next", tk.scale.text_sm, weight=500)
     debug_assert((next.w - (2.0 + 10.0 + words + 6.0 + 16.0 + 8.0)).abs() < 0.6, "padding and gap: \{next.w} vs words \{words}")
     // Disabled at half; invalid carries the destructive ring without the focus.
-    debug_assert(shadcn_parts::need(t, "Off").alpha == 0.5, "disabled opacity")
+    let (layers, _) = shadcn_parts::group_layers(t)
+    debug_assert(layers == [0.5, 0.5] && shadcn_parts::need(t, "Off").alpha == 1.0, "disabled opacity, as a group: \{layers.length()} layers")
     match shadcn_parts::ring_on(t, shadcn_parts::need(t, "Invalid")) {
       Some((w, c)) => debug_assert(w == 3.0 && c == shadcn_tokens::alpha(p.destructive, if dark { 0.4 } else { 0.2 }), "invalid ring")
       None => debug_assert(false, "invalid shows the destructive ring\n\{shadcn_parts::dump(t)}")
@@ -105,7 +106,11 @@ test "button_press_keyboard_and_disabled" {
   shadcn_parts::run_ms(t, 200.0)
   t.click(view::Role::Button, label="Save")
   debug_assert(clicks.v == 3, "disabled takes no press")
-  debug_assert(shadcn_parts::need(t, "Save").alpha == 0.5, "disabled at half")
+  // `disabled:opacity-50`: the whole button at half, once (CSS's `opacity`, a group), its words and ground drawn whole
+  // inside it: white words on the primary stay white over the page, not the primary's half under half-faded words.
+  let (layers, least) = shadcn_parts::group_layers(t)
+  debug_assert(layers == [0.5] && least == 1.0, "disabled at half as a group: layers \{layers.length()} layers, least \{least}")
+  debug_assert(shadcn_parts::need(t, "Save").alpha == 1.0, "no part faded on its own")
   shadcn_parts::assert_craft(t, "disabled")
   t.dispose()
 }
@@ -233,5 +238,47 @@ test "with_motion_reduced_a_hovered_button_is_its_hover_colour_at_once" {
   t.move_to(1.0, 1.0)
   t.frame(ms=16.0)
   debug_assert(shadcn_parts::ground_in(t, d, p.primary).is_some(), "bg-primary at once again\n\{shadcn_parts::dump(t)}")
+  t.dispose()
+}
+
+/// A test-only part that says it is an icon at the start of the words it is made beside, as a Spinner given
+/// `data-icon="inline-start"` does: a Lucide glyph in the colour of the words where it is.
+fn StartGlyph(parent : view::View, name~ : String, loc~ : String = "") -> view::View {
+  let g = shadcn_parts::lucide(parent, name, 16.0, loc=loc)
+  shadcn_parts::inline_icon(g, .Start)
+  g
+}
+
+test "a_part_inside_a_button_that_says_it_is_the_start_icon_tightens_that_side_and_takes_its_colour" {
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Row in={root} pad={24.0} gap={8.0}>
+      <Button label="Saving" icon_start="loader-circle" />
+      <Button label="Saving custom">
+        <StartGlyph name="loader-circle" />
+        <ui::Text text="Saving" />
+      </Button>
+      <Button label="Plain">
+        <ui::Text text="Saving" />
+      </Button>
+    </ui::Row>
+  })
+  let short = shadcn_parts::need(t, "Saving")
+  let custom = shadcn_parts::need(t, "Saving custom")
+  let plain = shadcn_parts::need(t, "Plain")
+  // `has-data-[icon=inline-start]:pl-2`: the same width as the shorthand's (8 beside the icon, 10 on the other side).
+  debug_assert((custom.w - short.w).abs() < 0.01, "custom start icon \{custom.w} vs shorthand \{short.w}")
+  // Without an icon: 10 both sides.
+  let words = shadcn_parts::text_w("Saving", tk.scale.text_sm, weight=500)
+  debug_assert((plain.w - (2.0 + 10.0 + words + 10.0)).abs() < 0.6, "plain \{plain.w}")
+  // `currentColor`: the glyph is in the default button's words' colour, the primary's foreground.
+  let mut tinted = false
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.x > custom.x && d.x < custom.x + 20.0 && d.tint == tk.palette.primary_foreground {
+      tinted = true
+    }
+  }
+  debug_assert(tinted, "the glyph takes the button's words' colour\n\{shadcn_parts::dump(t)}")
+  shadcn_parts::assert_craft(t, "custom inline icon")
   t.dispose()
 }

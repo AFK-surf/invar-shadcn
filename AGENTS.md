@@ -15,6 +15,14 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
 - **Icons by their Lucide name.** `shadcn_parts::lucide(parent, "chevron-down", ...)` draws any icon shadcn's radix
   components and examples name (`gen_lucide.py --scan` took them all in; an icon costs a binary its path text alone,
   some 150 bytes); another goes in with `gen_lucide.py --add`.
+- **`opacity-*` is a group.** CSS's `opacity` on an element (`disabled:opacity-50`, an overlay's `fade-in`) fades it
+  and all it holds once, as one picture: `View::group_alpha`, never `View::alpha` (that fades each part on its own,
+  so white words on a half-faded ground turn grey). Tests read it with `shadcn_parts::group_layers`.
+- **`currentColor` and inline icons.** A part whose words have a colour (a Button, a Badge, an Alert, a menu item)
+  gives it to what it holds with `shadcn_parts::provide_text_ink`; an icon, a spinner or a key made in it takes it by
+  default (`shadcn_parts::text_ink`; `lucide` does). A part that tightens its padding beside an icon
+  (`has-data-[icon=inline-start]:pl-2`) counts them with `shadcn_parts::inline_icons`, and a part made in it that is
+  such an icon says so with `shadcn_parts::inline_icon(v, .Start)` (shadcn's `data-icon="inline-start"`).
 - **Reuse before writing.** Behaviour comes from `invar/headless` (`headless::button`, `TextField`, `dialog`,
   `selector`, `overlay`, ...), placement from `View::beside`, motion from `invar/motion`. Parts two or more packages
   share (the focus ring, Lucide icons, words, the press nudge, overlay presence, the floating layer, the craft gate,
@@ -71,10 +79,13 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
      kept as the browser drew it, alone, in `<slug>/<theme>/img/<case>-<n>.png` (its source, box and styles in
      `metrics.json`'s `images`); the twin shows that file (`ref_image(n)` in `packages/shadcn_shots`).
   2. Add the twin of every case to `packages/shadcn_shots/src/parity_<category>.pion` (same words, icon, variant, size, state)
-     and draw them: `SHADCN_SHOTS_OUT=<dir> $PIONC run packages/shadcn_shots`.
+     and draw them: `SHADCN_SHOTS_OUT=<dir> $PIONC run packages/shadcn_shots` (Geist from the reference's `fonts`, or
+     `SHADCN_FONT_DIR`: without it nothing is drawn and the run fails). A twin's top left goes where the reference's
+     control is in its cell (`controlAt`); a body that is not the control measured says `centred=true` or `place`.
   3. Compare: `python3 scripts/parity_report.py --wave <wave> --cand <dir>`; it writes `shots/parity/` sheets
      (reference | Invar | heat map) and per-case metrics (an `INK` line where a word or icon box holds far less ink
-     than the reference's: something not drawn); `scripts/pixel_compare.py` compares any two pictures. The pictures
+     than the reference's, something not drawn; an `INK COLOUR` line where its ink's mean colour is off, words drawn
+     paler or in another colour); `scripts/pixel_compare.py` compares any two pictures. The pictures
      for people: `--overview`, one sheet a component and theme (`<wave>-overview-<slug>-<theme>.png`, the reference's
      cells above Invar's, rows at most 5000 pixels wide).
   4. Read every row yourself. Fix each miss in the component (height, padding, radius, edge, ground, ink, type size and

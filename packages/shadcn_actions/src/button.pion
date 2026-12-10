@@ -144,14 +144,18 @@ pub fn button_node(
       let ground = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().ground }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
       let ink = fn() -> Int64 { paint().ink }
       let icon_only = size.icon_only()
+      // Its words' colour for what it holds (`currentColor`), and the icons beside its words, its own shorthand's or
+      // any part made in it that says so (`shadcn_parts::inline_icon`: `data-icon="inline-start"`).
+      shadcn_parts::provide_text_ink(v, ink)
+      let icons = shadcn_parts::inline_icons(v)
       let pad = fn() -> (Double, Double) {
         let s = m()
         if icon_only {
           (0.0, 0.0)
         } else {
           (
-            if icon_start is Some(_) { s.pad_icon } else { s.pad_x },
-            if icon_end is Some(_) { s.pad_icon } else { s.pad_x },
+            if icon_start is Some(_) || icons.start() { s.pad_icon } else { s.pad_x },
+            if icon_end is Some(_) || icons.end() { s.pad_icon } else { s.pad_x },
           )
         }
       }
@@ -170,7 +174,7 @@ pub fn button_node(
       .gap(fn() -> Double { m().gap })
       .radius(radius)
       .edge(fn() -> (Double, Int64) { (border(), paint().edge) })
-      .alpha(fn() -> Double { if disabled() { shadcn_tokens::scale(v).disabled_alpha } else { 1.0 } })
+      .group_alpha(fn() -> Double { if disabled() { shadcn_tokens::scale(v).disabled_alpha } else { 1.0 } })
       if full {
         // `w-full`: as wide as what holds it, across a column or along a row.
         v.fills_across(true).grow(1.0).basis(Some(0.0))
@@ -194,7 +198,7 @@ pub fn button_node(
         .ground(ground)
       })
       let glyph = fn(name : String) -> Unit {
-        shadcn_parts::lucide(v, name, signals::untracked(fn() -> Double { m().icon }), ink)
+        shadcn_parts::lucide(v, name, signals::untracked(fn() -> Double { m().icon }), ink=ink)
       }
       if icon_only {
         match icon {

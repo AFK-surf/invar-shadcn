@@ -8,6 +8,9 @@
 //   SHADCN_REF_DIR=<dir>       the reference (scripts/capture_ref.mjs's output), for its pictures (`ref_image`);
 //                              default $HOME/.cache/invar-shadcn-ref
 
+import "codec"
+import "collections"
+import "utf16"
 import "film"
 import "hostapi"
 import "shadcn"
@@ -30,12 +33,80 @@ struct ParityCase {
   script : String
   at : Double
   place : Option[(Double, Double)]
+  centred : Bool
 }
 
-/// A case: `place` puts the body's top left there in the cell (where the reference's control is: its metrics'
-/// `controlAt`) instead of centring it.
-fn case_of(slug : String, id : String, w : Double, h : Double, body : (view::View) -> Unit, script~ : String = "", at~ : Double = 600.0, place? : (Double, Double)) -> ParityCase {
-  ParityCase::{ slug, id, w, h, body, script, at, place }
+/// A case: its body's top left goes where the reference's control is in its cell (the case's `controlAt` in the
+/// reference's metrics.json: the reference's cell is snapped to device pixels round its control, so centring would
+/// be up to half a device pixel off), or at `place`, or, `centred` (a body that is not the control measured: a
+/// dialog's trigger, a content drawn on its own), in the middle.
+fn case_of(slug : String, id : String, w : Double, h : Double, body : (view::View) -> Unit, script~ : String = "", at~ : Double = 600.0, place? : (Double, Double), centred~ : Bool = false) -> ParityCase {
+  ParityCase::{ slug, id, w, h, body, script, at, place, centred }
+}
+
+/// The reference's metrics of each component in each theme ("<slug>/<theme>"), read once.
+let ref_metrics : Array[(String, codec::Json)] = []
+
+fn json_field(j : codec::Json, key : String) -> Option[codec::Json] {
+  match j {
+    Object(m) => collections::ordered_map_get_mapkey(m, key)
+    _ => None
+  }
+}
+
+fn read_json(path : String) -> codec::Json {
+  match film::read_file_bytes(path) {
+    Some(b) =>
+    match codec::parse_json(utf16::decode_utf8_lossy(collections::bytes_slice(b, 0, b.length()), ignore_bom=true)) {
+      Ok(j) => j
+      Err(_) => codec::Json::Null
+    }
+    None => codec::Json::Null
+  }
+}
+
+fn json_number(j : Option[codec::Json]) -> Option[Double] {
+  match j {
+    Some(Number(d, _)) => Some(d)
+    _ => None
+  }
+}
+
+/// Where the reference has the control of case `id` in its cell (`cell.controlAt`), where its metrics say.
+fn ref_place(slug : String, theme : String, id : String) -> Option[(Double, Double)] {
+  let key = "\{slug}/\{theme}"
+  let mut doc = codec::Json::Null
+  let mut found = false
+  for kd in ref_metrics {
+    if kd.0 == key {
+      doc = kd.1
+      found = true
+    }
+  }
+  if !found {
+    doc = read_json("\{ref_dir.v}/\{key}/metrics.json")
+    ref_metrics.push((key, doc))
+  }
+  let at = match json_field(doc, "cases") {
+    Some(cases) =>
+    match json_field(cases, id) {
+      Some(c) =>
+      match json_field(c, "cell") {
+        Some(cell) => json_field(cell, "controlAt")
+        None => None
+      }
+      None => None
+    }
+    None => None
+  }
+  match at {
+    Some(a) =>
+    match (json_number(json_field(a, "x")), json_number(json_field(a, "y"))) {
+      (Some(x), Some(y)) => Some((x, y))
+      _ => None
+    }
+    None => None
+  }
 }
 
 /// Every case, category by category (parity_<category>.pion).
@@ -114,7 +185,12 @@ pub fn parity_main(dir : String) -> Int {
   ref_dir.v = if given != "" { given } else { ui::env("HOME") + "/.cache/invar-shadcn-ref" }
   let fonts = ui::env("SHADCN_FONT_DIR")
   font_dir.v = if fonts != "" { fonts } else { ref_dir.v + "/fonts" }
-  let face_said = signals::ref_new(false)
+  // The reference's face or nothing: a cell drawn in another face measures that face, not the component.
+  if !use_reference_face() {
+    film::say("shadcn_shots parity: Geist-400/500/600.ttf not loaded from \{font_dir.v} (SHADCN_FONT_DIR): no cell drawn")
+    return 1
+  }
+  let face_lost = signals::ref_new(false)
   // Lines set as a browser sets them (`ui::set_web_lines`), as an app of this library sets them; SHADCN_NATIVE_LINES=1
   // draws with the native line setting instead, for comparison.
   let web = ui::env("SHADCN_NATIVE_LINES") == ""
@@ -131,12 +207,14 @@ pub fn parity_main(dir : String) -> Int {
       let body = c.body
       let w = c.w
       let h = c.h
-      let place = c.place
+      let place = match c.place {
+        Some(p) => Some(p)
+        None => if c.centred { None } else { ref_place(c.slug, theme, c.id) }
+      }
       let tree = fn(root : view::View) -> Unit {
         ui::set_web_lines(web)
-        if !use_reference_face() && !face_said.v {
-          face_said.v = true
-          film::say("shadcn_shots parity: Geist not found in \{font_dir.v}: the host's own face draws the words")
+        if !use_reference_face() {
+          face_lost.v = true
         }
         <shadcn::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
           <Cell w={w} h={h} place={place} body={body} />
@@ -145,9 +223,10 @@ pub fn parity_main(dir : String) -> Int {
       let ok = film::picture(tree, path=path, w=w, h=h, scale=shot_scale, dark=dark, script=c.script, at=c.at, theme=fn() -> ui::Theme {
         tokens.ui_theme()
       })
-      if !ok {
-        film::say("shadcn_shots parity: \{path} failed")
+      if !ok || face_lost.v {
+        film::say("shadcn_shots parity: \{path} failed\{if face_lost.v { " (Geist not loaded)" } else { "" }}")
         failed = failed + 1
+        face_lost.v = false
       }
     }
   }

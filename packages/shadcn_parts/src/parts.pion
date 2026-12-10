@@ -45,8 +45,9 @@ pub fn opt_getter[T](given : Option[T], by : Option[() -> T]) -> Option[() -> T]
 }
 
 /// One line of words on a type step at `weight`, its line the step's (as Tailwind's `text-sm` sets both).
-pub fn text_look(step : shadcn_tokens::TextStep, weight~ : Int = 400, wrap~ : Bool = false) -> view::WordsLook {
-  view::WordsLook::of(step.size, weight=weight, line=step.line, wrap=wrap)
+pub fn text_look(step : shadcn_tokens::TextStep, weight~ : Int = 400, wrap~ : Bool = false, tabular~ : Bool = false) -> view::WordsLook {
+  // Proportional figures unless asked (`tabular-nums`), as CSS draws them, whatever the theme says.
+  { ..view::WordsLook::of(step.size, weight=weight, line=step.line, wrap=wrap), tabular: Some(tabular) }
 }
 
 /// How wide `s` is drawn on `step` at `weight` (fractional, as a browser lays the same words out).
@@ -54,9 +55,14 @@ pub fn text_w(s : String, step : shadcn_tokens::TextStep, weight~ : Int = 400) -
   if s.length() == 0 { 0.0 } else { ui::measure_text_width(s, step.size, weight=weight) }
 }
 
-/// A Lucide icon `size` points across in `ink`, stroked as Lucide is (2 of its 24 units, round caps and joins): its
-/// name as Lucide has it (`"chevron-down"`, see `lucide_names()`). Takes no pointer.
-pub fn lucide(parent : view::View, name : String, size : Double, ink : () -> Int64, loc~ : String = "") -> view::View {
+/// A Lucide icon `size` points across, stroked as Lucide is (2 of its 24 units, round caps and joins): its name as
+/// Lucide has it (`"chevron-down"`, see `lucide_names()`; Lucide's other names too). Drawn in `ink`, else in the words'
+/// colour where it is (`text_ink`: CSS's `currentColor`). Takes no pointer.
+pub fn lucide(parent : view::View, name : String, size : Double, ink? : () -> Int64, loc~ : String = "") -> view::View {
+  let ink = match ink {
+    Some(f) => f
+    None => text_ink(parent)
+  }
   parent.box(loc=loc, fn(node : view::View) -> Unit {
     node
     .width(Some(size))
@@ -66,6 +72,95 @@ pub fn lucide(parent : view::View, name : String, size : Double, ink : () -> Int
     .shapes(lucide_shapes(name, size, 0x01010100L))
     .tint(ink, loc=loc)
   })
+}
+
+fn no_ink() -> Option[() -> Int64] {
+  None
+}
+
+fn same_ink(a : Option[() -> Int64], b : Option[() -> Int64]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x, y)
+    (None, None) => true
+    _ => false
+  }
+}
+
+// The words' colour down a part's subtree (CSS's `color`, as `currentColor` reads it). Invar's own `View::ink` is a
+// node's alone: an unset ink is the theme's foreground, not what holds it, and a shape's tint is its own colour.
+let text_ink_ctx : ui::Context[Option[() -> Int64]] = ui::Context::new(no_ink, same=same_ink)
+
+/// `v` and all it holds have `ink` for their words' colour (a Button's, a Badge's, an Alert's, a menu item's): what
+/// `text_ink` gives an icon, a spinner or a key made in it.
+pub fn provide_text_ink(v : view::View, ink : () -> Int64) -> Unit {
+  text_ink_ctx.provide_is(v, Some(ink))
+}
+
+/// The words' colour where `v` is (`currentColor`): the nearest part's above it (`provide_text_ink`), else the theme's
+/// foreground.
+pub fn text_ink(v : view::View) -> () -> Int64 {
+  match text_ink_ctx.untracked(v) {
+    Some(f) => f
+    None => fn() -> Int64 { shadcn_tokens::tokens(v).palette.foreground }
+  }
+}
+
+/// Which side of a part's words an icon of its own is on (shadcn's `data-icon="inline-start"` / `"inline-end"`).
+#derive(Eq)
+pub enum IconSide {
+  Start
+  End
+}
+
+/// The icons a part (a Button, a Badge, ...) holds beside its words, side by side: what tightens its padding on that
+/// side (`has-data-[icon=inline-start]:pl-2`), whether the icon is the part's own shorthand or anything made in it.
+pub struct InlineIcons {
+  start : signals::Signal[Int]
+  end : signals::Signal[Int]
+}
+
+/// Whether an icon sits at the start of the words.
+pub fn InlineIcons::start(self : InlineIcons) -> Bool {
+  self.start.get() > 0
+}
+
+/// Whether an icon sits at the end of the words.
+pub fn InlineIcons::end(self : InlineIcons) -> Bool {
+  self.end.get() > 0
+}
+
+fn no_icons() -> Option[InlineIcons] {
+  None
+}
+
+fn same_icons(a : Option[InlineIcons], b : Option[InlineIcons]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.start, y.start)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let inline_icons_ctx : ui::Context[Option[InlineIcons]] = ui::Context::new(no_icons, same=same_icons)
+
+/// The inline icons of part `v`, counted down all it holds: call before making its content.
+pub fn inline_icons(v : view::View) -> InlineIcons {
+  let icons = InlineIcons::{ start: signals::signal(0), end: signals::signal(0) }
+  inline_icons_ctx.provide_is(v, Some(icons))
+  icons
+}
+
+/// `v` is an icon on `side` of the words of the part it is made in (`data-icon="inline-start"`: a Spinner, a custom
+/// glyph): that part's padding on that side tightens, as for its own `icon_start` / `icon_end`, while `v` is there.
+pub fn inline_icon(v : view::View, side : IconSide) -> Unit {
+  match inline_icons_ctx.untracked(v) {
+    Some(icons) => {
+      let n = if side == Start { icons.start } else { icons.end }
+      n.update(fn(k : Int) -> Int { k + 1 })
+      v.owns(fn() { n.update(fn(k : Int) -> Int { k - 1 }) })
+    }
+    None => ()
+  }
 }
 
 /// The focus ring round `control` while `shown`: `focus-visible:ring-3 ring-ring/50` (3 points of the ring colour at

@@ -343,23 +343,32 @@ def compare(ref, cand, box=None, threshold=2, loose=16, heat=None, glyphs=None):
 
 
 def glyph_ink(a, b, glyphs, ox, oy, loose):
-    """How much ink each word and icon box holds in the candidate for each the reference has: pixels further than
-    `loose` from the box's most common colour, the candidate's over the reference's (1: as much; far below 1: words
-    or an icon missing, which the changes outside the boxes cannot show). The lowest and highest of the boxes."""
-    ratios = []
+    """Each word and icon box's ink in the candidate against the reference's: pixels further than `loose` from the box's
+    most common colour (its ground). `min` / `max`: the candidate's count over the reference's, the lowest and highest
+    of the boxes (1: as much; far below 1: words or an icon missing). `colour`: the most the mean colour
+    of a box's ink cores (its quarter furthest from the ground) differs, in any channel, 0-255 (words drawn paler or in
+    another colour, as much of them as the reference's: white words under a half-faded ground)."""
+    ratios, colours = [], []
     for gx, gy, gw, gh in glyphs:
         pts = [(x, y) for y in range(max(0, gy + oy), min(a.h, gy + oy + gh)) for x in range(max(0, gx + ox), min(a.w, gx + ox + gw))]
         if not pts:
             continue
-        counts = []
+        counts, means = [], []
         for img in (a, b):
             m = mode_colour(img, pts)
-            counts.append(sum(1 for x, y in pts if delta(img.get(x, y), m) > loose))
+            inked = [img.get(x, y) for x, y in pts if delta(img.get(x, y), m) > loose]
+            counts.append(len(inked))
+            # The ink's own colour: the quarter of its pixels furthest from the ground (the strokes' cores, not the
+            # antialiased edges, whose share changes with a stroke's place within a device pixel).
+            core = sorted(inked, key=lambda c: -delta(c, m))[:max(1, len(inked) // 4)]
+            means.append(tuple(sum(c[i] for c in core) / len(core) for i in range(3)) if inked else None)
         if counts[0] > 0:
             ratios.append(counts[1] / counts[0])
+        if means[0] and means[1]:
+            colours.append(max(abs(means[0][i] - means[1][i]) for i in range(3)))
     if not ratios:
         return None
-    return {"min": round(min(ratios), 3), "max": round(max(ratios), 3)}
+    return {"min": round(min(ratios), 3), "max": round(max(ratios), 3), "colour": round(max(colours), 1) if colours else None}
 
 
 def triple(a, b, heat, gap=8, ground=(128, 128, 128)):

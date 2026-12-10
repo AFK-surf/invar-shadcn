@@ -46,8 +46,10 @@ const initScript = (theme) => `(() => { try { localStorage.setItem('theme', ${JS
 
 // Page-side helpers, installed once per load.
 const HELPERS = `(() => {
+  // Shown: drawn, with some size each way and more than a point one way. A screen reader's 1 x 1 copy (sr-only, a
+  // hidden native select) is not; a 1 pt rule or handle (a Resizable's, a Separator) is.
   const vis = (el) => { const cs = getComputedStyle(el); const r = el.getBoundingClientRect();
-    return cs.visibility !== 'hidden' && cs.display !== 'none' && r.width > 1.5 && r.height > 1.5; };
+    return cs.visibility !== 'hidden' && cs.display !== 'none' && r.width > 0.5 && r.height > 0.5 && Math.max(r.width, r.height) > 1.5; };
   const own = (el) => (el.innerText || '').split('\\n').map((s) => s.trim()).filter(Boolean)[0] || '';
   const exampleOf = (title) => [...document.querySelectorAll('[data-slot=example]')].find((e) => {
     const t = e.firstElementChild; return t && t.getAttribute('data-slot') !== 'example-content' && t.textContent.trim() === title; });

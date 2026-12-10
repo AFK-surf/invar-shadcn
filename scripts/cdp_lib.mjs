@@ -31,6 +31,13 @@ function headlessShells() {
   return found;
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Whether any process of the group `pgid` (a Chrome started as its own group) is still there.
+function groupAlive(pgid) {
+  try { process.kill(-pgid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+
 export async function launch({ width = 1280, height = 900, scale = 3 } = {}) {
   const order = process.env.CHROME_BIN ? CANDIDATES : [...headlessShells(), ...CANDIDATES];
   const bin = order.find((p) => existsSync(p));
@@ -40,7 +47,7 @@ export async function launch({ width = 1280, height = 900, scale = 3 } = {}) {
     '--headless=new', '--use-mock-keychain', '--password-store=basic', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
     '--font-render-hinting=none', `--window-size=${width},${height}`, 'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  ], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
   const port = await new Promise((resolve, reject) => {
     let err = '';
     const timer = setTimeout(() => reject(new Error('Chrome did not open DevTools')), 20000);
@@ -107,10 +114,23 @@ export async function launch({ width = 1280, height = 900, scale = 3 } = {}) {
       });
       return Buffer.from(r.data, 'base64');
     },
+    // Chrome's helpers (renderer, GPU, network) write into the profile until they are gone, so the profile is removed
+    // only once Chrome has closed itself and every process of its own group (it is started as one) has ended.
     async close() {
+      const exited = proc.exitCode !== null || proc.signalCode !== null
+        ? Promise.resolve()
+        : new Promise((r) => proc.once('exit', r));
+      try { await Promise.race([send('Browser.close'), sleep(2000)]); } catch {}
       try { ws.close(); } catch {}
-      proc.kill('SIGTERM');
-      await new Promise((r) => { proc.once('exit', r); setTimeout(r, 3000); });
+      if (await Promise.race([exited.then(() => true), sleep(10000).then(() => false)]) === false) {
+        proc.kill('SIGKILL');
+        await exited;
+      }
+      // What is left of its group (helpers mid-exit): ended, and waited for.
+      for (let i = 0; i < 100 && groupAlive(proc.pid); i++) {
+        try { process.kill(-proc.pid, i < 50 ? 'SIGTERM' : 'SIGKILL'); } catch {}
+        await sleep(50);
+      }
       rmSync(profile, { recursive: true, force: true });
     },
   };
