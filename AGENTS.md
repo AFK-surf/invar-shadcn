@@ -34,9 +34,18 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   the constant, never write the words again. No category makes a context of its own for this.
 - **A part that tells an ancestor it is there goes with its node.** To be counted, `mark` / `holds`; to bring data
   (its value, words, size) or where it is, `shadcn_parts::Registry` (`add(owner, item)`: kept while `owner` lives, let
-  go with it). What depends on the order (the n-th column, the first item, the last row, a panel's index) reads
-  `Registry::in_order` / `place_of`, the tree's order now, never the order the parts were made in. Each such part has
-  a test where the container lives on and one part, inside a `ui::Show`, is hidden and shown again.
+  go with it). Three rules follow, each with a test where the container lives on and one part, inside a `ui::Show`, is
+  hidden and shown again:
+  1. A part is made where it is said. It is not made in another host and kept alive there with `lives_with` where its
+     order among others counts (shown again, it would be put last): a place first or last is the flex order
+     (`order-first` / `order-last`: `View::order`). Only a part that is the one of its kind in its host may be drawn
+     there, made at a mark where it is said and let go with it (`CardAction` in the header's action column, an
+     avatar's badge, a floating layer).
+  2. Where a part is among others (the n-th column, the first item, the last row, a panel's index) is read from
+     `Registry::in_order` / `place_of`, the tree's order now: never from `kids()` indexes (a hidden `ui::Show` keeps a
+     node there) nor from a count of what was made.
+  3. "The one" (the control a label is for, a group's first control, a trigger's claimant) is no first-come slot:
+     every candidate registers, and the first of those there now, in the tree's order, is the one (`TriggerSlot`).
 - **Reuse before writing.** Behaviour comes from `invar/headless` (`headless::button`, `TextField`, `dialog`,
   `selector`, `overlay`, ...), placement from `View::beside`, motion from `invar/motion`. Parts two or more packages
   share (the focus ring, Lucide icons, words, the press nudge, overlay presence, the floating layer, the craft gate,
@@ -49,10 +58,11 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
 - **Triggers take any child (`asChild`).** A component's `XxxTrigger` / `XxxClose` is `shadcn_parts::trigger_node`
   with a `TriggerSlot`: the owner binds its behaviour to the claimant (`bind`: anchor, opener, hover, context press),
   and gives `on_press` / `expanded` where a press opens or closes it, and `haspopup=true` where what it opens is a
-  popup (Radix's `aria-haspopup`: a dialog, menu, popover; its claimant is then not nudged as it is pressed). Every
-  part a person presses is made by `shadcn_parts::pressable`, so the first such part inside a trigger claims it (deeper
-  ones do not); with none, the trigger's own box does. Keep a `label` shorthand beside the children. Never give a component its own press-to-open
-  wiring outside the slot.
+  popup (Radix's `aria-haspopup`: a dialog, menu, popover; its claimant is then not nudged as it is pressed), and
+  `disabled` where the owner is (`<Collapsible disabled>`: the claimant is disabled with it). Every part a person
+  presses is made by `shadcn_parts::pressable`, so the first such part in a trigger, in the tree's order now, claims it
+  (deeper ones do not; one hidden, the next takes it); with none, the trigger's own box does. Keep a `label` shorthand
+  beside the children. Never give a component its own press-to-open wiring outside the slot.
 - **Two entry points.** A `*_node(parent, ...) -> view::View` builder taking getters (`() -> T`) and a PascalCase
   Pion-JSX tag whose props use `into x~ : view::Live[T]` + `x_by? : () -> T` and leading-dot enums. Run
   `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag, the package's types its signature names, and

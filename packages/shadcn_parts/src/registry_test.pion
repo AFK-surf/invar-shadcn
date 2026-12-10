@@ -106,3 +106,70 @@ test "entries_under_other_parents_read_in_the_trees_order" {
   debug_assert(said(reg.in_order()) == "r1c1 r1c2 r2c1 r2c2 r3c1 ", "row by row: \{said(reg.in_order())}")
   t.dispose()
 }
+
+test "entries_follow_an_each_that_only_reorders" {
+  let reg : Registry[String] = Registry::new()
+  let rows = signals::signal(["a", "b", "c"])
+  let order = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(holder : view::View) -> Unit {
+      holder.reacts(fn() -> String { said(reg.in_order()) }, fn(s : String) -> Unit { order.v = s })
+      holder.each(fn() -> Array[String] { rows.get() }, fn(k : String) -> String { k }, fn(row : view::View, k : signals::Signal[String]) -> Unit {
+        entry(row, reg, signals::untracked(fn() -> String { k.get() }))
+      })
+    })
+  })
+  t.frame()
+  debug_assert(order.v == "a b c ", "as made: \{order.v}")
+  // The same rows, moved: nothing comes or goes, and the reader runs again.
+  rows.set(["c", "a", "b"])
+  shadcn_frames(t)
+  debug_assert(order.v == "c a b ", "moved: \{order.v}")
+  t.dispose()
+}
+
+test "every_reader_of_many_entries_shares_one_ordering" {
+  // A table of 300 rows, each reading its place: a row hidden, the order is worked out once for all 299 readers, not
+  // once a reader.
+  let reg : Registry[String] = Registry::new()
+  let places : Array[signals::Ref[Int]] = []
+  let gone = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(body : view::View) -> Unit {
+      for i in 0..<300 {
+        let at = signals::ref_new(-2)
+        places.push(at)
+        let row_of = fn(row : view::View) -> Unit {
+          row.height(2.0)
+          reg.add(row, "r\{i}")
+          row.reacts(fn() -> Int { reg.place_of(row) }, fn(n : Int) -> Unit { at.v = n })
+        }
+        if i == 0 {
+          body.show(fn() -> Bool { !gone.get() }, fn(s : view::View) -> Unit { s.box(row_of) })
+        } else {
+          body.box(row_of)
+        }
+      }
+    })
+  })
+  t.frame()
+  let mut right = true
+  for i in 0..<300 {
+    if places[i].v != i {
+      right = false
+    }
+  }
+  debug_assert(right, "each row its place")
+  let before = reg.sorts.v
+  gone.set(true)
+  shadcn_frames(t)
+  let mut moved_up = true
+  for i in 1..<300 {
+    if places[i].v != i - 1 {
+      moved_up = false
+    }
+  }
+  debug_assert(moved_up, "the first gone: every other row one place up")
+  debug_assert(reg.sorts.v - before == 1, "worked out once for 299 readers: \{reg.sorts.v - before}")
+  t.dispose()
+}

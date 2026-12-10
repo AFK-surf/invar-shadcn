@@ -358,3 +358,119 @@ test "outline_and_ghost_take_the_words_colour_round_them_but_hovered" {
   shadcn_parts::assert_craft(t, "inherited ink")
   t.dispose()
 }
+
+/// Whether what is read out as `label` is read out disabled.
+fn read_disabled(t : ui::Tester, label : String) -> Bool {
+  for n in t.semantics() {
+    if n.label == label {
+      return n.disabled
+    }
+  }
+  false
+}
+
+test "a_disabled_trigger_slot_disables_what_claims_it" {
+  // `<Collapsible disabled>`: the owner says its trigger is disabled; the Button claiming it, and a trigger's own box
+  // where nothing in it can be pressed, are disabled with it.
+  let off = signals::signal(true)
+  let pressed = ui::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0)).gap(12.0)
+      shadcn_parts::trigger_node(
+        col,
+        shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit { pressed.v = pressed.v + 1 }, expanded=fn() -> Bool { false }, disabled=fn() -> Bool { off.get() }),
+        fn(v : view::View) -> Unit { button_node(v, fn() -> String { "Toggle" }, fn() { () }) },
+      )
+      shadcn_parts::trigger_node(
+        col,
+        shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit { pressed.v = pressed.v + 10 }, disabled=fn() -> Bool { off.get() }),
+        fn(v : view::View) -> Unit { v.box(fn(w : view::View) -> Unit { w.words("Plain words") }) },
+        label=fn() -> String { "Box" },
+      )
+      button_node(col, fn() -> String { "After" }, fn() { () })
+    })
+  })
+  t.frame()
+  debug_assert(read_disabled(t, "Toggle") && read_disabled(t, "Box"), "read out disabled")
+  let (layers, _) = shadcn_parts::group_layers(t)
+  debug_assert(layers == [0.5, 0.5], "both at half, as groups: \{layers.length()}")
+  t.click(view::Role::Button, label="Toggle")
+  t.click(view::Role::Button, label="Box")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(pressed.v == 0, "nothing pressed: \{pressed.v}")
+  t.tab()
+  t.frame()
+  let first = match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+  debug_assert(first == "After", "the keys pass them by: \{first}")
+  off.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(!read_disabled(t, "Toggle") && !read_disabled(t, "Box"), "enabled again")
+  t.click(view::Role::Button, label="Toggle")
+  t.click(view::Role::Button, label="Box")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(pressed.v == 11, "both press: \{pressed.v}")
+  t.dispose()
+}
+
+test "the_first_pressable_in_a_trigger_claims_it_as_parts_come_and_go" {
+  // A trigger holding a Button inside a `ui::Show` and another after it: hidden, the next one takes the slot (its
+  // press opens, it is read out as the disclosure); shown again, the first in the tree's order has it back.
+  let shown = signals::signal(true)
+  let opened = ui::ref_new("")
+  let open = signals::signal(false)
+  let slot = shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit { open.set(!open.get()) }, expanded=fn() -> Bool { open.get() })
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0)).gap(12.0)
+      shadcn_parts::trigger_node(col, slot, fn(v : view::View) -> Unit {
+        v.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+          button_node(s, fn() -> String { "First" }, fn() { opened.v = opened.v + "first;" })
+        })
+        button_node(v, fn() -> String { "Second" }, fn() { opened.v = opened.v + "second;" })
+      })
+    })
+  })
+  t.frame()
+  let claimant = fn() -> String {
+    match slot.claimant() {
+      Some(c) => {
+        let mut found = "?"
+        for w in ["First", "Second"] {
+          match t.drawn_by_name(w) {
+            Some(d) if d.id == c.id() => found = w
+            _ => ()
+          }
+        }
+        found
+      }
+      None => ""
+    }
+  }
+  t.click(view::Role::Button, label="Second")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(!open.get() && opened.v == "second;", "the second presses itself alone: \{opened.v}")
+  t.click(view::Role::Button, label="First", expanded=false)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(open.get(), "the first claims it: its press opens")
+  open.set(false)
+  // (a person's act: the part goes as a cause's change)
+  view::transition(fn() { shown.set(false) })
+  shadcn_parts::run_ms(t, 600.0)
+  debug_assert(claimant() == "Second", "the first hidden, the second claims it: \{claimant()}")
+  t.click(view::Role::Button, label="Second", expanded=false)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(open.get(), "its press opens now")
+  open.set(false)
+  view::transition(fn() { shown.set(true) })
+  shadcn_parts::run_ms(t, 600.0)
+  debug_assert(claimant() == "First", "shown again, the first has it back: \{claimant()}")
+  opened.v = ""
+  t.click(view::Role::Button, label="Second")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(!open.get() && opened.v == "second;", "and the second presses itself alone again")
+  t.dispose()
+}

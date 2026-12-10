@@ -4,6 +4,7 @@
 // and a part let go leaves nothing behind. Read in the tree's order (`in_order`, `place_of`) where the order matters:
 // a part hidden and shown again comes last to the registry but sits where it was.
 
+import "collections"
 import "signals"
 import "view"
 
@@ -12,11 +13,25 @@ pub struct Registry[T] {
   priv items : Array[(Int, T, view::View)]
   priv rev : signals::Signal[Int]
   priv next : signals::Ref[Int]
+  // The entries in the tree's order, worked out again only as one comes or goes or an owner's place changes.
+  priv order : signals::Computed[Array[(T, view::View)]]
+  // How many times the order was worked out (what the tests count).
+  priv sorts : signals::Ref[Int]
 }
 
 /// None kept.
 pub fn Registry::new[T]() -> Registry[T] {
-  Registry::{ items: [], rev: signals::signal(0), next: signals::ref_new(0) }
+  let items : Array[(Int, T, view::View)] = []
+  let rev = signals::signal(0)
+  let sorts = signals::ref_new(0)
+  let order = signals::computed_ref(fn(_was : Option[Array[(T, view::View)]]) -> Array[(T, view::View)] {
+    rev.get()
+    sorts.v = sorts.v + 1
+    in_tree_order(items)
+  })
+  // A hub read by every part of the container (each row its place): a change of order is meant to reach them all.
+  order.set_broadcast(true)
+  Registry::{ items, rev, next: signals::ref_new(0), order, sorts }
 }
 
 /// `item` kept while `owner` lives.
@@ -74,58 +89,77 @@ pub fn Registry::touch[T](self : Registry[T]) -> Unit {
   self.rev.set(self.rev.untracked() + 1)
 }
 
-/// Where `v` is in its tree: its index among its parent's kids, and theirs up to the root, root first.
-fn tree_path(v : view::View) -> Array[Int] {
+/// Where `v` is in its tree: its index among its parent's kids, and theirs up to the root, root first. `index` holds
+/// the index of every kid of a parent already looked at (`seen`), so n owners under one parent cost its kids once.
+fn tree_path(v : view::View, index : collections::OrderedMap[Int, Int], seen : collections::OrderedMap[Int, Bool]) -> Array[Int] {
   let up : Array[Int] = []
   let mut at = v
   while at.parent() is Some(p) {
-    let kids = p.kids()
-    let mut i = 0
-    while i < kids.length() && kids[i].id() != at.id() {
-      i = i + 1
+    let pat = p.id().at
+    if collections::ordered_map_get_mapkey(seen, pat) is None {
+      collections::ordered_map_set_mapkey(seen, pat, true)
+      let kids = p.kids()
+      for i in 0..<kids.length() {
+        collections::ordered_map_set_mapkey(index, kids[i].id().at, i)
+      }
     }
-    up.insert(0, i)
+    up.push(collections::ordered_map_get_mapkey(index, at.id().at).unwrap_or(0))
     at = p
   }
-  up
+  let path : Array[Int] = []
+  let mut i = up.length() - 1
+  while i >= 0 {
+    path.push(up[i])
+    i = i - 1
+  }
+  path
 }
 
-/// Whether path `a` comes before `b` in the tree (a node before what it holds, what it holds before its next sibling).
-fn path_before(a : Array[Int], b : Array[Int]) -> Bool {
+/// Where path `a` stands to `b` in the tree (-1 before, 1 after): a node before what it holds, what it holds before
+/// its next sibling.
+fn path_cmp(a : Array[Int], b : Array[Int]) -> Int {
   let mut i = 0
   while i < a.length() && i < b.length() {
     if a[i] != b[i] {
-      return a[i] < b[i]
+      return if a[i] < b[i] { -1 } else { 1 }
     }
     i = i + 1
   }
-  a.length() < b.length()
+  if a.length() < b.length() {
+    -1
+  } else if a.length() > b.length() {
+    1
+  } else {
+    0
+  }
 }
 
-/// The entries with their owners' places in the tree, in the tree's order now.
-fn Registry::sorted[T](self : Registry[T]) -> Array[(Array[Int], T, view::View)] {
-  let out : Array[(Array[Int], T, view::View)] = []
-  for e in self.items {
-    let path = tree_path(e.2)
-    let mut at = out.length()
-    while at > 0 && path_before(path, out[at - 1].0) {
-      at = at - 1
-    }
-    out.insert(at, (path, e.1, e.2))
+/// `items` in the order the tree holds their owners now, following where each owner is (`Tree::track_order_of`: its
+/// ancestors' order, an `each` reordered).
+fn in_tree_order[T](items : Array[(Int, T, view::View)]) -> Array[(T, view::View)] {
+  let index : collections::OrderedMap[Int, Int] = collections::ordered_map_new()
+  let seen : collections::OrderedMap[Int, Bool] = collections::ordered_map_new()
+  let placed : Array[(Array[Int], T, view::View)] = []
+  for e in items {
+    let v = e.2
+    v.tree.track_order_of(v.id())
+    placed.push((tree_path(v, index, seen), e.1, v))
+  }
+  collections::arr_sort_by(placed, fn(x : (Array[Int], T, view::View), y : (Array[Int], T, view::View)) -> Int { path_cmp(x.0, y.0) })
+  let out : Array[(T, view::View)] = []
+  for p in placed {
+    out.push((p.1, p.2))
   }
   out
 }
 
 /// What is kept now, in the order the tree holds the nodes that made them (followed as entries come and go; owners
-/// need not share a parent: cells under rows under a body). A node moved without coming or going (an `each`
-/// reordered) is read where it is now, but what reads this is not told it moved (docs/invar-gaps.md).
+/// need not share a parent: cells under rows under a body) and as they move (an `each` reordered). Worked out once
+/// for every reader till something changes.
 pub fn Registry::in_order[T](self : Registry[T]) -> Array[T] {
-  if self.rev.get() < 0 {
-    return []
-  }
   let out : Array[T] = []
-  for e in self.sorted() {
-    out.push(e.1)
+  for e in self.order.get() {
+    out.push(e.0)
   }
   out
 }
@@ -133,12 +167,9 @@ pub fn Registry::in_order[T](self : Registry[T]) -> Array[T] {
 /// Where the entry `owner` made is in the tree's order now (from 0: the first column, the first item), -1 where
 /// `owner` made none kept (followed as `in_order` is).
 pub fn Registry::place_of[T](self : Registry[T], owner : view::View) -> Int {
-  if self.rev.get() < 0 {
-    return -1
-  }
-  let all = self.sorted()
+  let all = self.order.get()
   for i in 0..<all.length() {
-    if all[i].2.id() == owner.id() {
+    if all[i].1.id() == owner.id() {
       return i
     }
   }
