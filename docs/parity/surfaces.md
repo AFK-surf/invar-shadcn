@@ -33,9 +33,9 @@ Progress 7, each light and dark.
 | Avatar | 32 | 2.1 | 16 | `in-empty` light, 7 160 px: the empty state's description wraps alike, set 1 px apart |
 | Separator | 8 | 19.6 | 8 | `in-list` light, 8 448 px: the cell 2 px off, from the comparison tool, below (not counted as matched) |
 | Skeleton | 10 | 0.1 | 0 | none |
-| Spinner | 8 | 4.8 | 1 | `empty` dark, 142 px: the link's colour, below |
+| Spinner | 6 (+2, below) | 4.6 | 0 | none (the `empty` cells set apart: its description breaks elsewhere, below) |
 | Kbd | 14 | 4.0 | 2 | `samp` dark, 308 px: `<samp>`'s monospace, below |
-| Empty | 8 | 14.0 | 4 | `icon` dark, 9 006 px: the description with a link breaks unbalanced, below |
+| Empty | 2 (+6, below) | 7.6 | 2 | `muted` dark, 2 604 px: the link's colour (the example's class), below; `basic`, `in-card` and `icon` set apart: their descriptions break elsewhere, below |
 | Item | 164 | 11.5 | 72 | `separator` light, 18 811 px: the words set 1 px lower down four items (W0's) |
 | AspectRatio | 8 | 0.3 | 0 | none |
 | Progress | 14 | 38.5 | 2 | the bars 2 px off, from the comparison tool, below (not counted as matched) |
@@ -80,7 +80,7 @@ device pixel of the reference's, but where listed below. The skeletons and pictu
 | What | Measured | Why it stays |
 | --- | --- | --- |
 | Words sit lower | 1 device pixel in a `text-sm` line, as W0 measured | Invar centres glyphs on whole device pixels (W0). |
-| Balanced lines break apart | the empty states' and avatar's balanced descriptions (`text-balance`): Chrome breaks "…projects yet. / Get started…", Invar "…yet. Get / started…"; both two lines. A description holding a link (words in pieces) is not balanced at all in Invar: `empty/icon` breaks "…Get started by creating / your first post." against Chrome's "…yet. Get / started by creating your first post." (`INK` 0.57 on a word box) | Both balance (`WordsLook.balance`); Chrome evens the lines' lengths, Invar narrows to the least width that keeps the line count: an `invar` choice of algorithm (listed). |
+| Balanced lines break elsewhere (set apart: an Invar gap, not kept as matched) | `empty/basic`, `empty/in-card`, `spinner/empty` (plain words, `balance`): Chrome breaks "You haven't created any projects yet. / Get started by creating your first project.", Invar "…yet. Get / started…". Geist's advances at 14 pt make the two breaks' widest lines 259.22 pt and 259.57 pt, 0.35 pt apart; Invar's balance (`ui/src/layout.pion` `balanced`, 61-85) halves the width's range and stops once it is under 0.5 (line 81), then lays out at the range's top, which can be up to that much wider than the narrowest width: there "Get" still fits on the first line. The `muted` cell's two breaks are 23 pt apart, so it comes out as Chrome's. `empty/icon` holds a link (words in pieces) and is not balanced at all: "…Get started by creating / your first post." against Chrome's "…yet. Get / started by creating your first post." (`INK` 0.57) | Both balance (`WordsLook.balance`); Chrome evens the lines' lengths, Invar narrows to the least width that keeps the line count: an `invar` choice of algorithm (listed). |
 | Line clamps cut a word | `ItemDescription`'s `line-clamp-2`: Chrome ends "…improved user…", Invar "…improved user expe…" (+17 pt of ink in `header-footer-default`) | Chrome puts the ellipsis after the last whole word; Invar cuts at a character (`invar` gap, listed). |
 | A group's gap shrinks for a small button | `group-muted`: Chrome's items are 10 pt apart, Invar's 16 pt (the group 35 px taller) | shadcn's `has-data-[size=sm]:gap-2.5` matches the small Buttons inside the items (`data-size="sm"`), not only small items; `ItemGroup` follows its items' sizes as the class means. Proposed: kept. |
 | The focus outline of a link | link badges focused: Chrome adds a 1 pt band of the page's ground inside the 3 pt ring (white light, near-black dark) | The browser's own `outline: auto` on an `<a>` (the badge's classes do not reset it); not shadcn's style, and Invar draws no browser outline. |
