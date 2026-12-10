@@ -73,7 +73,7 @@ pub fn dialog_node(
       trigger: signals::ref_new(None),
     })
     // Laid out as what it holds is (a trigger in a row stays in the row).
-    root.shrink(0.0) |> ignore
+    root.shrink(0.0)
     content(root)
   })
 }
@@ -103,12 +103,12 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
   shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
     // (the layer hangs off the window's root: its parts find this dialog through it)
     dialog_ctx.provide_is(layer, info)
-    let ms = shadcn_tokens::tokens_now(layer).scale.dialog.ms
+    let ms = shadcn_tokens::tokens_now(layer).scale.overlays.dialog.ms
     layer.show(info.open, fn(host : view::View) -> Unit {
       let shown = shadcn_parts::presence(host, ms)
       let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(host) }
-      let d = fn() -> shadcn_tokens::DialogScale { t().scale.dialog }
-      host.over(true).points(fn() -> Bool { !host.leaving() }) |> ignore
+      let d = fn() -> shadcn_tokens::DialogScale { t().scale.overlays.dialog }
+      host.over(true).points(fn() -> Bool { !host.leaving() })
       // The overlay: `bg-black/10 backdrop-blur-xs`, fading with the panel.
       host.box(fn(scrim : view::View) -> Unit {
         scrim
@@ -117,9 +117,9 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
         .glass(fn() -> Option[paint::Glass] {
           let k = shown()
           let s = d()
-          Some(paint::Glass::frosted(blur=s.overlay_blur, tint=shadcn_tokens::alpha(0x000000FFL, s.overlay_alpha), solid=shadcn_tokens::alpha(0x000000FFL, s.overlay_alpha), strength=k))
-        }) |> ignore
-      }) |> ignore
+          Some(paint::Glass::frosted(blur=s.overlay_blur, tint=shadcn_tokens::alpha(s.overlay_ink, s.overlay_alpha), solid=shadcn_tokens::alpha(s.overlay_ink, s.overlay_alpha), strength=k))
+        })
+      })
       host.box(fn(stage : view::View) -> Unit {
         stage
         .over(true)
@@ -128,7 +128,7 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
         .padding(fn() -> (Double, Double, Double, Double) {
           let m = d().margin
           (m, m, m, m)
-        }) |> ignore
+        })
         headless::dialog(
           stage,
           fn() -> String { info.title.get() },
@@ -149,9 +149,9 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
             .radius(fn() -> Double { t().r(d().radius) })
             .ground(fn() -> Int64 { t().palette.popover })
             .ink(fn() -> Int64 { t().palette.popover_foreground })
-            .ring(fn() -> (Double, Double, Int64) { (t().scale.card.ring, 0.0, shadcn_tokens::alpha(t().palette.foreground, d().ring_alpha)) })
+            .ring(fn() -> (Double, Double, Int64) { (t().scale.surfaces.card.ring, 0.0, shadcn_tokens::alpha(t().palette.foreground, d().ring_alpha)) })
             .alpha(shown)
-            .scale(fn() -> Double { if reduced() { 1.0 } else { d().zoom + (1.0 - d().zoom) * shown() } }) |> ignore
+            .scale(fn() -> Double { if reduced() { 1.0 } else { d().zoom + (1.0 - d().zoom) * shown() } })
             content(panel)
             if show_close_button {
               panel.box(fn(corner : view::View) -> Unit {
@@ -160,18 +160,18 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
                 .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
                   let k = d().close_inset
                   (None, Some(k), Some(k), None)
-                }) |> ignore
+                })
                 shadcn_actions::button_node(corner, fn() -> String { "Close" }, fn() -> Unit { (info.set_open)(false) }, variant=fn() -> shadcn_actions::ButtonVariant {
                   shadcn_actions::ButtonVariant::Ghost
-                }, size=shadcn_actions::ButtonSize::IconSm, icon="x") |> ignore
-              }) |> ignore
+                }, size=shadcn_actions::ButtonSize::IconSm, icon="x")
+              })
             }
           },
           description=fn() -> String { info.description.get() },
           return_focus?=info.trigger.v,
           loc=loc,
-        ) |> ignore
-      }) |> ignore
+        )
+      })
     }, leave=ms)
   })
 }
@@ -179,7 +179,7 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
 /// The dialog's header: its title and description stacked 8 points apart.
 pub fn dialog_header_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(h : view::View) -> Unit {
-    h.shrink(0.0).gap(fn() -> Double { shadcn_tokens::scale(h).dialog.header_gap }) |> ignore
+    h.shrink(0.0).gap(fn() -> Double { shadcn_tokens::scale(h).overlays.dialog.header_gap })
     content(h)
   })
 }
@@ -191,13 +191,13 @@ pub fn dialog_title_node(parent : view::View, text : () -> String, loc~ : String
   let node = shadcn_parts::words(
     parent,
     text,
-    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).dialog.title },
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).overlays.dialog.title },
     fn() -> Int64 { shadcn_tokens::palette(parent).popover_foreground },
     weight=shadcn_parts::tokens_weight(parent),
     loc=loc,
   )
   // (the dialog says its title as its name: the words themselves are not read out again)
-  node.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Heading, label=text())) }) |> ignore
+  node.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Heading, label=text())) })
   node
 }
 
@@ -208,7 +208,7 @@ pub fn dialog_description_node(parent : view::View, text : () -> String, loc~ : 
   shadcn_parts::words(
     parent,
     text,
-    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).dialog.text },
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).overlays.dialog.text },
     fn() -> Int64 { shadcn_tokens::palette(parent).muted_foreground },
     loc=loc,
   )
@@ -219,7 +219,7 @@ pub fn dialog_description_node(parent : view::View, text : () -> String, loc~ : 
 pub fn dialog_footer_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(f : view::View) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(f) }
-    let d = fn() -> shadcn_tokens::DialogScale { t().scale.dialog }
+    let d = fn() -> shadcn_tokens::DialogScale { t().scale.overlays.dialog }
     f
     .shrink(0.0)
     .margin(fn() -> (Double, Double, Double, Double) {
@@ -231,8 +231,8 @@ pub fn dialog_footer_node(parent : view::View, content : (view::View) -> Unit, l
     .corners(fn() -> Option[(Double, Double, Double, Double)] {
       let r = t().r(d().radius)
       Some((0.0, 0.0, r, r))
-    }) |> ignore
-    shadcn_parts::hairline(f, fn() -> Int64 { t().palette.border }, fn() -> Double { t().scale.border }) |> ignore
+    })
+    shadcn_parts::hairline(f, fn() -> Int64 { t().palette.border }, fn() -> Double { t().scale.border })
     f.box(fn(row : view::View) -> Unit {
       row
       .row(true)
@@ -242,9 +242,9 @@ pub fn dialog_footer_node(parent : view::View, content : (view::View) -> Unit, l
       .padding(fn() -> (Double, Double, Double, Double) {
         let p = d().pad
         (p, p, p, p)
-      }) |> ignore
+      })
       content(row)
-    }) |> ignore
+    })
   })
 }
 

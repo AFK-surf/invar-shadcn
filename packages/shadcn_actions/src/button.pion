@@ -68,7 +68,7 @@ pub struct ButtonPaint {
 /// (the edge turns destructive). Disabled is drawn by the opacity of the whole, never here.
 pub fn button_paint(t : shadcn_tokens::ShadcnTokens, variant : ButtonVariant, hovered : Bool, focused : Bool, invalid : Bool) -> ButtonPaint {
   let p = t.palette
-  let b = t.scale.button
+  let b = t.scale.actions.button
   let dark = t.dark()
   let a = shadcn_tokens::alpha
   let plain = ButtonPaint::{ ground: 0L, edge: 0L, ink: p.foreground, underline: false }
@@ -98,7 +98,7 @@ pub fn button_paint(t : shadcn_tokens::ShadcnTokens, variant : ButtonVariant, ho
   } else if focused && !(dark && variant == Outline) {
     // `focus-visible:border-ring` (the destructive variant's `focus-visible:border-destructive/40`); a dark outline
     // keeps `dark:border-input`, which wins over it in the style's order.
-    { ..base, edge: if variant == Destructive { a(p.destructive, 0.4) } else { p.ring } }
+    { ..base, edge: if variant == Destructive { a(p.destructive, b.destructive_focus_edge) } else { p.ring } }
   } else {
     base
   }
@@ -132,14 +132,14 @@ pub fn button_node(
     label,
     fn(_v : view::View) -> Unit { on_press() },
     fn(v : view::View, hb : headless::Button) -> Unit {
-      let m = fn() -> shadcn_tokens::ButtonSize { button_size_of(shadcn_tokens::scale(v).button, size) }
+      let m = fn() -> shadcn_tokens::ButtonSize { button_size_of(shadcn_tokens::scale(v).actions.button, size) }
       let radius = fn() -> Double { shadcn_tokens::tokens(v).r(m().radius) }
       let border = fn() -> Double { shadcn_tokens::scale(v).border }
       let live = fn() -> Bool { !disabled() }
       let paint = fn() -> ButtonPaint {
         button_paint(shadcn_tokens::tokens(v), variant(), hb.hovered() && live(), hb.focus_shown(), invalid())
       }
-      let ground = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().ground })
+      let ground = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().ground }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
       let ink = fn() -> Int64 { paint().ink }
       let icon_only = size.icon_only()
       let pad = fn() -> (Double, Double) {
@@ -168,10 +168,10 @@ pub fn button_node(
       .gap(fn() -> Double { m().gap })
       .radius(radius)
       .edge(fn() -> (Double, Int64) { (border(), paint().edge) })
-      .alpha(fn() -> Double { if disabled() { shadcn_tokens::scale(v).disabled_alpha } else { 1.0 } }) |> ignore
+      .alpha(fn() -> Double { if disabled() { shadcn_tokens::scale(v).disabled_alpha } else { 1.0 } })
       if full {
         // `w-full`: as wide as what holds it, across a column or along a row.
-        v.fills_across(true).grow(1.0).basis(Some(0.0)) |> ignore
+        v.fills_across(true).grow(1.0).basis(Some(0.0))
       }
       shadcn_parts::focus_ring(
         v,
@@ -189,10 +189,10 @@ pub fn button_node(
           (k, k, k, k)
         })
         .radius(fn() -> Double { shadcn_parts::dmax(0.0, radius() - border()) })
-        .ground(ground) |> ignore
-      }) |> ignore
+        .ground(ground)
+      })
       let glyph = fn(name : String) -> Unit {
-        shadcn_parts::lucide(v, name, signals::untracked(fn() -> Double { m().icon }), ink) |> ignore
+        shadcn_parts::lucide(v, name, signals::untracked(fn() -> Double { m().icon }), ink)
       }
       if icon_only {
         match icon {
@@ -210,7 +210,7 @@ pub fn button_node(
           text
           .words(label, look=shadcn_parts::text_look(step, weight=weight))
           .ink(ink)
-          .shrink(0.0) |> ignore
+          .shrink(0.0)
           // The link's underline (`underline-offset-4`), under the words while hovered.
           text.show(fn() -> Bool { paint().underline }, fn(line : view::View) -> Unit {
             line
@@ -218,13 +218,13 @@ pub fn button_node(
             .points(false)
             .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
               let s = m().text
-              let off = shadcn_tokens::scale(line).button.underline_offset
-              (Some(0.0), Some(s.line * 0.5 + s.size * 0.36 + off - 1.0), Some(0.0), None)
+              let b = shadcn_tokens::scale(line).actions.button
+              (Some(0.0), Some(s.line * 0.5 + s.size * b.underline_baseline + b.underline_offset - b.underline_thickness), Some(0.0), None)
             })
-            .height(Some(1.0))
-            .ground(ink) |> ignore
+            .height(fn() -> Option[Double] { Some(shadcn_tokens::scale(line).actions.button.underline_thickness) })
+            .ground(ink)
           })
-        }) |> ignore
+        })
         match icon_end {
           Some(name) => glyph(name)
           None => ()

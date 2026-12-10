@@ -105,9 +105,9 @@ pub fn select_node(
   // The catalogue: the items read once, in a box laid out nowhere that draws nothing.
   parent.box(fn(cat : view::View) -> Unit {
     select_ctx.provide_is(cat, info(Catalog))
-    cat.over(true).size(0.0, 0.0).points(false).hides(true) |> ignore
+    cat.over(true).size(0.0, 0.0).points(false).hides(true)
     content(cat)
-  }) |> ignore
+  })
   headless::selector(
     parent,
     fn() -> String {
@@ -121,7 +121,7 @@ pub fn select_node(
       sel.v = Some(s)
       select_ctx.provide_is(root, info(Live))
       // A row, so the trigger keeps its own width (`w-fit`) whatever holds the select.
-      root.shrink(0.0).row(true).lines_up(Some(view::Along::Middle)) |> ignore
+      root.shrink(0.0).row(true).lines_up(Some(view::Along::Middle))
       content(root)
     },
     initial_selected=if default_value != "" { [default_value] } else { [] },
@@ -154,7 +154,7 @@ pub fn select_trigger_node(parent : view::View, content : (view::View) -> Unit, 
   guard selector_of(parent) is Some(s) else { return }
   let node = s.trigger(parent, fn(v : view::View, sl : headless::Selector[String]) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
-    let sc = fn() -> shadcn_tokens::SelectScale { t().scale.select }
+    let sc = fn() -> shadcn_tokens::SelectScale { t().scale.forms.select }
     let border = fn() -> Double { t().scale.border }
     let off = fn() -> Bool { sl.disabled() }
     // The keys' ring while the trigger has them and the content is closed (open, Radix's content has the focus).
@@ -189,10 +189,10 @@ pub fn select_trigger_node(parent : view::View, content : (view::View) -> Unit, 
       }
       (border(), c)
     })
-    .alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } }) |> ignore
+    .alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
     shadcn_parts::focus_ring(v, ringed, invalid=info.invalid)
     content(v)
-    shadcn_parts::lucide(v, "chevron-down", signals::untracked(sc).icon, fn() -> Int64 { t().palette.muted_foreground }) |> ignore
+    shadcn_parts::lucide(v, "chevron-down", signals::untracked(sc).icon, fn() -> Int64 { t().palette.muted_foreground })
   }, loc=loc)
   info.trigger.v = Some(node)
 }
@@ -214,14 +214,14 @@ pub fn select_value_node(parent : view::View, placeholder : () -> String, loc~ :
       let c = chosen()
       if c != "" { c } else { placeholder() }
     },
-    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).select.text },
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).forms.select.text },
     fn() -> Int64 {
       let p = shadcn_tokens::palette(parent)
       if chosen() != "" { p.foreground } else { p.muted_foreground }
     },
     wrap=false,
     loc=loc,
-  ) |> ignore
+  )
 }
 
 /// The content: while the select is open (and its 100 ms way out), its items (what `content` makes) floating under the
@@ -239,29 +239,30 @@ pub fn select_content_node(parent : view::View, content : (view::View) -> Unit, 
   guard selector_of(parent) is Some(s) else { return }
   shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
     select_ctx.provide_is(layer, { ..info, pass: Popup })
-    let ms = shadcn_tokens::tokens_now(layer).scale.select.ms
+    let ms = shadcn_tokens::tokens_now(layer).scale.forms.select.ms
     layer.show(fn() -> Bool { s.is_open() }, fn(host : view::View) -> Unit {
       let shown = shadcn_parts::presence(host, ms)
       let entering = fn() -> Bool { !host.leaving() }
-      host.over(true).points(fn() -> Bool { !host.leaving() }) |> ignore
+      host.over(true).points(fn() -> Bool { !host.leaving() })
       headless::overlay(
         host,
         fn(_how : headless::OverlayDismiss) -> Unit { s.set_open(false) },
         fn(place : view::View, _o : headless::Overlay) -> Unit {
           let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
-          let sc = fn() -> shadcn_tokens::SelectScale { t().scale.select }
+          let sc = fn() -> shadcn_tokens::SelectScale { t().scale.forms.select }
           let reduced = fn() -> Bool { t().reduced_motion }
           // Where it goes (beside the trigger), apart from how it is drawn coming and going (the surface inside).
           match info.trigger.v {
             Some(tr) => {
-              place.beside(tr.id(), side=view::Side::Bottom, along=view::Along::Middle, offset=signals::untracked(sc).content_offset, padding=8.0) |> ignore
+              place.beside(tr.id(), side=view::Side::Bottom, along=view::Along::Middle, offset=signals::untracked(sc).content_offset, padding=8.0)
               place.min_width(fn() -> Option[Double] {
                 let tw = match tr.laid_size_told() {
                   Some((w, _)) => w
                   None => 0.0
                 }
                 Some(shadcn_parts::dmax(sc().content_min_w, tw))
-              }) |> ignore
+              })
+              ()
             }
             None => ()
           }
@@ -285,12 +286,12 @@ pub fn select_content_node(parent : view::View, content : (view::View) -> Unit, 
             .offset(fn() -> (Double, Double) {
               // `slide-in-from-top-2` on the way in only.
               if reduced() || !entering() { (0.0, 0.0) } else { (0.0, -sc().slide * (1.0 - shown())) }
-            }) |> ignore
+            })
             s.listbox(panel, fn(list : view::View) -> Unit {
-              list.fills_across(true) |> ignore
+              list.fills_across(true)
               content(list)
-            }) |> ignore
-          }) |> ignore
+            })
+          })
         },
         dismiss_on_escape=true,
         dismiss_on_outside=true,
@@ -303,7 +304,7 @@ pub fn select_content_node(parent : view::View, content : (view::View) -> Unit, 
           }
         },
         loc=loc,
-      ) |> ignore
+      )
     }, leave=ms)
   })
 }
@@ -319,11 +320,11 @@ pub fn select_group_node(parent : view::View, content : (view::View) -> Unit, lo
         g
         .fills_across(true)
         .padding(fn() -> (Double, Double, Double, Double) {
-          let p = shadcn_tokens::scale(g).select.content_pad
+          let p = shadcn_tokens::scale(g).forms.select.content_pad
           (p, p, p, p)
-        }) |> ignore
+        })
         content(g)
-      }) |> ignore
+      })
     }
   }
 }
@@ -335,17 +336,17 @@ pub fn select_label_node(parent : view::View, text : () -> String, loc~ : String
   }
   parent.box(loc=loc, fn(l : view::View) -> Unit {
     l.padding(fn() -> (Double, Double, Double, Double) {
-      let sc = shadcn_tokens::scale(l).select
+      let sc = shadcn_tokens::scale(l).forms.select
       (sc.label_pad_x, sc.label_pad_y, sc.label_pad_x, sc.label_pad_y)
-    }) |> ignore
+    })
     shadcn_parts::words(
       l,
       text,
-      fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(l).select.label },
+      fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(l).forms.select.label },
       fn() -> Int64 { shadcn_tokens::palette(l).muted_foreground },
       wrap=false,
-    ) |> ignore
-  }) |> ignore
+    )
+  })
 }
 
 /// A hairline between groups (`-mx-1 my-1 h-px bg-border`).
@@ -358,12 +359,12 @@ pub fn select_separator_node(parent : view::View, loc~ : String = "") -> Unit {
     .height(fn() -> Option[Double] { Some(shadcn_tokens::scale(l).border) })
     .fills_across(true)
     .margin(fn() -> (Double, Double, Double, Double) {
-      let my = shadcn_tokens::scale(l).select.separator_my
+      let my = shadcn_tokens::scale(l).forms.select.separator_my
       (0.0, my, 0.0, my)
     })
     .ground(fn() -> Int64 { shadcn_tokens::palette(l).border })
-    .points(false) |> ignore
-  }) |> ignore
+    .points(false)
+  })
 }
 
 /// An item: `value` (what the select's value becomes), its words `text`, disabled or not.
@@ -382,7 +383,7 @@ pub fn select_item_node(parent : view::View, value : String, text : String, disa
   guard selector_of(parent) is Some(s) else { return }
   s.option(parent, value, fn() -> String { text }, fn(v : view::View, active : () -> Bool, chosen : () -> Bool) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
-    let sc = fn() -> shadcn_tokens::SelectScale { t().scale.select }
+    let sc = fn() -> shadcn_tokens::SelectScale { t().scale.forms.select }
     let ink = fn() -> Int64 { if active() { t().palette.accent_foreground } else { t().palette.popover_foreground } }
     v
     .row(true)
@@ -392,18 +393,18 @@ pub fn select_item_node(parent : view::View, value : String, text : String, disa
     .padding(fn() -> (Double, Double, Double, Double) { (sc().item_pad_l, sc().item_pad_y, sc().item_pad_r, sc().item_pad_y) })
     .radius(fn() -> Double { t().r(sc().item_radius) })
     .ground(fn() -> Int64 { if active() && !disabled { t().palette.accent } else { 0L } })
-    .alpha(fn() -> Double { if disabled { t().scale.disabled_alpha } else { 1.0 } }) |> ignore
-    shadcn_parts::words(v, fn() -> String { text }, fn() -> shadcn_tokens::TextStep { sc().text }, ink, wrap=false) |> ignore
+    .alpha(fn() -> Double { if disabled { t().scale.disabled_alpha } else { 1.0 } })
+    shadcn_parts::words(v, fn() -> String { text }, fn() -> shadcn_tokens::TextStep { sc().text }, ink, wrap=false)
     // The check of the chosen one, `absolute right-2 size-4`.
     v.show(chosen, fn(mark : view::View) -> Unit {
       mark
       .over(true, edges=(None, Some(0.0), Some(0.0), Some(0.0)))
       .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) { (None, Some(0.0), Some(sc().indicator_right), Some(0.0)) })
       .center()
-      .points(false) |> ignore
-      shadcn_parts::lucide(mark, "check", signals::untracked(sc).icon, ink) |> ignore
+      .points(false)
+      shadcn_parts::lucide(mark, "check", signals::untracked(sc).icon, ink)
     })
-  }, loc=loc) |> ignore
+  }, loc=loc)
 }
 
 fn kids(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {

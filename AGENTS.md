@@ -17,13 +17,24 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   share (the focus ring, Lucide icons, words, the press nudge, overlay presence, the floating layer, the craft gate,
   test probes) live in `packages/shadcn_parts` and nowhere else. Missing framework primitives and behaviour bugs go
   upstream into `AFK-surf/invar` first, never as a workaround here.
+- **Lines as a browser sets them.** An app of this library calls `ui::set_web_lines(true)` once as it starts: Invar's
+  native line setting grows a line shorter than its face (`leading-none`) and seats its glyphs differently from CSS.
+  The parity pictures are drawn so; a test that measures words of such a line gives its Tester the face's metrics
+  (`Tester::tree(text=...)`) and `begun=fn() { ui::set_web_lines(true) }` (`dialog_lines_test.pion`).
 - **Two entry points.** A `*_node(parent, ...) -> view::View` builder taking getters (`() -> T`) and a PascalCase
   Pion-JSX tag whose props use `into x~ : view::Live[T]` + `x_by? : () -> T` and leading-dot enums. Run
   `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag.
 - **A style is data.** Every measure that changes with the style (heights, paddings, radius steps, type, gaps,
-  shadows, durations) is a field of `shadcn_tokens::ShadcnScale`, read through `shadcn_tokens::tokens(v)` inside
-  bindings or `tokens_now(v)` at creation; colours come from the theme's palette. A component holds no literal of its
-  own: another style is another `ShadcnScale` value, never a change to a component (`button_measures_are_the_styles_data`).
+  shadows, durations, alphas of colour mixes) is a field of `shadcn_tokens::ShadcnScale`, read through
+  `shadcn_tokens::tokens(v)` inside bindings or `tokens_now(v)` at creation; colours come from the theme's palette. A
+  component holds no literal of its own: another style is another `ShadcnScale` value, never a change to a component
+  (`button_measures_are_the_styles_data`).
+- **One category, its own files.** Components are grouped as actions, forms, surfaces, overlays, navigation and data
+  (packages `shadcn_<category>`). A new component touches only its category's files: its package, its scale in
+  `shadcn_tokens/src/scale_<category>.pion` (a struct and a field of `<Category>Scale`), its parity cases in
+  `scripts/cases/<category>.mjs` and their twins in `packages/shadcn_shots/src/parity_<category>.pion`, its section of
+  its wave's `docs/parity/<wave>.md`; then it regenerates (`python3 scripts/gen_facade.py`: the facade and the README's
+  table). A category's first component adds its package to the workspace's members and to `gen_facade.py`'s list.
 - **Corners are shadcn's.** The concentric-corner rule belongs to Apple-style UIs; it does not apply here.
 - **Room and focus.** Visuals keep shadcn's sizes; a press reaches a small control from round it (Invar's press reach).
   Keyboard focus draws the ring (`shadcn_parts::focus_ring`, `focus-visible` only: never on a pointer press, always on
@@ -43,10 +54,10 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   `gen_facade.py --check`; `python3 scripts/check_hygiene.py`.
 - **Pixel parity with the live reference.** Every difference from ui.shadcn.com is one kept on purpose, never one
   missed.
-  1. Add the cases to `scripts/shadcn_cases.mjs` (each control in each state) and take the reference once:
+  1. Add the cases to `scripts/cases/<category>.mjs` (each control in each state) and take the reference once:
      `node scripts/capture_ref.mjs --slug <slug>` (local Chrome over the DevTools protocol, no npm packages; never
      `playwright install` on a shared machine). A state the page cannot reach is set by script and marked `forced`.
-  2. Add the twin of every case to `packages/shadcn_shots/src/parity.pion` (same words, icon, variant, size, state)
+  2. Add the twin of every case to `packages/shadcn_shots/src/parity_<category>.pion` (same words, icon, variant, size, state)
      and draw them: `SHADCN_SHOTS_OUT=<dir> $PIONC run packages/shadcn_shots`.
   3. Compare: `python3 scripts/parity_report.py --wave <wave> --cand <dir>`; it writes `shots/parity/` sheets
      (reference | Invar | heat map) and per-case metrics; `scripts/pixel_compare.py` compares any two pictures.
@@ -58,6 +69,10 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
 
 ## 3. Repository rules
 
+- Write calls that return no `Result` as plain statements (`root.gap(8.0)`): no `|> ignore`, no `let _ =` (Invar's
+  own rule).
+- Reference and Invar pictures are both drawn on macOS, so the words are rasterised by the same system (the reference
+  in a local Chrome, Invar with Apple Metal).
 - Public MIT repository: no machine names, private paths, internal product names, tool or model names or personal
   data in code, comments, commits or PRs (`python3 scripts/check_hygiene.py` catches the mechanical cases).
 - `AFK-surf/invar` is pinned to one revision in `pion.toml` (`[workspace.dependencies]`) and
@@ -68,6 +83,6 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   pinned CI policy linter over `.github/workflows` on every push.
 - Generated files: `packages/shadcn_tokens/src/palette_gen.pion` (`scripts/gen_tokens.py` from
   `scripts/upstream/*.css`), `packages/shadcn_parts/src/lucide_gen.pion` (`scripts/gen_lucide.py` from
-  `scripts/upstream/lucide.json`), `packages/shadcn/src/shadcn.pion` (`scripts/gen_facade.py`). Edit the inputs, never
+  `scripts/upstream/lucide.json`), `packages/shadcn/src/shadcn.pion` and README.md's table of components (`scripts/gen_facade.py`). Edit the inputs, never
   the outputs.
 - One complete feature a pull request, its tests with it; run every local gate before pushing.

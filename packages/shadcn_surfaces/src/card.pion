@@ -34,7 +34,7 @@ let card_ctx : ui::Context[CardInfo] = ui::Context::new(no_card, same=same_card)
 
 /// `--card-spacing` where `v` is: the card's size's step of the style.
 pub fn card_spacing(v : view::View) -> Double {
-  let s = shadcn_tokens::scale(v).card
+  let s = shadcn_tokens::scale(v).surfaces.card
   match card_ctx.get(v).size {
     Default => s.spacing
     Sm => s.spacing_sm
@@ -51,17 +51,17 @@ pub fn card_node(parent : view::View, content : (view::View) -> Unit, size~ : Ca
     c
     .gap(sp)
     .padding(fn() -> (Double, Double, Double, Double) { (0.0, sp(), 0.0, if footed.get() > 0 { 0.0 } else { sp() }) })
-    .radius(fn() -> Double { t().r(t().scale.card.radius) })
+    .radius(fn() -> Double { t().r(t().scale.surfaces.card.radius) })
     .ground(fn() -> Int64 { t().palette.card })
     .ink(fn() -> Int64 { t().palette.card_foreground })
     .ring(fn() -> (Double, Double, Int64) {
       let tk = t()
-      (tk.scale.card.ring, 0.0, shadcn_tokens::alpha(tk.palette.foreground, tk.scale.card.ring_alpha))
+      (tk.scale.surfaces.card.ring, 0.0, shadcn_tokens::alpha(tk.palette.foreground, tk.scale.surfaces.card.ring_alpha))
     })
     .clips(true)
     .shrink(0.0)
     .width(view::Live::Is(width))
-    .max_width(view::Live::Is(max_width)) |> ignore
+    .max_width(view::Live::Is(max_width))
     content(c)
   })
 }
@@ -71,32 +71,32 @@ pub fn card_node(parent : view::View, content : (view::View) -> Unit, size~ : Ca
 pub fn card_header_node(parent : view::View, content : (view::View) -> Unit, action? : (view::View) -> Unit, border~ : Bool = false, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(h : view::View) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(h) }
-    h.shrink(0.0) |> ignore
+    h.shrink(0.0)
     h.box(fn(row : view::View) -> Unit {
       row
       .row(true)
       .lines_up(Some(view::Along::Start))
-      .gap(fn() -> Double { t().scale.card.header_gap })
+      .gap(fn() -> Double { t().scale.surfaces.card.header_gap })
       .padding(fn() -> (Double, Double, Double, Double) {
         let sp = card_spacing(row)
         (sp, 0.0, sp, if border { sp } else { 0.0 })
-      }) |> ignore
+      })
       row.box(fn(texts : view::View) -> Unit {
-        texts.grow(1.0).shrink(1.0).basis(Some(0.0)).min_width(Some(0.0)).gap(fn() -> Double { t().scale.card.header_gap }) |> ignore
+        texts.grow(1.0).shrink(1.0).basis(Some(0.0)).min_width(Some(0.0)).gap(fn() -> Double { t().scale.surfaces.card.header_gap })
         content(texts)
-      }) |> ignore
+      })
       match action {
         Some(a) => {
           row.box(fn(slot : view::View) -> Unit {
-            slot.shrink(0.0) |> ignore
+            slot.shrink(0.0)
             a(slot)
-          }) |> ignore
+          })
         }
         None => ()
       }
-    }) |> ignore
+    })
     if border {
-      shadcn_parts::hairline(h, fn() -> Int64 { t().palette.border }, fn() -> Double { t().scale.border }) |> ignore
+      shadcn_parts::hairline(h, fn() -> Int64 { t().palette.border }, fn() -> Double { t().scale.border })
     }
   })
 }
@@ -107,14 +107,14 @@ pub fn card_title_node(parent : view::View, text : () -> String, loc~ : String =
     parent,
     text,
     fn() -> shadcn_tokens::TextStep {
-      let s = shadcn_tokens::scale(parent).card
+      let s = shadcn_tokens::scale(parent).surfaces.card
       if card_ctx.get(parent).size == Sm { s.title_sm } else { s.title }
     },
     fn() -> Int64 { shadcn_tokens::palette(parent).card_foreground },
     weight=shadcn_parts::tokens_weight(parent),
     loc=loc,
   )
-  node.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Heading, label=text())) }) |> ignore
+  node.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Heading, label=text())) })
   node
 }
 
@@ -123,7 +123,7 @@ pub fn card_description_node(parent : view::View, text : () -> String, loc~ : St
   shadcn_parts::words(
     parent,
     text,
-    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).card.text },
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).surfaces.card.text },
     fn() -> Int64 { shadcn_tokens::palette(parent).muted_foreground },
     loc=loc,
   )
@@ -137,7 +137,7 @@ pub fn card_content_node(parent : view::View, content : (view::View) -> Unit, lo
     .padding(fn() -> (Double, Double, Double, Double) {
       let sp = card_spacing(b)
       (sp, 0.0, sp, 0.0)
-    }) |> ignore
+    })
     content(b)
   })
 }
@@ -147,17 +147,17 @@ pub fn card_footer_node(parent : view::View, content : (view::View) -> Unit, col
   parent.box(loc=loc, fn(f : view::View) -> Unit {
     let info = card_ctx.untracked(f)
     info.footed.set(info.footed.untracked() + 1)
-    f.owns(fn() -> Unit { info.footed.set(info.footed.untracked() - 1) }) |> ignore
+    f.owns(fn() -> Unit { info.footed.set(info.footed.untracked() - 1) })
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(f) }
     f
     .shrink(0.0)
-    .ground(fn() -> Int64 { shadcn_tokens::alpha(t().palette.muted, t().scale.card.footer_ground) })
+    .ground(fn() -> Int64 { shadcn_tokens::alpha(t().palette.muted, t().scale.surfaces.card.footer_ground) })
     // `rounded-b-xl`: its foot round as the card's.
     .corners(fn() -> Option[(Double, Double, Double, Double)] {
-      let r = t().r(t().scale.card.radius)
+      let r = t().r(t().scale.surfaces.card.radius)
       Some((0.0, 0.0, r, r))
-    }) |> ignore
-    shadcn_parts::hairline(f, fn() -> Int64 { t().palette.border }, fn() -> Double { t().scale.border }) |> ignore
+    })
+    shadcn_parts::hairline(f, fn() -> Int64 { t().palette.border }, fn() -> Double { t().scale.border })
     f.box(fn(row : view::View) -> Unit {
       row
       .row(!column)
@@ -166,12 +166,12 @@ pub fn card_footer_node(parent : view::View, content : (view::View) -> Unit, col
       .padding(fn() -> (Double, Double, Double, Double) {
         let sp = card_spacing(row)
         (sp, sp, sp, sp)
-      }) |> ignore
+      })
       if column {
-        row.fills_across(true) |> ignore
+        row.fills_across(true)
       }
       content(row)
-    }) |> ignore
+    })
   })
 }
 
@@ -206,7 +206,7 @@ pub fn CardDescription(parent : view::View, into text~ : view::Live[String] = .I
 /// last in the header's children, where it lines up at the right).
 pub fn CardAction(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(a : view::View) -> Unit {
-    a.shrink(0.0) |> ignore
+    a.shrink(0.0)
     (children_or_none(children))(a)
   })
 }
@@ -220,9 +220,10 @@ pub fn CardContent(parent : view::View, text? : String, children? : (view::View)
         shadcn_parts::words(
           b,
           fn() -> String { s },
-          fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(b).card.text },
+          fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(b).surfaces.card.text },
           fn() -> Int64 { shadcn_tokens::palette(b).card_foreground },
-        ) |> ignore
+        )
+        ()
       }
       None => ()
     }
