@@ -1,0 +1,308 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Never cancel main runs: back-to-back merges must still save the warm caches.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  # The Pion compiler the pinned invar revision is built with (see pion.toml).
+  PION_SHA: 0fdfa5699427b3e9aaa39ac91f7d421e529d51b0
+
+jobs:
+  linux:
+    name: Linux x86_64
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Record job start
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # Split restore + save: on a hit nothing of Pion is checked out or built.
+      - name: Restore Pion toolchain
+        id: pion-toolchain
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion-toolchain
+          key: pion-toolchain-linux-x86_64-${{ env.PION_SHA }}
+
+      - name: Checkout Pion (cache miss only)
+        if: steps.pion-toolchain.outputs.cache-hit != 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: AFK-surf/pion
+          ref: ${{ env.PION_SHA }}
+          path: .pion
+          persist-credentials: false
+
+      - name: Bootstrap pionc (cache miss only)
+        if: steps.pion-toolchain.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          OUT="$HOME/.cache/pion-toolchain"
+          TMP="$(mktemp -d)"
+          mkdir -p "$OUT"
+          # QBE, the runtime and the seed in parallel (runtime flags come from Pion's own script).
+          sh .pion/scripts/build-qbe.sh "$OUT/qbe" &
+          P1=$!
+          sh .pion/scripts/build-runtime.sh --out-dir "$OUT" --cli &
+          P2=$!
+          gzip -dc .pion/bootstrap/pionc-seed.ssa.gz > "$TMP/seed.ssa" &
+          P3=$!
+          wait "$P1"; wait "$P2"; wait "$P3"
+          "$OUT/qbe" -t amd64_sysv --obj -o "$TMP/pionc0.o" "$TMP/seed.ssa"
+          cc "$TMP/pionc0.o" "$OUT/libpionrt_cli.a" -lm -lpthread -o "$TMP/pionc0"
+          PION_QBE="$OUT/qbe" PION_RT_LIB="$OUT/libpionrt_cli.a" PION_CACHE_DIR="$TMP/cas1" \
+            "$TMP/pionc0" build -o "$TMP/pionc1" .pion/compiler/src/core .pion/compiler/src/cli
+          PION_QBE="$OUT/qbe" PION_RT_LIB="$OUT/libpionrt_cli.a" PION_CACHE_DIR="$TMP/cas2" \
+            "$TMP/pionc1" build -o "$OUT/pionc" .pion/compiler/src/core .pion/compiler/src/cli
+          "$OUT/pionc" --version
+          rm -rf "$TMP" .pion
+
+      # Only main saves caches, so pull requests never evict the default branch's warm entries.
+      - name: Save Pion toolchain (main only)
+        if: github.ref == 'refs/heads/main' && steps.pion-toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion-toolchain
+          key: pion-toolchain-linux-x86_64-${{ env.PION_SHA }}
+
+      # Restore keys stay within the same PION_SHA so objects of another compiler are never mixed in.
+      - name: Restore Pion CAS and git dependencies
+        id: pion-cas
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion/cas
+          key: pion-cas-linux-x86_64-${{ env.PION_SHA }}-${{ hashFiles('pion.toml', 'pion.lock', 'packages/**/pion.toml', 'packages/**/*.pion') }}
+          restore-keys: |
+            pion-cas-linux-x86_64-${{ env.PION_SHA }}-
+
+      - name: Format, check, test, generated-file and hygiene gates
+        run: |
+          set -euo pipefail
+          export PIONC="$HOME/.cache/pion-toolchain/pionc"
+          export PION_QBE="$HOME/.cache/pion-toolchain/qbe"
+          export PION_RT_LIB="$HOME/.cache/pion-toolchain/libpionrt.a"
+          export PION_CACHE_DIR="$HOME/.cache/pion/cas"
+          python3 scripts/gen_tokens.py --check
+          python3 scripts/gen_lucide.py --check
+          python3 scripts/gen_facade.py --check
+          python3 scripts/check_hygiene.py
+          # Read-only checks side by side; capture output first so a failing exit is never masked.
+          (
+            set -euo pipefail
+            OUT="$("$PIONC" fmt --check --json)"
+            printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
+          ) &
+          P_FMT=$!
+          (
+            set -euo pipefail
+            OUT="$("$PIONC" check --json)"
+            printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
+          ) &
+          P_CHK=$!
+          # The offscreen evidence package lives outside the workspace (it links the native host): type-check it here.
+          (
+            set -euo pipefail
+            for P in packages/shadcn_shots; do
+              OUT="$("$PIONC" check --json "$P")"
+              printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
+              OUT="$("$PIONC" fmt --check --json "$P")"
+              printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
+            done
+          ) &
+          P_SHOTS=$!
+          # The tests run beside the checks (they share nothing but the content-addressed cache): the checks no
+          # longer hold up the longest step.
+          (
+            set -euo pipefail
+            OUT="$("$PIONC" test --json)"
+            printf '%s' "$OUT" | grep -o '"ok":[a-z]*,"total":[0-9]*,"passed":[0-9]*,"failed":[0-9]*' || printf '%s\n' "$OUT" | tail -c 2000
+            printf '%s' "$OUT" | grep -q '"ok":true'
+            printf '%s' "$OUT" | grep -q '"failed":0'
+          ) &
+          P_TEST=$!
+          RC=0
+          wait "$P_FMT" || RC=1
+          wait "$P_CHK" || RC=1
+          wait "$P_SHOTS" || RC=1
+          wait "$P_TEST" || RC=1
+          [ "$RC" -eq 0 ]
+
+      - name: Save Pion CAS and git dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion/cas
+          key: ${{ steps.pion-cas.outputs.cache-primary-key }}
+
+      - name: Check 60s duration target
+        if: always()
+        run: |
+          ELAPSED=$(( $(date +%s) - JOB_START_EPOCH ))
+          echo "Job linux duration: ${ELAPSED}s"
+          if [ "$ELAPSED" -gt 60 ]; then
+            echo "::warning title=CI duration > 60s::linux took ${ELAPSED}s (target <= 60s, hard timeout 180s)"
+          fi
+
+  macos:
+    name: macOS ARM64
+    runs-on: macos-15
+    timeout-minutes: 3
+    steps:
+      - name: Record job start
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # Split restore + save: on a hit nothing of Pion is checked out or built.
+      - name: Restore Pion toolchain
+        id: pion-toolchain
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion-toolchain
+          key: pion-toolchain-darwin-arm64-${{ env.PION_SHA }}
+
+      - name: Checkout Pion (cache miss only)
+        if: steps.pion-toolchain.outputs.cache-hit != 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: AFK-surf/pion
+          ref: ${{ env.PION_SHA }}
+          path: .pion
+          persist-credentials: false
+
+      - name: Bootstrap pionc (cache miss only)
+        if: steps.pion-toolchain.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          OUT="$HOME/.cache/pion-toolchain"
+          TMP="$(mktemp -d)"
+          mkdir -p "$OUT"
+          # QBE, the runtime and the seed in parallel (runtime flags come from Pion's own script).
+          sh .pion/scripts/build-qbe.sh "$OUT/qbe" &
+          P1=$!
+          sh .pion/scripts/build-runtime.sh --out-dir "$OUT" --cli &
+          P2=$!
+          gzip -dc .pion/bootstrap/pionc-seed.ssa.gz > "$TMP/seed.ssa" &
+          P3=$!
+          wait "$P1"; wait "$P2"; wait "$P3"
+          "$OUT/qbe" -t arm64_apple --obj -o "$TMP/pionc0.o" "$TMP/seed.ssa"
+          cc "$TMP/pionc0.o" "$OUT/libpionrt_cli.a" -lm -lpthread -o "$TMP/pionc0"
+          PION_QBE="$OUT/qbe" PION_RT_LIB="$OUT/libpionrt_cli.a" PION_CACHE_DIR="$TMP/cas1" \
+            "$TMP/pionc0" build -o "$TMP/pionc1" .pion/compiler/src/core .pion/compiler/src/cli
+          PION_QBE="$OUT/qbe" PION_RT_LIB="$OUT/libpionrt_cli.a" PION_CACHE_DIR="$TMP/cas2" \
+            "$TMP/pionc1" build -o "$OUT/pionc" .pion/compiler/src/core .pion/compiler/src/cli
+          "$OUT/pionc" --version
+          rm -rf "$TMP" .pion
+
+      # Only main saves caches, so pull requests never evict the default branch's warm entries.
+      - name: Save Pion toolchain (main only)
+        if: github.ref == 'refs/heads/main' && steps.pion-toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion-toolchain
+          key: pion-toolchain-darwin-arm64-${{ env.PION_SHA }}
+
+      # Restore keys stay within the same PION_SHA so objects of another compiler are never mixed in.
+      - name: Restore Pion CAS and git dependencies
+        id: pion-cas
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion/cas
+          key: pion-cas-darwin-arm64-${{ env.PION_SHA }}-${{ hashFiles('pion.toml', 'pion.lock', 'packages/**/pion.toml', 'packages/**/*.pion') }}
+          restore-keys: |
+            pion-cas-darwin-arm64-${{ env.PION_SHA }}-
+
+      - name: Format, check, test, generated-file and hygiene gates
+        run: |
+          set -euo pipefail
+          export PIONC="$HOME/.cache/pion-toolchain/pionc"
+          export PION_QBE="$HOME/.cache/pion-toolchain/qbe"
+          export PION_RT_LIB="$HOME/.cache/pion-toolchain/libpionrt.a"
+          export PION_CACHE_DIR="$HOME/.cache/pion/cas"
+          python3 scripts/gen_tokens.py --check
+          python3 scripts/gen_lucide.py --check
+          python3 scripts/gen_facade.py --check
+          python3 scripts/check_hygiene.py
+          # Read-only checks side by side; capture output first so a failing exit is never masked.
+          (
+            set -euo pipefail
+            OUT="$("$PIONC" fmt --check --json)"
+            printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
+          ) &
+          P_FMT=$!
+          (
+            set -euo pipefail
+            OUT="$("$PIONC" check --json)"
+            printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
+          ) &
+          P_CHK=$!
+          # The offscreen evidence package lives outside the workspace (it links the native host): type-check it here.
+          (
+            set -euo pipefail
+            for P in packages/shadcn_shots; do
+              OUT="$("$PIONC" check --json "$P")"
+              printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
+              OUT="$("$PIONC" fmt --check --json "$P")"
+              printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
+            done
+          ) &
+          P_SHOTS=$!
+          # The tests run beside the checks (they share nothing but the content-addressed cache): the checks no
+          # longer hold up the longest step.
+          (
+            set -euo pipefail
+            OUT="$("$PIONC" test --json)"
+            printf '%s' "$OUT" | grep -o '"ok":[a-z]*,"total":[0-9]*,"passed":[0-9]*,"failed":[0-9]*' || printf '%s\n' "$OUT" | tail -c 2000
+            printf '%s' "$OUT" | grep -q '"ok":true'
+            printf '%s' "$OUT" | grep -q '"failed":0'
+          ) &
+          P_TEST=$!
+          RC=0
+          wait "$P_FMT" || RC=1
+          wait "$P_CHK" || RC=1
+          wait "$P_SHOTS" || RC=1
+          wait "$P_TEST" || RC=1
+          [ "$RC" -eq 0 ]
+
+      - name: Save Pion CAS and git dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion/cas
+          key: ${{ steps.pion-cas.outputs.cache-primary-key }}
+
+      - name: Check 60s duration target
+        if: always()
+        run: |
+          ELAPSED=$(( $(date +%s) - JOB_START_EPOCH ))
+          echo "Job macos duration: ${ELAPSED}s"
+          if [ "$ELAPSED" -gt 60 ]; then
+            echo "::warning title=CI duration > 60s::macos took ${ELAPSED}s (target <= 60s, hard timeout 180s)"
+          fi
+
+  # Org-wide static CI policy gate (pinned linter, 3-minute ceiling, no pull-request cache saves).
+  ci-policy:
+    name: CI policy
+    uses: AFK-surf/pion/.github/workflows/reusable-ci-policy.yml@38caa7f2d9f37575ba2c9fc0bd6abe768ee045cd
+    with:
+      policy-ref: 38caa7f2d9f37575ba2c9fc0bd6abe768ee045cd
+      forbid-pr-cache-save: true
+      max-timeout: 3

@@ -1,0 +1,117 @@
+// What the packages' tests read of a frame: shared so every package measures the same way.
+
+import "ui"
+import "view"
+
+/// Step the clock `ms` in 16 ms frames.
+pub fn run_ms(t : ui::Tester, ms : Double) -> Unit {
+  let mut left = ms
+  while left > 0.0 {
+    let step = if left < 16.0 { left } else { 16.0 }
+    t.frame(ms=step)
+    left = left - step
+  }
+}
+
+/// Every drawn node, one a line.
+pub fn dump(t : ui::Tester) -> String {
+  let mut s = ""
+  for d in t.drawn() {
+    s = s + "[\{d.words}] \{d.x},\{d.y} \{d.w}x\{d.h} a=\{d.alpha} g=\{d.ground} r=\{d.radius} e=\{d.edge.0}/\{d.edge.1} ring=\{d.ring.0}/\{d.ring.2}\n"
+  }
+  s
+}
+
+/// The drawn node saying `name` with `role`, or a failed assertion.
+pub fn need(t : ui::Tester, name : String, role~ : view::Role = view::Role::Button) -> view::Drawn {
+  match t.drawn_by_name(name, role=role) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no drawn \{name}\n\{dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+/// The first drawn node whose words are `w`.
+pub fn words_node(t : ui::Tester, w : String) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.words == w {
+      return Some(d)
+    }
+  }
+  None
+}
+
+/// The topmost drawn node with ground `g` inside the box of `d` (half a point of slack), if any.
+pub fn ground_in(t : ui::Tester, d : view::Drawn, g : Int64) -> Option[view::Drawn] {
+  let mut found : Option[view::Drawn] = None
+  for e in t.drawn() {
+    if e.ground == g && e.x >= d.x - 0.5 && e.y >= d.y - 0.5 && e.x + e.w <= d.x + d.w + 0.5 && e.y + e.h <= d.y + d.h + 0.5 {
+      found = Some(e)
+    }
+  }
+  found
+}
+
+/// The ring drawn round the box of `d` (the node at its place and size), if any: (width, colour).
+pub fn ring_on(t : ui::Tester, d : view::Drawn) -> Option[(Double, Int64)] {
+  for e in t.drawn() {
+    if e.ring.0 > 0.0 && (e.x - d.x).abs() < 0.5 && (e.y - d.y).abs() < 0.5 && (e.w - d.w).abs() < 0.5 && (e.h - d.h).abs() < 0.5 {
+      return Some((e.ring.0, e.ring.2))
+    }
+  }
+  None
+}
+
+/// The opacities of the group layers in the frame drawn (`View::group_alpha`: CSS's `opacity` on an element, applied
+/// once to it and all it holds), each as it closes: one inside another before it, the outermost last; and the least opacity any single shape in it is drawn at. What
+/// a test reads to tell `opacity-50` on a whole control from each of its parts faded on its own.
+pub fn group_layers(t : ui::Tester) -> (Array[Double], Double) {
+  let sc = t.scene()
+  let layers : Array[Double] = []
+  let mut least = 1.0
+  for i in 0..<sc.ninst {
+    let b = i * ui::inst_size
+    let kind = sc.inst[b + 5].to_double()
+    let a = sc.inst[b + 11].to_double()
+    if (kind - 15.0).abs() < 1.0e-5 {
+      layers.push(a)
+    } else if (kind - 14.0).abs() >= 1.0e-5 && a > 0.0 && a < least {
+      least = a
+    }
+  }
+  (layers, least)
+}
+
+/// The opacity of the smallest group layer holding all of `d` (`View::group_alpha` set on it or on what holds it), 1
+/// where none does, 0 where nothing of it is drawn (a group at 0 draws nothing): what a test reads of one node's CSS
+/// `opacity` while others are faded too.
+pub fn group_alpha_over(t : ui::Tester, d : view::Drawn) -> Double {
+  let sc = t.scene()
+  let mut best = 1.0
+  let mut area = -1.0
+  let mut drawn = false
+  for i in 0..<sc.ninst {
+    let b = i * ui::inst_size
+    let kind = sc.inst[b + 5].to_double()
+    if (kind - 14.0).abs() >= 1.0e-5 && (kind - 15.0).abs() >= 1.0e-5 {
+      let x = sc.inst[b].to_double()
+      let y = sc.inst[b + 1].to_double()
+      if x >= d.x - 0.5 && y >= d.y - 0.5 && x <= d.x + d.w && y <= d.y + d.h {
+        drawn = true
+      }
+    }
+    if (kind - 15.0).abs() < 1.0e-5 {
+      let x = sc.inst[b].to_double()
+      let y = sc.inst[b + 1].to_double()
+      let w = sc.inst[b + 2].to_double()
+      let h = sc.inst[b + 3].to_double()
+      if x <= d.x + 0.5 && y <= d.y + 0.5 && x + w >= d.x + d.w - 0.5 && y + h >= d.y + d.h - 0.5 && (area < 0.0 || w * h < area) {
+        area = w * h
+        best = sc.inst[b + 11].to_double()
+      }
+    }
+  }
+  if drawn { best } else { 0.0 }
+}

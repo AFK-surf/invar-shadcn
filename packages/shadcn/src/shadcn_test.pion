@@ -1,0 +1,71 @@
+// The facade alone builds a page of every W0 component, light and dark, and the page passes the craft gate.
+
+import "shadcn_parts"
+import "ui"
+import "view"
+
+fn page(root : view::View, dark : Bool) -> Unit {
+  <ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={16.0} width={480.0}>
+      <ui::Row gap={8.0}>
+        <Button label="Save" />
+        <Button label="Cancel" variant={.Outline} />
+        <Button label="Add" size={.Icon} icon="plus" variant={.Secondary} />
+      </ui::Row>
+      <Input placeholder="Email" />
+      <Select label="Fruit">
+        <SelectTrigger>
+          <SelectValue placeholder="Select a fruit" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            <SelectLabel text="Fruits" />
+            <SelectItem value="apple" text="Apple" />
+          </SelectGroup>
+          <SelectSeparator />
+          <SelectItem value="carrot" text="Carrot" />
+        </SelectContent>
+      </Select>
+      <Card>
+        <CardHeader>
+          <CardTitle text="Card" />
+          <CardDescription text="Every part of it." />
+          <CardAction>
+            <Button label="More" size={.IconSm} icon="plus" variant={.Ghost} />
+          </CardAction>
+        </CardHeader>
+        <CardContent text="Content." />
+        <CardFooter>
+          <Dialog>
+            <DialogTrigger label="Open" />
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle text="Title" />
+                <DialogDescription text="Description." />
+              </DialogHeader>
+              <DialogFooter>
+                <DialogClose label="Close" />
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </CardFooter>
+      </Card>
+    </ui::Col>
+  </ShadcnProvider>
+}
+
+test "facade_builds_every_w0_component_light_and_dark" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { page(root, dark) }, w=800.0, h=700.0)
+    shadcn_parts::assert_craft(t, "facade page dark=\{dark}")
+    for name in ["Save", "Cancel", "Add", "More", "Open"] {
+      shadcn_parts::need(t, name)
+    }
+    shadcn_parts::need(t, "Fruit", role=view::Role::Combobox)
+    t.click(view::Role::Button, label="Open")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(t.drawn_by_name("Title", role=view::Role::Dialog).is_some(), "the dialog opens")
+    shadcn_parts::assert_craft(t, "facade dialog open dark=\{dark}")
+    t.dispose()
+  }
+}

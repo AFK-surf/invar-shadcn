@@ -1,0 +1,353 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn gallery(root : view::View, dark : Bool) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={16.0}>
+      <ui::Row gap={8.0}>
+        <Button label="Default" />
+        <Button label="Secondary" variant={.Secondary} />
+        <Button label="Outline" variant={.Outline} />
+        <Button label="Ghost" variant={.Ghost} />
+        <Button label="Destructive" variant={.Destructive} />
+        <Button label="Link" variant={.Link} />
+      </ui::Row>
+      <ui::Row gap={8.0}>
+        <Button label="Extra small" size={.Xs} />
+        <Button label="Small" size={.Sm} />
+        <Button label="Medium" />
+        <Button label="Large" size={.Lg} />
+      </ui::Row>
+      <ui::Row gap={8.0}>
+        <Button label="Next" icon_end="arrow-right" />
+        <Button label="Back" variant={.Outline} icon_start="arrow-left" />
+        <Button label="Add" size={.IconXs} icon="plus" variant={.Outline} />
+        <Button label="Add item" size={.IconSm} icon="plus" variant={.Outline} />
+        <Button label="New" size={.Icon} icon="plus" variant={.Outline} />
+        <Button label="Create" size={.IconLg} icon="plus" variant={.Outline} />
+      </ui::Row>
+      <ui::Row gap={8.0}>
+        <Button label="Off" disabled />
+        <Button label="Off outline" variant={.Outline} disabled />
+        <Button label="Invalid" variant={.Outline} invalid />
+      </ui::Row>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+test "button_variants_sizes_icons_pass_craft_light_and_dark" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { gallery(root, dark) })
+    shadcn_parts::assert_craft(t, "button gallery dark=\{dark}")
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    // Heights: xs 24, sm 28, default 32, lg 36; icon squares the same.
+    let h = fn(n : String) -> Double { shadcn_parts::need(t, n).h }
+    debug_assert(h("Extra small") == 24.0 && h("Small") == 28.0 && h("Medium") == 32.0 && h("Large") == 36.0, "heights\n\{shadcn_parts::dump(t)}")
+    let sq = fn(n : String) -> (Double, Double) {
+      let d = shadcn_parts::need(t, n)
+      (d.w, d.h)
+    }
+    debug_assert(sq("Add") == (24.0, 24.0) && sq("Add item") == (28.0, 28.0) && sq("New") == (32.0, 32.0) && sq("Create") == (36.0, 36.0), "icon squares")
+    // Default fills with the primary inside its 1 pt edge (bg-clip-padding), 10 pt corners (9 inside).
+    let def = shadcn_parts::need(t, "Default")
+    debug_assert(def.radius == 10.0, "rounded-lg: \{def.radius}")
+    match shadcn_parts::ground_in(t, def, p.primary) {
+      Some(g) => debug_assert(g.w == def.w - 2.0 && g.h == def.h - 2.0 && g.radius == 9.0, "the ground one edge in: \{g.w}x\{g.h} r\{g.radius}")
+      None => debug_assert(false, "default fills with the primary\n\{shadcn_parts::dump(t)}")
+    }
+    // Destructive is the destructive at 10 % (dark 20 %).
+    let des = shadcn_parts::need(t, "Destructive")
+    let want = shadcn_tokens::alpha(p.destructive, if dark { 0.2 } else { 0.1 })
+    debug_assert(shadcn_parts::ground_in(t, des, want).is_some(), "destructive wash")
+    // Outline draws its edge: border light, input dark.
+    let out = shadcn_parts::need(t, "Back")
+    debug_assert(out.edge == (1.0, if dark { p.input } else { p.border }), "outline edge \{out.edge.1}")
+    // Padding: 10 a side, 8 beside an icon (default size). "Next" = 1 + 10 + words + 6 + 16 + 8 + 1.
+    let next = shadcn_parts::need(t, "Next")
+    let words = shadcn_parts::text_w("Next", tk.scale.text_sm, weight=500)
+    debug_assert((next.w - (2.0 + 10.0 + words + 6.0 + 16.0 + 8.0)).abs() < 0.6, "padding and gap: \{next.w} vs words \{words}")
+    // Disabled at half; invalid carries the destructive ring without the focus.
+    let (layers, _) = shadcn_parts::group_layers(t)
+    debug_assert(layers == [0.5, 0.5] && shadcn_parts::need(t, "Off").alpha == 1.0, "disabled opacity, as a group: \{layers.length()} layers")
+    match shadcn_parts::ring_on(t, shadcn_parts::need(t, "Invalid")) {
+      Some((w, c)) => debug_assert(w == 3.0 && c == shadcn_tokens::alpha(p.destructive, if dark { 0.4 } else { 0.2 }), "invalid ring")
+      None => debug_assert(false, "invalid shows the destructive ring\n\{shadcn_parts::dump(t)}")
+    }
+    t.dispose()
+  }
+}
+
+test "button_press_keyboard_and_disabled" {
+  let clicks = ui::ref_new(0)
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Button label="Save" disabled_by=>{ off.get() } on_press=>{ clicks.v = clicks.v + 1 } />
+    </ui::Col>
+  })
+  t.click(view::Role::Button, label="Save")
+  debug_assert(clicks.v == 1, "a press runs on_press")
+  let ring_c = shadcn_tokens::alpha(shadcn_tokens::ShadcnTokens::new().palette.ring, 0.5)
+  debug_assert(shadcn_parts::ring_on(t, shadcn_parts::need(t, "Save")).is_none(), "a pointer press shows no focus ring")
+  t.tab()
+  shadcn_parts::run_ms(t, 200.0)
+  let save = shadcn_parts::need(t, "Save")
+  debug_assert(shadcn_parts::ring_on(t, save) == Some((3.0, ring_c)), "the keyboard's focus shows ring-3 ring/50\n\{shadcn_parts::dump(t)}")
+  debug_assert(save.edge.1 == shadcn_tokens::ShadcnTokens::new().palette.ring, "and border-ring")
+  shadcn_parts::assert_craft(t, "focused")
+  t.press("Enter")
+  t.press("Space")
+  debug_assert(clicks.v == 3, "Enter and Space press it: \{clicks.v}")
+  off.set(true)
+  shadcn_parts::run_ms(t, 200.0)
+  t.click(view::Role::Button, label="Save")
+  debug_assert(clicks.v == 3, "disabled takes no press")
+  // `disabled:opacity-50`: the whole button at half, once (CSS's `opacity`, a group), its words and ground drawn whole
+  // inside it: white words on the primary stay white over the page, not the primary's half under half-faded words.
+  let (layers, least) = shadcn_parts::group_layers(t)
+  debug_assert(layers == [0.5] && least == 1.0, "disabled at half as a group: layers \{layers.length()} layers, least \{least}")
+  debug_assert(shadcn_parts::need(t, "Save").alpha == 1.0, "no part faded on its own")
+  shadcn_parts::assert_craft(t, "disabled")
+  t.dispose()
+}
+
+test "button_hover_paints_and_press_nudges" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Button label="Default" />
+    </ui::Col>
+  })
+  let d = shadcn_parts::need(t, "Default")
+  t.move_to(d.x + d.w * 0.5, d.y + d.h * 0.5)
+  shadcn_parts::run_ms(t, 300.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  debug_assert(shadcn_parts::ground_in(t, d, shadcn_tokens::alpha(p.primary, 0.8)).is_some(), "hover:bg-primary/80\n\{shadcn_parts::dump(t)}")
+  shadcn_parts::assert_craft(t, "hovered")
+  t.dispose()
+}
+
+test "button_measures_are_the_styles_data" {
+  // A style of the app's own: taller, rounder buttons. Nothing in the component changes.
+  let nova = shadcn_tokens::ShadcnScale::of(.Nova)
+  let tall = { ..nova.actions.button.md, height: 40.0, radius: shadcn_tokens::Radius::of(2.0) }
+  let own = { ..nova, actions: { ..nova.actions, button: { ..nova.actions.button, md: tall } } }
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} gap={8.0}>
+      <Button label="Nova" />
+      <shadcn_tokens::ShadcnProvider scale={own}>
+        <Button label="Own" />
+      </shadcn_tokens::ShadcnProvider>
+    </ui::Col>
+  })
+  let a = shadcn_parts::need(t, "Nova")
+  let b = shadcn_parts::need(t, "Own")
+  debug_assert(a.h == 32.0 && a.radius == 10.0, "Nova: 32 high, 10 round")
+  debug_assert(b.h == 40.0 && b.radius == 20.0, "the app's scale: 40 high, 20 round: \{b.h} \{b.radius}")
+  t.dispose()
+}
+
+test "button_dark_outline_keeps_its_input_border_under_the_focus_ring" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} mode={.Dark} ground>
+      <ui::Col pad={24.0}>
+        <Button label="Outline" variant={.Outline} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.tab()
+  shadcn_parts::run_ms(t, 200.0)
+  let p = shadcn_tokens::ShadcnTokens::new(mode=.Dark).palette
+  let b = shadcn_parts::need(t, "Outline")
+  debug_assert(b.edge.1 == p.input, "dark:border-input wins over focus-visible:border-ring (as measured on ui.shadcn.com)")
+  debug_assert(shadcn_parts::ring_on(t, b) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))), "the ring shows")
+  shadcn_parts::assert_craft(t, "dark outline focused")
+  t.dispose()
+}
+
+test "button_holds_any_content_named_by_its_label" {
+  let clicks = ui::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Button label="Save draft" variant={.Outline} icon_start="check" on_press=>{ clicks.v = clicks.v + 1 }>
+        <ui::Text text="Save" />
+        <ui::Text text="⌘S" />
+      </Button>
+    </ui::Col>
+  })
+  let b = shadcn_parts::need(t, "Save draft")
+  debug_assert(b.h == 32.0, "the size's height still")
+  let save = match shadcn_parts::words_node(t, "Save") {
+    Some(d) => d
+    None => b
+  }
+  let key = match shadcn_parts::words_node(t, "⌘S") {
+    Some(d) => d
+    None => b
+  }
+  // The icon, then the content in the button's row, the size's gap (6) apart, padding 8 beside the icon.
+  debug_assert(save.x > b.x + 1.0 + 8.0 + 16.0 && key.x >= save.x + save.w + 6.0 - 0.01, "in the row: \{save.x - b.x} \{key.x - save.x - save.w}")
+  debug_assert(shadcn_parts::words_node(t, "Save draft").is_none(), "the label is not drawn, only read out")
+  t.click(view::Role::Button, label="Save draft")
+  debug_assert(clicks.v == 1, "pressed by its name")
+  shadcn_parts::assert_craft(t, "button with content")
+  t.dispose()
+}
+
+test "a_hovered_link_keeps_its_words_and_underlines_them" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Button label="Link" variant={.Link} />
+    </ui::Col>
+  })
+  let d = shadcn_parts::need(t, "Link")
+  t.move_to(d.x + d.w * 0.5, d.y + d.h * 0.5)
+  shadcn_parts::run_ms(t, 300.0)
+  // The words stay laid out as they were with the underline over them (a node of words holding the underline lost
+  // its size: the hovered link drew nothing), the underline as wide as they are.
+  let words = shadcn_parts::words_node(t, "Link").unwrap_or(t.drawn()[0])
+  debug_assert(words.w > 20.0 && words.h > 10.0, "the words keep their size\n\{shadcn_parts::dump(t)}")
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let mut line = false
+  for n in t.drawn() {
+    if n.ground == p.primary && n.h == 1.0 && (n.w - words.w).abs() < 0.01 && n.y > words.y + words.h * 0.5 {
+      line = true
+    }
+  }
+  debug_assert(line, "underline-offset-4 under the words\n\{shadcn_parts::dump(t)}")
+  shadcn_parts::assert_craft(t, "link hovered")
+  t.dispose()
+}
+
+test "with_motion_reduced_a_hovered_button_is_its_hover_colour_at_once" {
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+      <ui::Col pad={24.0}>
+        <Button label="Default" />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let d = shadcn_parts::need(t, "Default")
+  t.move_to(d.x + d.w * 0.5, d.y + d.h * 0.5)
+  t.frame(ms=16.0)
+  debug_assert(shadcn_parts::ground_in(t, d, shadcn_tokens::alpha(p.primary, 0.8)).is_some(), "hover:bg-primary/80 at once\n\{shadcn_parts::dump(t)}")
+  t.move_to(1.0, 1.0)
+  t.frame(ms=16.0)
+  debug_assert(shadcn_parts::ground_in(t, d, p.primary).is_some(), "bg-primary at once again\n\{shadcn_parts::dump(t)}")
+  t.dispose()
+}
+
+/// A test-only part that says it is an icon at the start of the words it is made beside, as a Spinner given
+/// `data-icon="inline-start"` does: a Lucide glyph in the colour of the words where it is.
+fn StartGlyph(parent : view::View, name~ : String, loc~ : String = "") -> view::View {
+  let g = shadcn_parts::lucide(parent, name, 16.0, loc=loc)
+  shadcn_parts::inline_icon(g, .Start)
+  g
+}
+
+test "a_part_inside_a_button_that_says_it_is_the_start_icon_tightens_that_side_and_takes_its_colour" {
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Row in={root} pad={24.0} gap={8.0}>
+      <Button label="Saving" icon_start="loader-circle" />
+      <Button label="Saving custom">
+        <StartGlyph name="loader-circle" />
+        <ui::Text text="Saving" />
+      </Button>
+      <Button label="Plain">
+        <ui::Text text="Saving" />
+      </Button>
+    </ui::Row>
+  })
+  let short = shadcn_parts::need(t, "Saving")
+  let custom = shadcn_parts::need(t, "Saving custom")
+  let plain = shadcn_parts::need(t, "Plain")
+  // `has-data-[icon=inline-start]:pl-2`: the same width as the shorthand's (8 beside the icon, 10 on the other side).
+  debug_assert((custom.w - short.w).abs() < 0.01, "custom start icon \{custom.w} vs shorthand \{short.w}")
+  // Without an icon: 10 both sides.
+  let words = shadcn_parts::text_w("Saving", tk.scale.text_sm, weight=500)
+  debug_assert((plain.w - (2.0 + 10.0 + words + 10.0)).abs() < 0.6, "plain \{plain.w}")
+  // `currentColor`: the glyph is in the default button's words' colour, the primary's foreground.
+  let mut tinted = false
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.x > custom.x && d.x < custom.x + 20.0 && d.tint == tk.palette.primary_foreground {
+      tinted = true
+    }
+  }
+  debug_assert(tinted, "the glyph takes the button's words' colour\n\{shadcn_parts::dump(t)}")
+  shadcn_parts::assert_craft(t, "custom inline icon")
+  t.dispose()
+}
+
+test "an_icon_sized_button_draws_its_children" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Row in={root} pad={24.0}>
+      <Button label="Loading" size={.Icon}>
+        <StartGlyph name="loader-circle" />
+      </Button>
+    </ui::Row>
+  })
+  let b = shadcn_parts::need(t, "Loading")
+  let mut glyph = false
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.w == 16.0 && (d.x - (b.x + 8.0)).abs() < 0.01 && (d.y - (b.y + 8.0)).abs() < 0.01 {
+      glyph = true
+    }
+  }
+  debug_assert(b.w == 32.0 && b.h == 32.0 && glyph, "the square holds the child's glyph, centred\n\{shadcn_parts::dump(t)}")
+  t.dispose()
+}
+
+test "a_button_drawn_with_measures_of_its_own" {
+  let nova = shadcn_tokens::ShadcnScale::of(.Nova).actions.button
+  // InputGroupButton's `h-6 px-1.5`, the small size's radius and type otherwise.
+  let own = { ..nova.sm, height: 24.0, pad_x: 6.0 }
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(r : view::View) -> Unit {
+      r.row(true).pad(24.0)
+      button_node(r, fn() -> String { "Copy" }, fn() -> Unit { () }, size=.Sm, measures=fn() -> shadcn_tokens::ButtonSize { own })
+      ()
+    })
+  })
+  let b = shadcn_parts::need(t, "Copy")
+  let words = shadcn_parts::text_w("Copy", own.text, weight=500)
+  debug_assert(b.h == 24.0 && (b.w - (2.0 + 6.0 + words + 6.0)).abs() < 0.6, "its own height and padding: \{b.w} x \{b.h}")
+  t.dispose()
+}
+
+test "outline_and_ghost_take_the_words_colour_round_them_but_hovered" {
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let held = signals::signal(-1)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(r : view::View) -> Unit {
+      r.row(true).pad(24.0).gap(8.0)
+      // A part whose words are muted (an input group's addon): what its outline and ghost buttons are drawn in.
+      shadcn_parts::provide_text_ink(r, fn() -> Int64 { p.muted_foreground })
+      let buttons = shadcn_parts::holds(r, shadcn_parts::slot_button)
+      r.reacts(fn() -> Int64 { buttons.count().to_int64() }, fn(n : Int64) -> Unit { held.set(n.to_int()) })
+      button_node(r, fn() -> String { "Ghost" }, fn() -> Unit { () }, variant=fn() -> ButtonVariant { .Ghost })
+      button_node(r, fn() -> String { "Outline" }, fn() -> Unit { () }, variant=fn() -> ButtonVariant { .Outline })
+      button_node(r, fn() -> String { "Solid" }, fn() -> Unit { () })
+      ()
+    })
+  })
+  let ink_of = fn(name : String) -> Int64 {
+    match shadcn_parts::words_node(t, name) {
+      Some(w) => w.ink
+      None => 0L
+    }
+  }
+  debug_assert(held.get() == 3, "each button is data-slot=button to what holds it: \{held.get()}")
+  debug_assert(ink_of("Ghost") == p.muted_foreground && ink_of("Outline") == p.muted_foreground, "currentColor round them")
+  debug_assert(ink_of("Solid") == p.primary_foreground, "the default variant sets its own")
+  let g = shadcn_parts::need(t, "Ghost")
+  t.move_to(g.x + g.w * 0.5, g.y + g.h * 0.5)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(ink_of("Ghost") == p.foreground, "hover:text-foreground")
+  shadcn_parts::assert_craft(t, "inherited ink")
+  t.dispose()
+}

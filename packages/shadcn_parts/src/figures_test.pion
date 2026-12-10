@@ -1,0 +1,28 @@
+// Figures are proportional, as CSS draws them, whatever the theme says (Invar's own themes draw tabular figures); a
+// part asks for tabular ones (`tabular-nums`).
+
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+test "words_draw_proportional_figures_and_tabular_ones_where_asked" {
+  let step = shadcn_tokens::ShadcnScale::of(.Nova).text_sm
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(b : view::View) -> Unit {
+      b.words("1111", look=text_look(step)).shrink(0.0)
+    })
+    root.box(fn(b : view::View) -> Unit {
+      b.words("1111", look=text_look(step, tabular=true)).shrink(0.0)
+    })
+  }, theme=fn() -> ui::Theme { shadcn_tokens::ShadcnTokens::new().ui_theme() })
+  let ws : Array[Double] = []
+  for d in t.drawn() {
+    if d.words == "1111" {
+      ws.push(d.w)
+      debug_assert(d.words_look.tabular == Some(ws.length() == 2), "tabular as asked")
+    }
+  }
+  debug_assert(ws.length() == 2, "both drawn")
+  debug_assert(!shadcn_tokens::ShadcnTokens::new().ui_theme().tabular, "the theme's figures are proportional")
+  t.dispose()
+}

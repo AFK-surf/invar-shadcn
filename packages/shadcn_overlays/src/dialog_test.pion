@@ -1,0 +1,286 @@
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn profile(root : view::View, dark : Bool, reduced : Bool, closed : signals::Ref[Int]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} reduced_motion={reduced} ground>
+    <ui::Col pad={24.0} gap={12.0}>
+      <shadcn_actions::Button label="Before" variant={.Outline} />
+      <Dialog on_open_change={fn(o : Bool) -> Unit { if !o { closed.v = closed.v + 1 } }}>
+        <DialogTrigger label="Edit Profile" />
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle text="Edit profile" />
+            <DialogDescription text="Make changes to your profile here. Click save when you're done." />
+          </DialogHeader>
+          <shadcn_actions::Button label="Inside" variant={.Secondary} />
+          <DialogFooter>
+            <DialogClose label="Cancel" />
+            <shadcn_actions::Button label="Save changes" />
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+/// The panel: the drawn node with the popover ground and a 1 pt ring.
+fn panel(t : ui::Tester) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.ring.0 == 1.0 && d.radius == 14.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+fn focused_label(t : ui::Tester) -> String {
+  match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+}
+
+test "dialog_opens_traps_focus_and_closes_every_way" {
+  for dark in [false, true] {
+    let closed = ui::ref_new(0)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { profile(root, dark, false, closed) }, w=1024.0, h=768.0)
+    debug_assert(panel(t).is_none(), "closed at first")
+    t.click(view::Role::Button, label="Edit Profile")
+    shadcn_parts::run_ms(t, 200.0)
+    let p = match panel(t) {
+      Some(d) => d
+      None => {
+        debug_assert(false, "the trigger opens it\n\{shadcn_parts::dump(t)}")
+        t.drawn()[0]
+      }
+    }
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    debug_assert(p.w == 384.0 && p.ground == tk.palette.popover && p.alpha == 1.0, "max-w-sm bg-popover, settled: \{p.w} \{p.alpha}")
+    debug_assert(p.ring.2 == shadcn_tokens::alpha(tk.palette.foreground, 0.1), "ring-1 ring-foreground/10")
+    debug_assert(t.drawn_by_name("Edit profile", role=view::Role::Dialog).is_some(), "the dialog is named by its title")
+    shadcn_parts::assert_craft(t, "dialog open dark=\{dark}")
+    // The title: 16 in from the panel's corner; the ✕ 8 in from its top right.
+    match shadcn_parts::words_node(t, "Edit profile") {
+      Some(w) => debug_assert(w.x == p.x + 16.0 && w.y == p.y + 16.0, "p-4: \{w.x - p.x},\{w.y - p.y}")
+      None => debug_assert(false, "no title")
+    }
+    let x = shadcn_parts::need(t, "Close")
+    debug_assert(x.w == 28.0 && x.x + x.w == p.x + p.w - 8.0 && x.y == p.y + 8.0, "the ✕: icon-sm at top-2 right-2: \{x.x},\{x.y}")
+    // The focus went in; Tab goes round inside and never reaches the page under it.
+    let seen : Array[String] = []
+    for _i in 0..<8 {
+      t.tab()
+      t.frame()
+      seen.push(focused_label(t))
+    }
+    for s in seen {
+      debug_assert(s != "Before" && s != "Edit Profile", "Tab stays in the dialog: \{joined(seen)}")
+    }
+    debug_assert(seen.contains("Cancel") && seen.contains("Close") && seen.contains("Inside"), "Tab reaches each of its controls: \{joined(seen)}")
+    // Escape closes it; the focus goes back to the trigger.
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(panel(t).is_none() && closed.v == 1, "Escape closes it")
+    debug_assert(focused_label(t) == "Edit Profile", "the focus returns to the trigger: \{focused_label(t)}")
+    // A press on the overlay closes it.
+    t.click(view::Role::Button, label="Edit Profile")
+    shadcn_parts::run_ms(t, 200.0)
+    t.press_at(4.0, 4.0)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(panel(t).is_none() && closed.v == 2, "a press outside closes it")
+    // The ✕ and DialogClose close it.
+    t.click(view::Role::Button, label="Edit Profile")
+    shadcn_parts::run_ms(t, 200.0)
+    t.click(view::Role::Button, label="Close")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(panel(t).is_none() && closed.v == 3, "the ✕ closes it")
+    t.click(view::Role::Button, label="Edit Profile")
+    shadcn_parts::run_ms(t, 200.0)
+    t.click(view::Role::Button, label="Cancel")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(panel(t).is_none() && closed.v == 4, "DialogClose closes it")
+    t.dispose()
+  }
+}
+
+fn fr(f : (Double, Double, Double, Double, Double)) -> String {
+  "a\{f.0} x\{f.1} y\{f.2} w\{f.3} h\{f.4}"
+}
+
+/// Whether some frame of `a` is drawn part of the way in (or out): `0 < alpha < 1`.
+fn on_its_way(a : Array[(Double, Double, Double, Double, Double)]) -> Bool {
+  for f in a {
+    if f.0 > 0.0 && f.0 < 1.0 {
+      return true
+    }
+  }
+  false
+}
+
+fn frs(a : Array[(Double, Double, Double, Double, Double)]) -> String {
+  let mut s = ""
+  for f in a {
+    s = s + fr(f) + "; "
+  }
+  s
+}
+
+fn joined(a : Array[String]) -> String {
+  let mut s = ""
+  for x in a {
+    s = s + x + ", "
+  }
+  s
+}
+
+/// The panel's drawn alpha and box each 16 ms frame while it opens or closes, till it settles (or `n` frames).
+fn frames_of(t : ui::Tester, n : Int) -> Array[(Double, Double, Double, Double, Double)] {
+  let out : Array[(Double, Double, Double, Double, Double)] = []
+  for _i in 0..<n {
+    t.frame(ms=16.0)
+    // Its opacity is a group's (`View::group_alpha`: no single node's `alpha` shows it): the group layer holding the
+    // panel, whole where none does; none while the panel is not drawn.
+    match panel(t) {
+      Some(d) => out.push((shadcn_parts::group_alpha_over(t, d), d.x, d.y, d.w, d.h))
+      None => out.push((0.0, 0.0, 0.0, 0.0, 0.0))
+    }
+  }
+  out
+}
+
+test "dialog_motion_open_and_close_frame_by_frame" {
+  for reduced in [false, true] {
+    let closed = ui::ref_new(0)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { profile(root, false, reduced, closed) }, w=1024.0, h=768.0)
+    t.click(view::Role::Button, label="Edit Profile")
+    let opening = frames_of(t, 12)
+    let last = opening[opening.length() - 1]
+    debug_assert(last.0 == 1.0 && last.3 == 384.0, "settles in within 12 frames (100 ms): \{frs(opening)}")
+    // `fade-in-0`: drawn part of the way in on some frame (reduced motion keeps the fade).
+    debug_assert(on_its_way(opening), "fades in, some frame part of the way: \{frs(opening)}")
+    // zoom-in-95: it grows from 95 % (none where motion is reduced: a fade alone).
+    debug_assert(if reduced { opening[0].3 == 384.0 } else { opening[0].3 < 384.0 && opening[0].3 >= 384.0 * 0.95 }, "zoom: \{frs(opening)}")
+    // Fades in without a jump: each frame at most half of the way more opaque, never less.
+    for i in 1..<opening.length() {
+      let a = opening[i - 1]
+      let b = opening[i]
+      debug_assert(b.0 >= a.0 - 0.0001 && b.0 - a.0 <= 0.5, "alpha frame \{i}: \{a.0} -> \{b.0}")
+      if a.0 > 0.0 {
+        // The panel's box moves at most a few points a frame (a zoom from 95 % is ~19 pt across all of it).
+        debug_assert((b.3 - a.3).abs() <= 10.0 && (b.1 - a.1).abs() <= 5.0 && (b.2 - a.2).abs() <= 5.0, "no jump at frame \{i}: \{fr(a)} -> \{fr(b)}")
+      }
+    }
+    shadcn_parts::assert_craft(t, "open reduced=\{reduced}")
+    t.key(ui::key_escape)
+    let closing = frames_of(t, 12)
+    debug_assert(closing[closing.length() - 1].0 == 0.0, "gone within 12 frames: \{frs(closing)}")
+    // `fade-out-0`: still drawn as it goes, part of the way out on some frame, gone only after.
+    debug_assert(closing[0].0 > 0.0 && on_its_way(closing), "fades out, drawn on its way: \{frs(closing)}")
+    for i in 1..<closing.length() {
+      let a = closing[i - 1]
+      let b = closing[i]
+      debug_assert(b.0 <= a.0 + 0.0001 && a.0 - b.0 <= 0.5, "fades out, alpha frame \{i}: \{a.0} -> \{b.0}")
+      if b.0 > 0.0 {
+        debug_assert((b.3 - a.3).abs() <= 10.0 && (b.1 - a.1).abs() <= 5.0 && (b.2 - a.2).abs() <= 5.0, "no jump closing at frame \{i}: \{fr(a)} -> \{fr(b)}")
+      }
+    }
+    // From the first frame it goes, a press reaches the page under it.
+    t.click(view::Role::Button, label="Edit Profile")
+    shadcn_parts::run_ms(t, 200.0)
+    t.key(ui::key_escape)
+    t.frame(ms=16.0)
+    let before = shadcn_parts::need(t, "Before")
+    debug_assert(panel(t).is_some(), "on its way out it is still drawn")
+    debug_assert(t.press_lands_at(before.x + 4.0, before.y + 4.0) != "", "a closing dialog takes no press")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(panel(t).is_none(), "and is let go once out")
+    t.dispose()
+  }
+}
+
+fn drawn_role(t : ui::Tester, name : String, role : view::Role) -> Bool {
+  t.drawn_by_name(name, role=role).is_some()
+}
+
+test "dialog_trigger_and_close_take_any_child" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} gap={12.0}>
+      <Dialog>
+        <DialogTrigger>
+          <shadcn_actions::Button label="Settings" size={.Icon} icon="info" variant={.Ghost} />
+          <shadcn_actions::Button label="Not the trigger" />
+        </DialogTrigger>
+        <DialogContent show_close_button={false}>
+          <DialogHeader>
+            <DialogTitle text="Settings" />
+          </DialogHeader>
+          <DialogFooter>
+            <DialogClose>
+              <shadcn_actions::Button label="Done" />
+            </DialogClose>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </ui::Col>
+  }, w=1024.0, h=768.0)
+  // The icon button is the trigger, read out as a disclosure, closed.
+  t.click(view::Role::Button, label="Not the trigger")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_none(), "only the first pressable part claims the trigger")
+  t.click(view::Role::Button, label="Settings", expanded=false)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_some(), "the claimed Button opens the dialog")
+  shadcn_parts::assert_craft(t, "opened by an icon button")
+  t.click(view::Role::Button, label="Done")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_none(), "a Button inside DialogClose closes it")
+  debug_assert(focused_label(t) == "Settings", "the focus returns to the claimant: \{focused_label(t)}")
+  t.dispose()
+}
+
+test "a_trigger_of_nothing_pressable_is_pressed_itself" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} gap={12.0}>
+      <Dialog>
+        <DialogTrigger label="Open the card">
+          <ui::Text text="A card that opens a dialog" />
+        </DialogTrigger>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle text="Opened" />
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
+    </ui::Col>
+  }, w=1024.0, h=768.0)
+  t.click(view::Role::Button, label="Open the card")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_some(), "the trigger's own box is the button")
+  t.dispose()
+}
+
+test "a_dialog_close_with_children_runs_its_on_press_and_closes" {
+  let saved = ui::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Dialog default_open>
+        <DialogContent show_close_button={false}>
+          <DialogTitle text="Save" />
+          <DialogClose on_press=>{ saved.v = saved.v + 1 }>
+            <shadcn_actions::Button label="Save and close" />
+          </DialogClose>
+          <DialogClose label="Shorthand" on_press=>{ saved.v = saved.v + 10 } />
+        </DialogContent>
+      </Dialog>
+    </ui::Col>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 200.0)
+  t.click(view::Role::Button, label="Save and close")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(saved.v == 1 && panel(t).is_none(), "the child's press runs on_press once and closes: \{saved.v}")
+  t.dispose()
+}

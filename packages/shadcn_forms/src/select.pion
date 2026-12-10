@@ -1,0 +1,480 @@
+// Select: shadcn/ui's `<Select>` and its parts (`SelectTrigger`, `SelectValue`, `SelectContent`, `SelectGroup`,
+// `SelectLabel`, `SelectItem`, `SelectSeparator`). The trigger is a bordered button as wide as its value (the placeholder
+// in the muted ink till something is chosen) with a chevron; the content floats 4 points under it (shadcn's popper
+// placement), at least as wide as the trigger and 144 points, on the popover colour inside a hairline ring with a
+// medium shadow, fading and zooming in from 95 % as it slides down 8 points in 100 ms, fading and zooming back out.
+// Items highlight on the accent wash under the pointer or the arrow keys, the chosen one carries a check at the right,
+// disabled ones sit at half opacity and take nothing. Behaviour is `headless::selector`'s: Enter / Space / ↓ / ↑ open
+// it, the arrows, Home and End move, Enter / Space choose, Escape and Tab close, letters typed on the closed trigger
+// pick by their start; a press outside closes it.
+//
+// The items are said once, as children: they are read once as the select is made (so the trigger knows the chosen
+// item's words while the content is closed), and made again each time the content opens. Items that come and go
+// later (made under `View::each` or `show` in the children) are not followed yet: the catalogue is the items there as
+// the select was made.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's select trigger `size`.
+#derive(Eq)
+pub enum SelectSize {
+  Default
+  Sm
+}
+
+/// Where a select's parts are being made: read for their items once (`Catalog`), the trigger and the content's frame
+/// (`Live`), or inside the open content (`Popup`).
+#derive(Eq)
+enum SelectPass {
+  Catalog
+  Live
+  Popup
+}
+
+/// What a select's parts read of the select they are in.
+struct SelectInfo {
+  pass : SelectPass
+  keys : Array[String]
+  labels : Array[String]
+  off : Array[Bool]
+  sel : signals::Ref[Option[headless::Selector[String]]]
+  trigger : signals::Ref[Option[view::View]]
+  invalid : () -> Bool
+}
+
+fn no_select() -> SelectInfo {
+  SelectInfo::{
+    pass: Catalog,
+    keys: [],
+    labels: [],
+    off: [],
+    sel: signals::ref_new(None),
+    trigger: signals::ref_new(None),
+    invalid: fn() -> Bool { false },
+  }
+}
+
+fn same_select(a : SelectInfo, b : SelectInfo) -> Bool {
+  physical_equal(a.keys, b.keys) && a.pass == b.pass
+}
+
+let select_ctx : ui::Context[SelectInfo] = ui::Context::new(no_select, same=same_select)
+
+fn label_of(info : SelectInfo, key : String) -> String {
+  for i in 0..<info.keys.length() {
+    if info.keys[i] == key {
+      return info.labels[i]
+    }
+  }
+  key
+}
+
+fn off_of(info : SelectInfo, key : String) -> Bool {
+  for i in 0..<info.keys.length() {
+    if info.keys[i] == key {
+      return info.off[i]
+    }
+  }
+  false
+}
+
+/// A select in `parent` called `label` (what a screen reader says it is), its parts made by `content`. Its value is
+/// the caller's while `value_by` is given (told by `on_value_change`), else its own from `default_value` ("" none).
+pub fn select_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  label~ : () -> String = fn() -> String { "" },
+  value_by? : () -> String,
+  default_value~ : String = "",
+  on_value_change~ : (String) -> Unit = fn(_v : String) -> Unit { () },
+  open_by? : () -> Bool,
+  on_open_change? : (Bool) -> Unit,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  invalid~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  let keys : Array[String] = []
+  let labels : Array[String] = []
+  let off : Array[Bool] = []
+  let sel : signals::Ref[Option[headless::Selector[String]]] = signals::ref_new(None)
+  let trigger : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let info = fn(pass : SelectPass) -> SelectInfo { SelectInfo::{ pass, keys, labels, off, sel, trigger, invalid } }
+  // The catalogue: the items read once, in a box laid out nowhere that draws nothing.
+  parent.box(fn(cat : view::View) -> Unit {
+    select_ctx.provide_is(cat, info(Catalog))
+    cat.over(true).size(0.0, 0.0).points(false).hides(true)
+    content(cat)
+  })
+  headless::selector(
+    parent,
+    fn() -> String {
+      let n = label()
+      if n != "" { n } else { "Select" }
+    },
+    fn() -> Array[String] { keys },
+    fn() -> Array[String] { keys },
+    fn(k : String) -> String { label_of(info(Live), k) },
+    fn(root : view::View, s : headless::Selector[String]) -> Unit {
+      sel.v = Some(s)
+      select_ctx.provide_is(root, info(Live))
+      // A row, so the trigger keeps its own width (`w-fit`) whatever holds the select.
+      root.shrink(0.0).row(true).lines_up(Some(view::Along::Middle))
+      content(root)
+    },
+    initial_selected=if default_value != "" { [default_value] } else { [] },
+    key_disabled=fn(k : String) -> Bool { off_of(info(Live), k) },
+    disabled=disabled,
+    open_by?=open_by,
+    selected_by?=match value_by {
+      Some(f) => Some(fn() -> Array[String] {
+        let v = f()
+        if v != "" { [v] } else { [] }
+      })
+      None => None
+    },
+    on_open_change?=on_open_change,
+    on_selection_change=fn(ks : Array[String]) -> Unit { on_value_change(if ks.length() > 0 { ks[0] } else { "" }) },
+    loc=loc,
+  )
+}
+
+fn selector_of(v : view::View) -> Option[headless::Selector[String]] {
+  select_ctx.untracked(v).sel.v
+}
+
+/// The trigger: the value (`SelectValue`, among what `content` makes) and the chevron, in a bordered box `size` high.
+pub fn select_trigger_node(parent : view::View, content : (view::View) -> Unit, size~ : SelectSize = Default, width? : Double, loc~ : String = "") -> Unit {
+  let info = select_ctx.untracked(parent)
+  if info.pass != Live {
+    return
+  }
+  guard selector_of(parent) is Some(s) else { return }
+  let node = s.trigger(parent, fn(v : view::View, sl : headless::Selector[String]) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+    let sc = fn() -> shadcn_tokens::SelectScale { t().scale.forms.select }
+    let border = fn() -> Double { t().scale.border }
+    let off = fn() -> Bool { sl.disabled() }
+    // The keys' ring while the trigger has them and the content is closed (open, Radix's content has the focus).
+    let ringed = fn() -> Bool { v.focus_shown() && !sl.is_open() }
+    v
+    .row(true)
+    .lines_up(Some(view::Along::Middle))
+    .lies_along(view::Lies::Between)
+    .shrink(0.0)
+    .width(view::Live::Is(width))
+    .height(fn() -> Option[Double] { Some(if size == Sm { sc().height_sm } else { sc().height }) })
+    .padding(fn() -> (Double, Double, Double, Double) { (border() + sc().pad_l, 0.0, border() + sc().pad_r, 0.0) })
+    .gap(fn() -> Double { sc().gap })
+    .radius(fn() -> Double { t().r(if size == Sm { sc().radius_sm } else { sc().radius }) })
+    .ground(fn() -> Int64 {
+      let tk = t()
+      if tk.dark() {
+        shadcn_tokens::alpha(tk.palette.input, if v.pointed() && !off() { sc().dark_hover } else { sc().dark_ground })
+      } else {
+        0L
+      }
+    })
+    .edge(fn() -> (Double, Int64) {
+      let tk = t()
+      let p = tk.palette
+      let c = if (info.invalid)() {
+        if tk.dark() { shadcn_tokens::alpha(p.destructive, tk.scale.invalid_edge_dark) } else { p.destructive }
+      } else if ringed() {
+        p.ring
+      } else {
+        p.input
+      }
+      (border(), c)
+    })
+    .group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
+    shadcn_parts::focus_ring(v, ringed, invalid=info.invalid)
+    content(v)
+    shadcn_parts::lucide(v, "chevron-down", signals::untracked(sc).icon, ink=fn() -> Int64 { t().palette.muted_foreground })
+  }, loc=loc)
+  info.trigger.v = Some(node)
+}
+
+/// The trigger's value: the chosen item's words, or `placeholder` in the muted ink while nothing is chosen.
+pub fn select_value_node(parent : view::View, placeholder : () -> String, loc~ : String = "") -> Unit {
+  let info = select_ctx.untracked(parent)
+  if info.pass != Live {
+    return
+  }
+  guard selector_of(parent) is Some(s) else { return }
+  let chosen = fn() -> String {
+    let ks = s.selected_keys()
+    if ks.length() > 0 { label_of(info, ks[0]) } else { "" }
+  }
+  shadcn_parts::words(
+    parent,
+    fn() -> String {
+      let c = chosen()
+      if c != "" { c } else { placeholder() }
+    },
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).forms.select.text },
+    fn() -> Int64 {
+      let p = shadcn_tokens::palette(parent)
+      if chosen() != "" { p.foreground } else { p.muted_foreground }
+    },
+    wrap=false,
+    loc=loc,
+  )
+}
+
+/// The content: while the select is open (and its 100 ms way out), its items (what `content` makes) floating under the
+/// trigger.
+pub fn select_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> Unit {
+  let info = select_ctx.untracked(parent)
+  match info.pass {
+    Catalog => {
+      content(parent)
+      return
+    }
+    Popup => return
+    Live => ()
+  }
+  guard selector_of(parent) is Some(s) else { return }
+  shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
+    select_ctx.provide_is(layer, { ..info, pass: Popup })
+    let ms = shadcn_tokens::tokens_now(layer).scale.forms.select.ms
+    shadcn_parts::overlay_show(layer, fn() -> Bool { s.is_open() }, ms, fn(host : view::View, shown : () -> Double) -> Unit {
+      let entering = fn() -> Bool { !host.leaving() }
+      host.over(true).points(fn() -> Bool { !host.leaving() })
+      // The popup is the selector's own (`Selector::popup`): a layer of the tree's overlay stack, closed by a press
+      // outside it and the trigger, by Escape and back; its ground, padding and scroll bar are inside it.
+      host.box(loc=loc, fn(place : view::View) -> Unit {
+        let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
+        let sc = fn() -> shadcn_tokens::SelectScale { t().scale.forms.select }
+        let reduced = fn() -> Bool { t().reduced_motion }
+        // Where it goes (beside the trigger), apart from how it is drawn coming and going (the surface inside).
+        match info.trigger.v {
+          Some(tr) => {
+            place.beside(tr.id(), side=view::Side::Bottom, along=view::Along::Middle, offset=signals::untracked(sc).content_offset, padding=signals::untracked(sc).collision_pad)
+            place.min_width(fn() -> Option[Double] {
+              let tw = match tr.laid_size_told() {
+                Some((w, _)) => w
+                None => 0.0
+              }
+              Some(shadcn_parts::dmax(sc().content_min_w, tw))
+            })
+            ()
+          }
+          None => ()
+        }
+        let shadow = signals::untracked(sc).shadow
+        place.box(fn(panel : view::View) -> Unit {
+          panel
+          .fills_across(true)
+          .radius(fn() -> Double { t().r(sc().content_radius) })
+          .ground(fn() -> Int64 { t().palette.popover })
+          .ink(fn() -> Int64 { t().palette.popover_foreground })
+          .ring(fn() -> (Double, Double, Int64) { (t().scale.border, 0.0, shadcn_tokens::alpha(t().palette.foreground, sc().content_ring_alpha)) })
+          // `shadow-md`, its larger layer (Invar draws one shadow a node).
+          .shadow(fn() -> (Double, Double, Int64) {
+            let k = shadow[0]
+            (k.sigma, k.dy, shadcn_tokens::alpha(k.ink, shown()))
+          })
+          .shadow_outside(true)
+          .clips(true)
+          .group_alpha(shown)
+          .scale(fn() -> Double { if reduced() { 1.0 } else { sc().zoom + (1.0 - sc().zoom) * shown() } }, about=view::Pivot::At(0.5, 0.0))
+          .offset(fn() -> (Double, Double) {
+            // `slide-in-from-top-2` on the way in only.
+            if reduced() || !entering() { (0.0, 0.0) } else { (0.0, -sc().slide * (1.0 - shown())) }
+          })
+          s.popup(panel, in_node=true, fn(pop : view::View) -> Unit {
+            s.listbox(pop, fn(list : view::View) -> Unit {
+              list.fills_across(true)
+              content(list)
+            })
+          })
+          ()
+        })
+      })
+    })
+  })
+}
+
+/// A group of items (`p-1`).
+pub fn select_group_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> Unit {
+  let info = select_ctx.untracked(parent)
+  match info.pass {
+    Catalog => content(parent)
+    Live => ()
+    Popup => {
+      parent.box(loc=loc, fn(g : view::View) -> Unit {
+        g
+        .fills_across(true)
+        .padding(fn() -> (Double, Double, Double, Double) {
+          let p = shadcn_tokens::scale(g).forms.select.content_pad
+          (p, p, p, p)
+        })
+        content(g)
+      })
+    }
+  }
+}
+
+/// A group's label (`text-xs text-muted-foreground px-1.5 py-1`).
+pub fn select_label_node(parent : view::View, text : () -> String, loc~ : String = "") -> Unit {
+  if select_ctx.untracked(parent).pass != Popup {
+    return
+  }
+  parent.box(loc=loc, fn(l : view::View) -> Unit {
+    l.padding(fn() -> (Double, Double, Double, Double) {
+      let sc = shadcn_tokens::scale(l).forms.select
+      (sc.label_pad_x, sc.label_pad_y, sc.label_pad_x, sc.label_pad_y)
+    })
+    shadcn_parts::words(
+      l,
+      text,
+      fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(l).forms.select.label },
+      fn() -> Int64 { shadcn_tokens::palette(l).muted_foreground },
+      wrap=false,
+    )
+  })
+}
+
+/// A hairline between groups (`-mx-1 my-1 h-px bg-border`).
+pub fn select_separator_node(parent : view::View, loc~ : String = "") -> Unit {
+  if select_ctx.untracked(parent).pass != Popup {
+    return
+  }
+  parent.box(loc=loc, fn(l : view::View) -> Unit {
+    l
+    .height(fn() -> Option[Double] { Some(shadcn_tokens::scale(l).border) })
+    .fills_across(true)
+    .margin(fn() -> (Double, Double, Double, Double) {
+      let my = shadcn_tokens::scale(l).forms.select.separator_my
+      (0.0, my, 0.0, my)
+    })
+    .ground(fn() -> Int64 { shadcn_tokens::palette(l).border })
+    .points(false)
+  })
+}
+
+/// An item: `value` (what the select's value becomes), its words `text`, disabled or not.
+pub fn select_item_node(parent : view::View, value : String, text : String, disabled~ : Bool = false, loc~ : String = "") -> Unit {
+  let info = select_ctx.untracked(parent)
+  match info.pass {
+    Catalog => {
+      info.keys.push(value)
+      info.labels.push(text)
+      info.off.push(disabled)
+      return
+    }
+    Live => return
+    Popup => ()
+  }
+  guard selector_of(parent) is Some(s) else { return }
+  s.option(parent, value, fn() -> String { text }, fn(v : view::View, active : () -> Bool, chosen : () -> Bool) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+    let sc = fn() -> shadcn_tokens::SelectScale { t().scale.forms.select }
+    let ink = fn() -> Int64 { if active() { t().palette.accent_foreground } else { t().palette.popover_foreground } }
+    v
+    .row(true)
+    .lines_up(Some(view::Along::Middle))
+    .fills_across(true)
+    .gap(fn() -> Double { sc().item_gap })
+    .padding(fn() -> (Double, Double, Double, Double) { (sc().item_pad_l, sc().item_pad_y, sc().item_pad_r, sc().item_pad_y) })
+    .radius(fn() -> Double { t().r(sc().item_radius) })
+    .ground(fn() -> Int64 { if active() && !disabled { t().palette.accent } else { 0L } })
+    .group_alpha(fn() -> Double { if disabled { t().scale.disabled_alpha } else { 1.0 } })
+    shadcn_parts::words(v, fn() -> String { text }, fn() -> shadcn_tokens::TextStep { sc().text }, ink, wrap=false)
+    // The check of the chosen one, `absolute right-2 size-4`.
+    v.show(chosen, fn(mark : view::View) -> Unit {
+      mark
+      .over(true, edges=(None, Some(0.0), Some(0.0), Some(0.0)))
+      .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) { (None, Some(0.0), Some(sc().indicator_right), Some(0.0)) })
+      .center()
+      .points(false)
+      shadcn_parts::lucide(mark, "check", signals::untracked(sc).icon, ink=ink)
+    })
+  }, loc=loc)
+}
+
+fn kids(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {
+  match children {
+    Some(c) => c
+    None => fn(_v : view::View) -> Unit { () }
+  }
+}
+
+/// `<Select default_value="apple" on_value_change={…}>…</Select>` (or `value_by`).
+pub fn Select(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  value_by? : () -> String,
+  default_value~ : String = "",
+  on_value_change~ : (String) -> Unit = fn(_v : String) -> Unit { () },
+  open_by? : () -> Bool,
+  on_open_change? : (Bool) -> Unit,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  into invalid~ : view::Live[Bool] = .Is(false),
+  invalid_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  select_node(
+    parent,
+    kids(children),
+    label=shadcn_parts::live_getter(label, label_by),
+    value_by?=value_by,
+    default_value=default_value,
+    on_value_change=on_value_change,
+    open_by?=open_by,
+    on_open_change?=on_open_change,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    loc=loc,
+  )
+}
+
+/// `<SelectTrigger size={.Sm}><SelectValue placeholder="Select a fruit" /></SelectTrigger>`
+pub fn SelectTrigger(parent : view::View, size~ : SelectSize = .Default, width? : Double, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  select_trigger_node(parent, kids(children), size=size, width?=width, loc=loc)
+  parent
+}
+
+/// `<SelectValue placeholder="Select a fruit" />`
+pub fn SelectValue(parent : view::View, into placeholder~ : view::Live[String] = .Is(""), placeholder_by? : () -> String, loc~ : String = "") -> view::View {
+  select_value_node(parent, shadcn_parts::live_getter(placeholder, placeholder_by), loc=loc)
+  parent
+}
+
+/// `<SelectContent>…</SelectContent>`
+pub fn SelectContent(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  select_content_node(parent, kids(children), loc=loc)
+  parent
+}
+
+/// `<SelectGroup>…</SelectGroup>`
+pub fn SelectGroup(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  select_group_node(parent, kids(children), loc=loc)
+  parent
+}
+
+/// `<SelectLabel text="Fruits" />`
+pub fn SelectLabel(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  select_label_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+  parent
+}
+
+/// `<SelectItem value="apple" text="Apple" disabled />`
+pub fn SelectItem(parent : view::View, value~ : String, text~ : String, disabled~ : Bool = false, loc~ : String = "") -> view::View {
+  select_item_node(parent, value, text, disabled=disabled, loc=loc)
+  parent
+}
+
+/// `<SelectSeparator />`
+pub fn SelectSeparator(parent : view::View, loc~ : String = "") -> view::View {
+  select_separator_node(parent, loc=loc)
+  parent
+}

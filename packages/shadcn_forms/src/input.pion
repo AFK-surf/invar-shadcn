@@ -1,0 +1,146 @@
+// Input: shadcn/ui's `<Input>`. One line of words in a bordered box as wide as it is let be: the placeholder in the
+// muted ink, the edge turning to the ring and the ring showing round it while it has the keys, `aria-invalid`'s
+// destructive edge and ring, disabled on the input's own wash at half opacity. A form's label and description read it
+// out through `headless::TextField`.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's `type` where it changes what is drawn: `Password` draws dots.
+#derive(Eq)
+pub enum InputType {
+  Text
+  Password
+}
+
+/// A text input in `parent` called `label` (what a screen reader says it is: the form's label). `field` holds its
+/// words (`ui::Field`, the caller's: read, set and focus it there); `on_value_change` is told each edit.
+pub fn input_node(
+  parent : view::View,
+  field : ui::Field,
+  label~ : () -> String = fn() -> String { "" },
+  placeholder~ : () -> String = fn() -> String { "" },
+  type_~ : InputType = Text,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  invalid~ : () -> Bool = fn() -> Bool { false },
+  description~ : () -> String = fn() -> String { "" },
+  on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  on_submit~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  let tf = headless::TextField::new(label, description=description, invalid=invalid, disabled=disabled)
+  parent.box(loc=loc, fn(frame : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(frame) }
+    let s = fn() -> shadcn_tokens::InputScale { t().scale.forms.input }
+    let border = fn() -> Double { t().scale.border }
+    let focused = fn() -> Bool { tf.focused() }
+    frame
+    .row(true)
+    .lines_up(Some(view::Along::Middle))
+    .shrink(1.0)
+    .grow(1.0)
+    .min_width(Some(0.0))
+    .height(fn() -> Option[Double] { Some(s().height) })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let k = border() + s().pad_x
+      (k, 0.0, k, 0.0)
+    })
+    .radius(fn() -> Double { t().r(s().radius) })
+    .ground(fn() -> Int64 {
+      let tk = t()
+      let p = tk.palette
+      if disabled() {
+        shadcn_tokens::alpha(p.input, tk.pick(s().disabled_ground))
+      } else if tk.dark() {
+        shadcn_tokens::alpha(p.input, s().dark_ground)
+      } else {
+        0L
+      }
+    })
+    .edge(fn() -> (Double, Int64) {
+      let tk = t()
+      let p = tk.palette
+      let c = if invalid() {
+        if tk.dark() { shadcn_tokens::alpha(p.destructive, tk.scale.invalid_edge_dark) } else { p.destructive }
+      } else if focused() {
+        p.ring
+      } else {
+        p.input
+      }
+      (border(), c)
+    })
+    .group_alpha(fn() -> Double { if disabled() { t().scale.disabled_alpha } else { 1.0 } })
+    shadcn_parts::focus_ring(frame, focused, invalid=invalid)
+    frame.box(fn(wrap : view::View) -> Unit {
+      wrap.grow(1.0).basis(Some(0.0)).shrink(1.0).min_width(Some(0.0)).clips(true)
+      let step = fn() -> shadcn_tokens::TextStep { s().text }
+      let typed = ui::field(
+        wrap,
+        field,
+        placeholder_by=placeholder,
+        max_lines=1,
+        enter_sends=true,
+        secret=type_ == Password,
+        label=signals::untracked(label),
+        size_by=fn() -> Double { step().size },
+        line_by=fn() -> Double { step().line },
+        submitted=on_submit,
+        edited=on_value_change,
+        colors_by=fn() -> (Int64, Int64, Int64) {
+          let p = t().palette
+          (p.foreground, p.muted_foreground, p.foreground)
+        },
+      )
+      typed
+      .presses(fn() -> Bool { !disabled() })
+      .focusable(fn() -> Bool { !disabled() }, keys=0)
+      tf.control_node(typed)
+    })
+  })
+}
+
+/// `<Input placeholder="Email" field={email} invalid_by=>{...} />`; `field` defaults to one of its own.
+pub fn Input(
+  parent : view::View,
+  field? : ui::Field,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  into placeholder~ : view::Live[String] = .Is(""),
+  placeholder_by? : () -> String,
+  default_value~ : String = "",
+  type_~ : InputType = .Text,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  into invalid~ : view::Live[Bool] = .Is(false),
+  invalid_by? : () -> Bool,
+  on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  on_submit~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  let f = match field {
+    Some(given) => given
+    None => ui::Field::new(text=default_value)
+  }
+  let ph = shadcn_parts::live_getter(placeholder, placeholder_by)
+  let named = shadcn_parts::live_getter(label, label_by)
+  input_node(
+    parent,
+    f,
+    // Unnamed, it is read out by its placeholder (as a browser does an input with no label).
+    label=fn() -> String {
+      let n = named()
+      if n != "" { n } else { ph() }
+    },
+    placeholder=ph,
+    type_=type_,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    on_value_change=on_value_change,
+    on_submit=on_submit,
+    loc=loc,
+  )
+}

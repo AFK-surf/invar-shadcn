@@ -1,0 +1,77 @@
+// Motion evidence: the overlays coming and going, frame by frame (SHADCN_STRIPS=<dir>): each frame of a Dialog's and a
+// Select's opening and closing drawn at 3x, `<dir>/<what>-<open|close>-<k>.png`, frame `k` of the step that opens or
+// closes it at the film's 60 frames a second. scripts/parity_report.py --strips sets them side by side.
+
+import "film"
+import "shadcn"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+fn strip_dialog(root : view::View) -> Unit {
+  <shadcn::ShadcnProvider in={root} ground>
+    <ui::Col pad={24.0}>
+      <shadcn::Dialog>
+        <shadcn::DialogTrigger label="Edit Profile" />
+        <shadcn::DialogContent>
+          <shadcn::DialogHeader>
+            <shadcn::DialogTitle text="Edit profile" />
+            <shadcn::DialogDescription text="Make changes to your profile here. Click save when you're done." />
+          </shadcn::DialogHeader>
+          <shadcn::DialogFooter>
+            <shadcn::DialogClose label="Cancel" />
+            <shadcn::Button label="Save changes" />
+          </shadcn::DialogFooter>
+        </shadcn::DialogContent>
+      </shadcn::Dialog>
+    </ui::Col>
+  </shadcn::ShadcnProvider>
+}
+
+fn strip_select(root : view::View) -> Unit {
+  <shadcn::ShadcnProvider in={root} ground>
+    <ui::Col pad={24.0}>
+      <FruitSelect />
+    </ui::Col>
+  </shadcn::ShadcnProvider>
+}
+
+/// Draws the strips into `dir`; the number of frames that failed.
+pub fn strips_main(dir : String) -> Int {
+  let tokens = shadcn_tokens::ShadcnTokens::new()
+  let mut failed = 0
+  if !use_reference_face() {
+    film::say("shadcn_shots strips: Geist not loaded from \{font_dir.v}: nothing drawn")
+    return 1
+  }
+  let runs : Array[(String, (view::View) -> Unit, Double, Double, String)] = [
+    ("dialog", strip_dialog, 480.0, 300.0, "key tab\nkey enter"),
+    ("select", strip_select, 320.0, 280.0, "key tab\nkey down"),
+  ]
+  for r in runs {
+    let (what, make, w, h, opens) = r
+    for way in ["open", "close"] {
+      let prepare = if way == "open" { "" } else { opens + "\nwait 400" }
+      // (and on: frames past the step's own are the way in or out)
+      let script = if way == "open" { opens + "\nwait 400" } else { "key escape\nwait 400" }
+      // (frames of the step itself: the keys' frame, then the way in or out, 100 ms of it and more)
+      for k in 0..<10 {
+        let path = "\{dir}/\{what}-\{way}-\{k}.png"
+        let tree = fn(root : view::View) -> Unit {
+          ui::set_web_lines(true)
+          use_reference_face()
+          make(root)
+        }
+        let ok = film::picture(tree, path=path, w=w, h=h, scale=shot_scale, prepare=prepare, script=script, frame=k, fps=60, theme=fn() -> ui::Theme {
+          tokens.ui_theme()
+        })
+        if !ok {
+          film::say("shadcn_shots strips: \{path} failed")
+          failed = failed + 1
+        }
+      }
+    }
+  }
+  film::say("shadcn_shots strips: \{dir} \{if failed == 0 { "ok" } else { "\{failed} failed" }}")
+  failed
+}
