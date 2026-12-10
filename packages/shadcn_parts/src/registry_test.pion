@@ -1,0 +1,305 @@
+import "signals"
+import "ui"
+import "view"
+
+/// A part that says it is there: a node of its own, kept in `reg` as `name` while it lives.
+fn entry(parent : view::View, reg : Registry[String], name : String) -> Unit {
+  parent.box(fn(e : view::View) -> Unit {
+    e.height(4.0)
+    reg.add(e, name)
+  })
+}
+
+fn said(a : Array[String]) -> String {
+  let mut s = ""
+  for w in a {
+    s = s + w + " "
+  }
+  s
+}
+
+test "an_entry_goes_with_its_node_and_comes_back_once" {
+  let reg : Registry[String] = Registry::new()
+  let on = signals::signal(true)
+  let counted = ui::ref_new(-1)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(holder : view::View) -> Unit {
+      holder.reacts(fn() -> Int { reg.count() }, fn(n : Int) -> Unit { counted.v = n })
+      entry(holder, reg, "a")
+      holder.show(fn() -> Bool { on.get() }, fn(v : view::View) -> Unit { entry(v, reg, "b") })
+    })
+  })
+  t.frame()
+  debug_assert(counted.v == 2 && reg.items() == ["a", "b"], "both: \{counted.v}")
+  on.set(false)
+  shadcn_frames(t)
+  debug_assert(counted.v == 1 && reg.items() == ["a"], "hidden: its entry gone with it: \{counted.v}")
+  on.set(true)
+  shadcn_frames(t)
+  debug_assert(counted.v == 2 && reg.items() == ["a", "b"], "shown again: counted once: \{counted.v} \{said(reg.items())}")
+  t.dispose()
+}
+
+fn shadcn_frames(t : ui::Tester) -> Unit {
+  run_ms(t, 50.0)
+}
+
+test "entries_read_in_the_trees_order_where_a_hidden_one_comes_back" {
+  let reg : Registry[String] = Registry::new()
+  let on = signals::signal(true)
+  let order = ui::ref_new("")
+  let mid : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(holder : view::View) -> Unit {
+      holder.reacts(fn() -> String { said(reg.in_order()) }, fn(s : String) -> Unit { order.v = s })
+      entry(holder, reg, "first")
+      holder.show(fn() -> Bool { on.get() }, fn(v : view::View) -> Unit {
+        v.box(fn(e : view::View) -> Unit {
+          mid.v = Some(e)
+          reg.add(e, "middle")
+        })
+      })
+      entry(holder, reg, "last")
+    })
+  })
+  t.frame()
+  debug_assert(order.v == "first middle last ", "as made: \{order.v}")
+  on.set(false)
+  shadcn_frames(t)
+  debug_assert(order.v == "first last ", "the middle hidden: \{order.v}")
+  on.set(true)
+  shadcn_frames(t)
+  // It came to the registry last, and sits in the middle.
+  debug_assert(reg.items() == ["first", "last", "middle"], "registered last: \{said(reg.items())}")
+  debug_assert(order.v == "first middle last ", "read where it sits: \{order.v}")
+  match mid.v {
+    Some(m) => debug_assert(reg.place_of(m) == 1, "its place: \{reg.place_of(m)}")
+    None => debug_assert(false, "the middle was made")
+  }
+  t.dispose()
+}
+
+test "entries_under_other_parents_read_in_the_trees_order" {
+  // Cells under rows under a body: owners of one registry that share no parent.
+  let reg : Registry[String] = Registry::new()
+  let second = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(body : view::View) -> Unit {
+      body.box(fn(row : view::View) -> Unit {
+        entry(row, reg, "r1c1")
+        entry(row, reg, "r1c2")
+      })
+      body.show(fn() -> Bool { second.get() }, fn(v : view::View) -> Unit {
+        v.box(fn(row : view::View) -> Unit {
+          entry(row, reg, "r2c1")
+          row.box(fn(deeper : view::View) -> Unit { entry(deeper, reg, "r2c2") })
+        })
+      })
+      body.box(fn(row : view::View) -> Unit { entry(row, reg, "r3c1") })
+    })
+  })
+  t.frame()
+  second.set(false)
+  shadcn_frames(t)
+  second.set(true)
+  shadcn_frames(t)
+  debug_assert(said(reg.in_order()) == "r1c1 r1c2 r2c1 r2c2 r3c1 ", "row by row: \{said(reg.in_order())}")
+  t.dispose()
+}
+
+test "entries_follow_an_each_that_only_reorders" {
+  let reg : Registry[String] = Registry::new()
+  let rows = signals::signal(["a", "b", "c"])
+  let order = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(holder : view::View) -> Unit {
+      holder.reacts(fn() -> String { said(reg.in_order()) }, fn(s : String) -> Unit { order.v = s })
+      holder.each(fn() -> Array[String] { rows.get() }, fn(k : String) -> String { k }, fn(row : view::View, k : signals::Signal[String]) -> Unit {
+        entry(row, reg, signals::untracked(fn() -> String { k.get() }))
+      })
+    })
+  })
+  t.frame()
+  debug_assert(order.v == "a b c ", "as made: \{order.v}")
+  // The same rows, moved: nothing comes or goes, and the reader runs again.
+  rows.set(["c", "a", "b"])
+  shadcn_frames(t)
+  debug_assert(order.v == "c a b ", "moved: \{order.v}")
+  t.dispose()
+}
+
+test "every_reader_of_many_entries_shares_one_ordering" {
+  // A table of 300 rows, each reading its place: a row hidden, the order is worked out once for all 299 readers, not
+  // once a reader.
+  let reg : Registry[String] = Registry::new()
+  let places : Array[signals::Ref[Int]] = []
+  let gone = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(body : view::View) -> Unit {
+      for i in 0..<300 {
+        let at = signals::ref_new(-2)
+        places.push(at)
+        let row_of = fn(row : view::View) -> Unit {
+          row.height(2.0)
+          reg.add(row, "r\{i}")
+          row.reacts(fn() -> Int { reg.place_of(row) }, fn(n : Int) -> Unit { at.v = n })
+        }
+        if i == 0 {
+          body.show(fn() -> Bool { !gone.get() }, fn(s : view::View) -> Unit { s.box(row_of) })
+        } else {
+          body.box(row_of)
+        }
+      }
+    })
+  })
+  t.frame()
+  let mut right = true
+  for i in 0..<300 {
+    if places[i].v != i {
+      right = false
+    }
+  }
+  debug_assert(right, "each row its place")
+  let before = reg.sorts.v
+  gone.set(true)
+  shadcn_frames(t)
+  let mut moved_up = true
+  for i in 1..<300 {
+    if places[i].v != i - 1 {
+      moved_up = false
+    }
+  }
+  debug_assert(moved_up, "the first gone: every other row one place up")
+  debug_assert(reg.sorts.v - before == 1, "worked out once for 299 readers: \{reg.sorts.v - before}")
+  t.dispose()
+}
+
+test "an_entry_on_its_way_out_is_read_as_gone" {
+  // As an element taken away leaves CSS's `:last-child` at once: the middle of three leaving over 300 ms, the other two
+  // are at 0 and 1 from its way out's first frame.
+  let reg : Registry[String] = Registry::new()
+  let on = signals::signal(true)
+  let first : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let last : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(holder : view::View) -> Unit {
+      holder.box(fn(e : view::View) -> Unit {
+        e.height(4.0)
+        first.v = Some(e)
+        reg.add(e, "first")
+      })
+      holder.show(fn() -> Bool { on.get() }, fn(v : view::View) -> Unit { entry(v, reg, "middle") }, leave=300.0)
+      holder.box(fn(e : view::View) -> Unit {
+        e.height(4.0)
+        last.v = Some(e)
+        reg.add(e, "last")
+      })
+    })
+  })
+  t.frame()
+  let place = fn(r : signals::Ref[Option[view::View]]) -> Int {
+    match r.v {
+      Some(v) => reg.place_of(v)
+      None => -2
+    }
+  }
+  debug_assert(place(last) == 2 && reg.count() == 3, "three")
+  view::transition(fn() { on.set(false) })
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  debug_assert(place(first) == 0 && place(last) == 1, "on its way out: the others at 0 and 1: \{place(first)} \{place(last)}")
+  debug_assert(reg.count() == 2 && reg.in_order() == ["first", "last"] && reg.items() == ["first", "last"], "and counted gone")
+  shadcn_frames(t)
+  shadcn_parts_settle(t)
+  debug_assert(place(last) == 1 && reg.count() == 2, "gone")
+  t.dispose()
+}
+
+fn shadcn_parts_settle(t : ui::Tester) -> Unit {
+  run_ms(t, 400.0)
+}
+
+/// What every reading of a registry agrees on in a frame: each staying owner's `place_of` is its entry's index in
+/// `in_order`, `count` is that list's length, and an owner on its way out is at -1.
+fn places_agree(reg : Registry[String], owners : Array[(String, view::View)]) -> Unit {
+  let order = reg.in_order()
+  debug_assert(reg.count() == order.length(), "count \{reg.count()} against \{order.length()} in order")
+  for o in owners {
+    let (name, v) = o
+    let mut at = -1
+    for i in 0..<order.length() {
+      if order[i] == name {
+        at = i
+      }
+    }
+    debug_assert(reg.place_of(v) == at, "\{name}: place_of \{reg.place_of(v)}, in order at \{at}")
+  }
+}
+
+test "the_first_on_its_way_out_moves_every_other_up_in_the_same_frame" {
+  let reg : Registry[String] = Registry::new()
+  let on = signals::signal(true)
+  let owners : Array[(String, view::View)] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(holder : view::View) -> Unit {
+      holder.show(fn() -> Bool { on.get() }, fn(v : view::View) -> Unit {
+        v.box(fn(e : view::View) -> Unit {
+          e.height(4.0)
+          owners.push(("a", e))
+          reg.add(e, "a")
+        })
+      }, leave=600.0)
+      for name in ["b", "c"] {
+        holder.box(fn(e : view::View) -> Unit {
+          e.height(4.0)
+          owners.push((name, e))
+          reg.add(e, name)
+        })
+      }
+    })
+  })
+  t.frame()
+  places_agree(reg, owners)
+  view::transition(fn() { on.set(false) })
+  t.frame(ms=16.0)
+  // Its way out's first frame: b and c already at 0 and 1, every reading in step.
+  places_agree(reg, owners)
+  debug_assert(reg.place_of(owners[1].1) == 0 && reg.place_of(owners[2].1) == 1, "moved up at once")
+  for _i in 0..<10 {
+    t.frame(ms=16.0)
+    places_agree(reg, owners)
+  }
+  t.dispose()
+}
+
+test "a_place_read_unfollowed_in_the_first_frame_of_an_earlier_entrys_way_out_is_already_moved" {
+  // Read with nothing following it (`untracked`), the first frame of `a`'s way out (a `show` without `at_once`, its
+  // change a transition: `a` leaves over its way out, the tree's structure unchanged that frame). Red on the registry
+  // that told each owner its place from the tree's structured pass (`b` still at 1 while `count` was 1).
+  let show_a = signals::signal(true)
+  let reg : Registry[String] = Registry::new()
+  let owners : Array[(String, view::View)] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.show(fn() -> Bool { show_a.get() }, fn(slot : view::View) -> Unit {
+        let a = slot.box(fn(v : view::View) -> Unit { v.height(Some(20.0)) })
+        reg.add(a, "a")
+        owners.push(("a", a))
+      })
+      let b = col.box(fn(v : view::View) -> Unit { v.height(Some(20.0)) })
+      reg.add(b, "b")
+      owners.push(("b", b))
+    })
+  })
+  run_ms(t, 100.0)
+  signals::untracked(fn() { places_agree(reg, owners) })
+  view::transition(fn() { show_a.set(false) })
+  t.frame(ms=16.0)
+  let pb = signals::untracked(fn() -> Int { reg.place_of(owners[1].1) })
+  let pa = signals::untracked(fn() -> Int { reg.place_of(owners[0].1) })
+  debug_assert(pa == -1 && pb == 0, "a on its way out at -1, b at 0: \{pa} \{pb}")
+  signals::untracked(fn() { places_agree(reg, owners) })
+  run_ms(t, 600.0)
+  signals::untracked(fn() { places_agree(reg, owners) })
+  t.dispose()
+}

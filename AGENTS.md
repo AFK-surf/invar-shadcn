@@ -13,8 +13,9 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   `apps/v4/registry/styles/style-<style>.css` (MIT) give every height, padding, radius, colour and duration; restate
   them, never guess. Note the source in `THIRD_PARTY_NOTICES.md`.
 - **Icons by their Lucide name.** `shadcn_parts::lucide(parent, "chevron-down", ...)` draws any icon shadcn's radix
-  components and examples name (`gen_lucide.py --scan` took them all in; an icon costs a binary its path text alone,
-  some 150 bytes); another goes in with `gen_lucide.py --add`.
+  components and examples name, as the `lucide-react` release ui.shadcn.com uses draws it (`LUCIDE_VERSION` in
+  `gen_lucide.py`, shadcn's `apps/v4/package.json`: Lucide redraws icons between releases). `gen_lucide.py --scan` took
+  them all in (an icon costs a binary its path text alone, some 150 bytes); another goes in with `gen_lucide.py --add`.
 - **`opacity-*` is a group.** CSS's `opacity` on an element (`disabled:opacity-50`, an overlay's `fade-in`) fades it
   and all it holds once, as one picture: `View::group_alpha`, never `View::alpha` (that fades each part on its own,
   so white words on a half-faded ground turn grey). Tests read it with `shadcn_parts::group_layers`.
@@ -31,6 +32,20 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   `SlotName::attr("size", "sm")` (any `data-<attr>`), made once as a constant: in `shadcn_parts` when two or more
   categories use it (`slot_kbd`, `icon_inline_start`, ...), else in the category's own package; components refer to
   the constant, never write the words again. No category makes a context of its own for this.
+- **A part that tells an ancestor it is there goes with its node.** To be counted, `mark` / `holds`; to bring data
+  (its value, words, size) or where it is, `shadcn_parts::Registry` (`add(owner, item)`: kept while `owner` lives, let
+  go with it). Three rules follow, each with a test where the container lives on and one part, inside a `ui::Show`, is
+  hidden and shown again:
+  1. A part is made where it is said. It is not made in another host and kept alive there with `lives_with` where its
+     order among others counts (shown again, it would be put last): a place first or last is the flex order
+     (`order-first` / `order-last`: `View::order`, coming with `invar` #898, not in the pinned revision yet). Only a
+     part that is the one of its kind in its host may be drawn there, made at a mark where it is said and let go with
+     it (`CardAction` in the header's action column, an avatar's badge, a floating layer).
+  2. Where a part is among others (the n-th column, the first item, the last row, a panel's index) is read from
+     `Registry::in_order` / `place_of`, the tree's order now: never from `kids()` indexes (a hidden `ui::Show` keeps a
+     node there) nor from a count of what was made.
+  3. "The one" (the control a label is for, a group's first control, a trigger's claimant) is no first-come slot:
+     every candidate registers, and the first of those there now, in the tree's order, is the one (`TriggerSlot`).
 - **Reuse before writing.** Behaviour comes from `invar/headless` (`headless::button`, `TextField`, `dialog`,
   `selector`, `overlay`, ...), placement from `View::beside`, motion from `invar/motion`. Parts two or more packages
   share (the focus ring, Lucide icons, words, the press nudge, overlay presence, the floating layer, the craft gate,
@@ -42,15 +57,26 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   (`Tester::tree(text=...)`) and `begun=fn() { ui::set_web_lines(true) }` (`dialog_lines_test.pion`).
 - **Triggers take any child (`asChild`).** A component's `XxxTrigger` / `XxxClose` is `shadcn_parts::trigger_node`
   with a `TriggerSlot`: the owner binds its behaviour to the claimant (`bind`: anchor, opener, hover, context press),
-  and gives `on_press` / `expanded` where a press opens or closes it. Every part a person presses is made by
-  `shadcn_parts::pressable`, so the first such part inside a trigger claims it (deeper ones do not); with none, the
-  trigger's own box does. Keep a `label` shorthand beside the children. Never give a component its own press-to-open
-  wiring outside the slot.
+  and gives `on_press` / `expanded` where a press opens or closes it, and `haspopup=true` where what it opens is a
+  popup (Radix's `aria-haspopup`: a dialog, menu, popover; its claimant is then not nudged as it is pressed), and
+  `disabled` where the owner is (`<Collapsible disabled>`: the claimant is disabled with it). Every part a person
+  presses is made by `shadcn_parts::pressable`, so the first such part in a trigger, in the tree's order now, claims it
+  (deeper ones do not; one hidden, the next takes it); with none, the trigger's own box does. Keep a `label` shorthand
+  beside the children. Never give a component its own press-to-open wiring outside the slot.
 - **Two entry points.** A `*_node(parent, ...) -> view::View` builder taking getters (`() -> T`) and a PascalCase
-  Pion-JSX tag whose props use `into x~ : view::Live[T]` + `x_by? : () -> T` and leading-dot enums. Run
-  `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag, the package's types its signature names, and
-  what the package marks `// @facade` on the line before it (doc lines and attributes may come between): a function that makes a
-  prop's value (`text_piece(...)` for a `pieces` prop), a type an app names. An app imports `shadcn` alone.
+  Pion-JSX tag with leading-dot enums. Run `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag, the
+  package's types its signature names, and what the package marks `// @facade` on the line before it (doc lines and
+  attributes may come between): a function that makes a prop's value (`text_piece(...)` for a `pieces` prop), a type
+  an app names. An app imports `shadcn` alone. A tag's props, held by `gen_facade.py --check` (functions, `children`,
+  `loc` and `parent` are no values and are held to nothing):
+  1. words and state are `into x~ : view::Live[T]` with `x_by? : () -> T`; a choice like `variant` may be a plain
+     value with its `variant_by`;
+  2. an `x_by` has its `x` (a plain value, an `into`, or an optional `x?`: given, the caller's, as `Dialog`'s `open`);
+  3. a `disabled` the `*_node` takes, the tag takes too;
+  4. a plain value with no `x_by` is fixed as the part is made, and only by a choice written down: a name every
+     category shares (the script's `FIXED_PROPS`: sizes, sides and their offsets, icon names, delays, `default_*`),
+     or one the category says in its own `packages/shadcn_<category>/fixed_props` (`Tag.prop` or a name for all its
+     tags, a line each, then `# why`); an item's identity (`value` on a tag that tells no `on_*change`) needs neither.
 - **A style is data.** Every measure that changes with the style (heights, paddings, radius steps, type, gaps,
   shadows, durations, alphas of colour mixes) is a field of `shadcn_tokens::ShadcnScale`, read through
   `shadcn_tokens::tokens(v)` inside bindings or `tokens_now(v)` at creation; colours come from the theme's palette. A
@@ -71,13 +97,18 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
 - **Motion.** Overlays come and go as shadcn's `animate-in` / `animate-out` do (their duration, CSS's `ease`, fade and
   zoom from 95 %, the side's slide); reduced motion (`tokens.reduced_motion`) keeps the fade and drops the movement.
   Every overlay is shown with `shadcn_parts::overlay_show` (its changes told as `view::transition`s: a tree that moves
-  only for a cause said, as `ui::run` and the Tester make it, lets a plain `View::show` go at once).
+  only for a cause said, as `ui::run` and the Tester make it, lets a plain `View::show` go at once). Tests take
+  `ui::Tester::tree`'s defaults (never `transitions_only=false`, never `Tester::new`): a part shown or hidden at once is
+  an `at_once` show, its change not wrapped in `view::transition`; a change wrapped in one says that what it moves
+  makes its way there.
 
 ## 2. Gates (all must pass before a PR)
 
 - Unit tests with `ui::Tester` for every component: pointer, keyboard and state transitions, disabled paths, and
   `shadcn_parts::assert_craft(t, label)` in each state that settles, light and dark. It is the only craft entry point;
-  never `Tester::audit` / `light_audit` / `assert_clean`. Anything that moves runs open and close frame by frame
+  never `Tester::audit` / `light_audit` / `assert_clean`. Its one switch, `first_line=false` (an icon beside a block of
+  lines sits on its first line), is on by default and off only where the reference itself centres its icon on the whole
+  block (a toast's): the category's parity doc names those cases and why. No other rule of it is turned off. Anything that moves runs open and close frame by frame
   (`t.frame(ms=16.0)`) and asserts no single-frame jump, and that each way has frames part of the way (a fade read
   with `shadcn_parts::group_alpha_over`: a node's own `alpha` does not show a group's). A test given as evidence says
   whether it fails with the behaviour it pins taken out; take it out and run it once.
@@ -97,7 +128,7 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   2. Add the twin of every case to `packages/shadcn_shots/src/parity_<category>.pion` (same words, icon, variant, size, state)
      and draw them: `SHADCN_SHOTS_OUT=<dir> $PIONC run packages/shadcn_shots` (Geist from the reference's `fonts`, or
      `SHADCN_FONT_DIR`: without it nothing is drawn and the run fails). A twin's top left goes where the reference's
-     control is in its cell (`controlAt`); a body that is not the control measured says `centred=true` or `place`.
+     control is in its cell: across where its words are (`laidAt`'s x) and down where its box is drawn (`controlAt`'s y), or where its box is drawn when it has no words (`case_place`); a body that is not the control measured says `centred=true` or `place`.
   3. Compare: `python3 scripts/parity_report.py --wave <wave> --cand <dir>`; it writes `shots/parity/` sheets
      (reference | Invar | heat map) and per-case metrics (an `INK` line where a word or icon box holds far less ink
      than the reference's, something not drawn; an `INK COLOUR` line where its ink's mean colour is off, words drawn

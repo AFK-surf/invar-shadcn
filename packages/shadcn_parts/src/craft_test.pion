@@ -1,0 +1,24 @@
+import "ui"
+import "view"
+
+test "the_first_line_rule_is_on_by_default_and_off_where_said" {
+  // A 16 pt icon centred on two lines of words (a toast's icon on its title and description): the first-line rule
+  // finds it; said off, the audit does not, and finds what else it finds the same.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(row : view::View) -> Unit {
+      row.row(true).lines_up(Some(view::Along::Middle)).gap(8.0).padding((24.0, 24.0, 24.0, 24.0)).width(320.0)
+      lucide(row, "circle-check", 16.0)
+      row.box(fn(block : view::View) -> Unit {
+        block.grow(1.0).shrink(1.0).basis(Some(0.0)).min_width(Some(0.0))
+        block.box(fn(w : view::View) -> Unit { w.words("Event has been created") })
+        block.box(fn(w : view::View) -> Unit { w.words("Sunday, December 03, 2023 at 9:00 AM") })
+      })
+    })
+  })
+  t.frame()
+  let on = t.audit_with(craft_policy(true))
+  let off = t.audit_with(craft_policy(false))
+  debug_assert(t.first_line_faults().length() > 0, "the icon is off the block's first line")
+  debug_assert(on.length() == off.length() + t.first_line_faults().length(), "on: the rule's faults with the rest; off: the rest alone (\{on.length()} / \{off.length()})")
+  t.dispose()
+}

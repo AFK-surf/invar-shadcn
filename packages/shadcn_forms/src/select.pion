@@ -8,10 +8,11 @@
 // it, the arrows, Home and End move, Enter / Space choose, Escape and Tab close, letters typed on the closed trigger
 // pick by their start; a press outside closes it.
 //
-// The items are said once, as children: they are read once as the select is made (so the trigger knows the chosen
-// item's words while the content is closed), and made again each time the content opens. Items that come and go
-// later (made under `View::each` or `show` in the children) are not followed yet: the catalogue is the items there as
-// the select was made.
+// The items are said once, as children, and made twice: in a catalogue that draws nothing, kept for the select's life
+// (so the trigger knows the chosen item's words, and the keys their order, while the content is closed), and in the
+// content each time it opens. An item made under `View::each` or `show` comes into the catalogue as it is made and goes
+// as it is let go, in the order the children hold it; a chosen item that goes leaves the value as it is (Radix's), the
+// trigger showing the placeholder till an item of that value comes back.
 
 import "headless"
 import "shadcn_parts"
@@ -36,23 +37,47 @@ enum SelectPass {
   Popup
 }
 
+/// An item in the catalogue: its value, words, and whether it is disabled.
+struct Entry {
+  key : String
+  label : () -> String
+  off : () -> Bool
+}
+
+fn cat_keys(cat : shadcn_parts::Registry[Entry]) -> Array[String] {
+  let out : Array[String] = []
+  for e in cat.in_order() {
+    out.push(e.key)
+  }
+  out
+}
+
+fn cat_find(cat : shadcn_parts::Registry[Entry], key : String) -> Option[Entry] {
+  for e in cat.items() {
+    if e.key == key {
+      return Some(e)
+    }
+  }
+  None
+}
+
 /// What a select's parts read of the select they are in.
 struct SelectInfo {
   pass : SelectPass
-  keys : Array[String]
-  labels : Array[String]
-  off : Array[Bool]
+  cat : shadcn_parts::Registry[Entry]
   sel : signals::Ref[Option[headless::Selector[String]]]
   trigger : signals::Ref[Option[view::View]]
   invalid : () -> Bool
 }
 
+fn no_catalog() -> shadcn_parts::Registry[Entry] {
+  shadcn_parts::Registry::new()
+}
+
 fn no_select() -> SelectInfo {
   SelectInfo::{
     pass: Catalog,
-    keys: [],
-    labels: [],
-    off: [],
+    cat: no_catalog(),
     sel: signals::ref_new(None),
     trigger: signals::ref_new(None),
     invalid: fn() -> Bool { false },
@@ -60,27 +85,24 @@ fn no_select() -> SelectInfo {
 }
 
 fn same_select(a : SelectInfo, b : SelectInfo) -> Bool {
-  physical_equal(a.keys, b.keys) && a.pass == b.pass
+  physical_equal(a.cat, b.cat) && a.pass == b.pass
 }
 
 let select_ctx : ui::Context[SelectInfo] = ui::Context::new(no_select, same=same_select)
 
+/// The words of the item of `key` the select has now; "" where it has none.
 fn label_of(info : SelectInfo, key : String) -> String {
-  for i in 0..<info.keys.length() {
-    if info.keys[i] == key {
-      return info.labels[i]
-    }
+  match cat_find(info.cat, key) {
+    Some(e) => (e.label)()
+    None => ""
   }
-  key
 }
 
 fn off_of(info : SelectInfo, key : String) -> Bool {
-  for i in 0..<info.keys.length() {
-    if info.keys[i] == key {
-      return info.off[i]
-    }
+  match cat_find(info.cat, key) {
+    Some(e) => (e.off)()
+    None => false
   }
-  false
 }
 
 /// A select in `parent` called `label` (what a screen reader says it is), its parts made by `content`. Its value is
@@ -98,17 +120,16 @@ pub fn select_node(
   invalid~ : () -> Bool = fn() -> Bool { false },
   loc~ : String = "",
 ) -> view::View {
-  let keys : Array[String] = []
-  let labels : Array[String] = []
-  let off : Array[Bool] = []
+  // The items a select has now, in the order its children hold them: those made in its catalogue and not yet let go.
+  let cat : shadcn_parts::Registry[Entry] = shadcn_parts::Registry::new()
   let sel : signals::Ref[Option[headless::Selector[String]]] = signals::ref_new(None)
   let trigger : signals::Ref[Option[view::View]] = signals::ref_new(None)
-  let info = fn(pass : SelectPass) -> SelectInfo { SelectInfo::{ pass, keys, labels, off, sel, trigger, invalid } }
-  // The catalogue: the items read once, in a box laid out nowhere that draws nothing.
-  parent.box(fn(cat : view::View) -> Unit {
-    select_ctx.provide_is(cat, info(Catalog))
-    cat.over(true).size(0.0, 0.0).points(false).hides(true)
-    content(cat)
+  let info = fn(pass : SelectPass) -> SelectInfo { SelectInfo::{ pass, cat, sel, trigger, invalid } }
+  // The catalogue: the items, in a box laid out nowhere that draws nothing, kept as they come and go.
+  parent.box(fn(c : view::View) -> Unit {
+    select_ctx.provide_is(c, info(Catalog))
+    c.over(true).size(0.0, 0.0).points(false).hides(true)
+    content(c)
   })
   headless::selector(
     parent,
@@ -116,9 +137,12 @@ pub fn select_node(
       let n = label()
       if n != "" { n } else { "Select" }
     },
-    fn() -> Array[String] { keys },
-    fn() -> Array[String] { keys },
-    fn(k : String) -> String { label_of(info(Live), k) },
+    fn() -> Array[String] { cat_keys(cat) },
+    fn() -> Array[String] { cat_keys(cat) },
+    fn(k : String) -> String {
+      let l = label_of(info(Live), k)
+      if l != "" { l } else { k }
+    },
     fn(root : view::View, s : headless::Selector[String]) -> Unit {
       sel.v = Some(s)
       select_ctx.provide_is(root, info(Live))
@@ -359,20 +383,22 @@ pub fn select_separator_node(parent : view::View, loc~ : String = "") -> Unit {
 }
 
 /// An item: `value` (what the select's value becomes), its words `text`, disabled or not.
-pub fn select_item_node(parent : view::View, value : String, text : String, disabled~ : Bool = false, loc~ : String = "") -> Unit {
+pub fn select_item_node(parent : view::View, value : String, text : () -> String, disabled~ : () -> Bool = fn() -> Bool { false }, loc~ : String = "") -> Unit {
   let info = select_ctx.untracked(parent)
   match info.pass {
     Catalog => {
-      info.keys.push(value)
-      info.labels.push(text)
-      info.off.push(disabled)
+      // Its place in the catalogue: there while it is, in the order the children hold it.
+      parent.box(fn(e : view::View) -> Unit {
+        e.points(false)
+        info.cat.add(e, Entry::{ key: value, label: text, off: disabled })
+      })
       return
     }
     Live => return
     Popup => ()
   }
   guard selector_of(parent) is Some(s) else { return }
-  s.option(parent, value, fn() -> String { text }, fn(v : view::View, active : () -> Bool, chosen : () -> Bool) -> Unit {
+  s.option(parent, value, text, fn(v : view::View, active : () -> Bool, chosen : () -> Bool) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
     let sc = fn() -> shadcn_tokens::SelectScale { t().scale.forms.select }
     let ink = fn() -> Int64 { if active() { t().palette.accent_foreground } else { t().palette.popover_foreground } }
@@ -383,9 +409,9 @@ pub fn select_item_node(parent : view::View, value : String, text : String, disa
     .gap(fn() -> Double { sc().item_gap })
     .padding(fn() -> (Double, Double, Double, Double) { (sc().item_pad_l, sc().item_pad_y, sc().item_pad_r, sc().item_pad_y) })
     .radius(fn() -> Double { t().r(sc().item_radius) })
-    .ground(fn() -> Int64 { if active() && !disabled { t().palette.accent } else { 0L } })
-    .group_alpha(fn() -> Double { if disabled { t().scale.disabled_alpha } else { 1.0 } })
-    shadcn_parts::words(v, fn() -> String { text }, fn() -> shadcn_tokens::TextStep { sc().text }, ink, wrap=false)
+    .ground(fn() -> Int64 { if active() && !disabled() { t().palette.accent } else { 0L } })
+    .group_alpha(fn() -> Double { if disabled() { t().scale.disabled_alpha } else { 1.0 } })
+    shadcn_parts::words(v, text, fn() -> shadcn_tokens::TextStep { sc().text }, ink, wrap=false)
     // The check of the chosen one, `absolute right-2 size-4`.
     v.show(chosen, fn(mark : view::View) -> Unit {
       mark
@@ -410,9 +436,11 @@ pub fn Select(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
   label_by? : () -> String,
+  value? : String,
   value_by? : () -> String,
   default_value~ : String = "",
   on_value_change~ : (String) -> Unit = fn(_v : String) -> Unit { () },
+  open? : Bool,
   open_by? : () -> Bool,
   on_open_change? : (Bool) -> Unit,
   into disabled~ : view::Live[Bool] = .Is(false),
@@ -422,6 +450,17 @@ pub fn Select(
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
+  // `value` / `open` given (or followed, `_by`): the caller's, told by `on_value_change` / `on_open_change`.
+  let value_by = match (value_by, value) {
+    (Some(f), _) => Some(f)
+    (None, Some(v)) => Some(fn() -> String { v })
+    (None, None) => None
+  }
+  let open_by = match (open_by, open) {
+    (Some(f), _) => Some(f)
+    (None, Some(o)) => Some(fn() -> Bool { o })
+    (None, None) => None
+  }
   select_node(
     parent,
     kids(children),
@@ -468,8 +507,16 @@ pub fn SelectLabel(parent : view::View, into text~ : view::Live[String] = .Is(""
 }
 
 /// `<SelectItem value="apple" text="Apple" disabled />`
-pub fn SelectItem(parent : view::View, value~ : String, text~ : String, disabled~ : Bool = false, loc~ : String = "") -> view::View {
-  select_item_node(parent, value, text, disabled=disabled, loc=loc)
+pub fn SelectItem(
+  parent : view::View,
+  value~ : String,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  loc~ : String = "",
+) -> view::View {
+  select_item_node(parent, value, shadcn_parts::live_getter(text, text_by), disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
   parent
 }
 

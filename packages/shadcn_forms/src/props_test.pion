@@ -1,0 +1,68 @@
+// Props said as values that change (`x_by`), and the controlled select said as plain values: the look follows.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "an_items_words_and_disabled_followed" {
+  let name = signals::signal("Apple")
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Select label="Fruit" default_value="apple">
+        <SelectTrigger>
+          <SelectValue placeholder="Pick one" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="apple" text_by=>{ name.get() } disabled_by=>{ off.get() } />
+          <SelectItem value="pear" text="Pear" />
+        </SelectContent>
+      </Select>
+    </ui::Col>
+  }, w=640.0, h=480.0)
+  debug_assert(shadcn_parts::words_node(t, "Apple").is_some(), "the trigger says the chosen item's words")
+  name.set("Green apple")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(shadcn_parts::words_node(t, "Green apple").is_some(), "its words followed, closed")
+  off.set(true)
+  t.click(view::Role::Combobox, label="Fruit")
+  shadcn_parts::run_ms(t, 200.0)
+  let (layers, _) = shadcn_parts::group_layers(t)
+  debug_assert(layers.contains(0.5), "the item disabled: at half")
+  t.click(view::Role::Option, label="Green apple")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::words_node(t, "Green apple").is_some() && t.drawn_by_name("Pear", role=view::Role::Option) is Some(_), "pressing it chose nothing, the content still open")
+  t.dispose()
+}
+
+test "a_select_value_and_open_said_as_values_are_the_callers" {
+  let asked = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Select label="Fruit" value="pear" open={true} on_value_change={fn(v : String) -> Unit { asked.v = v }}>
+        <SelectTrigger>
+          <SelectValue placeholder="Pick one" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="apple" text="Apple" />
+          <SelectItem value="pear" text="Pear" />
+        </SelectContent>
+      </Select>
+    </ui::Col>
+  }, w=640.0, h=480.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(t.drawn_by_name("Apple", role=view::Role::Option) is Some(_), "open, as said")
+  t.click(view::Role::Option, label="Apple")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(asked.v == "apple", "the choice told: \{asked.v}")
+  let mut apples = 0
+  for d in t.drawn() {
+    if d.words == "Apple" {
+      apples = apples + 1
+    }
+  }
+  debug_assert(apples == 1, "the value stays the caller's: the trigger says Pear, not Apple (\{apples} Apple words)")
+  t.dispose()
+}

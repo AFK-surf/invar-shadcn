@@ -6,6 +6,7 @@
 
 import "shadcn_parts"
 import "shadcn_tokens"
+import "text"
 import "view"
 
 /// shadcn's badge `variant`.
@@ -68,7 +69,7 @@ pub fn badge_node(
   variant~ : () -> BadgeVariant = fn() -> BadgeVariant { BadgeVariant::Default },
   icon_start? : String,
   icon_end? : String,
-  spinner~ : Bool = false,
+  spinner~ : () -> Bool = fn() -> Bool { false },
   on_press? : () -> Unit,
   invalid~ : () -> Bool = fn() -> Bool { false },
   content? : (view::View) -> Unit,
@@ -83,7 +84,7 @@ pub fn badge_node(
     let ink = fn() -> Int64 { paint().ink }
     // Its own icons and any part made in it that says it is one (`data-icon="inline-*"`: a Spinner, a glyph).
     let icons = shadcn_parts::inline_icons(v)
-    let starts = fn() -> Bool { icon_start is Some(_) || spinner || icons.start() }
+    let starts = fn() -> Bool { icon_start is Some(_) || spinner() || icons.start() }
     let ends = fn() -> Bool { icon_end is Some(_) || icons.end() }
     shadcn_parts::provide_text_ink(v, ink)
     v
@@ -106,10 +107,10 @@ pub fn badge_node(
     // `focus-visible:ring-ring/50` for every variant: as ui.shadcn.com draws it, the base class wins over the
     // destructive variant's `focus-visible:ring-destructive/20` (measured: the ring's colour at half, light and dark).
     shadcn_parts::focus_ring(v, focused, invalid=invalid)
-    if spinner {
-      spinner_node(v, size=m.icon, ink=ink)
+    v.show(spinner, fn(s : view::View) -> Unit {
+      spinner_node(s, size=m.icon, ink=ink)
       ()
-    }
+    })
     match icon_start {
       Some(name) => {
         icon_node(v, name, m.icon, ink)
@@ -123,20 +124,13 @@ pub fn badge_node(
       None =>
       v.show(fn() -> Bool { text().length() > 0 }, fn(w : view::View) -> Unit {
         w.shrink(0.0)
+        // The words, underlined while the link variant is hovered (`hover:underline`): the words' own decoration, where
+        // the text puts it (`underline-offset-4` cannot be said: docs/invar-gaps.md).
         w.box(fn(words : view::View) -> Unit {
-          words.words(text, look=shadcn_parts::text_look(m.text, weight=shadcn_parts::tokens_weight(words))).ink(ink).shrink(0.0)
-        })
-        // The link's underline (`underline-offset-4`), under the words while hovered.
-        w.show(fn() -> Bool { paint().underline }, fn(line : view::View) -> Unit {
-          line
-          .over(true)
-          .points(false)
-          .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
-            let b = shadcn_tokens::scale(line).surfaces.badge
-            (Some(0.0), Some(b.text.line * 0.5 + b.text.size * b.underline_baseline + b.underline_offset - b.underline_thickness), Some(0.0), None)
-          })
-          .height(fn() -> Option[Double] { Some(shadcn_tokens::scale(line).surfaces.badge.underline_thickness) })
-          .ground(ink)
+          words
+          .words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(text()), underline: paint().underline }] }, look=shadcn_parts::text_look(m.text, weight=shadcn_parts::tokens_weight(words)))
+          .ink(ink)
+          .shrink(0.0)
         })
       })
     }
@@ -171,7 +165,8 @@ pub fn Badge(
   variant_by? : () -> BadgeVariant,
   icon_start? : String,
   icon_end? : String,
-  spinner~ : Bool = false,
+  into spinner~ : view::Live[Bool] = .Is(false),
+  spinner_by? : () -> Bool,
   on_press? : () -> Unit,
   into invalid~ : view::Live[Bool] = .Is(false),
   invalid_by? : () -> Bool,
@@ -187,7 +182,7 @@ pub fn Badge(
     },
     icon_start?=icon_start,
     icon_end?=icon_end,
-    spinner=spinner,
+    spinner=shadcn_parts::live_getter(spinner, spinner_by),
     on_press?=on_press,
     invalid=shadcn_parts::live_getter(invalid, invalid_by),
     content?=children,

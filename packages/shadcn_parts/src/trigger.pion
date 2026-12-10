@@ -17,18 +17,35 @@ pub struct TriggerSlot {
   bind : (view::View) -> Unit
   on_press : Option[() -> Unit]
   expanded : Option[() -> Bool]
+  haspopup : Bool
+  disabled : () -> Bool
   claimed : signals::Ref[Option[view::View]]
+  // Every pressable part made in the trigger (not inside another): the first of them in the tree's order now claims it.
+  cands : Registry[Unit]
 }
 
 /// A slot: `bind` is given the claimant once it is made; `on_press` runs when it is pressed (after its own press);
-/// `expanded`, where given, reads it out as a disclosure open or not.
-pub fn TriggerSlot::new(bind~ : (view::View) -> Unit = fn(_v : view::View) -> Unit { () }, on_press? : () -> Unit, expanded? : () -> Bool) -> TriggerSlot {
-  TriggerSlot::{ bind, on_press, expanded, claimed: signals::ref_new(None) }
+/// `expanded`, where given, reads it out as a disclosure open or not; `haspopup`: what it opens is a popup (a dialog, a
+/// menu, a popover: Radix's `aria-haspopup`), so the claimant is not nudged down as it is pressed
+/// (`active:not-aria-[haspopup]:translate-y-px`); `disabled`: while it says so, the claimant is disabled with it (read
+/// out disabled, out of the keys' way, pressing nothing, at the style's disabled opacity), whatever it says itself
+/// (Radix puts a disabled Collapsible's `disabled` on its trigger).
+pub fn TriggerSlot::new(
+  bind~ : (view::View) -> Unit = fn(_v : view::View) -> Unit { () },
+  on_press? : () -> Unit,
+  expanded? : () -> Bool,
+  haspopup~ : Bool = false,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+) -> TriggerSlot {
+  TriggerSlot::{ bind, on_press, expanded, haspopup, disabled, claimed: signals::ref_new(None), cands: Registry::new() }
 }
 
-/// The node that claimed the slot, once one has.
+/// The node that claims the slot now: none once it is let go or on its way out (as a `Registry` reads it).
 pub fn TriggerSlot::claimant(self : TriggerSlot) -> Option[view::View] {
-  self.claimed.v
+  match self.claimed.v {
+    Some(v) if v.alive() && !v.leaving() => Some(v)
+    _ => None
+  }
 }
 
 fn no_slot() -> Option[TriggerSlot] {
@@ -45,19 +62,29 @@ fn same_slot(a : Option[TriggerSlot], b : Option[TriggerSlot]) -> Bool {
 
 let trigger_ctx : ui::Context[Option[TriggerSlot]] = ui::Context::new(no_slot, same=same_slot)
 
-/// The slot `v` may claim: the nearest trigger's above it, while nothing has claimed it.
+/// The slot `v` may claim: the nearest trigger's above it (none inside a part that may claim it already).
 fn open_slot(v : view::View) -> Option[TriggerSlot] {
-  match trigger_ctx.untracked(v) {
-    Some(s) if s.claimed.v is None => Some(s)
-    _ => None
-  }
+  trigger_ctx.untracked(v)
 }
 
-/// `v` claims `slot`: none deeper in it claims anything, and the slot's owner binds to it.
+/// `v` claims `slot`: the slot's owner binds to it.
 fn claim(v : view::View, slot : TriggerSlot) -> Unit {
   slot.claimed.v = Some(v)
-  trigger_ctx.provide_is(v, None)
   (slot.bind)(v)
+}
+
+/// `v` may claim `slot`: none deeper in it may, and it claims it while it is the first such part in the tree's order
+/// (one before it hidden, it takes the slot; shown again, the slot goes back).
+fn stand_for(v : view::View, slot : TriggerSlot) -> () -> Bool {
+  trigger_ctx.provide_is(v, None)
+  slot.cands.add(v, ())
+  let first = fn() -> Bool { slot.cands.place_of(v) == 0 }
+  v.reacts(first, fn(f : Bool) -> Unit {
+    if f {
+      claim(v, slot)
+    }
+  })
+  first
 }
 
 /// What a pressable part's look reads of it: hovered, held, the keys' focus shown, and whether what it opens is open
@@ -67,6 +94,8 @@ pub struct Press {
   pressed_ : () -> Bool
   focus_shown_ : () -> Bool
   expanded_ : () -> Bool
+  haspopup_ : () -> Bool
+  disabled_ : () -> Bool
 }
 
 fn never() -> Bool {
@@ -94,6 +123,18 @@ pub fn Press::expanded(self : Press) -> Bool {
   (self.expanded_)()
 }
 
+/// Whether it is disabled: its own `disabled`, or the trigger's slot it claims now says so. Its look fades it
+/// (`disabled:opacity-50`) by this.
+pub fn Press::disabled(self : Press) -> Bool {
+  (self.disabled_)()
+}
+
+/// Whether what it opens is a popup (`aria-haspopup`): it claims a trigger's slot that says so, now. Such a part is
+/// not nudged as it is pressed.
+pub fn Press::haspopup(self : Press) -> Bool {
+  (self.haspopup_)()
+}
+
 /// A pressable part in `parent` called `label`, `on_press` run as it is pressed, drawn by `look`: a `headless::button`,
 /// or, where it claims a trigger's slot that opens something, a `headless::disclosure` reporting the slot's
 /// `expanded`. Every shadcn part a person presses is made by this, so any of them can be a trigger.
@@ -107,37 +148,46 @@ pub fn pressable(
 ) -> view::View {
   match open_slot(parent) {
     Some(slot) => {
+      // Whether it claims the slot now (set as it is made): the slot's `disabled` and `haspopup` are the claimant's
+      // alone, another pressable part in the trigger its own.
+      let first : signals::Ref[() -> Bool] = signals::ref_new(fn() -> Bool { false })
+      let off = fn() -> Bool { disabled() || ((first.v)() && (slot.disabled)()) }
+      let popup = fn() -> Bool { slot.haspopup && (first.v)() }
       let press = fn(_v : view::View) -> Unit {
         on_press()
-        match slot.on_press {
-          Some(f) => f()
-          None => ()
+        if (first.v)() {
+          match slot.on_press {
+            Some(f) => f()
+            None => ()
+          }
         }
       }
       match slot.expanded {
-        Some(open) =>
-        headless::disclosure(
-          parent,
-          label,
-          open,
-          press,
-          fn(v : view::View, d : headless::Disclosure) -> Unit {
-            claim(v, slot)
-            look(v, Press::{ hovered_: fn() -> Bool { d.hovered() }, pressed_: fn() -> Bool { d.pressed() }, focus_shown_: fn() -> Bool { d.focus_shown() }, expanded_: open })
-          },
-          disabled=disabled,
-          loc=loc,
-        )
+        Some(open) => {
+          let shown_open = fn() -> Bool { (first.v)() && open() }
+          headless::disclosure(
+            parent,
+            label,
+            shown_open,
+            press,
+            fn(v : view::View, d : headless::Disclosure) -> Unit {
+              first.v = stand_for(v, slot)
+              look(v, Press::{ hovered_: fn() -> Bool { d.hovered() }, pressed_: fn() -> Bool { d.pressed() }, focus_shown_: fn() -> Bool { d.focus_shown() }, expanded_: shown_open, haspopup_: popup, disabled_: off })
+            },
+            disabled=off,
+            loc=loc,
+          )
+        }
         None =>
         headless::button(
           parent,
           label,
           press,
           fn(v : view::View, b : headless::Button) -> Unit {
-            claim(v, slot)
-            look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() }, expanded_: never })
+            first.v = stand_for(v, slot)
+            look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() }, expanded_: never, haspopup_: popup, disabled_: off })
           },
-          disabled=disabled,
+          disabled=off,
           loc=loc,
         )
       }
@@ -148,7 +198,7 @@ pub fn pressable(
       label,
       fn(_v : view::View) -> Unit { on_press() },
       fn(v : view::View, b : headless::Button) -> Unit {
-        look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() }, expanded_: never })
+        look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() }, expanded_: never, haspopup_: never, disabled_: disabled })
       },
       disabled=disabled,
       loc=loc,
@@ -156,22 +206,50 @@ pub fn pressable(
   }
 }
 
-/// A trigger in `parent` (`XxxTrigger` / `XxxClose`): `content` made in a box that provides `slot`. Where nothing in
-/// it claimed the slot, the box claims it itself, made pressable (a `headless::button` called `label`) where the slot
+/// A trigger in `parent` (`XxxTrigger` / `XxxClose`): `content` made in a box that provides `slot`; the first pressable
+/// part in it, in the tree's order now, claims it (one hidden, the next takes it). Where nothing in it could claim the
+/// slot as it was made, the box claims it itself, made pressable (a `headless::button` called `label`) where the slot
 /// has a press. Not yet read out as expanded or collapsed then, whatever the slot's `expanded` says:
 /// `headless::disclosure` has no `in_node` to make the box itself one (docs/invar-gaps.md); a trigger holding a
-/// pressable part (a Button) is read out through that part.
+/// pressable part (a Button) is read out through that part. Whether the box is made pressable is settled as it is made
+/// (a node cannot stop being a button): one whose only pressable part is hidden then claims the slot itself; a part
+/// shown later takes it (a press of it runs the slot once), the box's button then pressing nothing and fading nothing
+/// of its own (still a key stop, read out as a button round the part: the limit of a node made a button), and has it
+/// back as the part goes. One made with a
+/// pressable part that is hidden later has nothing that claims it (`claimant` none, nothing to press) till a part is
+/// shown again.
 pub fn trigger_node(parent : view::View, slot : TriggerSlot, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(b : view::View) -> Unit {
     b.shrink(0.0)
     trigger_ctx.provide_is(b, Some(slot))
     content(b)
-    if slot.claimed.v is None {
-      claim(b, slot)
+    if signals::untracked(fn() -> Int { slot.cands.count() }) == 0 {
+      // The box claims it while no part in it does: a part shown later takes the slot, the box's own button then
+      // pressing nothing and its fade the part's alone (it stays a key stop, read out as a button round the part: a
+      // node cannot stop being one); the part gone, the box has the slot back.
+      let alone = fn() -> Bool { slot.cands.count() == 0 }
+      b.reacts(alone, fn(a : Bool) -> Unit {
+        if a {
+          claim(b, slot)
+        }
+      })
       match slot.on_press {
-        Some(f) => headless::button(b, label, fn(_v : view::View) -> Unit { f() }, fn(_v : view::View, _b : headless::Button) -> Unit { () }, in_node=true)
+        Some(f) =>
+        headless::button(
+          b,
+          label,
+          fn(_v : view::View) -> Unit {
+            if alone() {
+              f()
+            }
+          },
+          fn(_v : view::View, _b : headless::Button) -> Unit { () },
+          disabled=slot.disabled,
+          in_node=true,
+        )
         None => b
       }
+      b.group_alpha(fn() -> Double { if (slot.disabled)() && alone() { shadcn_tokens::scale(b).disabled_alpha } else { 1.0 } })
       ()
     }
   })

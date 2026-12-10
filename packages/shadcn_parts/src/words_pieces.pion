@@ -1,0 +1,158 @@
+// Words with links in them, as a part's text (an alert's, an empty state's, an item's, an alert dialog's
+// description): its text is always plain text, never read for marks; words with links are said as typed pieces
+// (`text_piece` / `link_piece`), drawn as `words_runs` with a `headless::link` over each link.
+
+import "headless"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+// @facade
+/// A piece of words in a part's text: plain words, or a link (underlined, taking the keys' focus and a press, read out as
+/// a link) leading to `href` and running `on_press` as it is followed.
+pub struct WordsPiece {
+  pub text : String
+  pub link : Bool
+  pub href : String
+  pub on_press : Option[() -> Unit]
+}
+
+// @facade
+/// Plain words of a part's text.
+pub fn text_piece(text : String) -> WordsPiece {
+  WordsPiece::{ text, link: false, href: "", on_press: None }
+}
+
+// @facade
+/// A link in a part's text (shadcn's `<a href>` inside an alert's, an empty state's or an item's words).
+pub fn link_piece(text : String, href~ : String = "", on_press? : () -> Unit) -> WordsPiece {
+  WordsPiece::{ text, link: true, href, on_press }
+}
+
+/// The words of `pieces` one after another (what is read out and found).
+pub fn pieces_words(pieces : Array[WordsPiece]) -> String {
+  let b = StringBuilder()
+  for p in pieces {
+    b.write_string(p.text)
+  }
+  b.to_string()
+}
+
+/// The next count of `made`, for pieces said again (`_pieces`, read so that what reads this follows them).
+fn next_making(made : signals::Ref[Int], _pieces : Array[WordsPiece]) -> Int {
+  made.v = made.v + 1
+  made.v
+}
+
+/// Words on a type step in `ink`, wrapping (a `<p>`): `text` as it is, never read for marks, or (`pieces`) words with
+/// links in them, each link underlined in the words' own ink and a link of its own (focus, Enter, a press, read out
+/// as a link) over its words. `balance`: lines of even length (`text-balance`); `center`: each line in the middle
+/// (`text-center`); `lines`: at most so many, the last cut (`line-clamp-*`, 0 none).
+pub fn rich_words(
+  parent : view::View,
+  text : () -> String,
+  step : () -> shadcn_tokens::TextStep,
+  ink : () -> Int64,
+  pieces? : () -> Array[WordsPiece],
+  weight~ : Int = 400,
+  balance~ : Bool = false,
+  center~ : Bool = false,
+  lines~ : Int = 0,
+  tracking~ : Double = 0.0,
+  loc~ : String = "",
+) -> view::View {
+  let s = signals::untracked(step)
+  // Letter spacing said only where the style says some: the face's own otherwise (its kerning kept).
+  let look = if tracking == 0.0 {
+    view::WordsLook::of(s.size, weight=weight, line=s.line, wrap=true, balance=balance, max_lines=lines)
+  } else {
+    view::WordsLook::of(s.size, weight=weight, line=s.line, wrap=true, balance=balance, max_lines=lines, tracking=view::Spacing::Ems(tracking))
+  }
+  let words_of = fn(w : view::View) -> Unit {
+    w.min_width(Some(0.0))
+    if center {
+      w.words_centered(true)
+    }
+  }
+  match pieces {
+    None =>
+    parent.box(loc=loc, fn(w : view::View) -> Unit {
+      words_of(w)
+      w.words(text, look=look)
+      w.ink(ink)
+    })
+    Some(by) =>
+    parent.box(loc=loc, fn(outer : view::View) -> Unit {
+      outer.min_width(Some(0.0)).shrink(0.0)
+      // Made again each time its pieces are said again (their words, where their links lead, what a press runs:
+      // a link's `on_press` is a function, so no comparison of the pieces could tell it changed).
+      let made = signals::ref_new(0)
+      outer.pick(fn() -> Int { next_making(made, by()) }, fn(holder : view::View, _k : Int) -> Unit {
+        let ps = signals::untracked(by)
+        // The words in a node of their own (a node of words given a child loses its size), the links over them.
+        holder.min_width(Some(0.0)).shrink(0.0)
+        let link_of = fn(i : Int) -> String { if ps[i].href.length() > 0 { ps[i].href } else { "#\{i}" } }
+        let mut words : Option[view::View] = None
+        holder.box(fn(w : view::View) -> Unit {
+          words_of(w)
+          w.words_runs(
+            fn() {
+              let out = []
+              let colour = ink()
+              for i in 0..<ps.length() {
+                let r = view::words_run(ps[i].text, ink=colour)
+                out.push(if ps[i].link { { ..r, underline: true, link: link_of(i) } } else { r })
+              }
+              out
+            },
+            look=look,
+          )
+          w.ink(ink)
+          words = Some(w)
+        })
+        match words {
+          Some(w) => {
+            for i in 0..<ps.length() {
+              let piece = ps[i]
+              if !piece.link {
+                continue
+              }
+              let area = ui::runs_link_piece(w, i, link_of(i))
+              headless::link(
+                holder,
+                fn() -> String { piece.text },
+                fn(_v : view::View) -> Unit {
+                  match piece.on_press {
+                    Some(f) => f()
+                    None => ()
+                  }
+                },
+                fn(l : view::View, hl : headless::Link) -> Unit {
+                  let at = fn() -> (Double, Double, Double, Double) {
+                    match area(w.laid_size().0, 0.0) {
+                      Some(b) => b
+                      None => (0.0, 0.0, 0.0, 0.0)
+                    }
+                  }
+                  l
+                  .over(true)
+                  .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+                    let (x, y, _, _) = at()
+                    (Some(x), Some(y), None, None)
+                  })
+                  .width(fn() -> Option[Double] { Some(at().2) })
+                  .height(fn() -> Option[Double] { Some(at().3) })
+                  focus_ring(l, fn() -> Bool { hl.focus_shown() })
+                },
+                href=fn() -> String { piece.href },
+              )
+              ()
+            }
+          }
+          None => ()
+        }
+      })
+    })
+  }
+}
