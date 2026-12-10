@@ -399,3 +399,58 @@ test "a_dialog_triggers_and_closes_variant_followed" {
   debug_assert(filled("Open") && filled("Done"), "default: the primary ground, followed")
   t.dispose()
 }
+
+/// What the node `name` (a button) says: whether it is expanded, and the role of what it says it controls.
+fn trigger_says(t : ui::Tester, at : signals::Ref[Option[view::View]], name : String) -> (Option[Bool], Option[view::Role]) {
+  let mut expanded : Option[Bool] = None
+  let mut controls : Option[view::NodeId] = None
+  let order = match at.v {
+    Some(root) => root.tree.said_order()
+    None => []
+  }
+  for sn in order {
+    match sn.said {
+      Some(said) =>
+      if said.role == view::Role::Button && said.label == name {
+        expanded = said.expanded
+        controls = said.controls
+      }
+      None => ()
+    }
+  }
+  let role = match controls {
+    Some(c) => {
+      let mut r : Option[view::Role] = None
+      for sn in order {
+        if sn.id == c {
+          r = match sn.said {
+            Some(said) => Some(said.role)
+            None => None
+          }
+        }
+      }
+      r
+    }
+    None => None
+  }
+  t.frame()
+  (expanded, role)
+}
+
+test "a_dialog_trigger_is_read_out_expanded_and_controlling_the_dialog" {
+  // Radix's DialogTrigger: `aria-expanded` as the dialog is open, `aria-controls` its content.
+  let closed = ui::ref_new(0)
+  let at : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    at.v = Some(root)
+    profile(root, false, false, closed)
+  }, w=1024.0, h=768.0)
+  let (shut, none) = trigger_says(t, at, "Edit Profile")
+  debug_assert(shut == Some(false) && none is None, "closed: collapsed, controlling nothing made")
+  t.click(view::Role::Button, label="Edit Profile")
+  shadcn_parts::run_ms(t, 200.0)
+  let (open, what) = trigger_says(t, at, "Edit Profile")
+  debug_assert(open == Some(true), "open: expanded")
+  debug_assert(what == Some(view::Role::Dialog), "and controlling the dialog")
+  t.dispose()
+}

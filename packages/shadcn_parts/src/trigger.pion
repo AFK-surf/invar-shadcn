@@ -26,6 +26,7 @@ pub struct TriggerSlot {
   bind : (view::View) -> Unit
   on_press : Option[() -> Unit]
   expanded : Option[() -> Bool]
+  controls : Option[() -> Option[view::NodeId]]
   haspopup : Bool
   disabled : () -> Bool
   made : signals::Ref[Option[view::View]]
@@ -33,8 +34,9 @@ pub struct TriggerSlot {
 }
 
 /// A slot: `bind` is given the trigger's node once it is made; `on_press` runs when it is pressed (after what it holds
-/// runs its own); `expanded`, where given, is what it opens being open (`aria-expanded`); `haspopup`: what it opens is
-/// a popup (a dialog, a menu, a popover: Radix's `aria-haspopup`), so what it holds is not nudged down as it is pressed
+/// runs its own); `expanded`, where given, is what it opens being open (`aria-expanded`), and `controls` the node of
+/// what it opens while there is one (`aria-controls`); `haspopup`: what it opens is a popup (a dialog, a menu, a
+/// popover: Radix's `aria-haspopup`), so what it holds is not nudged down as it is pressed
 /// (`active:not-aria-[haspopup]:translate-y-px`); `disabled`: while it says so, the trigger is disabled (read out
 /// disabled, out of the keys' way, pressing nothing), what it holds drawn so (Radix puts a disabled Collapsible's
 /// `disabled` on its trigger). What `bind` hangs on the node it is given (a hover, a key, a context press, an anchor)
@@ -44,10 +46,11 @@ pub fn TriggerSlot::new(
   bind~ : (view::View) -> Unit = fn(_v : view::View) -> Unit { () },
   on_press? : () -> Unit,
   expanded? : () -> Bool,
+  controls? : () -> Option[view::NodeId],
   haspopup~ : Bool = false,
   disabled~ : () -> Bool = fn() -> Bool { false },
 ) -> TriggerSlot {
-  TriggerSlot::{ bind, on_press, expanded, haspopup, disabled, made: signals::ref_new(None), told: signals::signal(0) }
+  TriggerSlot::{ bind, on_press, expanded, controls, haspopup, disabled, made: signals::ref_new(None), told: signals::signal(0) }
 }
 
 /// Whether the trigger made with this slot is there: made, not let go, not on its way out (followed). What `bind`
@@ -310,13 +313,13 @@ pub fn pressable(
   }
 }
 
-/// A trigger in `parent` (`XxxTrigger` / `XxxClose`): its own node the one control (a `headless::button` in it: the
-/// keys' focus, the presses, what is read out), `content` made in it drawing from its state. A press runs what it
-/// holds' own `on_press` (in the tree's order) and then the slot's; it is called `label`, or, said empty, by the words
-/// of what it holds; it is disabled as its slot says or a part it holds is. `bind` is given its node once. Made in
-/// another trigger, it is no control: its slot joins the outermost trigger's (see the top of this file), `bind` given
-/// that trigger's node. Not yet read out as expanded or collapsed, whatever the slot's `expanded` says:
-/// `headless::disclosure` has no `in_node` in the pinned `invar` (docs/invar-gaps.md).
+/// A trigger in `parent` (`XxxTrigger` / `XxxClose`): its own node the one control (the keys' focus, the presses, what
+/// is read out), `content` made in it drawing from its state. A press runs what it holds' own `on_press` (in the tree's
+/// order) and then the slot's; it is called `label`, or, said empty, by the words of what it holds; it is disabled as
+/// its slot says or a part it holds is. `bind` is given its node once. Made in another trigger, it is no control: its
+/// slot joins the outermost trigger's (see the top of this file), `bind` given that trigger's node. A slot that says
+/// `expanded` (its own, or one joined as it is made) makes it a `headless::disclosure`, read out expanded or collapsed
+/// and what it `controls`; else a `headless::button`.
 pub fn trigger_node(parent : view::View, slot : TriggerSlot, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
   match trigger_ctx.untracked(parent) {
     Some(outer) =>
@@ -366,35 +369,48 @@ pub fn trigger_node(parent : view::View, slot : TriggerSlot, content : (view::Vi
       })
     }
     let popup = fn() -> Bool { view::array_any(tr.slots(), fn(s : TriggerSlot) -> Bool { s.haspopup }) }
-    headless::button(
-      b,
-      name,
-      fn(_v : view::View) -> Unit {
-        for h in tr.parts() {
-          (h.press)()
-        }
-        for s in tr.slots() {
-          match s.on_press {
-            Some(f) => f()
+    let controls = fn() -> Option[view::NodeId] {
+      for sl in tr.slots() {
+        match sl.controls {
+          Some(f) =>
+          match f() {
+            Some(id) => return Some(id)
             None => ()
           }
+          None => ()
         }
-      },
-      fn(_v : view::View, hb : headless::Button) -> Unit {
-        tr.state.v = Some(Press::{
-          hovered_: fn() -> Bool { hb.hovered() },
-          pressed_: fn() -> Bool { hb.pressed() },
-          focus_shown_: fn() -> Bool { hb.focus_shown() },
-          expanded_: open,
-          haspopup_: popup,
-          disabled_: off,
-        })
-      },
-      disabled=off,
-      in_node=true,
-    )
+      }
+      None
+    }
+    let press = fn(_v : view::View) -> Unit {
+      for h in tr.parts() {
+        (h.press)()
+      }
+      for sl in tr.slots() {
+        match sl.on_press {
+          Some(f) => f()
+          None => ()
+        }
+      }
+    }
+    // (what it holds reads the node's own state: the control is made on it once what it holds is, so a trigger made in
+    // it has joined)
+    tr.state.v = Some(Press::{
+      hovered_: fn() -> Bool { b.pointed() },
+      pressed_: fn() -> Bool { b.press_shown() },
+      focus_shown_: fn() -> Bool { b.focus_shown() },
+      expanded_: open,
+      haspopup_: popup,
+      disabled_: off,
+    })
     trigger_ctx.provide_is(b, Some(tr))
     content(b)
+    let says_open = view::array_any(signals::untracked(fn() -> Array[TriggerSlot] { tr.slots() }), fn(sl : TriggerSlot) -> Bool { sl.expanded is Some(_) })
+    if says_open {
+      headless::disclosure(b, name, open, press, fn(_v : view::View, _d : headless::Disclosure) -> Unit { () }, disabled=off, controls=controls, in_node=true)
+    } else {
+      headless::button(b, name, press, fn(_v : view::View, _hb : headless::Button) -> Unit { () }, disabled=off, in_node=true)
+    }
     (slot.bind)(b)
   })
 }

@@ -22,6 +22,7 @@ struct DialogInfo {
   title : signals::Signal[String]
   description : signals::Signal[String]
   trigger : signals::Ref[Option[(view::View, () -> Bool)]]
+  panel : signals::Signal[Option[view::NodeId]]
 }
 
 fn no_dialog() -> DialogInfo {
@@ -31,6 +32,7 @@ fn no_dialog() -> DialogInfo {
     title: signals::signal(""),
     description: signals::signal(""),
     trigger: signals::ref_new(None),
+    panel: signals::signal(None),
   }
 }
 
@@ -71,6 +73,7 @@ pub fn dialog_node(
       title: signals::signal(""),
       description: signals::signal(""),
       trigger: signals::ref_new(None),
+      panel: signals::signal(None),
     })
     // Laid out as what it holds is (a trigger in a row stays in the row).
     root.shrink(0.0)
@@ -91,7 +94,7 @@ pub fn dialog_trigger_node(parent : view::View, content : (view::View) -> Unit, 
       None => false
     }
   }
-  let slot = shadcn_parts::TriggerSlot::new(bind=fn(v : view::View) -> Unit { info.trigger.v = Some((v, there)) }, on_press=fn() -> Unit { (info.set_open)(true) }, expanded=info.open, haspopup=true)
+  let slot = shadcn_parts::TriggerSlot::new(bind=fn(v : view::View) -> Unit { info.trigger.v = Some((v, there)) }, on_press=fn() -> Unit { (info.set_open)(true) }, expanded=info.open, controls=fn() -> Option[view::NodeId] { info.panel.get() }, haspopup=true)
   made.v = Some(slot)
   shadcn_parts::trigger_node(
     parent,
@@ -141,6 +144,13 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
           info.open,
           fn() -> Unit { (info.set_open)(false) },
           fn(panel : view::View, _hd : headless::Dialog) -> Unit {
+            // (what its trigger controls, while it is made)
+            info.panel.set(Some(panel.id()))
+            panel.owns(fn() -> Unit {
+              if info.panel.untracked() == Some(panel.id()) {
+                info.panel.set(None)
+              }
+            })
             let reduced = fn() -> Bool { t().reduced_motion }
             panel
             .width(fn() -> Option[Double] { Some(d().max_w) })

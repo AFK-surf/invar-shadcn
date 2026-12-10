@@ -120,11 +120,18 @@ test "navigation_looks_followed_as_they_change" {
     }
   }
   debug_assert(weight() == 400, "a cell's words at normal weight: \{weight()}")
-  debug_assert(shadcn_parts::need(t, "Toggle").edge.1 == 0L, "a ghost Button: no edge")
+  // (the trigger is the control read out; its Button draws the edge, within it)
+  let edged = fn() -> Bool {
+    let c = shadcn_parts::need(t, "Toggle")
+    view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool {
+      d.edge.1 != 0L && d.x >= c.x && d.y >= c.y && d.x + d.w <= c.x + c.w && d.y + d.h <= c.y + c.h
+    })
+  }
+  debug_assert(!edged(), "a ghost Button: no edge")
   medium.set(true)
   ghost.set(false)
   shadcn_parts::run_ms(t, 300.0)
   debug_assert(weight() == 500, "`font-medium` followed: \{weight()}")
-  debug_assert(shadcn_parts::need(t, "Toggle").edge.1 != 0L, "an outline Button: its edge")
+  debug_assert(edged(), "an outline Button: its edge")
   t.dispose()
 }
