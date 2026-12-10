@@ -73,9 +73,10 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
      value with its `variant_by`;
   2. an `x_by` has its `x` (a plain value, an `into`, or an optional `x?`: given, the caller's, as `Dialog`'s `open`);
   3. a `disabled` the `*_node` takes, the tag takes too;
-  4. a plain value with no `x_by` is fixed as the part is made, and only by a choice written down: its name in the
-     script's `FIXED_PROPS` (sizes, sides, icon names, layout switches, `default_*`) or the tag's own in
-     `FIXED_TAG_PROPS` (an item's identity, what decides a part's structure).
+  4. a plain value with no `x_by` is fixed as the part is made, and only by a choice written down: a name every
+     category shares (the script's `FIXED_PROPS`: sizes, sides and their offsets, icon names, delays, `default_*`),
+     or one the category says in its own `packages/shadcn_<category>/fixed_props` (`Tag.prop` or a name for all its
+     tags, a line each, then `# why`); an item's identity (`value` on a tag that tells no `on_*change`) needs neither.
 - **A style is data.** Every measure that changes with the style (heights, paddings, radius steps, type, gaps,
   shadows, durations, alphas of colour mixes) is a field of `shadcn_tokens::ShadcnScale`, read through
   `shadcn_tokens::tokens(v)` inside bindings or `tokens_now(v)` at creation; colours come from the theme's palette. A

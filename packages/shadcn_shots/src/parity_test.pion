@@ -14,3 +14,19 @@ test "case_words_reads_the_texts_in_order_and_falls_back" {
   debug_assert(case_words(c, 2, "lin@example.com") == "lin@example.com", "past the last: the fallback")
   debug_assert(case_words(None, 0, "lin@example.com") == "lin@example.com", "no reference: the fallback")
 }
+
+test "a_twin_with_words_goes_where_they_are_laid_one_without_where_its_box_is_drawn" {
+  // An outline button laid out at x 70.44 in its cell: Chrome draws its box from 70 (a whole CSS pixel) and sets its
+  // words from 70.44; the twin goes where the words are, to the nearest device pixel (70.33).
+  let button = parsed("{\"parts\":[{\"kind\":\"text\",\"text\":\"Outline\"}],\"cell\":{\"controlAt\":{\"x\":70,\"y\":20},\"laidAt\":{\"x\":70.44,\"y\":20}}}")
+  match case_place(button) {
+    Some((x, y)) => debug_assert((x - 70.333).abs() < 0.01 && y == 20.0, "the words' place: \{x}")
+    None => debug_assert(false, "a place")
+  }
+  // A progress bar laid out at y 17.83 (device row 53.5): drawn from row 55 (y 18.33); the twin goes there.
+  let bar = parsed("{\"parts\":[],\"cell\":{\"controlAt\":{\"x\":24,\"y\":18.33},\"laidAt\":{\"x\":24,\"y\":17.83}}}")
+  match case_place(bar) {
+    Some((x, y)) => debug_assert(x == 24.0 && (y * 3.0 - 55.0).abs() < 0.01, "the box's place, row 55: \{y * 3.0}")
+    None => debug_assert(false, "a place")
+  }
+}

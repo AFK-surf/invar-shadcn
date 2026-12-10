@@ -166,27 +166,48 @@ def render():
 #   1. an `into x` has its `x_by`;
 #   2. an `x_by` has its `x` (a plain value, an `into`, or an optional `x?`);
 #   3. a `disabled` its `*_node` takes, the tag takes too;
-#   4. a plain value with no `x_by` is one fixed as the part is made: by its name (FIXED_PROPS, `*` any run of letters)
-#      or as one tag's (FIXED_TAG_PROPS); any other is a fault, so a new fixed prop is a choice made here.
+#   4. a plain value with no `x_by` is one fixed as the part is made, and only by a choice written down: a name every
+#      category's tags share (FIXED_PROPS here, `*` any run of letters), or one its package says in its own
+#      `fixed_props` file (`packages/shadcn_<category>/fixed_props`: a name or `Tag.prop` a line, then `#` and why). An
+#      item's identity needs neither: a `value` on a tag that takes no `on_*change` (`SelectItem`, a radio item).
 PROP_EXEMPT = {"parent", "loc", "children"}
 FIXED_PROPS = [
-    "size", "orientation", "side", "align",
+    "size", "orientation", "side", "align", "side_offset", "align_offset",
     "icon", "icon_*", "*_icon",
-    "width", "height", "min_*", "max_*", "gap", "share", "aspect",
-    "full", "grow", "round", "border", "column", "decorative", "show_close_button",
-    "default_*", "type_", "field", "pieces", "max", "data_icon",
+    "width", "height", "min_*", "max_*", "gap",
+    "full",
+    "default_*",
+    "open_delay", "close_delay", "delay_duration", "skip_delay_duration",
 ]
-FIXED_TAG_PROPS = {
-    "Icon.name", "Icon.ink",
-    # an item's identity
-    "SelectItem.value",
-    # what the media is made of (a framed icon or the picture itself): its structure, not its look
-    "EmptyMedia.variant", "ItemMedia.variant",
-}
 
 
-def fixed_prop(tag, name):
-    return f"{tag}.{name}" in FIXED_TAG_PROPS or any(fnmatch.fnmatchcase(name, p) for p in FIXED_PROPS)
+def package_fixed(pkg):
+    """What `pkg` says of its tags' fixed props (its `fixed_props` file): {name or Tag.prop: why}; a line without its
+    why is a fault."""
+    path = os.path.join(ROOT, "packages", pkg, "fixed_props")
+    said, faults = {}, []
+    if not os.path.exists(path):
+        return said, faults
+    for n, line in enumerate(open(path, encoding="utf-8").read().splitlines(), 1):
+        body = line.strip()
+        if not body or body.startswith("#"):
+            continue
+        what, _, why = body.partition("#")
+        what, why = what.strip(), why.strip()
+        if not re.fullmatch(r"(?:[A-Z]\w*\.)?[a-z_][a-z0-9_]*", what) or not why:
+            faults.append(f"packages/{pkg}/fixed_props:{n}: `{body}`: a name or `Tag.prop`, then `# why`")
+            continue
+        said[what] = why
+    return said, faults
+
+
+def fixed_prop(pkg_said, tag, name, names):
+    if f"{tag}.{name}" in pkg_said or name in pkg_said:
+        return True
+    if any(fnmatch.fnmatchcase(name, p) for p in FIXED_PROPS):
+        return True
+    # (an item's identity: what it is, not how it looks, on a tag that tells no change of it)
+    return name == "value" and not any(n.startswith("on_") and n.endswith("change") for n in names)
 
 
 def params_at(src, at):
@@ -208,6 +229,8 @@ def prop_faults():
             continue
         srcs = [open(os.path.join(src_dir, f), encoding="utf-8").read()
                 for f in sorted(os.listdir(src_dir)) if f.endswith(".pion") and not f.endswith("_test.pion")]
+        said, said_faults = package_fixed(pkg)
+        faults += said_faults
         nodes = {}
         for s in srcs:
             for m in re.finditer(r"\npub fn (\w+_node)\(", s):
@@ -226,8 +249,9 @@ def prop_faults():
                         continue
                     if into and pn + "_by" not in names:
                         faults.append(f"{pkg}::{name}: `into {pn}` has no `{pn}_by`")
-                    elif not into and pn + "_by" not in names and not fixed_prop(name, pn):
-                        faults.append(f"{pkg}::{name}: `{pn}` is fixed as it is made: give it `{pn}_by`, or list it in FIXED_PROPS")
+                    elif not into and pn + "_by" not in names and not fixed_prop(said, name, pn, names):
+                        faults.append(f"{pkg}::{name}: `{pn}` is fixed as it is made: give it `{pn}_by`, or say so in "
+                                      f"packages/{pkg}/fixed_props (`{name}.{pn}  # why`, or `{pn}  # why` for every tag of the package)")
                 body = s[m.end():s.find("\n}\n", m.end())]
                 built = re.search(r"(\w+_node)\(", body)
                 if built and "disabled" in nodes.get(built.group(1), set()) and "disabled" not in names:
