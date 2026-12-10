@@ -1,7 +1,8 @@
 // Toggle and ToggleGroupItem are leaves (`shadcn_parts::leaf`): in a trigger said `as_child` (a tooltip's), each is the
 // one control, a toggle still (read out a button pressed or not), its own turn first and then the slots' presses from
 // the innermost out, a key to its own handling and then the slots'; on its way out it takes nothing from its slots;
-// two in one trigger, or one round which a trigger says `expanded`, is a fault.
+// a slot disabled disables it (read out so, pressing nothing, no key stop) until it is enabled again; two in one
+// trigger, or one round which a trigger says `expanded`, is a fault.
 
 import "shadcn_parts"
 import "signals"
@@ -118,5 +119,44 @@ test "two_toggles_in_one_trigger_and_a_toggle_round_which_a_trigger_says_expande
     debug_assert(told("hold a Button there"), "group=\{group}: expanded round a toggle: a fault")
     debug_assert(t2.get(view::Role::Button, label="Bold").expanded is None, "group=\{group}: it says nothing of it")
     t2.dispose()
+  }
+}
+
+test "a_toggle_in_a_disabled_trigger_is_disabled_and_comes_back_with_it" {
+  for group in [false, true] {
+    let off = signals::signal(true)
+    let ran = ui::ref_new("")
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      root.box(fn(col : view::View) -> Unit {
+        col.padding((24.0, 24.0, 24.0, 24.0)).gap(12.0)
+        button_node(col, fn() -> String { "Before" }, fn() { () })
+        Layer(col, name="slot", ran~, off~, children=fn(o : view::View) -> Unit { a_leaf(o, group, ran) })
+        button_node(col, fn() -> String { "After" }, fn() { () })
+      })
+    })
+    t.frame()
+    debug_assert(read_disabled(t, "Bold"), "group=\{group}: its slot disabled, read out disabled")
+    let at = shadcn_parts::need(t, "Bold")
+    t.touch(0, at.x + 4.0, at.y + 4.0)
+    t.touch(2, at.x + 4.0, at.y + 4.0)
+    shadcn_parts::run_ms(t, 100.0)
+    debug_assert(ran.v == "", "group=\{group}: pressed, neither its own turn nor the slot's: \{ran.v}")
+    debug_assert(t.get(view::Role::Button, label="Bold").pressed == Some(false), "group=\{group}: still off")
+    debug_assert(tab_to(t, 1) == "Before" && tab_to(t, 1) == "After", "group=\{group}: no key stop of its own")
+    off.set(false)
+    shadcn_parts::run_ms(t, 100.0)
+    debug_assert(!read_disabled(t, "Bold"), "group=\{group}: its slot enabled again, so is it")
+    t.tab(back=true)
+    t.frame()
+    let back = match t.focused() {
+      Some(n) => n.label
+      None => ""
+    }
+    debug_assert(back == "Bold", "group=\{group}: its key stop back, before After: \{back}")
+    t.touch(0, at.x + 4.0, at.y + 4.0)
+    t.touch(2, at.x + 4.0, at.y + 4.0)
+    shadcn_parts::run_ms(t, 100.0)
+    debug_assert(ran.v == "own;slot;", "group=\{group}: its own turn, then the slot's: \{ran.v}")
+    t.dispose()
   }
 }
