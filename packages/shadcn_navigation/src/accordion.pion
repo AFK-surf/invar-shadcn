@@ -1,0 +1,343 @@
+// Accordion: shadcn/ui's `<Accordion>` and its parts (`AccordionItem`, `AccordionTrigger`, `AccordionContent`). A
+// stack of sections, a hairline between each two, each a header (its words, a chevron at the end: down while closed,
+// up while open; underlined while the pointer is over it) over its content, whose height opens from nothing and closes
+// to it (`animate-accordion-down` / `-up`). `type` single (one open at a time; `collapsible`: the open one closes on
+// its header) or multiple. Behaviour is `headless::accordion`: each header a disclosure (Enter, Space, a press), ↓ ↑
+// Home End among the headers, a disabled one passed by.
+
+import "headless"
+import "motion"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "text"
+import "ui"
+import "view"
+
+/// shadcn's `type` of `<Accordion>`.
+#derive(Eq)
+pub enum AccordionType {
+  Single
+  Multiple
+}
+
+/// What an accordion's parts read of the accordion they are in.
+struct AccordionInfo {
+  acc : Option[headless::Accordion[String]]
+  items : shadcn_parts::Registry[Unit]
+}
+
+fn no_accordion() -> AccordionInfo {
+  AccordionInfo::{ acc: None, items: shadcn_parts::Registry::new() }
+}
+
+fn same_accordion(a : AccordionInfo, b : AccordionInfo) -> Bool {
+  physical_equal(a.items, b.items)
+}
+
+let accordion_ctx : ui::Context[AccordionInfo] = ui::Context::new(no_accordion, same=same_accordion)
+
+/// What an item's parts read of the item they are in.
+struct ItemInfo {
+  value : String
+  disabled : () -> Bool
+}
+
+fn no_item() -> ItemInfo {
+  ItemInfo::{ value: "", disabled: fn() -> Bool { false } }
+}
+
+fn same_item(a : ItemInfo, b : ItemInfo) -> Bool {
+  a.value == b.value && physical_equal(a.disabled, b.disabled)
+}
+
+let item_ctx : ui::Context[ItemInfo] = ui::Context::new(no_item, same=same_item)
+
+/// An accordion in `parent`, its items made by `content`: the item of a value open while `is_open` says so,
+/// `on_toggle` told the value of an item its header turns; `kind` one at a time (`collapsible`: the open one's header
+/// closes it) or each its own; `disabled`: no header takes a press, a key or the focus.
+pub fn accordion_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  is_open : (String) -> Bool,
+  on_toggle : (String) -> Unit,
+  kind~ : AccordionType = Single,
+  collapsible~ : Bool = false,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  headless::accordion(
+    parent,
+    is_open,
+    on_toggle,
+    fn(v : view::View, a : headless::Accordion[String]) -> Unit {
+      accordion_ctx.provide_is(v, AccordionInfo::{ acc: Some(a), items: shadcn_parts::Registry::new() })
+      // `flex w-full flex-col`.
+      v.fills_across(true).shrink(0.0)
+      content(v)
+    },
+    kind=match kind {
+      Single => headless::AccordionKind::Single(collapsible)
+      Multiple => headless::AccordionKind::Multiple
+    },
+    disabled=disabled,
+    loc=loc,
+  )
+}
+
+/// An item of the accordion in `parent`, of `value`, its header and content made by `content`; a hairline above it
+/// where another comes before it (`not-last:border-b`); `disabled`: its header alone takes no press.
+pub fn accordion_item_node(
+  parent : view::View,
+  value : String,
+  content : (view::View) -> Unit,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  let info = accordion_ctx.untracked(parent)
+  parent.box(loc=loc, fn(it : view::View) -> Unit {
+    item_ctx.provide_is(it, ItemInfo::{ value, disabled })
+    it.shrink(0.0).fills_across(true)
+    // (kept while it lives: the first of those standing now draws no hairline over it, whichever was made first)
+    info.items.add(it, ())
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(it) }
+    it.show(fn() -> Bool { info.items.place_of(it) > 0 }, fn(l : view::View) -> Unit {
+      shadcn_parts::hairline(l, fn() -> Int64 { t().palette.border }, fn() -> Double { t().scale.border })
+      ()
+    }, at_once=true)
+    content(it)
+  })
+}
+
+/// The header of the item in `parent`, called `label` (drawn, wrapping, unless `content` draws its words instead):
+/// pressed, it opens or closes its item.
+pub fn accordion_trigger_node(parent : view::View, label : () -> String, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let info = accordion_ctx.untracked(parent)
+  let item = item_ctx.untracked(parent)
+  match info.acc {
+    Some(a) =>
+    a.trigger(parent, item.value, label, fn(v : view::View, d : headless::Disclosure) -> Unit {
+      acc_trigger_look(v, fn() -> Bool { d.open() }, fn() -> Bool { d.hovered() }, fn() -> Bool { d.focus_shown() }, fn() -> Bool { d.disabled() }, label, content)
+    }, disabled=item.disabled, loc=loc)
+    None =>
+    parent.box(loc=loc, fn(v : view::View) -> Unit {
+      acc_trigger_look(v, fn() -> Bool { false }, fn() -> Bool { false }, fn() -> Bool { false }, item.disabled, label, content)
+    })
+  }
+}
+
+fn acc_trigger_look(
+  v : view::View,
+  open : () -> Bool,
+  hovered : () -> Bool,
+  focus_shown : () -> Bool,
+  disabled : () -> Bool,
+  label : () -> String,
+  content : Option[(view::View) -> Unit],
+) -> Unit {
+  let s = fn() -> shadcn_tokens::AccordionScale { shadcn_tokens::scale(v).navigation.accordion }
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+  let border = fn() -> Double { t().scale.border }
+  let underline = fn() -> Bool { hovered() && !disabled() }
+  v
+  .row(true)
+  .shrink(0.0)
+  .fills_across(true)
+  // `items-start justify-between`: the chevron at the top of the words' first line, at the far end.
+  .lines_up(Some(view::Along::Start))
+  .padding(fn() -> (Double, Double, Double, Double) {
+    let b = border()
+    let sc = s()
+    (b + sc.trigger_pad_x, b + sc.trigger_pad_y, b + sc.trigger_pad_x, b + sc.trigger_pad_y)
+  })
+  .gap(fn() -> Double { s().trigger_gap })
+  .radius(fn() -> Double { t().r(s().trigger_radius) })
+  // `border border-transparent`: the style's `focus-visible:border-ring` is in the components' layer, which the
+  // trigger's own `border-transparent` (utilities) wins over: the edge stays clear on focus, the ring alone shows.
+  .edge(fn() -> (Double, Int64) { (border(), 0L) })
+  .group_alpha(fn() -> Double { if disabled() { t().scale.disabled_alpha } else { 1.0 } })
+  shadcn_parts::focus_ring(v, focus_shown)
+  match content {
+    Some(make) =>
+    v.box(fn(w : view::View) -> Unit {
+      w.grow(1.0).shrink(1.0).basis(Some(0.0)).min_width(Some(0.0))
+      make(w)
+    })
+    None =>
+    v.box(fn(w : view::View) -> Unit {
+      let step = signals::untracked(fn() -> shadcn_tokens::TextStep { s().text })
+      w
+      .grow(1.0)
+      .shrink(1.0)
+      .basis(Some(0.0))
+      .min_width(Some(0.0))
+      let weight = shadcn_parts::tokens_weight(w)
+      // `hover:underline`: the words underlined, each line of them (the face's own offset and thickness).
+      w.words_runs(fn() -> Array[text::Run] {
+        [text::span(label(), weight=weight, color=t().palette.foreground, underline=underline())]
+      }, look=shadcn_parts::text_look(step, weight=weight, wrap=true))
+    })
+  }
+  // `size-4 text-muted-foreground ml-auto`: down while closed, up while open.
+  v.box(fn(ic : view::View) -> Unit {
+    ic.shrink(0.0).points(false)
+    let size = signals::untracked(fn() -> Double { s().icon })
+    let ink = fn() -> Int64 { t().palette.muted_foreground }
+    ic.pick(fn() -> Bool { open() }, fn(slot : view::View, up : Bool) -> Unit {
+      shadcn_parts::lucide(slot, if up { "chevron-up" } else { "chevron-down" }, size, ink=ink)
+      ()
+    })
+  })
+}
+
+/// The content of the item in `parent` (`text-sm`, `pb-2.5`), made by `content`: as tall as it is while its item is
+/// open, its height opening from nothing as the item opens and closing to nothing as it closes (`h-(--radix-accordion-
+/// content-height)` over the style's time), what it holds laid out at its full height from the top, cut below.
+pub fn accordion_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let info = accordion_ctx.untracked(parent)
+  let item = item_ctx.untracked(parent)
+  let is_open = match info.acc {
+    Some(a) => fn() -> Bool { a.is_open(item.value) }
+    None => fn() -> Bool { false }
+  }
+  let label = fn() -> String { item.value }
+  let room = fn(r : view::View) -> Unit {
+    let way = motion::NodeWay::new(if signals::untracked(is_open) { 1.0 } else { 0.0 })
+    let s = fn() -> shadcn_tokens::AccordionScale { shadcn_tokens::scale(r).navigation.accordion }
+    let shown = fn() -> Double { shadcn_parts::clamp01(way.shown(r)) }
+    let inner = r.box(fn(h : view::View) -> Unit {
+      h
+      .shrink(0.0)
+      .fills_across(true)
+      .padding(fn() -> (Double, Double, Double, Double) { (0.0, 0.0, 0.0, s().content_pad_bottom) })
+      content(h)
+    })
+    r.reacts(is_open, fn(o : Bool) -> Unit {
+      let to = if o { 1.0 } else { 0.0 }
+      if shadcn_tokens::tokens_now(r).reduced_motion {
+        way.put(to)
+      } else {
+        let sc = signals::untracked(s)
+        let (x1, y1, x2, y2) = sc.ease
+        way.go(r, to, motion::tween_to(duration=sc.ms, ease=motion::cubic_bezier(x1, y1, x2, y2)))
+      }
+    }, at_start=false)
+    r
+    .shrink(0.0)
+    .fills_across(true)
+    .clips(fn() -> Bool { shown() < 1.0 })
+    // Opening: as tall as its share of what it holds; what it holds kept at its top (View::opens lays it in the
+    // middle, moved up by the half that is cut).
+    .opens(fn() -> Option[Double] {
+      let k = shown()
+      if k >= 1.0 { None } else { Some(k) }
+    })
+    .laid_nowhere(fn() -> Bool { shown() <= 0.0 && !is_open() })
+    inner.offset(fn() -> (Double, Double) {
+      let k = shown()
+      if k >= 1.0 { (0.0, 0.0) } else { (0.0, -(1.0 - k) * inner.laid_size().1 * 0.5) }
+    })
+  }
+  match info.acc {
+    Some(a) => a.panel(parent, item.value, label, room, loc=loc)
+    None => parent.box(loc=loc, room)
+  }
+}
+
+/// `<Accordion type={.Single} collapsible default_value={["item-1"]}>…</Accordion>`; controlled:
+/// `value={["item-1"]}` or `value_by=>{ open.get() }`, with `on_value_change={fn(v : Array[String]) -> Unit {
+/// open.set(v) }}` (the values open).
+pub fn Accordion(
+  parent : view::View,
+  type_~ : AccordionType = .Single,
+  collapsible~ : Bool = false,
+  value? : Array[String],
+  value_by? : () -> Array[String],
+  default_value~ : Array[String] = [],
+  on_value_change~ : (Array[String]) -> Unit = fn(_v : Array[String]) -> Unit { () },
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let own = signals::signal_by(default_value, same=fn(a : Array[String], b : Array[String]) -> Bool { a == b })
+  let given = shadcn_parts::opt_getter(value, value_by)
+  let now = match given {
+    Some(f) => f
+    None => fn() -> Array[String] { own.get() }
+  }
+  let toggle = fn(k : String) -> Unit {
+    let cur = signals::untracked(now)
+    let next : Array[String] = []
+    if cur.contains(k) {
+      for x in cur {
+        if x != k {
+          next.push(x)
+        }
+      }
+    } else {
+      if type_ == Multiple {
+        for x in cur {
+          next.push(x)
+        }
+      }
+      next.push(k)
+    }
+    if given is None {
+      own.set(next)
+    }
+    on_value_change(next)
+  }
+  accordion_node(
+    parent,
+    children_or_none(children),
+    fn(k : String) -> Bool { now().contains(k) },
+    toggle,
+    kind=type_,
+    collapsible=collapsible,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    loc=loc,
+  )
+}
+
+/// `<AccordionItem value="item-1">…</AccordionItem>`
+pub fn AccordionItem(
+  parent : view::View,
+  value~ : String,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  accordion_item_node(parent, value, children_or_none(children), disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
+}
+
+/// `<AccordionTrigger label="Is it accessible?" />` or `<AccordionTrigger label="…">…</AccordionTrigger>`.
+pub fn AccordionTrigger(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  accordion_trigger_node(parent, shadcn_parts::live_getter(label, label_by), content?=children, loc=loc)
+}
+
+/// `<AccordionContent text="Yes. It adheres to the WAI-ARIA design pattern." />` or `<AccordionContent>…</AccordionContent>`.
+pub fn AccordionContent(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let words = shadcn_parts::live_getter(text, text_by)
+  accordion_content_node(parent, fn(b : view::View) -> Unit {
+    b.show(fn() -> Bool { words() != "" }, fn(w : view::View) -> Unit {
+      w.fills_across(true).shrink(0.0)
+      shadcn_parts::words(w, words, fn() -> shadcn_tokens::TextStep { shadcn_tokens::tokens(w).scale.text_sm }, fn() -> Int64 { shadcn_tokens::palette(w).foreground })
+      ()
+    }, at_once=true)
+    (children_or_none(children))(b)
+  }, loc=loc)
+}

@@ -1,0 +1,442 @@
+// Each style and state branch of the navigation components, one at a time: hover, keyboard focus (ring and outline),
+// disabled, reduced motion, each orientation and variant, limits, the chosen look, the icons drawn.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn words_of(t : ui::Tester, w : String) -> view::Drawn {
+  match shadcn_parts::words_node(t, w) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no words \{w}\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+test "tabs_outline_hover_icons_variant_and_vertical_line" {
+  for dark in [false, true] {
+    let line = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} gap={24.0}>
+          <Tabs default_value="a">
+            <TabsList label="Sections" variant_by=>{ if line.get() { .Line } else { .Default } }>
+              <TabsTrigger value="a" label="Alpha" />
+              <TabsTrigger value="b" label="Beta" />
+              <TabsTrigger value="c" label="Gamma">
+                <ui::Row children={fn(r : view::View) -> Unit {
+                  let ic = shadcn_parts::lucide(r, "house", 16.0)
+                  shadcn_parts::inline_icon(ic, .Start)
+                  r.words("Gamma")
+                  ()
+                }} />
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <Tabs default_value="x" orientation={.Vertical}>
+            <TabsList label="Down" variant={.Line}>
+              <TabsTrigger value="x" label="Account" />
+              <TabsTrigger value="y" label="Password" />
+            </TabsList>
+          </Tabs>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    shadcn_parts::run_ms(t, 300.0)
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    let tab = fn(n : String) -> view::Drawn { shadcn_parts::need(t, n, role=view::Role::Tab) }
+    // Hover: an idle trigger's words go to the foreground (`hover:text-foreground`).
+    let idle = if dark { p.muted_foreground } else { shadcn_tokens::alpha(p.foreground, 0.6) }
+    debug_assert(words_of(t, "Beta").ink == idle, "idle words")
+    let b = tab("Beta")
+    t.move_to(b.x + b.w / 2.0, b.y + b.h / 2.0)
+    shadcn_parts::run_ms(t, 300.0)
+    debug_assert(words_of(t, "Beta").ink == p.foreground, "hovered words: \{words_of(t, "Beta").ink}")
+    t.move_to(2.0, 2.0)
+    // A part said to be an inline icon at the start tightens that side (`has-data-[icon=inline-start]:pl-1`): the icon
+    // 1 (edge) + 4 in.
+    let g = tab("Gamma")
+    let mut icon_x = -1.0
+    for d in t.drawn() {
+      if d.shapes.length() > 0 && d.w == 16.0 && d.x >= g.x && d.x < g.x + 12.0 {
+        icon_x = d.x
+      }
+    }
+    debug_assert(icon_x - g.x == 5.0, "inline icon padding: \{icon_x - g.x}")
+    // Keyboard focus: the ring and, just outside the edge, a 1 point outline of the ring's colour
+    // (`focus-visible:outline-1 outline-ring`).
+    t.tab()
+    shadcn_parts::run_ms(t, 200.0)
+    let a = tab("Alpha")
+    let mut outline = false
+    for d in t.drawn() {
+      if d.edge == (1.0, p.ring) && d.x == a.x - 1.0 && d.w == a.w + 2.0 && d.radius == a.radius + 1.0 {
+        outline = true
+      }
+    }
+    debug_assert(outline, "the focus outline\n\{shadcn_parts::dump(t)}")
+    // The variant followed as it changes: a muted pill, then a bare row.
+    let list0 = shadcn_parts::need(t, "Sections", role=view::Role::TabList)
+    debug_assert(list0.ground == p.muted, "default variant: the pill")
+    line.set(true)
+    shadcn_parts::run_ms(t, 300.0)
+    let list1 = shadcn_parts::need(t, "Sections", role=view::Role::TabList)
+    debug_assert(list1.ground == 0L, "line variant: no ground")
+    // and its chosen trigger with it (the line variant's has no ground of its own)
+    debug_assert(tab("Alpha").ground == 0L, "line variant: the chosen trigger bare: \{tab("Alpha").ground}")
+    // Down a line list, the mark beside the chosen trigger: 2 wide, its right edge 3 past the trigger's
+    // (`after:w-0.5 after:-right-1` from the padding box).
+    let acc = tab("Account")
+    let mut mark = false
+    for d in t.drawn() {
+      if d.ground == p.foreground && d.w == 2.0 && d.h > 10.0 && (d.x + d.w - (acc.x + acc.w + 3.0)).abs() < 0.01 {
+        mark = true
+      }
+    }
+    debug_assert(mark, "the vertical mark beside Account\n\{shadcn_parts::dump(t)}")
+    shadcn_parts::assert_craft(t, "tabs branches dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "accordion_hover_underline_and_reduced_motion" {
+  for reduced in [false, true] {
+    let open : signals::Signal[Array[String]] = signals::signal_by([], same=fn(a : Array[String], b : Array[String]) -> Bool { a == b })
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} ground reduced_motion_by=>{ reduced }>
+        <ui::Col pad={24.0} width={400.0}>
+          <Accordion type_={.Single} collapsible value_by=>{ open.get() } on_value_change={fn(v : Array[String]) -> Unit { open.set(v) }}>
+            <AccordionItem value="a">
+              <AccordionTrigger label="Is it accessible?" />
+              <AccordionContent text="Yes. It adheres to the WAI-ARIA design pattern." />
+            </AccordionItem>
+          </Accordion>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    shadcn_parts::run_ms(t, 100.0)
+    let underlined = fn() -> Bool {
+      let mut u = false
+      for d in t.drawn() {
+        for r in d.runs {
+          if r.text == "Is it accessible?" && r.underline {
+            u = true
+          }
+        }
+      }
+      u
+    }
+    debug_assert(!underlined(), "not underlined at rest")
+    let h = shadcn_parts::need(t, "Is it accessible?")
+    t.move_to(h.x + 20.0, h.y + h.h / 2.0)
+    shadcn_parts::run_ms(t, 100.0)
+    debug_assert(underlined(), "underlined under the pointer (`hover:underline`)")
+    // Opened: with motion its height comes over frames; reduced, it is all there on the next frame.
+    t.click(view::Role::Button, label="Is it accessible?")
+    t.frame(ms=16.0)
+    // (the content's words, held at the top of what opens: placed up by the half that is still cut)
+    let early = words_of(t, "Yes. It adheres to the WAI-ARIA design pattern.").y
+    shadcn_parts::run_ms(t, 400.0)
+    let late = words_of(t, "Yes. It adheres to the WAI-ARIA design pattern.").y
+    if reduced {
+      debug_assert(early == late, "reduced motion: open at once (\{early} vs \{late})")
+    } else {
+      debug_assert(early < late, "motion: part of the way after a frame (\{early} vs \{late})")
+    }
+    t.dispose()
+  }
+}
+
+test "breadcrumb_link_focus_ring_and_the_page_takes_no_focus" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0}>
+        <Breadcrumb>
+          <BreadcrumbList>
+            <BreadcrumbItem>
+              <BreadcrumbLink label="Home" />
+            </BreadcrumbItem>
+            <BreadcrumbSeparator />
+            <BreadcrumbItem>
+              <BreadcrumbPage label="Here" />
+            </BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::run_ms(t, 100.0)
+  let ring = shadcn_tokens::alpha(shadcn_tokens::ShadcnTokens::new().palette.ring, 0.5)
+  debug_assert(shadcn_parts::ring_on(t, shadcn_parts::need(t, "Home", role=view::Role::Link)) is None, "no ring at rest")
+  t.tab()
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::ring_on(t, shadcn_parts::need(t, "Home", role=view::Role::Link)) == Some((3.0, ring)), "the link's focus ring")
+  shadcn_parts::assert_craft(t, "breadcrumb focus")
+  // The page is read out as the current page (`aria-current="page"`).
+  debug_assert(t.get(view::Role::Link, label="Here").description.contains("current page"), "the current page")
+  // Tab on: the page is passed by (no focus of its own).
+  for _ in 0..<3 {
+    t.tab()
+    match t.focused() {
+      Some(f) => debug_assert(f.label != "Here", "the page took the focus")
+      None => ()
+    }
+  }
+  t.dispose()
+}
+
+test "pagination_ellipsis_icon_and_disabled_whole" {
+  let off = signals::signal(false)
+  let page = signals::signal(1)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={480.0}>
+        <Pagination total={3} page_by=>{ page.get() } on_page_change={fn(p : Int) -> Unit { page.set(p) }} disabled_by=>{ off.get() }>
+          <PaginationContent>
+            <PaginationItem>
+              <PaginationLink page={1} />
+            </PaginationItem>
+            <PaginationItem>
+              <PaginationLink page={2} />
+            </PaginationItem>
+            <PaginationItem>
+              <PaginationEllipsis />
+            </PaginationItem>
+          </PaginationContent>
+        </Pagination>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::run_ms(t, 100.0)
+  // The ellipsis' icon drawn: a 16 point glyph in the middle of its 32 point box.
+  let two = shadcn_parts::need(t, "Page 2")
+  let mut icon = false
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.w == 16.0 && d.x == two.x + two.w + 2.0 + 8.0 {
+      icon = true
+    }
+  }
+  debug_assert(icon, "the ellipsis icon\n\{shadcn_parts::dump(t)}")
+  // Disabled whole: no link takes a press, and each is read out disabled.
+  off.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  t.click(view::Role::Button, label="Page 2")
+  debug_assert(page.get() == 1, "disabled: no press goes")
+  debug_assert(t.get(view::Role::Button, label="Page 2").disabled, "read out disabled")
+  shadcn_parts::assert_craft(t, "pagination disabled")
+  t.dispose()
+}
+
+test "resizable_vertical_limits_and_disabled_handle" {
+  let sizes : signals::Signal[Array[Double]] = signals::signal_by([], same=fn(a : Array[Double], b : Array[Double]) -> Bool { a == b })
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0}>
+        <ui::Row width={300.0} height={400.0}>
+          <ResizablePanelGroup orientation={.Vertical} on_layout={fn(s : Array[Double]) -> Unit { sizes.set(s) }}>
+            <ResizablePanel default_size={50.0} min_size={30.0}>
+              <ui::Text text="Top" />
+            </ResizablePanel>
+            <ResizableHandle label="Between" disabled_by=>{ off.get() } />
+            <ResizablePanel default_size={50.0}>
+              <ui::Text text="Bottom" />
+            </ResizablePanel>
+          </ResizablePanelGroup>
+        </ui::Row>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::run_ms(t, 100.0)
+  // One over the other: the handle a hairline across, half way down.
+  let h = shadcn_parts::need(t, "Between", role=view::Role::Separator)
+  debug_assert(h.h == 1.0 && h.w == 300.0 && (h.y - (24.0 + 399.0 * 0.5)).abs() < 0.6, "a hairline across: \{h.w}x\{h.h} at \{h.y}")
+  // Dragged far up, the top panel stops at its least (`min_size` 30 %).
+  t.drag(150.0, h.y + 0.5, 150.0, h.y - 180.0)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert((sizes.get()[0] - 30.0).abs() < 0.01, "min_size holds: \{sizes.get()[0]}")
+  // Disabled: no drag, no key, no focus.
+  off.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  let h2 = shadcn_parts::need(t, "Between", role=view::Role::Separator)
+  t.drag(150.0, h2.y + 0.5, 150.0, h2.y + 100.0)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert((sizes.get()[0] - 30.0).abs() < 0.01, "disabled: no drag: \{sizes.get()[0]}")
+  debug_assert(t.get(view::Role::Separator, label="Between").disabled, "read out disabled")
+  shadcn_parts::assert_craft(t, "resizable vertical")
+  t.dispose()
+}
+
+test "table_selected_row_and_scroll_bar_out_on_hover" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={448.0}>
+        <Table>
+          <TableBody>
+            <TableRow selected>
+              <TableCell text="Chosen" />
+            </TableRow>
+            <TableRow>
+              <TableCell text="Other" />
+            </TableRow>
+          </TableBody>
+        </Table>
+        <ScrollArea width={192.0} height={80.0}>
+          <ui::Col gap={16.0}>
+            <ui::Text text="One" />
+            <ui::Text text="Two" />
+            <ui::Text text="Three" />
+            <ui::Text text="Four" />
+            <ui::Text text="Five" />
+            <ui::Text text="Six" />
+          </ui::Col>
+        </ScrollArea>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::run_ms(t, 300.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  // `data-[state=selected]:bg-muted`.
+  let c = shadcn_parts::need(t, "Chosen", role=view::Role::Cell)
+  let mut washed = false
+  for d in t.drawn() {
+    if d.ground == p.muted && d.y <= c.y && d.y + d.h >= c.y + c.h && d.w == 400.0 {
+      washed = true
+    }
+  }
+  debug_assert(washed, "the selected row on the muted ground")
+  // The bar out while the pointer is anywhere over the area (`type="hover"`), far from its edge too.
+  let thumb = fn() -> Bool {
+    let mut on = false
+    for d in t.drawn() {
+      if d.ground == p.border && d.w == 7.0 && d.alpha > 0.5 {
+        on = true
+      }
+    }
+    on
+  }
+  let mut top = 0.0
+  for d in t.drawn() {
+    if d.w == 192.0 && d.h == 80.0 {
+      top = d.y
+    }
+  }
+  t.move_to(30.0, top + 40.0)
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(thumb(), "the thumb out with the pointer 160 points from the edge\n\{shadcn_parts::dump(t)}")
+  // Scrolled part way, what it holds is cut sharply at both edges (a browser's overflow), not faded towards them.
+  t.wheel(30.0, top + 40.0, 40.0)
+  shadcn_parts::run_ms(t, 600.0)
+  debug_assert(t.drawn_fades().length() > 0, "something drawn in it")
+  for f in t.drawn_fades() {
+    debug_assert(f.4 == 0.0 && f.6 == 0.0, "no fade towards an edge: \{f.4} \{f.6}")
+  }
+  t.dispose()
+}
+
+test "resizable_shares_in_the_order_panels_stand_and_the_far_panels_least" {
+  // The middle panel hidden and shown again: `on_layout` tells the shares in the order the panels stand, not the
+  // order they were made; and the panel after a handle keeps its own least as the handle moves towards it.
+  let mid = signals::signal(true)
+  let sizes : signals::Signal[Array[Double]] = signals::signal_by([], same=fn(a : Array[Double], b : Array[Double]) -> Bool { a == b })
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <ui::Row width={300.0} height={100.0}>
+        <ResizablePanelGroup on_layout={fn(s : Array[Double]) -> Unit { sizes.set(s) }}>
+          <ResizablePanel default_size={20.0}>
+            <ui::Text text="A" />
+          </ResizablePanel>
+          <ResizableHandle label="First" />
+          <ui::Show when=>{ mid.get() } at_once>
+            <ResizablePanel default_size={30.0}>
+              <ui::Text text="B" />
+            </ResizablePanel>
+          </ui::Show>
+          <ui::Show when=>{ mid.get() } at_once>
+            <ResizableHandle label="Second" />
+          </ui::Show>
+          <ResizablePanel default_size={50.0} min_size={40.0}>
+            <ui::Text text="C" />
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      </ui::Row>
+    </ui::Col>
+  })
+  shadcn_parts::run_ms(t, 100.0)
+  mid.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  mid.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  // (told as a handle moves: nudge the first a point and back)
+  let h = shadcn_parts::need(t, "First", role=view::Role::Separator)
+  t.drag(h.x + 0.5, 50.0, h.x + 1.5, 50.0)
+  t.drag(h.x + 1.5, 50.0, h.x + 0.5, 50.0)
+  shadcn_parts::run_ms(t, 100.0)
+  let s = sizes.get()
+  debug_assert(s.length() == 3 && (s[0] - 20.0).abs() < 0.5 && (s[1] - 30.0).abs() < 0.5 && (s[2] - 50.0).abs() < 0.5, "in the order they stand: \{s.length()} \{if s.length() == 3 { s[1] } else { -1.0 }}")
+  // The second handle dragged far right: the third panel keeps its least (40 %).
+  let h2 = shadcn_parts::need(t, "Second", role=view::Role::Separator)
+  t.drag(h2.x + 0.5, 50.0, h2.x + 200.0, 50.0)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert((sizes.get()[2] - 40.0).abs() < 0.01, "the far panel's min_size holds: \{sizes.get()[2]}")
+  t.dispose()
+}
+
+test "tabs_trigger_inline_icon_at_the_end_and_the_table_foots_rule" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={24.0} width={448.0}>
+        <Tabs default_value="a">
+          <TabsList label="Sections">
+            <TabsTrigger value="a" label="Gamma">
+              <ui::Row children={fn(r : view::View) -> Unit {
+                r.words("Gamma")
+                let ic = shadcn_parts::lucide(r, "house", 16.0)
+                shadcn_parts::inline_icon(ic, .End)
+                ()
+              }} />
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <Table>
+          <TableBody>
+            <TableRow>
+              <TableCell text="INV001" />
+            </TableRow>
+          </TableBody>
+          <TableFooter>
+            <TableRow>
+              <TableCell text="Total" />
+            </TableRow>
+          </TableFooter>
+        </Table>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::run_ms(t, 100.0)
+  // `has-data-[icon=inline-end]:pr-1`: the icon 4 + 1 (edge) from the trigger's end.
+  let g = shadcn_parts::need(t, "Gamma", role=view::Role::Tab)
+  let mut icon_end = -1.0
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.w == 16.0 && d.x > g.x + g.w - 30.0 && d.x < g.x + g.w {
+      icon_end = d.x + d.w
+    }
+  }
+  debug_assert(g.x + g.w - icon_end == 5.0, "inline icon at the end: \{g.x + g.w - icon_end}")
+  // The foot's `border-t`: a rule at its top.
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let total = shadcn_parts::need(t, "Total", role=view::Role::Cell)
+  let mut rule = false
+  for d in t.drawn() {
+    if d.ground == p.border && d.h == 1.0 && d.w == 400.0 && (d.y + d.h - total.y).abs() < 0.01 {
+      rule = true
+    }
+  }
+  debug_assert(rule, "a rule at the foot's top\n\{shadcn_parts::dump(t)}")
+  t.dispose()
+}

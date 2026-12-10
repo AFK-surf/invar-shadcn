@@ -1,0 +1,606 @@
+// Table: shadcn/ui's `<Table>` and its parts (`TableHeader`, `TableBody`, `TableFooter`, `TableRow`, `TableHead`,
+// `TableCell`, `TableCaption`): a plain table of rows, a hairline under each (none under the body's last), the head's
+// cells in the foreground's medium weight, the footer on the muted wash, each row washed under the pointer, the caption
+// under it all in the muted foreground. Its columns are laid out as a browser lays out a table of `width: 100%`: each
+// as wide as its widest cell (or as said), what is left of the table's width shared out among them by those widths.
+// Read out as `headless::table`'s parts (table, rows, column headers, cells); it takes no press of its own.
+// It makes and lays out every row it holds: for tables of up to a hundred rows or so; a longer one is paged.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// Where a cell's content lies across it (`text-left` / `text-right`).
+#derive(Eq)
+pub enum TableAlign {
+  Start
+  End
+}
+
+/// Which part of a table a row is in.
+#derive(Eq)
+enum TablePart {
+  Header
+  Body
+  Footer
+}
+
+/// One column of a table as a browser's automatic table layout sees it: its least width (its widest cell's content,
+/// which never wraps here), its most (as said where a width is said, else the same), and whether a width is said.
+#derive(Eq)
+struct TableCol {
+  least : Double
+  most : Double
+  said : Bool
+}
+
+/// A cell as its row keeps it while the cell lives: its node, how many columns it spans, how wide its content is now
+/// (followed), and the width its column is said to have.
+struct CellEntry {
+  cell : view::View
+  span : Int
+  content : () -> Double
+  said : Option[Double]
+}
+
+/// A row as its table keeps it while the row lives: its cells (each kept while it lives, a row's few).
+struct RowEntry {
+  cells : shadcn_parts::Registry[CellEntry]
+}
+
+/// The table's columns as its living rows' cells say them.
+#derive(Eq)
+struct TableLayout {
+  cols : Array[TableCol]
+}
+
+/// What a table's parts read of it: its rows (each kept while it lives, its cells kept by it), the columns they make,
+/// the caption's place, and the box it is laid out in (whose width its columns share out).
+struct TableInfo {
+  table : Option[headless::Table]
+  rows : shadcn_parts::Registry[RowEntry]
+  caption : Option[view::View]
+  layout : () -> TableLayout
+  widths : ColumnWidths
+  room : signals::Signal[Option[view::View]]
+}
+
+fn no_table() -> TableInfo {
+  TableInfo::{
+    table: None,
+    rows: shadcn_parts::Registry::new(),
+    caption: None,
+    layout: fn() -> TableLayout { TableLayout::{ cols: [] } },
+    widths: ColumnWidths::new(),
+    room: signals::signal_by(None, same=same_node),
+  }
+}
+
+fn same_node(a : Option[view::View], b : Option[view::View]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => x.id() == y.id()
+    (None, None) => true
+    _ => false
+  }
+}
+
+fn same_table(a : TableInfo, b : TableInfo) -> Bool {
+  physical_equal(a.rows, b.rows)
+}
+
+let table_ctx : ui::Context[TableInfo] = ui::Context::new(no_table, same=same_table)
+
+/// The columns the living rows' cells make, each row's cells read in the order they stand, from its first column on,
+/// a cell over several columns asking each its share (followed: rows and cells coming and going, their content's
+/// width).
+fn lay_columns(rows : shadcn_parts::Registry[RowEntry]) -> TableLayout {
+  let cols : Array[TableCol] = []
+  for r in rows.in_order() {
+    let mut col = 0
+    for e in r.cells.in_order() {
+      lay_cell(cols, col, e)
+      col = col + e.span
+    }
+  }
+  TableLayout::{ cols, }
+}
+
+/// Cell `e` over columns `col` .. `col + span` asking each its share of its content.
+fn lay_cell(cols : Array[TableCol], col : Int, e : CellEntry) -> Unit {
+  while cols.length() < col + e.span {
+    cols.push(TableCol::{ least: 0.0, most: 0.0, said: false })
+  }
+  let each = (e.content)() / e.span.to_double()
+  for i in col..<col + e.span {
+    let c = cols[i]
+    let least = if c.least > each { c.least } else { each }
+    let (most, is_said) = match e.said {
+      Some(w) => (if w > least { w } else { least }, true)
+      None => (if c.said { if c.most > least { c.most } else { least } } else { least }, c.said)
+    }
+    cols[i] = TableCol::{ least, most, said: is_said }
+  }
+}
+
+/// How wide columns `col` .. `col + span` are laid out on a table `w` wide: a browser's automatic table layout. Where
+/// every column's most fits, each its most and what is left shared out among those of no said width by their mosts
+/// (by all their mosts where every width is said); where it does not, each its least and the room above the leasts
+/// shared out by how far each could grow (the table never narrower than its leasts: past what holds it then, it
+/// scrolls across).
+fn share_columns(cols : Array[TableCol], col : Int, span : Int, w : Double) -> Double {
+  let mut least = 0.0
+  let mut most = 0.0
+  let mut free_most = 0.0
+  for c in cols {
+    least = least + c.least
+    most = most + c.most
+    if !c.said {
+      free_most = free_most + c.most
+    }
+  }
+  let mut out = 0.0
+  for i in col..<col + span {
+    if i < cols.length() {
+      let c = cols[i]
+      out = out + if w >= most {
+        let extra = w - most
+        // (columns of no width at all share nothing: a table of empty cells stays as it is)
+        let k = if free_most > 0.0 {
+          if c.said { 0.0 } else { c.most / free_most }
+        } else if most > 0.0 {
+          c.most / most
+        } else {
+          0.0
+        }
+        c.most + extra * k
+      } else if w > least && most > least {
+        c.least + (c.most - c.least) * (w - least) / (most - least)
+      } else {
+        c.least
+      }
+    }
+  }
+  out
+}
+
+/// Every column's width on a table laid out in a box `w` wide (none known: as its columns would have it).
+fn column_widths(cols : Array[TableCol], w : Option[Double]) -> Array[Double] {
+  let mut most = 0.0
+  for c in cols {
+    most = most + c.most
+  }
+  let room = match w {
+    Some(x) => x
+    None => most
+  }
+  let out : Array[Double] = []
+  for i in 0..<cols.length() {
+    out.push(share_columns(cols, i, 1, room))
+  }
+  out
+}
+
+/// Each column's width, told on to the cells over that column alone as it changes: a signal a column, made as a column
+/// is first asked of or set.
+///
+/// Each column's signal is a broadcast (`set_broadcast(true)`): every cell over the column reads it, so a column of
+/// more than 64 rows tells more readers than the Tester's fan-out limit at once. That is meant: a column whose width
+/// changes is laid out again in every row, as a browser lays out a table, and no narrower signal would wake fewer of
+/// them. The table lays out every row it holds (no rows are left unmade off screen): it is for up to a hundred rows or
+/// so (`table_build_test` times 50 by 6 and holds 100); a longer table is paged (`Pagination`).
+struct ColumnWidths {
+  cols : Array[signals::Signal[Double]]
+}
+
+fn ColumnWidths::new() -> ColumnWidths {
+  ColumnWidths::{ cols: [] }
+}
+
+/// Column `i`'s signal, made with those before it where not yet made.
+fn ColumnWidths::col(self : ColumnWidths, i : Int) -> signals::Signal[Double] {
+  while self.cols.length() <= i {
+    let s = signals::signal_by(0.0, same=fn(a : Double, b : Double) -> Bool { a == b })
+    s.set_broadcast(true)
+    self.cols.push(s)
+  }
+  self.cols[i]
+}
+
+/// Column `i`'s width (followed; 0 till it is laid out).
+fn ColumnWidths::get(self : ColumnWidths, i : Int) -> Double {
+  self.col(i).get()
+}
+
+/// Column `i` laid out `w` wide: told on to its cells only where that changes it.
+fn ColumnWidths::set(self : ColumnWidths, i : Int, w : Double) -> Unit {
+  self.col(i).set(w)
+}
+
+/// How wide the cell `cell` is laid out: its columns' widths (each column's told on to the cells over it alone, as it
+/// changes), from its first column (the spans of the cells before it in its row, as they stand now) (followed).
+fn TableInfo::cell_width(self : TableInfo, cell : view::View, span : Int, row_cells : shadcn_parts::Registry[CellEntry]) -> Double {
+  let mut col = -1
+  let mut at = 0
+  for e in row_cells.in_order() {
+    if col < 0 {
+      if e.cell.id() == cell.id() {
+        col = at
+      } else {
+        at = at + e.span
+      }
+    }
+  }
+  if col < 0 {
+    return 0.0
+  }
+  let mut out = 0.0
+  for i in col..<col + span {
+    out = out + self.widths.get(i)
+  }
+  out
+}
+
+/// What a part's rows read of it: which part it is, and its rows (each kept while it lives).
+struct PartInfo {
+  part : TablePart
+  rows : shadcn_parts::Registry[Unit]
+}
+
+fn no_part() -> PartInfo {
+  PartInfo::{ part: Body, rows: shadcn_parts::Registry::new() }
+}
+
+fn same_part(a : PartInfo, b : PartInfo) -> Bool {
+  physical_equal(a.rows, b.rows)
+}
+
+let part_ctx : ui::Context[PartInfo] = ui::Context::new(no_part, same=same_part)
+
+/// What a row's cells read of it: its node, and whether it is a row of the head.
+struct RowInfo {
+  row : Option[headless::TableRow]
+  node : Option[view::View]
+  head : Bool
+  cells : shadcn_parts::Registry[CellEntry]
+}
+
+fn no_row() -> RowInfo {
+  RowInfo::{ row: None, node: None, head: false, cells: shadcn_parts::Registry::new() }
+}
+
+fn same_row(a : RowInfo, b : RowInfo) -> Bool {
+  match (a.node, b.node) {
+    (Some(x), Some(y)) => x.id() == y.id()
+    (None, None) => true
+    _ => false
+  }
+}
+
+let row_ctx : ui::Context[RowInfo] = ui::Context::new(no_row, same=same_row)
+
+/// A table in `parent` (as wide as what holds it, `w-full`), called `label` where given; its parts made by `content`.
+/// Wider than what holds it (its columns' least widths), it scrolls across (`overflow-x-auto`). Every row it holds is
+/// made and laid out: for up to a hundred rows or so; page a longer one (`Pagination`).
+pub fn table_node(parent : view::View, content : (view::View) -> Unit, label? : () -> String, loc~ : String = "") -> view::View {
+  // `relative w-full overflow-x-auto`: the container; the table `w-full caption-bottom text-sm`.
+  parent.box(loc=loc, fn(container : view::View) -> Unit {
+    container.fills_across(true).shrink(0.0).min_width(Some(0.0))
+    // (the box it scrolls in: how wide the table is laid out)
+    let room : signals::Signal[Option[view::View]] = signals::signal_by(None, same=same_node)
+    let across_box = ui::scroll_row(container, fn(across : view::View) -> Unit {
+      headless::table(across, fn(v : view::View, tb : headless::Table) -> Unit {
+        let kept_rows : shadcn_parts::Registry[RowEntry] = shadcn_parts::Registry::new()
+        let lay = signals::computed_by(fn(_ : Option[TableLayout]) -> TableLayout { lay_columns(kept_rows) }, same=fn(a : TableLayout, b : TableLayout) -> Bool { a == b })
+        // The rows, then the caption's place under them (`caption-bottom`: wherever it is said among them).
+        let rows = v.box(fn(r : view::View) -> Unit { r.fills_across(true).shrink(0.0) })
+        let caption = v.box(fn(c : view::View) -> Unit { c.fills_across(true).shrink(0.0) })
+        let widths = ColumnWidths::new()
+        let info = TableInfo::{ table: Some(tb), rows: kept_rows, caption: Some(caption), layout: fn() -> TableLayout { lay.get() }, widths, room }
+        // Each column's width, told on to the cells over that column alone as it changes.
+        v.reacts(fn() -> Array[Double] {
+          let laid = match room.get() {
+            Some(r) =>
+            match r.laid_size_told() {
+              Some((w, _)) => Some(w)
+              None => None
+            }
+            None => None
+          }
+          column_widths(lay.get().cols, laid)
+        }, fn(ws : Array[Double]) -> Unit {
+          for i in 0..<ws.length() {
+            widths.set(i, ws[i])
+          }
+        })
+        // (as wide as what it scrolls in, or as its columns' least widths where that is wider)
+        // (told on only as it changes, as each cell's own width is)
+        let table_w = signals::computed(fn(_ : Option[Double]) -> Double {
+          let l = lay.get()
+          let mut least = 0.0
+          for c in l.cols {
+            least = least + c.least
+          }
+          let w = match room.get() {
+            Some(r) =>
+            match r.laid_size_told() {
+              Some((w, _)) => w
+              None => least
+            }
+            None => least
+          }
+          if least > w { least } else { w }
+        })
+        v.shrink(0.0).width(fn() -> Option[Double] { Some(table_w.get()) })
+        table_ctx.provide_is(v, info)
+        // (its parts made as one change: the columns worked out once for all of them, not again for each)
+        signals::batch(fn() { content(rows) })
+      }, label?=label)
+      ()
+    }, fill=false)
+    across_box.fills_across(true).min_width(Some(0.0))
+    // (cut sharply at its edges, as a browser's overflow is: no fade towards the edge it goes on past)
+    across_box.fades((0.0, 0.0, 0.0, 0.0))
+    room.set(Some(across_box))
+  })
+}
+
+fn part_node(parent : view::View, part : TablePart, content : (view::View) -> Unit, loc : String) -> view::View {
+  parent.box(loc=loc, fn(p : view::View) -> Unit {
+    part_ctx.provide_is(p, PartInfo::{ part, rows: shadcn_parts::Registry::new() })
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(p) }
+    p.fills_across(true).shrink(0.0)
+    if part == Footer {
+      // `bg-muted/50 border-t font-medium`.
+      p.ground(fn() -> Int64 { shadcn_tokens::alpha(t().palette.muted, t().scale.navigation.table.footer_ground) })
+      shadcn_parts::hairline(p, fn() -> Int64 { t().palette.border }, fn() -> Double { t().scale.border })
+      ()
+    }
+    content(p)
+  })
+}
+
+/// The table's head in `parent`: its rows (`[&_tr]:border-b`).
+pub fn table_header_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  part_node(parent, Header, content, loc)
+}
+
+/// The table's body in `parent`: its rows, the last with no hairline under it.
+pub fn table_body_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  part_node(parent, Body, content, loc)
+}
+
+/// The table's foot in `parent`: its rows on the muted wash, a hairline above, the words medium.
+pub fn table_footer_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  part_node(parent, Footer, content, loc)
+}
+
+/// A row of the part in `parent`, its cells made by `content`: a hairline under it (`border-b`; not under the last of
+/// the body or the foot standing now), washed with the muted at half under the pointer, and while `selected` with the
+/// muted.
+pub fn table_row_node(parent : view::View, content : (view::View) -> Unit, selected~ : () -> Bool = fn() -> Bool { false }, loc~ : String = "") -> view::View {
+  let table = table_ctx.untracked(parent)
+  let part = part_ctx.untracked(parent)
+  let look = fn(r : view::View, tr : Option[headless::TableRow]) -> Unit {
+    // (its cells kept by it, a row's few; it kept by the table, for the columns)
+    let cells : shadcn_parts::Registry[CellEntry] = shadcn_parts::Registry::new()
+    row_ctx.provide_is(r, RowInfo::{ row: tr, node: Some(r), head: part.part == Header, cells })
+    table.rows.add(r, RowEntry::{ cells, })
+    part.rows.add(r, ())
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(r) }
+    let s = fn() -> shadcn_tokens::TableScale { t().scale.navigation.table }
+    let last = fn() -> Bool { part.part != Header && part.rows.place_of(r) == part.rows.count() - 1 }
+    let ground = shadcn_parts::eases_colour(r, fn() -> Int64 {
+      let tk = t()
+      if selected() {
+        tk.palette.muted
+      } else if r.pointed() {
+        shadcn_tokens::alpha(tk.palette.muted, s().hover_ground)
+      } else {
+        0L
+      }
+    }, ms=shadcn_tokens::tokens_now(r).scale.control_ms)
+    r.fills_across(true).shrink(0.0).points(true).ground(ground)
+    r.box(fn(cells : view::View) -> Unit {
+      cells.row(true).fills_across(true).shrink(0.0)
+      content(cells)
+    })
+    r.show(fn() -> Bool { !last() }, fn(l : view::View) -> Unit {
+      shadcn_parts::hairline(l, fn() -> Int64 { t().palette.border }, fn() -> Double { t().scale.border })
+      ()
+    }, at_once=true)
+  }
+  match table.table {
+    Some(tb) => tb.row(parent, fn(r : view::View, tr : headless::TableRow) -> Unit { look(r, Some(tr)) }, loc=loc)
+    None => parent.box(loc=loc, fn(r : view::View) -> Unit { look(r, None) })
+  }
+}
+
+/// A cell in `parent` (a row), over `span` columns: as wide as its column(s) are laid out (`width` asks its column at
+/// least that much; else as wide as what it holds and its padding: its words `text`, what `content` makes, measured as
+/// they are laid out), lined up as `align` says, in the middle of its height.
+fn cell_node(parent : view::View, head : Bool, text : Option[() -> String], content : Option[(view::View) -> Unit], align : TableAlign, span : Int, width : Option[Double], weight_medium : () -> Bool, loc : String) -> view::View {
+  let table = table_ctx.untracked(parent)
+  let row = row_ctx.untracked(parent)
+  let part = part_ctx.untracked(parent)
+  let look = fn(c : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(c) }
+    let s = signals::untracked(fn() -> shadcn_tokens::TableScale { t().scale.navigation.table })
+    let tk = shadcn_tokens::tokens_now(c)
+    // (`font-medium` as it is said now: the head's, the foot's, or a cell said to be)
+    let weight = fn() -> Int {
+      if head || weight_medium() || part.part == Footer { tk.scale.weight_medium } else { tk.scale.weight_normal }
+    }
+    let pad = if head { (s.head_pad_x, 0.0) } else { (s.cell_pad, s.cell_pad) }
+    // (its own width, told on only as it changes: another row's cells coming or going leave it where it is)
+    let own_w = signals::computed(fn(_ : Option[Double]) -> Double { table.cell_width(c, span, row.cells) })
+    c
+    .row(true)
+    .width(fn() -> Option[Double] { Some(own_w.get()) })
+    .shrink(0.0)
+    .lines_up(Some(view::Along::Middle))
+    .lies_along(if align == End { view::Lies::End } else { view::Lies::Start })
+    .height(fn() -> Option[Double] { if head { Some(s.head_h) } else { None } })
+    .padding((pad.0, pad.1, pad.0, pad.1))
+    // What it holds, at its own width (`whitespace-nowrap`): the column's content width.
+    let held = c.box(fn(h : view::View) -> Unit {
+      h.row(true).shrink(0.0).lines_up(Some(view::Along::Middle))
+      if text is Some(f) {
+        h.pick(weight, fn(w : view::View, wt : Int) -> Unit {
+          w.shrink(0.0).words(f, look=shadcn_parts::text_look(s.text, weight=wt)).ink(fn() -> Int64 { t().palette.foreground })
+          ()
+        }, at_once=true)
+      }
+      match content {
+        Some(make) => make(h)
+        None => ()
+      }
+    })
+    // (its words measured at once; what else it holds as it is laid out)
+    let content_w = fn() -> Double {
+      let words = match text {
+        Some(f) => shadcn_parts::text_w(f(), s.text, weight=weight())
+        None => 0.0
+      }
+      let laid = match held.laid_size_told() {
+        Some((w, _)) => w
+        None => 0.0
+      }
+      (if laid > words { laid } else { words }) + 2.0 * pad.0
+    }
+    match row.node {
+      Some(_) => {
+        // (measured once a change, however often the columns are worked out again)
+        let measured = signals::computed(fn(_ : Option[Double]) -> Double { content_w() })
+        row.cells.add(c, CellEntry::{ cell: c, span, content: fn() -> Double { measured.get() }, said: width })
+      }
+      None => ()
+    }
+  }
+  let label = match text {
+    Some(f) => Some(f)
+    None => None
+  }
+  match row.row {
+    Some(tr) => if head { tr.header(parent, look, label?=label, loc=loc) } else { tr.cell(parent, look, label?=label, loc=loc) }
+    None => parent.box(loc=loc, look)
+  }
+}
+
+/// A head cell in `parent`: `h-10 px-2 text-left align-middle font-medium whitespace-nowrap text-foreground`.
+pub fn table_head_node(parent : view::View, text? : () -> String, content? : (view::View) -> Unit, align~ : TableAlign = Start, span~ : Int = 1, width? : Double, loc~ : String = "") -> view::View {
+  cell_node(parent, true, text, content, align, span, width, fn() -> Bool { true }, loc)
+}
+
+/// A cell in `parent`: `p-2 align-middle whitespace-nowrap`; `medium`: `font-medium`.
+pub fn table_cell_node(parent : view::View, text? : () -> String, content? : (view::View) -> Unit, align~ : TableAlign = Start, span~ : Int = 1, width? : Double, medium~ : () -> Bool = fn() -> Bool { false }, loc~ : String = "") -> view::View {
+  cell_node(parent, false, text, content, align, span, width, medium, loc)
+}
+
+/// The table's caption (`mt-4 text-sm text-muted-foreground`, in the middle of the table's width), its words `text`:
+/// said among the table's parts, made there as a mark holding nothing and drawn under the table (`caption-bottom`), let
+/// go with that mark (a table holds one caption, so no order among them is lost: AGENTS.md §1, the one of its kind).
+pub fn table_caption_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  let table = table_ctx.untracked(parent)
+  parent.box(loc=loc, fn(mark : view::View) -> Unit {
+    mark.width(Some(0.0)).height(Some(0.0)).points(false).over(true)
+    let place = match table.caption {
+      Some(slot) => slot
+      None => mark
+    }
+    place.box(fn(c : view::View) -> Unit {
+      if table.caption is Some(_) {
+        c.lives_with(mark)
+        ()
+      }
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(c) }
+      let s = signals::untracked(fn() -> shadcn_tokens::TableScale { t().scale.navigation.table })
+      c
+      .fills_across(true)
+      .shrink(0.0)
+      .row(true)
+      .lies_along(view::Lies::Middle)
+      .padding((0.0, s.caption_gap, 0.0, 0.0))
+      c.box(fn(w : view::View) -> Unit {
+        w.shrink(0.0).words(text, look=shadcn_parts::text_look(s.text)).ink(fn() -> Int64 { t().palette.muted_foreground })
+        ()
+      })
+    })
+    ()
+  })
+}
+
+/// `<Table>…</Table>` (`label`: what it is read out as; none: read by what it holds).
+pub fn Table(parent : view::View, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  table_node(parent, children_or_none(children), label?=cell_words(label, label_by), loc=loc)
+}
+
+/// `<TableHeader>…</TableHeader>`
+pub fn TableHeader(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  table_header_node(parent, children_or_none(children), loc=loc)
+}
+
+/// `<TableBody>…</TableBody>`
+pub fn TableBody(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  table_body_node(parent, children_or_none(children), loc=loc)
+}
+
+/// `<TableFooter>…</TableFooter>`
+pub fn TableFooter(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  table_footer_node(parent, children_or_none(children), loc=loc)
+}
+
+/// `<TableRow>…</TableRow>`; `selected` (`data-state="selected"`).
+pub fn TableRow(parent : view::View, into selected~ : view::Live[Bool] = .Is(false), selected_by? : () -> Bool, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  table_row_node(parent, children_or_none(children), selected=shadcn_parts::live_getter(selected, selected_by), loc=loc)
+}
+
+/// `<TableHead text="Amount" align={.End} />`; `width={100.0}` (`w-[100px]`); or `<TableHead>…</TableHead>`.
+pub fn TableHead(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  align~ : TableAlign = .Start,
+  span~ : Int = 1,
+  width? : Double,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  table_head_node(parent, text?=cell_words(text, text_by), content?=children, align=align, span=span, width?=width, loc=loc)
+}
+
+/// `<TableCell text="INV001" medium />`; `span={3}` (`colSpan`), `align={.End}` (`text-right`); or
+/// `<TableCell>…</TableCell>`.
+pub fn TableCell(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  align~ : TableAlign = .Start,
+  span~ : Int = 1,
+  width? : Double,
+  into medium~ : view::Live[Bool] = .Is(false),
+  medium_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  table_cell_node(parent, text?=cell_words(text, text_by), content?=children, align=align, span=span, width?=width, medium=shadcn_parts::live_getter(medium, medium_by), loc=loc)
+}
+
+/// A cell's words where they are given (a getter, or words that are not empty).
+fn cell_words(text : view::Live[String], text_by : Option[() -> String]) -> Option[() -> String] {
+  match text_by {
+    Some(f) => Some(f)
+    None =>
+    match text {
+      view::Live::Is(w) => if w == "" { None } else { Some(fn() -> String { w }) }
+      other => Some(other.to_getter())
+    }
+  }
+}
+
+/// `<TableCaption text="A list of your recent invoices." />`
+pub fn TableCaption(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  table_caption_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}

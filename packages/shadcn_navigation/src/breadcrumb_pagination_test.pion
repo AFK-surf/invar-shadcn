@@ -1,0 +1,177 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "breadcrumb_links_page_separator_and_ellipsis_light_and_dark" {
+  for dark in [false, true] {
+    let went : Array[String] = []
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0}>
+          <Breadcrumb>
+            <BreadcrumbList>
+              <BreadcrumbItem>
+                <BreadcrumbLink label="Home" on_press=>{ went.push("home") } />
+              </BreadcrumbItem>
+              <BreadcrumbSeparator />
+              <BreadcrumbItem>
+                <BreadcrumbEllipsis />
+              </BreadcrumbItem>
+              <BreadcrumbSeparator />
+              <BreadcrumbItem>
+                <BreadcrumbLink label="Components" on_press=>{ went.push("components") } />
+              </BreadcrumbItem>
+              <BreadcrumbSeparator />
+              <BreadcrumbItem>
+                <BreadcrumbPage label="Breadcrumb" />
+              </BreadcrumbItem>
+            </BreadcrumbList>
+          </Breadcrumb>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    shadcn_parts::run_ms(t, 200.0)
+    shadcn_parts::assert_craft(t, "breadcrumb dark=\{dark}")
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    debug_assert(t.query(view::Role::Navigation, label="breadcrumb") is Some(_), "a navigation landmark")
+    // Links in the muted foreground, the page in the foreground; the separator's chevron 14, the ellipsis' box 20.
+    let home = shadcn_parts::need(t, "Home", role=view::Role::Link)
+    match shadcn_parts::words_node(t, "Home") {
+      Some(w) => debug_assert(w.ink == p.muted_foreground, "link ink")
+      None => debug_assert(false, "Home words")
+    }
+    match shadcn_parts::words_node(t, "Breadcrumb") {
+      Some(w) => debug_assert(w.ink == p.foreground, "page ink")
+      None => debug_assert(false, "page words")
+    }
+    // (each counted once by where it is: an icon's box and the box holding it are one place)
+    let seen : Array[(Double, Double, Double)] = []
+    let mut chevrons = 0
+    let mut ellipsis = 0
+    for d in t.drawn() {
+      if (d.w == 14.0 || d.w == 20.0) && d.h == d.w && !seen.contains((d.x, d.y, d.w)) {
+        seen.push((d.x, d.y, d.w))
+        if d.w == 14.0 { chevrons = chevrons + 1 } else { ellipsis = ellipsis + 1 }
+      }
+    }
+    debug_assert(chevrons == 3 && ellipsis == 1, "3 separators of 14 and an ellipsis of 20: \{chevrons} \{ellipsis}")
+    // `gap-1.5` along the list: the first separator 6 after the first link.
+    let mut first_sep = 1.0e9
+    for s in seen {
+      let (x, _, w) = s
+      if w == 14.0 && x > home.x && x < first_sep {
+        first_sep = x
+      }
+    }
+    debug_assert((first_sep - (home.x + home.w) - 6.0).abs() < 0.01, "gap-1.5: \{first_sep - home.x - home.w}")
+    // Hovered: the foreground.
+    t.move_to(home.x + home.w * 0.5, home.y + home.h * 0.5)
+    shadcn_parts::run_ms(t, 300.0)
+    match shadcn_parts::words_node(t, "Home") {
+      Some(w) => debug_assert(w.ink == p.foreground, "hovered link ink")
+      None => ()
+    }
+    // A press or Enter follows a link; the page takes neither.
+    t.click(view::Role::Link, label="Components")
+    debug_assert(went == ["components"], "a press follows")
+    t.click(view::Role::Link, label="Breadcrumb")
+    debug_assert(went == ["components"], "the page takes no press")
+    t.tab()
+    t.key(ui::key_enter)
+    debug_assert(went == ["components", "home"], "Enter follows the first link")
+    t.key(ui::key_space)
+    debug_assert(went.length() == 2, "Space does not")
+    t.tab()
+    t.tab()
+    match t.focused() {
+      Some(f) => debug_assert(f.label != "Breadcrumb", "the page is no Tab stop")
+      None => ()
+    }
+    shadcn_parts::run_ms(t, 200.0)
+    shadcn_parts::assert_craft(t, "breadcrumb focused dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "pagination_links_previous_next_and_keys_light_and_dark" {
+  for dark in [false, true] {
+    let page = signals::signal(2)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} width={480.0}>
+          <Pagination total={3} page_by=>{ page.get() } on_page_change={fn(p : Int) -> Unit { page.set(p) }}>
+            <PaginationContent>
+              <PaginationItem>
+                <PaginationPrevious />
+              </PaginationItem>
+              <PaginationItem>
+                <PaginationLink page={1} />
+              </PaginationItem>
+              <PaginationItem>
+                <PaginationLink page={2} />
+              </PaginationItem>
+              <PaginationItem>
+                <PaginationLink page={3} />
+              </PaginationItem>
+              <PaginationItem>
+                <PaginationEllipsis />
+              </PaginationItem>
+              <PaginationItem>
+                <PaginationNext />
+              </PaginationItem>
+            </PaginationContent>
+          </Pagination>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    shadcn_parts::run_ms(t, 200.0)
+    shadcn_parts::assert_craft(t, "pagination dark=\{dark}")
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    // Page links: 32 squares; the current an outline (its edge), the others ghost.
+    let two = shadcn_parts::need(t, "Page 2")
+    let one = shadcn_parts::need(t, "Page 1")
+    debug_assert(two.w == 32.0 && two.h == 32.0, "page link 32: \{two.w}x\{two.h}")
+    debug_assert(two.edge == (1.0, if dark { p.input } else { p.border }), "current page outline")
+    debug_assert(one.edge.1 == 0L, "other pages ghost")
+    debug_assert(one.x + one.w + 2.0 == two.x, "gap-0.5 between items: \{two.x - one.x - one.w}")
+    // Previous: 6 before the chevron (`pl-1.5!`), 10 after the words.
+    let prev = shadcn_parts::need(t, "Go to previous page")
+    let words = shadcn_parts::text_w("Previous", shadcn_tokens::ShadcnTokens::new().scale.text_sm, weight=500)
+    debug_assert((prev.w - (2.0 + 6.0 + 16.0 + 6.0 + words + 10.0)).abs() < 0.6, "previous width \{prev.w}")
+    // Centred in its line (`justify-center`).
+    let nav = shadcn_parts::need(t, "pagination", role=view::Role::Navigation)
+    let next = shadcn_parts::need(t, "Go to next page")
+    debug_assert(((prev.x - nav.x) - (nav.x + nav.w - next.x - next.w)).abs() < 0.6, "centred")
+    // The ellipsis: a `size-8` box between the last page and Next, `gap-0.5` either side.
+    let three = shadcn_parts::need(t, "Page 3")
+    let mut ell = false
+    for d in t.drawn() {
+      if d.w == 32.0 && d.h == 32.0 && d.x == three.x + three.w + 2.0 && d.x + d.w + 2.0 == next.x {
+        ell = true
+      }
+    }
+    debug_assert(ell, "a 32 point ellipsis box between Page 3 and Next\n\{shadcn_parts::dump(t)}")
+    // Pointer: a page link goes; Previous and Next step; at the end Next takes no press.
+    t.click(view::Role::Button, label="Page 3")
+    debug_assert(page.get() == 3, "a page link goes")
+    t.click(view::Role::Button, label="Go to next page")
+    debug_assert(page.get() == 3 && shadcn_parts::group_alpha_over(t, shadcn_parts::need(t, "Go to next page")) == 0.5, "Next at the end: no press, at half")
+    t.click(view::Role::Button, label="Go to previous page")
+    debug_assert(page.get() == 2, "Previous steps back")
+    // Keys: one Tab stop (the current page), ← → among the links, Enter goes.
+    t.tab()
+    shadcn_parts::run_ms(t, 200.0)
+    match t.focused() {
+      Some(f) => debug_assert(f.label == "Page 2", "Tab on the current page: \{f.label}")
+      None => debug_assert(false, "focus")
+    }
+    let ring_c = shadcn_tokens::alpha(shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette.ring, 0.5)
+    debug_assert(shadcn_parts::ring_on(t, shadcn_parts::need(t, "Page 2")) == Some((3.0, ring_c)), "focus ring")
+    t.key(ui::key_code_left)
+    t.key(ui::key_enter)
+    debug_assert(page.get() == 1, "← Enter goes to page 1")
+    t.dispose()
+  }
+}
