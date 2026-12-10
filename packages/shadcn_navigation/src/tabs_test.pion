@@ -1,0 +1,264 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn tabs_gallery(root : view::View, dark : Bool, chosen : signals::Signal[String], off : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={24.0}>
+      <Tabs value_by=>{ chosen.get() } on_value_change={fn(v : String) -> Unit { chosen.set(v) }} disabled_by=>{ off.get() }>
+        <TabsList label="Sections">
+          <TabsTrigger value="overview" label="Overview" />
+          <TabsTrigger value="analytics" label="Analytics" />
+          <TabsTrigger value="reports" label="Reports" disabled />
+          <TabsTrigger value="settings" label="Settings" icon_start="settings" />
+        </TabsList>
+        <TabsContent value="overview" text="Overview words." />
+        <TabsContent value="analytics" text="Analytics words." />
+        <TabsContent value="settings" text="Settings words." />
+      </Tabs>
+      <Tabs default_value="a">
+        <TabsList variant={.Line} label="Line">
+          <TabsTrigger value="a" label="Alpha" />
+          <TabsTrigger value="b" label="Beta" />
+        </TabsList>
+      </Tabs>
+      <Tabs default_value="x" orientation={.Vertical}>
+        <TabsList label="Down">
+          <TabsTrigger value="x" label="Account" />
+          <TabsTrigger value="y" label="Notifications" />
+        </TabsList>
+        <TabsContent value="x" text="Account words." />
+      </Tabs>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn tab(t : ui::Tester, name : String) -> view::Drawn {
+  shadcn_parts::need(t, name, role=view::Role::Tab)
+}
+
+test "tabs_measures_and_paints_light_and_dark" {
+  for dark in [false, true] {
+    let chosen = signals::signal("overview")
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { tabs_gallery(root, dark, chosen, off) })
+    shadcn_parts::run_ms(t, 300.0)
+    shadcn_parts::assert_craft(t, "tabs dark=\{dark}")
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    let list = shadcn_parts::need(t, "Sections", role=view::Role::TabList)
+    // `h-8 p-[3px] rounded-lg bg-muted`: a 32 point pill, 10 point corners.
+    debug_assert(list.h == 32.0 && list.radius == 10.0 && list.ground == p.muted, "list \{list.h} r\{list.radius}\n\{shadcn_parts::dump(t)}")
+    // A trigger: `h-[calc(100%-1px)]` (25), its words' width plus 6 a side and its 1 point edge; centred in the list.
+    let ov = tab(t, "Overview")
+    let words = shadcn_parts::text_w("Overview", tk.scale.text_sm, weight=500)
+    debug_assert(ov.h == 25.0 && (ov.y - list.y - 3.5).abs() < 0.01, "trigger height and place \{ov.h} \{ov.y - list.y}")
+    debug_assert((ov.w - (words + 12.0 + 2.0)).abs() < 0.6, "trigger width \{ov.w} vs words \{words}")
+    debug_assert(ov.radius == 8.0, "rounded-md \{ov.radius}")
+    // The chosen one stands out: background (dark: input at 30 % in an input edge) and a small shadow.
+    if dark {
+      debug_assert(ov.ground == shadcn_tokens::alpha(p.input, 0.3) && ov.edge == (1.0, p.input), "dark chosen ground and edge")
+    } else {
+      debug_assert(ov.ground == p.background && ov.edge.1 == 0L, "light chosen ground, no edge")
+    }
+    debug_assert(ov.shadow.0 > 0.0, "chosen shadow-sm")
+    let an = tab(t, "Analytics")
+    debug_assert(an.ground == 0L && an.shadow.0 == 0.0, "an idle trigger has no ground or shadow")
+    // Idle words: foreground at 60 % (dark: muted foreground); the chosen one's the foreground.
+    match shadcn_parts::words_node(t, "Analytics") {
+      Some(w) => debug_assert(w.ink == (if dark { p.muted_foreground } else { shadcn_tokens::alpha(p.foreground, 0.6) }), "idle ink")
+      None => debug_assert(false, "Analytics words")
+    }
+    match shadcn_parts::words_node(t, "Overview") {
+      Some(w) => debug_assert(w.ink == p.foreground, "chosen ink")
+      None => debug_assert(false, "Overview words")
+    }
+    // An icon beside the words: `pl-1` on that side.
+    let st = tab(t, "Settings")
+    let sw = shadcn_parts::text_w("Settings", tk.scale.text_sm, weight=500)
+    debug_assert((st.w - (1.0 + 4.0 + 16.0 + 6.0 + sw + 6.0 + 1.0)).abs() < 0.6, "icon trigger width \{st.w}")
+    // Disabled at half.
+    debug_assert(shadcn_parts::group_alpha_over(t, tab(t, "Reports")) == 0.5, "disabled trigger at half")
+    // The line list: no ground, no corners; the chosen trigger has the 2 point mark 5 below its padding edge's foot and
+    // across its padding box (`after:absolute inset-x-0`: one border in each side), no shadow.
+    let line = shadcn_parts::need(t, "Line", role=view::Role::TabList)
+    debug_assert(line.ground == 0L && line.radius == 0.0, "line list bare")
+    let al = tab(t, "Alpha")
+    debug_assert(al.ground == 0L && al.shadow.0 == 0.0, "line chosen has no ground or shadow")
+    let mut mark = false
+    for d in t.drawn() {
+      if d.ground == p.foreground && d.h == 2.0 && (d.w - (al.w - 2.0)).abs() < 0.01 && (d.x - (al.x + 1.0)).abs() < 0.01 && (d.y - (al.y + al.h - 1.0 + 5.0 - 2.0)).abs() < 0.01 && d.alpha == 1.0 {
+        mark = true
+      }
+    }
+    debug_assert(mark, "the line mark under the chosen trigger\n\{shadcn_parts::dump(t)}")
+    // Vertical: the triggers as wide as the widest (`w-full`), each its own height (2 + 20 + 2 and the edge: 26).
+    let acc = tab(t, "Account")
+    let notes = tab(t, "Notifications")
+    debug_assert(acc.w == notes.w && acc.h == 26.0 && notes.y == acc.y + 26.0, "vertical triggers \{acc.w} \{notes.w} \{acc.h}")
+    t.dispose()
+  }
+}
+
+test "tabs_pointer_keyboard_and_disabled" {
+  let chosen = signals::signal("overview")
+  let off = signals::signal(false)
+  let changes : Array[String] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0}>
+        <Tabs value_by=>{ chosen.get() } on_value_change={fn(v : String) -> Unit { changes.push(v); chosen.set(v) }} disabled_by=>{ off.get() }>
+          <TabsList label="Sections">
+            <TabsTrigger value="overview" label="Overview" />
+            <TabsTrigger value="analytics" label="Analytics" />
+            <TabsTrigger value="reports" label="Reports" disabled />
+            <TabsTrigger value="settings" label="Settings" />
+          </TabsList>
+          <TabsContent value="overview" text="Overview words." />
+          <TabsContent value="analytics" text="Analytics words." />
+          <TabsContent value="settings" text="Settings words." />
+        </Tabs>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  // Pointer: a press chooses, its content shows, the other's goes; no focus ring from a press.
+  t.click(view::Role::Tab, label="Analytics")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(chosen.get() == "analytics", "a press chooses")
+  debug_assert(t.query(view::Role::TabPanel, label="analytics") is Some(_) && t.query(view::Role::TabPanel, label="overview") is None, "the chosen content alone shows")
+  debug_assert(shadcn_parts::words_node(t, "Analytics words.") is Some(_), "its words")
+  debug_assert(shadcn_parts::ring_on(t, tab(t, "Analytics")).is_none(), "no ring from a press")
+  t.click(view::Role::Tab, label="Reports")
+  debug_assert(chosen.get() == "analytics", "a disabled trigger takes no press")
+  // Keyboard: one Tab stop, on the chosen one; the ring and the outline show; → passes the disabled one.
+  t.tab()
+  shadcn_parts::run_ms(t, 200.0)
+  match t.focused() {
+    Some(f) => debug_assert(f.label == "Analytics", "Tab on the chosen trigger: \{f.label}")
+    None => debug_assert(false, "focus")
+  }
+  let ring_c = shadcn_tokens::alpha(shadcn_tokens::ShadcnTokens::new().palette.ring, 0.5)
+  debug_assert(shadcn_parts::ring_on(t, tab(t, "Analytics")) == Some((3.0, ring_c)), "ring-3 ring/50 on keyboard focus\n\{shadcn_parts::dump(t)}")
+  debug_assert(tab(t, "Analytics").edge.1 == shadcn_tokens::ShadcnTokens::new().palette.ring, "border-ring")
+  shadcn_parts::assert_craft(t, "focused")
+  t.key(ui::key_code_right)
+  debug_assert(chosen.get() == "settings", "→ passes the disabled trigger and chooses: \{chosen.get()}")
+  t.key(ui::key_code_home)
+  debug_assert(chosen.get() == "overview", "Home")
+  t.key(ui::key_code_end)
+  debug_assert(chosen.get() == "settings", "End")
+  t.key(ui::key_code_right)
+  debug_assert(chosen.get() == "overview", "→ round the end")
+  // The whole tabs disabled: nothing chooses, each trigger at half.
+  off.set(true)
+  shadcn_parts::run_ms(t, 200.0)
+  let n = changes.length()
+  t.click(view::Role::Tab, label="Analytics")
+  t.key(ui::key_code_right)
+  debug_assert(changes.length() == n, "disabled tabs choose nothing")
+  debug_assert(shadcn_parts::group_alpha_over(t, tab(t, "Overview")) == 0.5, "disabled at half")
+  shadcn_parts::assert_craft(t, "disabled")
+  t.dispose()
+}
+
+test "tabs_uncontrolled_and_vertical_keys" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0}>
+        <Tabs default_value="x" orientation={.Vertical}>
+          <TabsList label="Down">
+            <TabsTrigger value="x" label="Account" />
+            <TabsTrigger value="y" label="Password" />
+          </TabsList>
+          <TabsContent value="x" text="Account words." />
+          <TabsContent value="y" text="Password words." />
+        </Tabs>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  debug_assert(shadcn_parts::words_node(t, "Account words.") is Some(_), "default value shown")
+  t.tab()
+  t.key(ui::key_code_down)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::words_node(t, "Password words.") is Some(_) && shadcn_parts::words_node(t, "Account words.") is None, "↓ chooses down a vertical list")
+  t.key(ui::key_code_right)
+  debug_assert(shadcn_parts::words_node(t, "Password words.") is Some(_), "→ does nothing down a vertical list")
+  t.dispose()
+}
+
+test "tabs_line_mark_and_colours_ease_frame_by_frame" {
+  let chosen = signals::signal("a")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0}>
+        <Tabs value_by=>{ chosen.get() } on_value_change={fn(v : String) -> Unit { chosen.set(v) }}>
+          <TabsList variant={.Line} label="Line">
+            <TabsTrigger value="a" label="Alpha" />
+            <TabsTrigger value="b" label="Beta" />
+          </TabsList>
+        </Tabs>
+        <Tabs default_value="c">
+          <TabsList label="Pill">
+            <TabsTrigger value="c" label="Gamma" />
+            <TabsTrigger value="d" label="Delta" />
+          </TabsList>
+        </Tabs>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::run_ms(t, 300.0)
+  let fg = shadcn_tokens::ShadcnTokens::new().palette.foreground
+  let mark_alpha = fn(under : String) -> Double {
+    let d = tab(t, under)
+    let mut a = 0.0
+    for e in t.drawn() {
+      if e.ground == fg && e.h == 2.0 && (e.x - (d.x + 1.0)).abs() < 0.01 && (e.w - (d.w - 2.0)).abs() < 0.01 {
+        a = e.alpha
+      }
+    }
+    a
+  }
+  debug_assert(mark_alpha("Alpha") == 1.0 && mark_alpha("Beta") == 0.0, "the mark under the chosen one alone")
+  // Both ways: the mark fades in under the new one and out under the old one over the style's 150 ms, no frame
+  // jumping more than a frame's share.
+  for target in ["b", "a"] {
+    chosen.set(target)
+    let (on, gone) = if target == "b" { ("Beta", "Alpha") } else { ("Alpha", "Beta") }
+    let mut last_on = mark_alpha(on)
+    let mut last_gone = mark_alpha(gone)
+    let mut frames = 0
+    let mut mid_on = 0
+    let mut mid_gone = 0
+    while frames < 20 {
+      t.frame(ms=16.0)
+      let a = mark_alpha(on)
+      let b = mark_alpha(gone)
+      if a > 0.0 && a < 1.0 {
+        mid_on = mid_on + 1
+      }
+      if b > 0.0 && b < 1.0 {
+        mid_gone = mid_gone + 1
+      }
+      debug_assert(a >= last_on && b <= last_gone, "monotonic: \{a} \{b}")
+      debug_assert(a - last_on <= 0.35 && last_gone - b <= 0.35, "no single-frame jump: \{a - last_on} \{last_gone - b}")
+      last_on = a
+      last_gone = b
+      frames = frames + 1
+    }
+    debug_assert(last_on == 1.0 && last_gone == 0.0, "settled \{last_on} \{last_gone}")
+    debug_assert(mid_on >= 3 && mid_gone >= 3, "frames between on both sides: \{mid_on} in, \{mid_gone} out")
+    shadcn_parts::assert_craft(t, "line to \{target}")
+  }
+  // The pill's chosen ground eases in over the same time.
+  t.click(view::Role::Tab, label="Delta")
+  let bg = shadcn_tokens::ShadcnTokens::new().palette.background
+  let mut frames = 0
+  while tab(t, "Delta").ground != bg && frames < 20 {
+    t.frame(ms=16.0)
+    frames = frames + 1
+  }
+  debug_assert(frames >= 5 && frames < 20, "the chosen ground eases in over ~150 ms: \{frames} frames")
+  t.dispose()
+}

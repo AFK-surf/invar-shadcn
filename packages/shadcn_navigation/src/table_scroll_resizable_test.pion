@@ -1,0 +1,333 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "table_columns_rows_footer_caption_and_hover_light_and_dark" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} width={448.0}>
+          <Table>
+            <TableCaption text="A list of invoices." />
+            <TableHeader>
+              <TableRow>
+                <TableHead text="Invoice" width={100.0} />
+                <TableHead text="Status" />
+                <TableHead text="Amount" align={.End} />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow>
+                <TableCell text="INV001" medium />
+                <TableCell text="Paid" />
+                <TableCell text="$250.00" align={.End} />
+              </TableRow>
+              <TableRow>
+                <TableCell text="INV002" medium />
+                <TableCell text="Pending" />
+                <TableCell text="$150.00" align={.End} />
+              </TableRow>
+            </TableBody>
+            <TableFooter>
+              <TableRow>
+                <TableCell text="Total" span={2} />
+                <TableCell text="$400.00" align={.End} />
+              </TableRow>
+            </TableFooter>
+          </Table>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=480.0)
+    shadcn_parts::run_ms(t, 200.0)
+    shadcn_parts::assert_craft(t, "table dark=\{dark}")
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    debug_assert(t.query(view::Role::Table) is Some(_), "a table")
+    let inv = shadcn_parts::need(t, "Invoice", role=view::Role::ColumnHeader)
+    let status = shadcn_parts::need(t, "Status", role=view::Role::ColumnHeader)
+    let amount = shadcn_parts::need(t, "Amount", role=view::Role::ColumnHeader)
+    // `h-10`; the columns fill the table's 400 points, each at least its widest cell, in a line.
+    debug_assert(inv.h == 40.0, "head height \{inv.h}")
+    debug_assert((inv.w + status.w + amount.w - 400.0).abs() < 0.01, "columns fill the width: \{inv.w + status.w + amount.w}")
+    debug_assert(inv.w >= 100.0, "w-[100px] at least")
+    let c1 = shadcn_parts::need(t, "INV001", role=view::Role::Cell)
+    debug_assert(c1.x == inv.x && c1.w == inv.w && c1.h == 36.0, "cell under its head, p-2 round a 20 point line: \{c1.h}")
+    let total = shadcn_parts::need(t, "Total", role=view::Role::Cell)
+    debug_assert((total.w - (inv.w + status.w)).abs() < 0.01, "a cell over two columns: \{total.w} vs \{inv.w} + \{status.w} (amount \{amount.w})")
+    // Right-aligned words at the right, 8 points in.
+    match shadcn_parts::words_node(t, "$250.00") {
+      Some(w) => debug_assert((w.x + w.w - (amount.x + amount.w - 8.0)).abs() < 0.6, "text-right")
+      None => debug_assert(false, "amount words")
+    }
+    // The footer on the muted wash; the caption under it all in the muted foreground.
+    let mut footer = false
+    for d in t.drawn() {
+      if d.ground == shadcn_tokens::alpha(p.muted, 0.5) && d.w == 400.0 {
+        footer = true
+      }
+    }
+    debug_assert(footer, "footer wash")
+    match shadcn_parts::words_node(t, "A list of invoices.") {
+      Some(w) => debug_assert(w.ink == p.muted_foreground && w.y == total.y + total.h + 16.0, "caption mt-4 under it all, muted: \{w.y - total.y - total.h}")
+      None => debug_assert(false, "caption")
+    }
+    // A row washed under the pointer.
+    t.move_to(c1.x + 4.0, c1.y + 4.0)
+    shadcn_parts::run_ms(t, 300.0)
+    let mut washed = false
+    for d in t.drawn() {
+      if d.ground == shadcn_tokens::alpha(p.muted, 0.5) && d.y <= c1.y && d.y + d.h >= c1.y + c1.h && d.w == 400.0 {
+        washed = true
+      }
+    }
+    debug_assert(washed, "hover:bg-muted/50\n\{shadcn_parts::dump(t)}")
+    shadcn_parts::assert_craft(t, "table hovered dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "scroll_area_scrolls_by_wheel_and_shows_its_bar" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0}>
+          <ScrollArea width={192.0} height={200.0}>
+            <ui::Col pad={16.0} gap={8.0}>
+              <ui::Text text="Tag 1" />
+              <ui::Text text="Tag 2" />
+              <ui::Text text="Tag 3" />
+              <ui::Text text="Tag 4" />
+              <ui::Text text="Tag 5" />
+              <ui::Text text="Tag 6" />
+              <ui::Text text="Tag 7" />
+              <ui::Text text="Tag 8" />
+              <ui::Text text="Tag 9" />
+              <ui::Text text="Tag 10" />
+              <ui::Text text="Tag 11" />
+              <ui::Text text="Tag 12" />
+            </ui::Col>
+          </ScrollArea>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    shadcn_parts::run_ms(t, 200.0)
+    shadcn_parts::assert_craft(t, "scroll area dark=\{dark}")
+    let y0 = match shadcn_parts::words_node(t, "Tag 1") {
+      Some(w) => w.y
+      None => 0.0
+    }
+    t.move_to(100.0, 100.0)
+    t.wheel(100.0, 100.0, 60.0)
+    shadcn_parts::run_ms(t, 600.0)
+    let y1 = match shadcn_parts::words_node(t, "Tag 1") {
+      Some(w) => w.y
+      None => -1000.0
+    }
+    debug_assert(y1 < y0, "the wheel scrolls it: \{y0} -> \{y1}")
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    // Its thumb: 7 wide (`w-2.5` less `p-px` and the edge), round, on the border colour, a point in from the right.
+    let mut thumb = false
+    for d in t.drawn() {
+      if d.ground == p.border && d.w == 7.0 && (d.x + d.w - (24.0 + 192.0 - 1.0)).abs() < 0.6 {
+        thumb = true
+      }
+    }
+    debug_assert(thumb, "the thumb\n\{shadcn_parts::dump(t)}")
+    t.dispose()
+  }
+}
+
+test "resizable_handle_drags_and_steps_panels_light_and_dark" {
+  for dark in [false, true] {
+    let sizes : signals::Signal[Array[Double]] = signals::signal_by([], same=fn(a : Array[Double], b : Array[Double]) -> Bool { a == b })
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0}>
+          <ui::Row width={400.0} height={200.0}>
+            <ResizablePanelGroup on_layout={fn(s : Array[Double]) -> Unit { sizes.set(s) }}>
+              <ResizablePanel default_size={25.0}>
+                <ui::Text text="Sidebar" />
+              </ResizablePanel>
+              <ResizableHandle with_handle label="Sidebar width" />
+              <ResizablePanel default_size={75.0}>
+                <ui::Text text="Content" />
+              </ResizablePanel>
+            </ResizablePanelGroup>
+          </ui::Row>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    shadcn_parts::run_ms(t, 200.0)
+    shadcn_parts::assert_craft(t, "resizable dark=\{dark}")
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let h = shadcn_parts::need(t, "Sidebar width", role=view::Role::Separator)
+    // A hairline of the border colour, a quarter in (the panels share 399 points beside its point); the grip 4 x 24.
+    debug_assert(h.w == 1.0 && h.h == 200.0 && h.ground == p.border, "hairline \{h.w}x\{h.h}")
+    debug_assert((h.x - (24.0 + 399.0 * 0.25)).abs() < 0.6, "a quarter in: \{h.x}")
+    let mut grip = false
+    for d in t.drawn() {
+      if d.w == 4.0 && d.h == 24.0 && d.ground == p.border {
+        // In the hairline's middle both ways.
+        debug_assert(d.x + 2.0 == h.x + 0.5 && d.y + 12.0 == h.y + h.h / 2.0, "grip centred on the handle: \{d.x},\{d.y} vs \{h.x},\{h.y} \{h.h}")
+        grip = true
+      }
+    }
+    debug_assert(grip, "with_handle's grip")
+    // Dragged 40 points right: the first panel 10 % more of the group.
+    t.drag(h.x + 0.5, 100.0, h.x + 40.5, 100.0)
+    shadcn_parts::run_ms(t, 100.0)
+    let s = sizes.get()
+    debug_assert(s.length() == 2 && (s[0] - (25.0 + 40.0 / 399.0 * 100.0)).abs() < 0.5 && (s[0] + s[1] - 100.0).abs() < 0.01, "dragged: \{s.length()} \{if s.length() > 1 { s[0] } else { -1.0 }} handle at \{h.x}")
+    // A press 2 points beside the hairline reaches it (`after:w-1`).
+    let h2 = shadcn_parts::need(t, "Sidebar width", role=view::Role::Separator)
+    t.drag(h2.x + 2.0, 100.0, h2.x - 38.0, 100.0)
+    shadcn_parts::run_ms(t, 100.0)
+    debug_assert((sizes.get()[0] - 25.0).abs() < 0.5, "a press beside it reaches it: \{sizes.get()[0]}")
+    // Keys: ← → step it 5 % (a twentieth); the keyboard's focus a 1 point ring.
+    t.tab()
+    shadcn_parts::run_ms(t, 100.0)
+    debug_assert(shadcn_parts::ring_on(t, shadcn_parts::need(t, "Sidebar width", role=view::Role::Separator)) == Some((1.0, p.ring)), "ring-1 ring-ring")
+    t.key(ui::key_code_right)
+    debug_assert((sizes.get()[0] - 30.0).abs() < 0.5, "→ 5 %: \{sizes.get()[0]}")
+    t.key(ui::key_code_home)
+    debug_assert(sizes.get()[0] == 0.0, "Home: none")
+    t.dispose()
+  }
+}
+
+test "scroll_area_scrolls_across_with_a_horizontal_bar" {
+  for across in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <ui::Col in={root} pad={24.0}>
+        <ScrollArea width={200.0} height={60.0}>
+          <ui::Row gap={8.0}>
+            <ui::Row width={120.0} height={40.0} />
+            <ui::Row width={120.0} height={40.0} />
+            <ui::Text text="Far" />
+          </ui::Row>
+          <ui::Show when=>{ across } at_once>
+            <ScrollBar orientation={.Horizontal} />
+          </ui::Show>
+        </ScrollArea>
+      </ui::Col>
+    })
+    shadcn_parts::run_ms(t, 100.0)
+    shadcn_parts::assert_craft(t, "scroll area across=\{across}")
+    let x0 = match shadcn_parts::words_node(t, "Far") {
+      Some(w) => w.x
+      None => -1.0
+    }
+    t.wheel_with(100.0, 50.0, 80.0, 0.0, 0)
+    shadcn_parts::run_ms(t, 600.0)
+    let x1 = match shadcn_parts::words_node(t, "Far") {
+      Some(w) => w.x
+      None => -1.0
+    }
+    if across {
+      debug_assert(x1 < x0, "a horizontal bar: it scrolls across: \{x0} -> \{x1}")
+    } else {
+      debug_assert(x1 == x0, "no horizontal bar: it does not: \{x0} -> \{x1}")
+    }
+    t.dispose()
+  }
+}
+
+test "table_wider_than_its_room_scrolls_across_and_empty_cells_share_nothing" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} width={248.0}>
+      <Table>
+        <TableBody>
+          <TableRow>
+            <TableCell text="A long first column of words" />
+            <TableCell text="A second one, as long" />
+            <TableCell text="Last" />
+          </TableRow>
+        </TableBody>
+      </Table>
+      <Table>
+        <TableBody>
+          <TableRow>
+            <TableCell />
+            <TableCell />
+          </TableRow>
+        </TableBody>
+      </Table>
+    </ui::Col>
+  })
+  shadcn_parts::run_ms(t, 100.0)
+  shadcn_parts::assert_craft(t, "table wider than its room")
+  // `overflow-x-auto`: the columns at their least, wider than the 200 points it has, scrolled across by the wheel.
+  let x0 = shadcn_parts::need(t, "Last", role=view::Role::Cell).x
+  debug_assert(x0 + shadcn_parts::need(t, "Last", role=view::Role::Cell).w > 224.0, "wider than its room: \{x0}")
+  t.wheel_with(100.0, 40.0, 120.0, 0.0, 0)
+  shadcn_parts::run_ms(t, 600.0)
+  let x1 = shadcn_parts::need(t, "Last", role=view::Role::Cell).x
+  debug_assert(x1 < x0, "scrolled across: \{x0} -> \{x1}")
+  // Cut sharply at its edges (`overflow-x-auto`), not faded towards them.
+  for f in t.drawn_fades_across() {
+    debug_assert(f.4 == 0.0 && f.6 == 0.0, "no fade towards an edge: \{f.4} \{f.6}")
+  }
+  // A table of cells with nothing in them: no width shared out, none undefined.
+  let mut empty = 0
+  for c in t.all(view::Role::Cell) {
+    let w = c.rect.2
+    if c.label == "" {
+      debug_assert(w == w && w >= 0.0 && w < 1.0e6, "an empty cell's width is a number: \{w}")
+      empty = empty + 1
+    }
+  }
+  debug_assert(empty == 2, "two empty cells")
+  t.dispose()
+}
+
+test "scroll_area_horizontal_bar_shown_and_hidden" {
+  // A horizontal bar inside a `ui::Show`: while it lives the area scrolls across; hidden, down again; shown again,
+  // across again.
+  let on = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <ScrollArea width={200.0} height={60.0}>
+        <ui::Col gap={8.0}>
+          <ui::Row gap={8.0}>
+            <ui::Row width={120.0} height={30.0} />
+            <ui::Row width={120.0} height={30.0} />
+            <ui::Text text="Far" />
+          </ui::Row>
+          <ui::Row height={40.0} />
+          <ui::Text text="Low" />
+        </ui::Col>
+        <ui::Show when=>{ on.get() } at_once>
+          <ScrollBar orientation={.Horizontal} />
+        </ui::Show>
+      </ScrollArea>
+    </ui::Col>
+  })
+  let at = fn(w : String) -> (Double, Double) {
+    match shadcn_parts::words_node(t, w) {
+      Some(d) => (d.x, d.y)
+      None => (-1.0, -1.0)
+    }
+  }
+  let moves = fn(dx : Double, dy : Double) -> (Double, Double) {
+    let (x0, y0) = at("Far")
+    t.wheel_with(100.0, 50.0, dx, dy, 0)
+    shadcn_parts::run_ms(t, 600.0)
+    let (x1, y1) = at("Far")
+    (x1 - x0, y1 - y0)
+  }
+  for round in 0..<2 {
+    shadcn_parts::run_ms(t, 100.0)
+    let (ax, _) = moves(80.0, 0.0)
+    debug_assert(ax < 0.0, "\{round}: a horizontal bar lives: it scrolls across (\{ax})")
+    moves(-200.0, 0.0)
+    on.set(false)
+    shadcn_parts::run_ms(t, 100.0)
+    let (_, dy) = moves(0.0, 60.0)
+    debug_assert(dy < 0.0, "\{round}: hidden, it scrolls down again (\{dy})")
+    moves(0.0, -200.0)
+    on.set(true)
+  }
+  shadcn_parts::assert_craft(t, "scroll area bar shown again")
+  t.dispose()
+}

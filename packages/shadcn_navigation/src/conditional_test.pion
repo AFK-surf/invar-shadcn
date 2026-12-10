@@ -1,0 +1,352 @@
+// Parts shown, hidden and shown again (`ui::Show`) while what holds them lives: each part a container keeps is let go
+// with its node and read where it stands, so nothing is counted twice, left behind, or read in the order it was made.
+
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn words_count(t : ui::Tester, w : String) -> Int {
+  let mut n = 0
+  for d in t.drawn() {
+    if d.words == w {
+      n = n + 1
+    }
+  }
+  n
+}
+
+/// The hairlines of the border colour across `w` points or more (a table's rules, an accordion's).
+fn rules(t : ui::Tester, ink : Int64, w : Double) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.ground == ink && d.h == 1.0 && d.w >= w {
+      out.push(d)
+    }
+  }
+  out
+}
+
+test "table_caption_rows_and_cells_shown_and_hidden" {
+  let caption = signals::signal(true)
+  let last = signals::signal(true)
+  let mid = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} width={448.0}>
+      <Table>
+        <ui::Show when=>{ caption.get() } at_once>
+          <TableCaption text="Invoices." />
+        </ui::Show>
+        <TableHeader>
+          <TableRow>
+            <TableHead text="Invoice" />
+            <ui::Show when=>{ mid.get() } at_once>
+              <TableHead text="Status of the payment" />
+            </ui::Show>
+            <TableHead text="Amount" align={.End} />
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableRow>
+            <TableCell text="INV001" />
+            <ui::Show when=>{ mid.get() } at_once>
+              <TableCell text="Paid" />
+            </ui::Show>
+            <TableCell text="$250.00" align={.End} />
+          </TableRow>
+          <ui::Show when=>{ last.get() } at_once>
+            <TableRow>
+              <TableCell text="INV002" />
+              <ui::Show when=>{ mid.get() } at_once>
+                <TableCell text="Pending" />
+              </ui::Show>
+              <TableCell text="$150.00" align={.End} />
+            </TableRow>
+          </ui::Show>
+        </TableBody>
+      </Table>
+    </ui::Col>
+  }, w=480.0)
+  let border = shadcn_tokens::ShadcnTokens::new().palette.border
+  let check = fn(when : String) -> Unit {
+    shadcn_parts::run_ms(t, 100.0)
+    let c = caption.untracked()
+    let l = last.untracked()
+    let m = mid.untracked()
+    debug_assert(words_count(t, "Invoices.") == (if c { 1 } else { 0 }), "\{when}: the caption once while shown, none while hidden: \{words_count(t, "Invoices.")}")
+    // A rule under the head's row and under each body row but the last standing now.
+    let n = rules(t, border, 300.0).length()
+    debug_assert(n == (if l { 2 } else { 1 }), "\{when}: rules \{n}\n\{shadcn_parts::dump(t)}")
+    for w in ["Invoice", "Amount", "INV001", "$250.00"] {
+      debug_assert(words_count(t, w) == 1, "\{when}: \{w} once")
+    }
+    // Each cell in its head's column, whatever came and went before it.
+    let amount = shadcn_parts::need(t, "Amount", role=view::Role::ColumnHeader)
+    let a1 = shadcn_parts::need(t, "$250.00", role=view::Role::Cell)
+    debug_assert(a1.x == amount.x && a1.w == amount.w, "\{when}: $250.00 under Amount: \{a1.x} vs \{amount.x}")
+    if m {
+      let status = shadcn_parts::need(t, "Status of the payment", role=view::Role::ColumnHeader)
+      let paid = shadcn_parts::need(t, "Paid", role=view::Role::Cell)
+      debug_assert(paid.x == status.x && paid.w == status.w, "\{when}: Paid under Status")
+      // Its column at least as wide as its own head's words and padding (not another column's).
+      let need = shadcn_parts::text_w("Status of the payment", shadcn_tokens::ShadcnTokens::new().scale.text_sm, weight=500) + 16.0
+      debug_assert(status.w >= need - 0.01, "\{when}: the Status column holds its words: \{status.w} vs \{need}")
+      debug_assert(words_count(t, "Status of the payment") == 1 && words_count(t, "Paid") == 1, "\{when}: no cell twice")
+    } else {
+      debug_assert(words_count(t, "Status of the payment") == 0 && words_count(t, "Paid") == 0, "\{when}: the middle column gone")
+    }
+    if l {
+      let a2 = shadcn_parts::need(t, "$150.00", role=view::Role::Cell)
+      debug_assert(a2.x == amount.x, "\{when}: $150.00 under Amount")
+    }
+  }
+  check("all shown")
+  for round in 0..<2 {
+    caption.set(false)
+    check("caption hidden \{round}")
+    caption.set(true)
+    check("caption shown again \{round}")
+    last.set(false)
+    check("last row hidden \{round}")
+    last.set(true)
+    check("last row shown again \{round}")
+    mid.set(false)
+    check("middle cells hidden \{round}")
+    mid.set(true)
+    check("middle cells shown again \{round}")
+  }
+  shadcn_parts::assert_craft(t, "table parts shown again")
+  t.dispose()
+}
+
+test "table_columns_read_where_cells_stand_with_a_spanning_foot" {
+  // A middle column hidden and shown again: shown again, its cells are made last but stand in the middle, and a row
+  // without them (a foot whose first cell spans two columns) still lines up with the head.
+  let mid = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} width={448.0}>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead text="Invoice" />
+            <ui::Show when=>{ mid.get() } at_once>
+              <TableHead text="Status of the payment" />
+            </ui::Show>
+            <TableHead text="Amount" align={.End} />
+          </TableRow>
+        </TableHeader>
+        <TableFooter>
+          <TableRow>
+            <TableCell text="Total" span={2} />
+            <TableCell text="$400.00" align={.End} />
+          </TableRow>
+        </TableFooter>
+      </Table>
+    </ui::Col>
+  }, w=480.0)
+  for round in 0..<2 {
+    shadcn_parts::run_ms(t, 100.0)
+    let amount = shadcn_parts::need(t, "Amount", role=view::Role::ColumnHeader)
+    let total = shadcn_parts::need(t, "$400.00", role=view::Role::Cell)
+    debug_assert(total.x == amount.x && total.w == amount.w, "\{round}: $400.00 under Amount: \{total.x} vs \{amount.x}")
+    mid.set(false)
+    shadcn_parts::run_ms(t, 100.0)
+    mid.set(true)
+    shadcn_parts::run_ms(t, 100.0)
+    let amount2 = shadcn_parts::need(t, "Amount", role=view::Role::ColumnHeader)
+    let total2 = shadcn_parts::need(t, "$400.00", role=view::Role::Cell)
+    debug_assert(total2.x == amount2.x && total2.w == amount2.w, "\{round}: shown again, $400.00 still under Amount: \{total2.x} vs \{amount2.x}")
+  }
+  t.dispose()
+}
+
+test "table_foot_moves_up_in_the_frame_a_body_row_goes" {
+  // Drawn, the foot (its wash and its words) is under the last row standing in the very frame a row goes. (The
+  // motion check is off here: the pinned `invar` is older than #884, which marks a change made at once as such; back
+  // on as the shared layer moves past it.)
+  let last = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} width={448.0}>
+      <Table>
+        <TableBody>
+          <TableRow>
+            <TableCell text="A" />
+          </TableRow>
+          <ui::Show when=>{ last.get() } at_once>
+            <TableRow>
+              <TableCell text="B" />
+            </TableRow>
+          </ui::Show>
+        </TableBody>
+        <TableFooter>
+          <TableRow>
+            <TableCell text="Total" />
+          </TableRow>
+        </TableFooter>
+      </Table>
+    </ui::Col>
+  }, w=480.0)
+  t.motion_unjudged(true)
+  shadcn_parts::run_ms(t, 100.0)
+  let foot = fn() -> (Double, Double) {
+    let words = shadcn_parts::need(t, "Total", role=view::Role::Cell).y
+    let mut wash = -1.0
+    for d in t.drawn() {
+      if d.ground == shadcn_tokens::alpha(shadcn_tokens::ShadcnTokens::new().palette.muted, 0.5) && d.w == 400.0 {
+        wash = d.y
+      }
+    }
+    (words, wash)
+  }
+  let a = shadcn_parts::need(t, "A", role=view::Role::Cell)
+  let before = foot()
+  last.set(false)
+  t.frame(ms=16.0)
+  let after = foot()
+  debug_assert(after.0 < before.0 && after.1 < before.1, "moved up: \{before.0},\{before.1} -> \{after.0},\{after.1}")
+  debug_assert((after.1 - (a.y + a.h)).abs() < 0.01, "right under the last row standing (no rule under the last): \{after.1} vs \{a.y + a.h}")
+  t.frame(ms=16.0)
+  debug_assert(foot().0 == after.0 && foot().1 == after.1, "and stays there")
+  t.dispose()
+}
+
+test "table_cell_of_children_is_as_wide_as_they_are" {
+  let wide = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} width={448.0}>
+      <Table>
+        <TableBody>
+          <TableRow>
+            <TableCell text="A" />
+            <TableCell>
+              <ui::Row width_by=>{ Some(if wide.get() { 240.0 } else { 120.0 }) } height={20.0} />
+            </TableCell>
+            <TableCell text="B" />
+          </TableRow>
+        </TableBody>
+      </Table>
+    </ui::Col>
+  }, w=480.0)
+  shadcn_parts::run_ms(t, 100.0)
+  let mid_w = fn() -> Double {
+    let cells = t.all(view::Role::Cell)
+    debug_assert(cells.length() == 3, "three cells")
+    cells[1].rect.2
+  }
+  // The middle column at least what it holds and its padding (`p-2`): 120 + 16.
+  let w0 = mid_w()
+  debug_assert(w0 >= 136.0, "the column as wide as its child: \{w0}")
+  wide.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  let w1 = mid_w()
+  debug_assert(w1 >= 256.0, "and grows with it: \{w1}")
+  shadcn_parts::assert_craft(t, "table child cell")
+  t.dispose()
+}
+
+test "resizable_panels_shown_and_hidden" {
+  let on = signals::signal(true)
+  let sizes : signals::Signal[Array[Double]] = signals::signal_by([], same=fn(a : Array[Double], b : Array[Double]) -> Bool { a == b })
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <ui::Row width={400.0} height={200.0}>
+        <ResizablePanelGroup on_layout={fn(s : Array[Double]) -> Unit { sizes.set(s) }}>
+          <ResizablePanel>
+            <ui::Text text="One" />
+          </ResizablePanel>
+          <ResizableHandle label="First" />
+          <ui::Show when=>{ on.get() } at_once>
+            <ResizablePanel>
+              <ui::Text text="Two" />
+            </ResizablePanel>
+          </ui::Show>
+          <ui::Show when=>{ on.get() } at_once>
+            <ResizableHandle label="Second" />
+          </ui::Show>
+          <ResizablePanel>
+            <ui::Text text="Three" />
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      </ui::Row>
+    </ui::Col>
+  })
+  let drag_first = fn(by : Double) -> Double {
+    let h = shadcn_parts::need(t, "First", role=view::Role::Separator)
+    t.drag(h.x + 0.5, 100.0, h.x + 0.5 + by, 100.0)
+    shadcn_parts::run_ms(t, 100.0)
+    shadcn_parts::need(t, "First", role=view::Role::Separator).x - h.x
+  }
+  let seps = fn() -> Int { t.all(view::Role::Separator).length() }
+  for round in 0..<2 {
+    shadcn_parts::run_ms(t, 100.0)
+    debug_assert(seps() == 2, "\{round}: two handles")
+    let moved = drag_first(40.0)
+    debug_assert((moved - 40.0).abs() < 0.5, "\{round}: three panels, the first handle moves 40: \{moved}")
+    let s3 = sizes.get()
+    debug_assert(s3.length() == 3, "\{round}: three shares")
+    on.set(false)
+    shadcn_parts::run_ms(t, 100.0)
+    debug_assert(seps() == 1 && words_count(t, "Two") == 0, "\{round}: the middle panel and its handle gone")
+    let s2 = sizes.get()
+    debug_assert(s2.length() == 2 && (s2[0] + s2[1] - 100.0).abs() < 0.01, "\{round}: two shares filling the group: \{s2.length()}")
+    debug_assert((drag_first(-40.0) + 40.0).abs() < 0.5, "\{round}: two panels, the handle between them moves 40 back")
+    on.set(true)
+    shadcn_parts::run_ms(t, 100.0)
+    debug_assert(seps() == 2 && words_count(t, "Two") == 1, "\{round}: shown again once")
+    // The second handle stands between the second and third panels.
+    let h2 = shadcn_parts::need(t, "Second", role=view::Role::Separator)
+    let three0 = (match shadcn_parts::words_node(t, "Three") { Some(d) => d.x
+      None => -1.0 })
+    t.drag(h2.x + 0.5, 100.0, h2.x + 20.5, 100.0)
+    shadcn_parts::run_ms(t, 100.0)
+    let three1 = (match shadcn_parts::words_node(t, "Three") { Some(d) => d.x
+      None => -1.0 })
+    debug_assert(three1 > three0, "\{round}: the second handle moves the third panel: \{three0} -> \{three1}")
+  }
+  shadcn_parts::assert_craft(t, "resizable shown again")
+  t.dispose()
+}
+
+test "accordion_items_shown_and_hidden" {
+  let first = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} width={400.0}>
+      <Accordion type_={.Single} collapsible>
+        <ui::Show when=>{ first.get() }>
+          <AccordionItem value="a">
+            <AccordionTrigger label="First" />
+            <AccordionContent text="One." />
+          </AccordionItem>
+        </ui::Show>
+        <AccordionItem value="b">
+          <AccordionTrigger label="Second" />
+          <AccordionContent text="Two." />
+        </AccordionItem>
+        <AccordionItem value="c">
+          <AccordionTrigger label="Third" />
+          <AccordionContent text="Three." />
+        </AccordionItem>
+      </Accordion>
+    </ui::Col>
+  })
+  let border = shadcn_tokens::ShadcnTokens::new().palette.border
+  for round in 0..<2 {
+    shadcn_parts::run_ms(t, 100.0)
+    // A rule between each two standing now, none over the first.
+    debug_assert(rules(t, border, 300.0).length() == 2, "\{round}: three items, two rules")
+    let top = shadcn_parts::need(t, "First").y
+    debug_assert(rules(t, border, 300.0)[0].y > top, "\{round}: none over the first")
+    view::transition(fn() { first.set(false) })
+    shadcn_parts::run_ms(t, 600.0)
+    let r = rules(t, border, 300.0)
+    debug_assert(r.length() == 1, "\{round}: two items, one rule: \{r.length()}")
+    debug_assert(r[0].y > shadcn_parts::need(t, "Second").y, "\{round}: none over the item now first")
+    view::transition(fn() { first.set(true) })
+    shadcn_parts::run_ms(t, 600.0)
+    debug_assert(words_count(t, "First") == 1, "\{round}: shown again once")
+  }
+  shadcn_parts::assert_craft(t, "accordion shown again")
+  t.dispose()
+}

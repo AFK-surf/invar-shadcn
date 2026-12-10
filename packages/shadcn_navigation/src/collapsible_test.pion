@@ -1,0 +1,130 @@
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "collapsible_button_trigger_opens_and_closes_by_pointer_and_keys" {
+  for dark in [false, true] {
+    let open = signals::signal(false)
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} gap={8.0}>
+          <Collapsible open_by=>{ open.get() } on_open_change={fn(o : Bool) -> Unit { open.set(o) }} disabled_by=>{ off.get() }>
+            <CollapsibleTrigger>
+              <shadcn_actions::Button label="Toggle" variant={.Outline} />
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <ui::Text text="Hidden words" />
+              <shadcn_actions::Button label="Inside" />
+            </CollapsibleContent>
+          </Collapsible>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    // The Button claims the trigger: read out a disclosure, closed; the content not there.
+    debug_assert(t.get(view::Role::Button, label="Toggle").expanded == Some(false), "a closed disclosure")
+    debug_assert(shadcn_parts::words_node(t, "Hidden words") is None, "closed: no content")
+    debug_assert(t.query(view::Role::Button, label="Inside") is None, "closed: nothing of it read out or reached")
+    shadcn_parts::assert_craft(t, "closed dark=\{dark}")
+    t.click(view::Role::Button, label="Toggle")
+    debug_assert(open.get() && t.get(view::Role::Button, label="Toggle").expanded == Some(true), "a press opens it")
+    debug_assert(shadcn_parts::words_node(t, "Hidden words") is Some(_), "open: content there")
+    debug_assert(t.query(view::Role::Button, label="Inside") is Some(_), "open: its control there")
+    shadcn_parts::assert_craft(t, "open dark=\{dark}")
+    t.tab()
+    t.key(ui::key_enter)
+    debug_assert(!open.get(), "Enter closes it")
+    t.key(ui::key_space)
+    debug_assert(open.get(), "Space opens it")
+    off.set(true)
+    shadcn_parts::run_ms(t, 100.0)
+    // Disabled: the claimant itself disabled (read out so, no focus, at half), and no press changes it.
+    let b = t.get(view::Role::Button, label="Toggle")
+    debug_assert(b.disabled, "the trigger's Button read out disabled")
+    debug_assert(shadcn_parts::group_alpha_over(t, shadcn_parts::need(t, "Toggle")) == 0.5, "disabled:opacity-50")
+    t.click(view::Role::Button, label="Toggle")
+    debug_assert(open.get(), "disabled: no change")
+    t.key(ui::key_enter)
+    debug_assert(open.get(), "disabled: no key")
+    shadcn_parts::assert_craft(t, "disabled dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "collapsible_uncontrolled_default_open" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0}>
+        <Collapsible default_open>
+          <CollapsibleTrigger>
+            <shadcn_actions::Button label="More" variant={.Ghost} />
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <ui::Text text="Shown at first" />
+          </CollapsibleContent>
+        </Collapsible>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  debug_assert(shadcn_parts::words_node(t, "Shown at first") is Some(_), "default open")
+  t.click(view::Role::Button, label="More")
+  debug_assert(shadcn_parts::words_node(t, "Shown at first") is None, "closed by a press")
+  t.dispose()
+}
+
+test "collapsible_content_is_made_while_open_and_let_go_as_it_closes" {
+  // Radix unmounts a closed CollapsibleContent: what it holds is made as it opens, not kept while closed.
+  let open = signals::signal(false)
+  let made = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    collapsible_node(root, fn() -> Bool { open.get() }, fn(o : Bool) -> Unit { open.set(o) }, fn(c : view::View) -> Unit {
+      collapsible_trigger_node(c, fn(b : view::View) -> Unit { shadcn_actions::button_node(b, fn() -> String { "Toggle" }, fn() -> Unit { () }) })
+      collapsible_content_node(c, fn(k : view::View) -> Unit {
+        made.v = made.v + 1
+        k.words("Inside words")
+      })
+    })
+  })
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(made.v == 0, "closed: nothing made, \{made.v}")
+  open.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(made.v == 1, "made once as it opens, \{made.v}")
+  open.set(false)
+  shadcn_parts::run_ms(t, 50.0)
+  open.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(made.v == 2, "let go as it closed, made again as it opens: \{made.v}")
+  t.dispose()
+}
+
+test "collapsible_trigger_label_shorthand_is_a_button" {
+  let open = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0}>
+        <Collapsible open_by=>{ open.get() } on_open_change={fn(o : Bool) -> Unit { open.set(o) }}>
+          <CollapsibleTrigger label="Show more" />
+          <CollapsibleContent>
+            <ui::Text text="More" />
+          </CollapsibleContent>
+        </Collapsible>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::run_ms(t, 50.0)
+  // Its words drawn (a ghost Button of the default size), read out a disclosure.
+  match shadcn_parts::words_node(t, "Show more") {
+    Some(w) => debug_assert(w.w > 0.0 && w.h > 0.0, "the label drawn")
+    None => debug_assert(false, "the label drawn\n\{shadcn_parts::dump(t)}")
+  }
+  let b = shadcn_parts::need(t, "Show more")
+  debug_assert(b.h == 32.0, "a Button of the default size: \{b.h}")
+  t.click(view::Role::Button, label="Show more")
+  debug_assert(open.get() && t.get(view::Role::Button, label="Show more").expanded == Some(true), "pressed, it opens")
+  shadcn_parts::assert_craft(t, "collapsible shorthand")
+  t.dispose()
+}

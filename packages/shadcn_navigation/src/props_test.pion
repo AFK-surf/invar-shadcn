@@ -1,0 +1,130 @@
+// Props said as values that change (`x_by`): the look, and what is read out, follow each change (gen_facade.py's props
+// rule).
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn has_words(t : ui::Tester, w : String) -> Bool {
+  shadcn_parts::words_node(t, w) is Some(_)
+}
+
+test "navigation_words_followed_as_they_change" {
+  let n = signals::signal(1)
+  let say = fn(w : String) -> String { "\{w} \{n.get()}" }
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={448.0}>
+        <Tabs default_value="a">
+          <TabsList label_by=>{ say("List") }>
+            <TabsTrigger value="a" label_by=>{ say("Tab") } />
+          </TabsList>
+          <TabsContent value="a" text_by=>{ say("Panel") } label_by=>{ say("Region") } />
+        </Tabs>
+        <Accordion type_={.Single} default_value={["x"]}>
+          <AccordionItem value="x">
+            <AccordionTrigger label="Question" />
+            <AccordionContent text_by=>{ say("Answer") } />
+          </AccordionItem>
+        </Accordion>
+        <Collapsible>
+          <CollapsibleTrigger label_by=>{ say("More") } />
+        </Collapsible>
+        <Breadcrumb label_by=>{ say("Trail") }>
+          <BreadcrumbList>
+            <BreadcrumbItem>
+              <BreadcrumbLink label="Home" href_by=>{ say("/home") } />
+            </BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
+        <Pagination total={3} label_by=>{ say("Pages") }>
+          <PaginationContent>
+            <PaginationItem>
+              <PaginationPrevious text_by=>{ say("Back") } />
+            </PaginationItem>
+            <PaginationItem>
+              <PaginationLink page={1} label_by=>{ say("One") } />
+            </PaginationItem>
+            <PaginationItem>
+              <PaginationNext text_by=>{ say("On") } />
+            </PaginationItem>
+          </PaginationContent>
+        </Pagination>
+        <ui::Row width={300.0} height={60.0}>
+          <ResizablePanelGroup>
+            <ResizablePanel />
+            <ResizableHandle label_by=>{ say("Split") } />
+            <ResizablePanel />
+          </ResizablePanelGroup>
+        </ui::Row>
+        <Table label_by=>{ say("Invoices") }>
+          <TableCaption text_by=>{ say("Caption") } />
+          <TableHeader>
+            <TableRow>
+              <TableHead text_by=>{ say("Head") } />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            <TableRow>
+              <TableCell text_by=>{ say("Cell") } />
+            </TableRow>
+          </TableBody>
+        </Table>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, h=1000.0)
+  for k in [1, 2] {
+    if k == 2 {
+      n.set(2)
+      shadcn_parts::run_ms(t, 100.0)
+    }
+    for w in ["Tab", "Panel", "Answer", "More", "Back", "One", "On", "Caption", "Head", "Cell"] {
+      debug_assert(has_words(t, "\{w} \{k}"), "\{w} drawn as \{k}\n\{shadcn_parts::dump(t)}")
+    }
+    debug_assert(t.query(view::Role::TabList, label="List \{k}") is Some(_), "the list read out as \{k}")
+    debug_assert(t.query(view::Role::TabPanel, label="Region \{k}") is Some(_), "the panel read out as \{k}")
+    debug_assert(t.query(view::Role::Navigation, label="Trail \{k}") is Some(_), "the trail read out as \{k}")
+    debug_assert(t.query(view::Role::Navigation, label="Pages \{k}") is Some(_), "the pages read out as \{k}")
+    debug_assert(t.query(view::Role::Separator, label="Split \{k}") is Some(_), "the handle read out as \{k}")
+    debug_assert(t.query(view::Role::Table, label="Invoices \{k}") is Some(_), "the table read out as \{k}")
+  }
+  t.dispose()
+}
+
+test "navigation_looks_followed_as_they_change" {
+  let medium = signals::signal(false)
+  let ghost = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={448.0}>
+        <Collapsible>
+          <CollapsibleTrigger label="Toggle" variant_by=>{ if ghost.get() { .Ghost } else { .Outline } } />
+        </Collapsible>
+        <Table>
+          <TableBody>
+            <TableRow>
+              <TableCell text="INV001" medium_by=>{ medium.get() } />
+            </TableRow>
+          </TableBody>
+        </Table>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::run_ms(t, 100.0)
+  let weight = fn() -> Int {
+    match shadcn_parts::words_node(t, "INV001") {
+      Some(d) => d.words_look.weight
+      None => -1
+    }
+  }
+  debug_assert(weight() == 400, "a cell's words at normal weight: \{weight()}")
+  debug_assert(shadcn_parts::need(t, "Toggle").edge.1 == 0L, "a ghost Button: no edge")
+  medium.set(true)
+  ghost.set(false)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(weight() == 500, "`font-medium` followed: \{weight()}")
+  debug_assert(shadcn_parts::need(t, "Toggle").edge.1 != 0L, "an outline Button: its edge")
+  t.dispose()
+}

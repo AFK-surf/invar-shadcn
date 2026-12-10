@@ -1,8 +1,114 @@
-// The navigation components' parity cases: none yet (see scripts/shadcn_cases.mjs). Their Invar twins go in
-// packages/shadcn_shots/src/parity_navigation.pion.
+// The navigation components' parity cases (Tabs, ...): see scripts/shadcn_cases.mjs for what a case says. Their Invar
+// twins are in packages/shadcn_shots/src/parity_navigation.pion.
 
-export const CASES = {};
+const LIST = '[data-slot=tabs-list]';
+const TABS = '[data-slot=tabs]';
+const LIST_CELL = [360, 64];
+const trig = (example, text) => ({ example, sel: '[data-slot=tabs-trigger]', text });
+const tabsCases = [
+  { id: 'basic', cell: LIST_CELL, find: { example: 'Basic', sel: LIST } },
+  { id: 'line', cell: LIST_CELL, find: { example: 'Line', sel: LIST } },
+  { id: 'disabled', cell: LIST_CELL, find: { example: 'Disabled', sel: LIST } },
+  { id: 'icons', cell: LIST_CELL, find: { example: 'With Icons', sel: LIST } },
+  { id: 'icon-only', cell: LIST_CELL, find: { example: 'Icon Only', sel: LIST } },
+  { id: 'multiple', cell: LIST_CELL, find: { example: 'Multiple', sel: LIST } },
+  { id: 'line-disabled', cell: LIST_CELL, find: { example: 'Line Disabled', sel: LIST } },
+  { id: 'hover', cell: LIST_CELL, find: { example: 'Multiple', sel: LIST }, steps: [{ hover: trig('Multiple', 'Analytics') }, { wait: 300 }] },
+  { id: 'focus', cell: LIST_CELL, find: { example: 'Multiple', sel: LIST }, steps: [{ focus: trig('Multiple', 'Overview') }, { wait: 300 }] },
+  { id: 'line-focus', cell: LIST_CELL, find: { example: 'Line', sel: LIST }, steps: [{ focus: trig('Line', 'Overview') }, { wait: 300 }] },
+  {
+    id: 'chosen', cell: LIST_CELL, find: { example: 'Multiple', sel: LIST },
+    steps: [{ click: trig('Multiple', 'Reports') }, { wait: 300 }],
+  },
+  { id: 'content', cell: [440, 160], find: { example: 'With Content', sel: TABS } },
+  { id: 'line-content', cell: [440, 160], find: { example: 'Line With Content', sel: TABS } },
+  { id: 'vertical', cell: [440, 160], find: { example: 'Vertical', sel: TABS } },
+];
+
+const ACC = '[data-slot=accordion]';
+const accTrig = (example, text) => ({ example, sel: '[data-slot=accordion-trigger]', text });
+const accordionCases = [
+  { id: 'basic', cell: [560, 200], find: { example: 'Basic', sel: ACC } },
+  {
+    id: 'basic-open', cell: [560, 240], find: { example: 'Basic', sel: ACC },
+    steps: [{ click: accTrig('Basic', 'Is it accessible?') }, { wait: 500 }],
+  },
+  { id: 'hover', cell: [560, 200], find: { example: 'Basic', sel: ACC }, steps: [{ hover: accTrig('Basic', 'Is it styled?') }, { wait: 300 }] },
+  { id: 'focus', cell: [560, 200], find: { example: 'Basic', sel: ACC }, steps: [{ focus: accTrig('Basic', 'Is it accessible?') }, { wait: 300 }] },
+  {
+    id: 'disabled', cell: [560, 200], find: { example: 'Basic', sel: ACC }, forced: 'disabled attribute on the second header',
+    steps: [{ eval: "window.__find({ example: 'Basic', sel: '[data-slot=accordion-trigger]', text: 'Is it styled?' }).setAttribute('disabled', '')" }, { wait: 300 }],
+  },
+  {
+    id: 'multiple-open', cell: [560, 560], find: { example: 'Multiple', sel: ACC },
+    steps: [
+      { click: { example: 'Multiple', sel: '[data-slot=accordion-trigger]', nth: 0 } }, { wait: 400 },
+      { click: { example: 'Multiple', sel: '[data-slot=accordion-trigger]', nth: 1 } }, { wait: 500 },
+    ],
+  },
+];
+
+const collapsibleCases = [
+  { id: 'settings', cell: [400, 260], find: { example: 'Settings', sel: '[data-slot=card]' } },
+  {
+    id: 'settings-open', cell: [400, 300], find: { example: 'Settings', sel: '[data-slot=card]' },
+    steps: [{ click: { example: 'Settings', sel: '[data-slot=collapsible-trigger]' } }, { wait: 300 }],
+  },
+];
+
+const BC = '[data-slot=breadcrumb]';
+const breadcrumbCases = [
+  { id: 'basic', cell: [360, 64], find: { example: 'Basic', sel: BC } },
+  { id: 'ellipsis', cell: [360, 64], find: { example: 'With Link', sel: BC } },
+  { id: 'hover', cell: [360, 64], find: { example: 'Basic', sel: BC }, steps: [{ hover: { example: 'Basic', sel: '[data-slot=breadcrumb-link]', text: 'Components' } }, { wait: 300 }] },
+];
+
+const PG = '[data-slot=pagination]';
+const pgLink = (example, text) => ({ example, sel: '[data-slot=pagination-link]', text });
+const paginationCases = [
+  { id: 'basic', cell: [440, 72], find: { example: 'Basic', sel: '[data-slot=pagination-content]' } },
+  { id: 'simple', cell: [440, 72], find: { example: 'Simple', sel: '[data-slot=pagination-content]' } },
+  { id: 'hover', cell: [440, 72], find: { example: 'Basic', sel: '[data-slot=pagination-content]' }, steps: [{ hover: pgLink('Basic', '3') }, { wait: 300 }] },
+  { id: 'focus', cell: [440, 72], find: { example: 'Basic', sel: '[data-slot=pagination-content]' }, steps: [{ focus: pgLink('Basic', '1') }, { wait: 300 }] },
+];
+
+const SA = '[data-slot=scroll-area]';
+const scrollCases = [
+  { id: 'vertical', cell: [240, 320], find: { example: 'Vertical', sel: SA } },
+  { id: 'vertical-hover', cell: [240, 320], find: { example: 'Vertical', sel: SA }, steps: [{ hover: true }, { wait: 400 }] },
+  {
+    id: 'vertical-scrolled', cell: [240, 320], find: { example: 'Vertical', sel: SA }, forced: 'scrolled 200 points by script',
+    steps: [{ eval: "document.querySelector('[data-slot=scroll-area-viewport]').scrollTop = 200" }, { hover: true }, { wait: 400 }],
+  },
+];
+
+const RG = '[data-slot=resizable-panel-group]';
+const resizableCases = [
+  { id: 'horizontal', cell: [400, 240], find: { example: 'Horizontal', sel: RG } },
+  { id: 'vertical', cell: [400, 240], find: { example: 'Vertical', sel: RG } },
+  { id: 'with-handle', cell: [400, 240], find: { example: 'With Handle', sel: RG } },
+  { id: 'focus', cell: [400, 240], find: { example: 'With Handle', sel: RG }, steps: [{ focus: { example: 'With Handle', sel: '[role=separator]' } }, { wait: 300 }] },
+];
+
+const TB = '[data-slot=table-container]';
+const tableCases = [
+  { id: 'basic', cell: [420, 400], find: { example: 'Basic', sel: TB } },
+  { id: 'footer', cell: [420, 440], find: { example: 'With Footer', sel: TB } },
+  { id: 'simple', cell: [420, 200], find: { example: 'Simple', sel: TB } },
+  { id: 'hover', cell: [420, 200], find: { example: 'Simple', sel: TB }, steps: [{ hover: { example: 'Simple', sel: 'td', text: 'Marc Rodriguez' } }, { wait: 300 }] },
+];
+
+export const CASES = {
+  tabs: { example: 'tabs-example', cases: tabsCases },
+  accordion: { example: 'accordion-example', cases: accordionCases },
+  collapsible: { example: 'collapsible-example', cases: collapsibleCases },
+  breadcrumb: { example: 'breadcrumb-example', cases: breadcrumbCases },
+  pagination: { example: 'pagination-example', cases: paginationCases },
+  'scroll-area': { example: 'scroll-area-example', cases: scrollCases },
+  resizable: { example: 'resizable-example', cases: resizableCases },
+  table: { example: 'table-example', cases: tableCases },
+};
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its
 // docs/parity/<wave>.md take them in.
-export const WAVES = {};
+export const WAVES = {"navigation": ["tabs", "accordion", "collapsible", "breadcrumb", "pagination", "scroll-area", "resizable", "table"]};

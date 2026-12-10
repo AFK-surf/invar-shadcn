@@ -1,0 +1,154 @@
+// Parts on their way out (a `ui::Show` without `at_once`, closed inside a told `view::transition`, so it leaves over
+// frames): from the first frame of their leaving they are read as gone, `place_of` with `count` and `in_order`.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn rules_of(t : ui::Tester, w : Double) -> Array[view::Drawn] {
+  let ink = shadcn_tokens::ShadcnTokens::new().palette.border
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.ground == ink && d.h == 1.0 && d.w >= w {
+      out.push(d)
+    }
+  }
+  out
+}
+
+test "accordion_first_item_leaving_leaves_no_rule_over_the_next" {
+  let first = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} width={400.0}>
+      <Accordion type_={.Single} collapsible>
+        <ui::Show when=>{ first.get() }>
+          <AccordionItem value="a">
+            <AccordionTrigger label="First" />
+          </AccordionItem>
+        </ui::Show>
+        <AccordionItem value="b">
+          <AccordionTrigger label="Second" />
+        </AccordionItem>
+      </Accordion>
+    </ui::Col>
+  })
+  shadcn_parts::run_ms(t, 100.0)
+  view::transition(fn() { first.set(false) })
+  t.frame(ms=16.0)
+  let second = shadcn_parts::need(t, "Second")
+  for r in rules_of(t, 300.0) {
+    debug_assert(r.y + r.h < second.y - 0.5 || r.y > second.y + second.h, "leaving, the first takes the rule over the second with it")
+  }
+  t.dispose()
+}
+
+test "table_first_row_leaving_leaves_no_rule_under_the_last" {
+  let first = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} width={448.0}>
+      <Table>
+        <TableBody>
+          <ui::Show when=>{ first.get() }>
+            <TableRow>
+              <TableCell text="A" />
+            </TableRow>
+          </ui::Show>
+          <TableRow>
+            <TableCell text="B" />
+          </TableRow>
+          <TableRow>
+            <TableCell text="C" />
+          </TableRow>
+        </TableBody>
+      </Table>
+    </ui::Col>
+  }, w=480.0)
+  shadcn_parts::run_ms(t, 100.0)
+  view::transition(fn() { first.set(false) })
+  t.frame(ms=16.0)
+  let c = shadcn_parts::need(t, "C", role=view::Role::Cell)
+  for r in rules_of(t, 300.0) {
+    debug_assert(r.y < c.y + c.h - 0.5, "leaving, the first row leaves C the last: no rule under it")
+  }
+  t.dispose()
+}
+
+test "resizable_panel_before_a_handle_leaving_leaves_the_next_handle_on_the_panels_beside_it" {
+  // A | First | B | Second | C, A and First on their way out: while they leave, Second trades B's and C's shares.
+  let first = signals::signal(true)
+  let sizes : signals::Signal[Array[Double]] = signals::signal_by([], same=fn(a : Array[Double], b : Array[Double]) -> Bool { a == b })
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <ui::Row width={300.0} height={100.0}>
+        <ResizablePanelGroup on_layout={fn(s : Array[Double]) -> Unit { sizes.set(s) }}>
+          <ui::Show when=>{ first.get() }>
+            <ResizablePanel default_size={20.0}>
+              <ui::Text text="A" />
+            </ResizablePanel>
+          </ui::Show>
+          <ui::Show when=>{ first.get() }>
+            <ResizableHandle label="First" />
+          </ui::Show>
+          <ResizablePanel default_size={30.0}>
+            <ui::Text text="B" />
+          </ResizablePanel>
+          <ResizableHandle label="Second" />
+          <ResizablePanel default_size={50.0}>
+            <ui::Text text="C" />
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      </ui::Row>
+    </ui::Col>
+  })
+  shadcn_parts::run_ms(t, 100.0)
+  view::transition(fn() { first.set(false) })
+  t.frame(ms=16.0)
+  let b0 = match shadcn_parts::words_node(t, "C") { Some(d) => d.x
+    None => -1.0 }
+  let h = shadcn_parts::need(t, "Second", role=view::Role::Separator)
+  t.drag(h.x + 0.5, 50.0, h.x + 30.5, 50.0)
+  t.frame(ms=16.0)
+  let s = sizes.get()
+  let b1 = match shadcn_parts::words_node(t, "C") { Some(d) => d.x
+    None => -1.0 }
+  debug_assert(s.length() == 2, "while A leaves, two panels share the group: \{s.length()}")
+  debug_assert(b1 > b0, "Second moves C, the panel after it: \{b0} -> \{b1}")
+  t.dispose()
+}
+
+test "accordion_first_open_item_leaving_leaves_one_rule" {
+  // Several open, the first on its way out: from its first frame of leaving, one rule between the two that stay.
+  let show_a = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <Accordion type_={.Multiple} default_value={["a", "b"]}>
+          <ui::Show when=>{ show_a.get() }>
+            <AccordionItem value="a">
+              <AccordionTrigger label="First" />
+              <AccordionContent text="One." />
+            </AccordionItem>
+          </ui::Show>
+          <AccordionItem value="b">
+            <AccordionTrigger label="Second" />
+            <AccordionContent text="Two." />
+          </AccordionItem>
+          <AccordionItem value="c">
+            <AccordionTrigger label="Third" />
+            <AccordionContent text="Three." />
+          </AccordionItem>
+        </Accordion>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::run_ms(t, 300.0)
+  view::transition(fn() { show_a.set(false) })
+  t.frame(ms=16.0)
+  debug_assert(rules_of(t, 300.0).length() == 1, "leaving: one rule: \{rules_of(t, 300.0).length()}")
+  shadcn_parts::run_ms(t, 600.0)
+  debug_assert(rules_of(t, 300.0).length() == 1, "gone: one rule")
+  debug_assert(t.get(view::Role::Button, label="Second").expanded == Some(true), "Second still open")
+  t.dispose()
+}

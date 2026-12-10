@@ -1,0 +1,304 @@
+// Pagination: shadcn/ui's `<Pagination>` and its parts (`PaginationContent`, `PaginationItem`, `PaginationLink`,
+// `PaginationPrevious`, `PaginationNext`, `PaginationEllipsis`). A row of page links in the middle of its line, each a
+// ghost icon button (the current page an outline one), the previous and next links with a chevron and their words,
+// an ellipsis where pages are left out. Behaviour is `headless::pagination`: which page is current is its caller's
+// (`page` of `total`), a page link pressed (the pointer, Enter, Space) goes to its page, the previous and next links
+// step (and take no press at the ends); the links one Tab stop, ← → Home End among them.
+
+import "headless"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// What a pagination's parts read of it.
+struct PaginationInfo {
+  pg : Option[headless::Pagination]
+}
+
+fn no_pagination() -> PaginationInfo {
+  PaginationInfo::{ pg: None }
+}
+
+fn same_pagination(a : PaginationInfo, b : PaginationInfo) -> Bool {
+  match (a.pg, b.pg) {
+    (Some(x), Some(y)) => physical_equal(x, y)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let pagination_ctx : ui::Context[PaginationInfo] = ui::Context::new(no_pagination, same=same_pagination)
+
+/// A pagination in `parent` (a navigation landmark called `label`, its content in the middle of its line: `mx-auto
+/// flex w-full justify-center`): page `page` of `total` current, `on_change` told the page a link goes to.
+pub fn pagination_node(
+  parent : view::View,
+  total : () -> Int,
+  page : () -> Int,
+  on_change : (Int) -> Unit,
+  content : (view::View) -> Unit,
+  label~ : () -> String = fn() -> String { "pagination" },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  headless::pagination(parent, total, page, on_change, fn(v : view::View, pg : headless::Pagination) -> Unit {
+    pagination_ctx.provide_is(v, PaginationInfo::{ pg: Some(pg) })
+    v.row(true).shrink(0.0).fills_across(true).lies_along(view::Lies::Middle)
+    content(v)
+  }, label=label, disabled=disabled, loc=loc)
+}
+
+/// The content of the pagination in `parent`: its items in a row, `gap-0.5` apart.
+pub fn pagination_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(c : view::View) -> Unit {
+    c
+    .row(true)
+    .shrink(0.0)
+    .lines_up(Some(view::Along::Middle))
+    .gap(fn() -> Double { shadcn_tokens::scale(c).navigation.pagination.gap })
+    content(c)
+  })
+}
+
+/// An item of the content in `parent`: what `content` makes.
+pub fn pagination_item_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(i : view::View) -> Unit {
+    i.shrink(0.0)
+    content(i)
+  })
+}
+
+/// How a pagination link is drawn: shadcn's button of `variant` at `size`, its words and icons beside them, its
+/// padding at the start and the end (`pl-1.5!`, `pr-1.5!` beside a chevron).
+fn link_look(
+  v : view::View,
+  variant : () -> shadcn_actions::ButtonVariant,
+  size : shadcn_actions::ButtonSize,
+  hovered : () -> Bool,
+  focus_shown : () -> Bool,
+  disabled : () -> Bool,
+  words : () -> String,
+  icon_start : Option[String],
+  icon_end : Option[String],
+) -> Unit {
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+  let m = fn() -> shadcn_tokens::ButtonSize { shadcn_actions::button_size_of(t().scale.actions.button, size) }
+  let s = fn() -> shadcn_tokens::PaginationScale { t().scale.navigation.pagination }
+  let border = fn() -> Double { t().scale.border }
+  let radius = fn() -> Double { t().r(m().radius) }
+  let paint = fn() -> shadcn_actions::ButtonPaint {
+    shadcn_actions::button_paint(t(), variant(), hovered() && !disabled(), focus_shown(), false)
+  }
+  let ground = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().ground }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
+  let ink = fn() -> Int64 { paint().ink }
+  let icon_only = size.icon_only()
+  shadcn_parts::press_nudge(v, fn() -> Bool { !disabled() })
+  v
+  .row(true)
+  .center()
+  .shrink(0.0)
+  .height(fn() -> Option[Double] { Some(m().height) })
+  .min_width(fn() -> Option[Double] { Some(m().height) })
+  .padding(fn() -> (Double, Double, Double, Double) {
+    let b = border()
+    if icon_only {
+      (b, 0.0, b, 0.0)
+    } else {
+      let sc = m()
+      (
+        b + if icon_start is Some(_) { s().chevron_pad } else { sc.pad_x },
+        0.0,
+        b + if icon_end is Some(_) { s().chevron_pad } else { sc.pad_x },
+        0.0,
+      )
+    }
+  })
+  .gap(fn() -> Double { m().gap })
+  .radius(radius)
+  .edge(fn() -> (Double, Int64) { (border(), paint().edge) })
+  .group_alpha(fn() -> Double { if disabled() { t().scale.disabled_alpha } else { 1.0 } })
+  shadcn_parts::focus_ring(v, focus_shown)
+  // `bg-clip-padding`: the ground one edge in.
+  v.box(fn(fill : view::View) -> Unit {
+    fill
+    .over(true)
+    .points(false)
+    .margin(fn() -> (Double, Double, Double, Double) {
+      let k = border()
+      (k, k, k, k)
+    })
+    .radius(fn() -> Double { shadcn_parts::dmax(0.0, radius() - border()) })
+    .ground(ground)
+  })
+  // `currentColor`: an icon or a child made in it takes the words' colour.
+  shadcn_parts::provide_text_ink(v, ink)
+  let glyph = fn(name : String) -> Unit {
+    shadcn_parts::lucide(v, name, signals::untracked(fn() -> Double { m().icon }))
+    ()
+  }
+  match icon_start {
+    Some(n) => glyph(n)
+    None => ()
+  }
+  v.box(fn(w : view::View) -> Unit {
+    let step = signals::untracked(fn() -> shadcn_tokens::TextStep { m().text })
+    w.words(words, look=shadcn_parts::text_look(step, weight=shadcn_parts::tokens_weight(w))).ink(ink).shrink(0.0)
+    ()
+  })
+  match icon_end {
+    Some(n) => glyph(n)
+    None => ()
+  }
+}
+
+/// The link to page `page` in `parent` (a ghost icon button, an outline one while it is the current page; its words
+/// the page's number unless `label` says others), read out "Page N".
+pub fn pagination_link_node(parent : view::View, page : Int, label? : () -> String, loc~ : String = "") -> view::View {
+  let info = pagination_ctx.untracked(parent)
+  let words = match label {
+    Some(f) => f
+    None => fn() -> String { page.to_string() }
+  }
+  match info.pg {
+    Some(pg) =>
+    pg.page_button(parent, page, fn(v : view::View, active : () -> Bool) -> Unit {
+      link_look(v, fn() -> shadcn_actions::ButtonVariant { if active() { .Outline } else { .Ghost } }, .Icon, fn() -> Bool { v.pointed() }, fn() -> Bool { v.focus_shown() }, fn() -> Bool { !v.takes_input() }, words, None, None)
+    }, loc=loc)
+    None =>
+    parent.box(loc=loc, fn(v : view::View) -> Unit {
+      link_look(v, fn() -> shadcn_actions::ButtonVariant { .Ghost }, .Icon, fn() -> Bool { false }, fn() -> Bool { false }, fn() -> Bool { false }, words, None, None)
+    })
+  }
+}
+
+/// The link to the previous page in `parent`: a ghost button, a left chevron before its words (`text`, "Previous"),
+/// read out "Go to previous page"; no press on the first page.
+pub fn pagination_previous_node(parent : view::View, text~ : () -> String = fn() -> String { "Previous" }, loc~ : String = "") -> view::View {
+  step_link(parent, true, text, loc)
+}
+
+/// The link to the next page in `parent`: a ghost button, its words (`text`, "Next") before a right chevron, read out
+/// "Go to next page"; no press on the last page.
+pub fn pagination_next_node(parent : view::View, text~ : () -> String = fn() -> String { "Next" }, loc~ : String = "") -> view::View {
+  step_link(parent, false, text, loc)
+}
+
+fn step_link(parent : view::View, back : Bool, text : () -> String, loc : String) -> view::View {
+  let info = pagination_ctx.untracked(parent)
+  let start = if back { Some("chevron-left") } else { None }
+  let end = if back { None } else { Some("chevron-right") }
+  let look = fn(v : view::View, b : headless::Button) -> Unit {
+    link_look(v, fn() -> shadcn_actions::ButtonVariant { .Ghost }, .Default, fn() -> Bool { b.hovered() }, fn() -> Bool { b.focus_shown() }, fn() -> Bool { b.disabled() }, text, start, end)
+  }
+  let label = fn() -> String { if back { "Go to previous page" } else { "Go to next page" } }
+  match info.pg {
+    Some(pg) => if back { pg.prev_button(parent, look, label=label, loc=loc) } else { pg.next_button(parent, look, label=label, loc=loc) }
+    None => headless::button(parent, label, fn(_v : view::View) -> Unit { () }, look, loc=loc)
+  }
+}
+
+/// The ellipsis in `parent` where pages are left out: a `size-8` box, an ellipsis (`size-4`) in its middle, read out
+/// as nothing.
+pub fn pagination_ellipsis_node(parent : view::View, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(e : view::View) -> Unit {
+    let s = fn() -> shadcn_tokens::PaginationScale { shadcn_tokens::scale(e).navigation.pagination }
+    e
+    .shrink(0.0)
+    .center()
+    .width(fn() -> Option[Double] { Some(s().ellipsis_box) })
+    .height(fn() -> Option[Double] { Some(s().ellipsis_box) })
+    .points(false)
+    shadcn_parts::lucide(e, "ellipsis", signals::untracked(s).ellipsis_icon, ink=fn() -> Int64 { shadcn_tokens::palette(e).foreground })
+    ()
+  })
+}
+
+/// `<Pagination total={10} default_page={2}>…</Pagination>`; controlled: `page={2}` or `page_by=>{ page.get() }`, with
+/// `on_page_change={fn(p : Int) -> Unit { page.set(p) }}`; `disabled`: no link takes a press, a key or the focus.
+pub fn Pagination(
+  parent : view::View,
+  total~ : Int = 1,
+  total_by? : () -> Int,
+  page? : Int,
+  page_by? : () -> Int,
+  default_page~ : Int = 1,
+  on_page_change~ : (Int) -> Unit = fn(_p : Int) -> Unit { () },
+  into label~ : view::Live[String] = .Is("pagination"),
+  label_by? : () -> String,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let (now, change) = match shadcn_parts::opt_getter(page, page_by) {
+    Some(f) => (f, on_page_change)
+    None => {
+      let own = signals::signal(default_page)
+      (
+        fn() -> Int { own.get() },
+        fn(p : Int) -> Unit {
+          own.set(p)
+          on_page_change(p)
+        },
+      )
+    }
+  }
+  let total_f = match total_by {
+    Some(f) => f
+    None => fn() -> Int { total }
+  }
+  pagination_node(
+    parent,
+    total_f,
+    now,
+    change,
+    children_or_none(children),
+    label=shadcn_parts::live_getter(label, label_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    loc=loc,
+  )
+}
+
+/// `<PaginationContent>…</PaginationContent>`
+pub fn PaginationContent(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  pagination_content_node(parent, children_or_none(children), loc=loc)
+}
+
+/// `<PaginationItem>…</PaginationItem>`
+pub fn PaginationItem(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  pagination_item_node(parent, children_or_none(children), loc=loc)
+}
+
+/// `<PaginationLink page={2} />` (the current page drawn as `isActive`; `label`: its words, the page's number where
+/// none).
+pub fn PaginationLink(
+  parent : view::View,
+  page~ : Int,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  loc~ : String = "",
+) -> view::View {
+  let name = shadcn_parts::live_getter(label, label_by)
+  pagination_link_node(parent, page, label=fn() -> String {
+    let n = name()
+    if n == "" { page.to_string() } else { n }
+  }, loc=loc)
+}
+
+/// `<PaginationPrevious />`
+pub fn PaginationPrevious(parent : view::View, into text~ : view::Live[String] = .Is("Previous"), text_by? : () -> String, loc~ : String = "") -> view::View {
+  pagination_previous_node(parent, text=shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<PaginationNext />`
+pub fn PaginationNext(parent : view::View, into text~ : view::Live[String] = .Is("Next"), text_by? : () -> String, loc~ : String = "") -> view::View {
+  pagination_next_node(parent, text=shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<PaginationEllipsis />`
+pub fn PaginationEllipsis(parent : view::View, loc~ : String = "") -> view::View {
+  pagination_ellipsis_node(parent, loc=loc)
+}
