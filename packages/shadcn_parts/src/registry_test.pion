@@ -218,3 +218,56 @@ test "an_entry_on_its_way_out_is_read_as_gone" {
 fn shadcn_parts_settle(t : ui::Tester) -> Unit {
   run_ms(t, 400.0)
 }
+
+/// What every reading of a registry agrees on in a frame: each staying owner's `place_of` is its entry's index in
+/// `in_order`, `count` is that list's length, and an owner on its way out is at -1.
+fn places_agree(reg : Registry[String], owners : Array[(String, view::View)]) -> Unit {
+  let order = reg.in_order()
+  debug_assert(reg.count() == order.length(), "count \{reg.count()} against \{order.length()} in order")
+  for o in owners {
+    let (name, v) = o
+    let mut at = -1
+    for i in 0..<order.length() {
+      if order[i] == name {
+        at = i
+      }
+    }
+    debug_assert(reg.place_of(v) == at, "\{name}: place_of \{reg.place_of(v)}, in order at \{at}")
+  }
+}
+
+test "the_first_on_its_way_out_moves_every_other_up_in_the_same_frame" {
+  let reg : Registry[String] = Registry::new()
+  let on = signals::signal(true)
+  let owners : Array[(String, view::View)] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(holder : view::View) -> Unit {
+      holder.show(fn() -> Bool { on.get() }, fn(v : view::View) -> Unit {
+        v.box(fn(e : view::View) -> Unit {
+          e.height(4.0)
+          owners.push(("a", e))
+          reg.add(e, "a")
+        })
+      }, leave=600.0)
+      for name in ["b", "c"] {
+        holder.box(fn(e : view::View) -> Unit {
+          e.height(4.0)
+          owners.push((name, e))
+          reg.add(e, name)
+        })
+      }
+    })
+  })
+  t.frame()
+  places_agree(reg, owners)
+  view::transition(fn() { on.set(false) })
+  t.frame(ms=16.0)
+  // Its way out's first frame: b and c already at 0 and 1, every reading in step.
+  places_agree(reg, owners)
+  debug_assert(reg.place_of(owners[1].1) == 0 && reg.place_of(owners[2].1) == 1, "moved up at once")
+  for _i in 0..<10 {
+    t.frame(ms=16.0)
+    places_agree(reg, owners)
+  }
+  t.dispose()
+}

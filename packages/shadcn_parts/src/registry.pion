@@ -17,21 +17,20 @@ pub struct Registry[T] {
   priv items : Array[(Int, T, view::View)]
   priv rev : signals::Signal[Int]
   priv next : signals::Ref[Int]
-  // The entries in the tree's order, worked out again only as one comes or goes or an owner's place changes.
+  // The entries in the tree's order, and each owner's place in it, worked out again only as one comes or goes, starts
+  // leaving, or an owner's place changes; read when asked, so whatever is read in a frame is of that frame.
   priv order : signals::Computed[Ordered[T]]
-  // Each owner's place in that order (by its node's index: its generation, its place), told it in the tree's
-  // structured pass once the frame's parts are made, so a part reading its own place wakes only as that changes.
-  priv places : collections::OrderedMap[Int, (Int, signals::Signal[Int])]
-  // What tells the places (the entry whose node holds it, and what stops it).
-  priv telling : signals::Ref[Option[(Int, () -> Unit)]]
+  // Each owner's place read from that order (by its node's index: its generation, its place): a part reading its own
+  // place wakes only as that changes.
+  priv places : collections::OrderedMap[Int, (Int, signals::Computed[Int])]
   // How many times the order was worked out (what the tests count).
   priv sorts : signals::Ref[Int]
 }
 
-/// The entries in the tree's order (`version`: the count of times it was worked out).
+/// The entries in the tree's order, and each owner's place in it (by its node's index: its generation, its place).
 struct Ordered[T] {
   list : Array[(T, view::View)]
-  version : Int
+  place : collections::OrderedMap[Int, (Int, Int)]
 }
 
 /// None kept.
@@ -42,9 +41,17 @@ pub fn Registry::new[T]() -> Registry[T] {
   let order = signals::computed_ref(fn(_was : Option[Ordered[T]]) -> Ordered[T] {
     rev.get()
     sorts.v = sorts.v + 1
-    Ordered::{ list: in_tree_order(staying(items)), version: sorts.v }
+    let list = in_tree_order(staying(items))
+    let place : collections::OrderedMap[Int, (Int, Int)] = collections::ordered_map_new()
+    for i in 0..<list.length() {
+      let id = list[i].1.id()
+      collections::ordered_map_set_mapkey(place, id.at, (id.gen, i))
+    }
+    Ordered::{ list, place }
   })
-  Registry::{ items, rev, next: signals::ref_new(0), order, places: collections::ordered_map_new(), telling: signals::ref_new(None), sorts }
+  // (read by each owner's place: a change of order reaches each of them, which tells its readers only as it changes)
+  order.set_broadcast(true)
+  Registry::{ items, rev, next: signals::ref_new(0), order, places: collections::ordered_map_new(), sorts }
 }
 
 /// The entries whose owners are not on their way out (`View::leaving`, followed): one leaving is gone from what is read
@@ -59,46 +66,21 @@ fn staying[T](items : Array[(Int, T, view::View)]) -> Array[(Int, T, view::View)
   out
 }
 
-/// Each owner told its place in the order now (-1 one leaving).
-fn Registry::tell_places[T](self : Registry[T]) -> Unit {
-  let list = signals::untracked(fn() -> Array[(T, view::View)] { self.order.get().list })
-  for e in self.items {
-    if signals::untracked(fn() -> Bool { e.2.leaving() }) {
-      let id = e.2.id()
-      match collections::ordered_map_get_mapkey(self.places, id.at) {
-        Some((gen, sig)) if gen == id.gen => sig.set(-1)
-        _ => ()
-      }
-    }
-  }
-  for i in 0..<list.length() {
-    let id = list[i].1.id()
-    match collections::ordered_map_get_mapkey(self.places, id.at) {
-      Some((gen, sig)) if gen == id.gen => sig.set(i)
-      _ => ()
-    }
-  }
-}
-
-/// The places told, from the tree of the entry `id` made by `owner`, once each frame's structure has settled (the
-/// order worked out once for the frame however many parts came).
-fn Registry::start_telling[T](self : Registry[T], id : Int, owner : view::View) -> Unit {
-  let stop = owner.tree.watch_structured(fn() -> Int { self.order.get().version }, fn(_v : Int) -> Unit { self.tell_places() })
-  self.telling.v = Some((id, stop))
-}
-
 /// `item` kept while `owner` lives.
 pub fn Registry::add[T](self : Registry[T], owner : view::View, item : T) -> Unit {
   let id = self.next.v
   self.next.v = id + 1
   self.items.push((id, item, owner))
   let node = owner.id()
-  // (its place till the frame's structure settles: where it came, as parts made one after another are)
-  collections::ordered_map_set_mapkey(self.places, node.at, (node.gen, signals::signal(self.items.length() - 1)))
+  let order = self.order
+  let place = signals::computed(fn(_was : Option[Int]) -> Int {
+    match collections::ordered_map_get_mapkey(order.get().place, node.at) {
+      Some((gen, i)) if gen == node.gen => i
+      _ => -1
+    }
+  })
+  collections::ordered_map_set_mapkey(self.places, node.at, (node.gen, place))
   self.rev.set(self.rev.untracked() + 1)
-  if self.telling.v is None {
-    self.start_telling(id, owner)
-  }
   owner.owns(fn() -> Unit {
     let mut at = -1
     for i in 0..<self.items.length() {
@@ -114,17 +96,7 @@ pub fn Registry::add[T](self : Registry[T], owner : view::View, item : T) -> Uni
       }
       self.rev.set(self.rev.untracked() + 1)
     }
-    // What told the places went with this node: another entry's tells them from now.
-    match self.telling.v {
-      Some((holder, stop)) if holder == id => {
-        stop()
-        self.telling.v = None
-        if self.items.length() > 0 {
-          self.start_telling(self.items[0].0, self.items[0].2)
-        }
-      }
-      _ => ()
-    }
+    place.dispose()
   })
 }
 
@@ -266,12 +238,12 @@ pub fn Registry::in_order[T](self : Registry[T]) -> Array[T] {
 }
 
 /// Where the entry `owner` made is in the tree's order (from 0: the first column, the first item), -1 where `owner`
-/// made none kept. Followed: it changes as the order does, told once the frame's structure has settled (till then, a
-/// part just made is where it came); a part reading its own place wakes only as that changes.
+/// made none kept or is on its way out. Followed, in step with `count` / `in_order` (all read the same order): a part
+/// reading its own place wakes only as that changes.
 pub fn Registry::place_of[T](self : Registry[T], owner : view::View) -> Int {
   let id = owner.id()
   match collections::ordered_map_get_mapkey(self.places, id.at) {
-    Some((gen, sig)) if gen == id.gen => sig.get()
+    Some((gen, place)) if gen == id.gen => place.get()
     _ => {
       // (none yet: read again as entries come)
       self.rev.get()

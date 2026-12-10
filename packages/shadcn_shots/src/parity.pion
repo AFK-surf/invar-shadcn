@@ -128,39 +128,27 @@ pub fn ref_words(slug : String, id : String, n : Int, fallback : String) -> Stri
   case_words(ref_case(slug, "light", id), n, fallback)
 }
 
-/// Where the reference has the control of case `id` in its cell, where its metrics say: where its words are set from
-/// (`cell.laidAt`) where it has words, Chrome setting them where the box is laid out; where its box is drawn
-/// (`cell.controlAt`, the box rounded to a whole CSS pixel) where it has none (a bar, a rule, an icon alone).
+/// Where the reference has the control of case `id` in its cell, where its metrics say (case_place).
 fn ref_place(slug : String, theme : String, id : String) -> Option[(Double, Double)] {
   case_place(ref_case(slug, theme, id))
 }
 
-/// Where a case's metrics put its twin (ref_place): `laidAt` where it has words, `controlAt` where it has none, on
-/// whole device pixels.
+/// Where a case's metrics put its twin (ref_place). Chrome draws a box at its layout position rounded to a whole CSS
+/// pixel (`cell.controlAt`), and words across where they are laid out (`cell.laidAt`'s x) but down on a whole pixel
+/// as the box is: a twin with words goes across where its words are and down where its box is drawn; one without
+/// (a bar, a rule, an icon alone) where its box is drawn. On whole device pixels.
 fn case_place(c : Option[codec::Json]) -> Option[(Double, Double)] {
-  let at = match c {
-    Some(c) => {
-      let worded = case_words(Some(c), 0, "") != ""
-      match json_field(c, "cell") {
-        Some(cell) =>
-        match (worded, json_field(cell, "laidAt")) {
-          (true, Some(l)) => Some(l)
-          _ => json_field(cell, "controlAt")
-        }
-        None => None
-      }
-    }
-    None => None
+  guard c is Some(c) else { return None }
+  guard json_field(c, "cell") is Some(cell) else { return None }
+  guard json_field(cell, "controlAt") is Some(drawn) else { return None }
+  let worded = case_words(Some(c), 0, "") != ""
+  let across = match (worded, json_field(cell, "laidAt")) {
+    (true, Some(l)) => json_number(json_field(l, "x"))
+    _ => json_number(json_field(drawn, "x"))
   }
-  match at {
-    Some(a) =>
-    match (json_number(json_field(a, "x")), json_number(json_field(a, "y"))) {
-      // On whole device pixels: a drawn box is on them already (the metrics keep two decimals), laid-out words to the
-      // nearest.
-      (Some(x), Some(y)) => Some(((x * shot_scale).round() / shot_scale, (y * shot_scale).round() / shot_scale))
-      _ => None
-    }
-    None => None
+  match (across, json_number(json_field(drawn, "y"))) {
+    (Some(x), Some(y)) => Some(((x * shot_scale).round() / shot_scale, (y * shot_scale).round() / shot_scale))
+    _ => None
   }
 }
 
