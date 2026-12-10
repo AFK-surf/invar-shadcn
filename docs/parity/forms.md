@@ -32,8 +32,8 @@ NativeSelect 6, each light and dark.
 | --- | ---: | ---: | ---: | --- |
 | label | 8 | 3.0 | 7 | `with-input` dark 556 px |
 | textarea | 14 | 3.6 | 6 | `with-label` dark 1 296 px |
-| checkbox | 20 | 7.2 | 10 | `with-title-disabled` dark 4 391 px |
-| switch | 20 | 5.9 | 4 | `with-description` dark 2 335 px |
+| checkbox | 20 | 7.2 | 10 | `with-title-disabled` dark 4 195 px |
+| switch | 20 | 8.4 | 4 | `with-description` dark 2 335 px |
 | radio-group | 12 | 6.1 | 3 | `with-descriptions` dark 10 995 px |
 | slider | 12 | 0.1 | 0 | none |
 | field | 14 | 5.8 | 12 | `invalid` light 1 359 px |
@@ -98,10 +98,21 @@ drawn in the same place to a device pixel.
 | What | Measured | Why it stays |
 | --- | --- | --- |
 | The textarea's resize grip | Chrome draws its `<textarea>` grip in the bottom right corner (shadcn sets no `resize-none` on the bare textarea) | A browser's own widget, no part of shadcn's design; nothing to resize a box to in Invar's layout. |
-| Where a twin stands | 6 twins are placed by hand (`place`), each a whole device pixel or two from where the rule puts it: the switch's own cells (`default`, `focus`, `invalid`: a third of a point up; `disabled-checked`: two thirds down), the `basic` switch field (a third up) and the `with-title-disabled` checkbox card (two thirds down), each at the shift that leaves the least difference, light and dark alike | Chrome draws a switch 18.39 points high at a fraction of a point (`laidAt`'s y 14.78 against `controlAt`'s whole 15); its box edges left at a third of a point differ by one device pixel of antialiasing along them. |
-| A box at a fraction of a point | 14 cells whose control's layout box is a fraction of a point wide or across: the native selects (laid out at `x` 56.33, 55.33, 64.33), the radio `fieldset` (227.5 wide, at 86.33) and `invalid` (291.94 wide), light and dark | The rendering layer's one difference, `docs/invar-gaps.md` ("A box's painted edges are where it is laid out"): their box edges 1 device pixel off Chrome's, their words on them. |
+| Where a twin stands | 2 twins placed by hand (`place`): see "Placed by hand" below | The reference's own snapping to whole device pixels, measured; no size or gap of a component is placed away. |
+| A box at a fraction of a point | 22 cells whose control's layout box is a fraction of a point wide, high or across: the native selects (laid out at `x` 56.33, 55.33, 64.33), the radio `fieldset` (227.5 wide, at 86.33) and `invalid` (291.94 wide), and the switch 18.39 points high (`default`, `focus`, `invalid`, the `basic` field: placed by the rule, its top edge on the reference's row and its bottom edge 1 device pixel lower, Chrome putting that edge on a whole pixel), light and dark | The rendering layer's one difference, `docs/invar-gaps.md` ("A box's painted edges are where it is laid out"): their box edges 1 device pixel off Chrome's, their words on them. |
 | NativeSelect's menu | No system `<select>`: pressed, it opens this library's `SelectContent` under it (`headless::selector`) | Invar has no native menu to open; listed as a proposal. The box itself is drawn as shadcn's `<select>`. |
 | The one-time code caret | Held still in the reference (`forced`); Invar's blinks as `animate-caret-blink` does (shown but from 20 % to 50 % of each second), drawn at 100 ms in | Taken where both show it. |
+
+## Placed by hand
+
+Two twins stand where the reference draws its control, a device pixel from where the rule (`controlAt`'s y) puts them:
+Chrome's drawn box is a third of a point below its `controlAt` in both. Measured in a column of device pixels just inside
+the control's left edge (the rows of its top and bottom edges, 3x), light and dark alike.
+
+| Case | Reference: laid out (`laidAt` y) / drawn (`controlAt` y) | Edges by the rule (Invar / reference) | Placed | Edges placed (Invar / reference) |
+| --- | --- | --- | --- | --- |
+| `switch/disabled-checked` | 14.76 / 14.33 | top 47 / 48, bottom 93 / 94: both 1 device pixel high | y 14.67 (+1 device pixel) | top 48 / 48, bottom 94 / 94 |
+| `checkbox/with-title-disabled` | 13.25 / 13 | top 44 / 45, bottom 289 / 290: both 1 device pixel high | y 13.33 (+1 device pixel) | top 45 / 45, bottom 290 / 290 |
 
 ## Every cell
 
@@ -149,24 +160,24 @@ Median RMSE over the 162 cells: 3.7.
 | `checkbox/with-description` | light | 8.3 | 1.70 % | 0 |
 | `checkbox/with-title` | dark | 9.7 | 2.31 % | 2277 |
 | `checkbox/with-title` | light | 10.2 | 2.32 % | 2333 |
-| `checkbox/with-title-disabled` | dark | 9.4 | 2.49 % | 4391 |
-| `checkbox/with-title-disabled` | light | 9.4 | 2.39 % | 4104 |
-| `switch/basic` | dark | 4.3 | 0.33 % | 209 |
-| `switch/basic` | light | 4.1 | 0.26 % | 54 |
+| `checkbox/with-title-disabled` | dark | 11.5 | 3.13 % | 4195 |
+| `checkbox/with-title-disabled` | light | 11.0 | 3.06 % | 4076 |
+| `switch/basic` | dark | 10.9 | 0.89 % | 240 |
+| `switch/basic` | light | 10.9 | 0.82 % | 74 |
 | `switch/checked` | dark | 12.8 | 1.60 % | 0 |
 | `switch/checked` | light | 13.8 | 1.63 % | 0 |
 | `switch/checked-focus` | dark | 8.0 | 2.12 % | 0 |
 | `switch/checked-focus` | light | 8.8 | 2.09 % | 0 |
-| `switch/default` | dark | 4.4 | 0.76 % | 0 |
-| `switch/default` | light | 1.3 | 0.20 % | 0 |
+| `switch/default` | dark | 6.3 | 0.87 % | 0 |
+| `switch/default` | light | 1.5 | 0.27 % | 0 |
 | `switch/disabled` | dark | 3.2 | 0.50 % | 0 |
 | `switch/disabled` | light | 0.8 | 0.00 % | 0 |
-| `switch/disabled-checked` | dark | 8.6 | 1.64 % | 0 |
-| `switch/disabled-checked` | light | 9.1 | 1.68 % | 0 |
-| `switch/focus` | dark | 6.0 | 1.40 % | 0 |
-| `switch/focus` | light | 4.4 | 1.09 % | 0 |
-| `switch/invalid` | dark | 5.8 | 1.95 % | 0 |
-| `switch/invalid` | light | 11.3 | 2.13 % | 0 |
+| `switch/disabled-checked` | dark | 8.9 | 1.58 % | 0 |
+| `switch/disabled-checked` | light | 9.7 | 1.60 % | 0 |
+| `switch/focus` | dark | 7.4 | 1.84 % | 0 |
+| `switch/focus` | light | 5.1 | 1.55 % | 0 |
+| `switch/invalid` | dark | 7.3 | 2.51 % | 0 |
+| `switch/invalid` | light | 12.7 | 2.42 % | 0 |
 | `switch/sm` | dark | 0.2 | 0.00 % | 0 |
 | `switch/sm` | light | 0.3 | 0.00 % | 0 |
 | `switch/with-description` | dark | 12.1 | 2.92 % | 2335 |
