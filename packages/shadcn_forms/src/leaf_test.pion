@@ -1,0 +1,26 @@
+// A Checkbox or a Switch is no leaf a trigger hands its behaviour to: in a trigger said `as_child`, a fault.
+
+import "shadcn_parts"
+import "signals"
+import "ui"
+import "view"
+
+test "a_checkbox_or_a_switch_in_a_trigger_said_as_child_is_a_fault" {
+  for k in 0..<2 {
+    let on = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn_parts::trigger_node(root, shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit { () }), fn(host : view::View) -> Unit {
+        if k == 0 {
+          checkbox_node(host, fn() -> Bool { on.get() }, fn(o : Bool) -> Unit { on.set(o) }, label=fn() -> String { "Agree" })
+        } else {
+          switch_node(host, fn() -> Bool { on.get() }, fn(o : Bool) -> Unit { on.set(o) }, label=fn() -> String { "Agree" })
+        }
+      }, as_child=true)
+    })
+    t.frame()
+    let what = if k == 0 { "Checkbox" } else { "Switch" }
+    let told = view::array_any(shadcn_parts::take_trigger_faults(), fn(f : String) -> Bool { f.contains(what) && f.contains("hold a Button") })
+    debug_assert(told, "a \{what}: told")
+    t.dispose()
+  }
+}

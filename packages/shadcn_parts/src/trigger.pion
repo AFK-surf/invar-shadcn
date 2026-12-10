@@ -1,30 +1,33 @@
 // What a component's trigger (`DialogTrigger`, `PopoverTrigger`, `TooltipTrigger`, ...) or close (`DialogClose`)
-// is: shadcn's `asChild`, Invar's way. The trigger's own node is the one control (a `headless::button` in it): it takes
-// the keys' focus and the presses, is read out (as its `label`, else the words of what it holds). Its owner touches
-// that node not: it says on the slot what the trigger does (a press, a key, a context press) and reads the control
-// through it (`node()`, `hovered()`, `pressed()`, `focus_shown()`), all of it the slot's while its trigger is there;
-// `attach` alone hangs something on the control, for a `headless` function that asks for a node. What it holds only
-// draws: a pressable part made in it (`pressable`: a Button, a Badge, ...) makes no control of its own and draws from
-// the trigger's state (hovered, held, the keys' focus, disabled, expanded, `haspopup`); its own `on_press` runs as the
-// trigger is pressed, before the slot's. One pressable part a trigger, as Radix's `asChild` takes one child; where
-// there are more, each draws and each one's `on_press` runs; with none, the trigger presses all the same.
+// is: shadcn's `asChild`, Invar's way. The control is a leaf: the one pressable part a person presses (a Button, a
+// Link, a Badge that presses), its own role and behaviour kept. A trigger is what its owner adds to that leaf, said on
+// its slot (`TriggerSlot`): what a press, a key and a context press do, whether what it opens is open and what that is,
+// whether it opens a popup, whether it is disabled.
 //
-// A trigger in a trigger (`<TooltipTrigger asChild><DialogTrigger asChild><Button/>`, Radix's `Slot`s merged into one
-// element) makes no control of its own: its slot joins the outermost trigger's, which stays the one control (one key
-// stop, one button read out), for as long as the inner trigger's node lives. Merged as Radix merges props: a press runs
-// what is held, then the slots from the innermost out (a child's handler before its slot's); disabled if any slot or
-// held part says so; `haspopup` if any slot says so; expanded while any slot's `expanded` says so (a Tooltip round a
-// Dialog's trigger: read out as the Dialog is open); called by the outermost `label` said, else the next one in, else
-// the words of what it holds; a key goes to the slots' `on_key` from the innermost out till one takes it, a context
-// press to their `on_menu`. A slot whose trigger has gone (or is on its way out) takes part in none of it.
+// Two ways, as Radix's `asChild`:
+// - a trigger said `as_child` makes no control: it hands its slot to the leaf made in it (zero or one: none, nothing
+//   is pressed; two or more, a fault);
+// - a trigger not said so is its own control (its node a `headless::button`, or `disclosure` where its chain says
+//   `expanded`), what is made in it only drawn (a pressable part made in it is a fault: a button in a button).
+// Triggers said `as_child` in one another make one chain, from the innermost out; the leaf made in the innermost (or a
+// trigger of its own control made there) takes the whole chain as it is made, every trigger of it there already:
+// - a press: the leaf's own `on_press`, then each slot's from the innermost out;
+// - a key: the leaf's own handling first, then each slot's `on_key` from the innermost out, till one takes it;
+// - a context press: each slot's `on_menu`, the same way;
+// - what is read out: the leaf's own, `expanded` and `controls` from the innermost slot saying `expanded`,
+//   `haspopup` if any slot says so, disabled if the leaf or any slot is (a leaf that is a button made a disclosure for
+//   it; a link or a toggle cannot say it yet: a fault);
+// - what a `headless` function asking for a node hangs (`attach`): on the leaf.
+// All of it is the leaf's: it goes with the leaf, nothing is hung on any other node, nothing is left behind as a leaf
+// comes and goes. A leaf on its way out takes no press, no key and is no slot's `node()`. Where a chain is unclear
+// (two leaves in it), its slots do nothing till it is clear again, and the fault is told by `assert_craft`.
 
-import "collections"
 import "headless"
 import "signals"
 import "ui"
 import "view"
 
-/// A trigger's slot: what a press, a key and a context press do, what it says, and the control as its owner reads it.
+/// A trigger's slot: what a press, a key and a context press do, what it says, and the leaf as its owner reads it.
 pub struct TriggerSlot {
   on_press : Option[() -> Unit]
   expanded : Option[() -> Bool]
@@ -33,25 +36,24 @@ pub struct TriggerSlot {
   disabled : () -> Bool
   on_key : Option[(view::Key) -> Bool]
   on_menu : Option[(view::Menu) -> Unit]
-  attach : Option[(view::View, view::View, () -> Bool) -> Unit]
-  made : signals::Ref[Option[view::View]]
-  control : signals::Ref[Option[view::View]]
-  told : signals::Signal[Int]
+  attach : Option[(view::View) -> Unit]
+  layer : signals::Ref[Option[Layer]]
 }
 
-/// A slot: `on_press` runs when it is pressed (after what it holds runs its own); `expanded`, where given, is what it
-/// opens being open (`aria-expanded`), and `controls` the node of what it opens while there is one (`aria-controls`);
-/// `haspopup`: what it opens is a popup (a dialog, a menu, a popover: Radix's `aria-haspopup`), so what it holds is
-/// not nudged down as it is pressed (`active:not-aria-[haspopup]:translate-y-px`); `disabled`: while it says so, the
-/// trigger is disabled (read out disabled, out of the keys' way, pressing nothing), what it holds drawn so (Radix puts
-/// a disabled Collapsible's `disabled` on its trigger). `on_key`: a key while the control has the keys' focus, true
-/// where it takes it; `on_menu`: a context press on it (a right click, a long press), never while it is disabled.
+/// A slot: `on_press` runs when the leaf is pressed (after the leaf's own); `expanded`, where given, is what it opens
+/// being open (`aria-expanded`), and `controls` the node of what it opens while there is one (`aria-controls`);
+/// `haspopup`: what it opens is a popup (a dialog, a menu, a popover: Radix's `aria-haspopup`), so the leaf is not
+/// nudged down as it is pressed (`active:not-aria-[haspopup]:translate-y-px`); `disabled`: while it says so, the leaf
+/// is disabled (read out disabled, out of the keys' way, pressing nothing; Radix puts a disabled Collapsible's
+/// `disabled` on its trigger). `on_key`: a key while the leaf has the keys' focus, after the leaf's own handling, true
+/// where it takes it; `on_menu`: a context press on the leaf (a right click, a long press), never while it is
+/// disabled.
 ///
-/// `attach` is the one way to hang something on the control's node, and only for a `headless` function that asks for
-/// a node to watch (`TooltipGroup::trigger`, `HoverCard::trigger`): given the control, the slot's own trigger node (its
-/// owner: what goes with the slot) and whether the slot's trigger is there, which what it hangs is to be disabled by.
-/// What it hangs stays on the control till that goes: a trigger made in another and made again and again leaves one
-/// more there each time (doing nothing), till those functions take an owner of their own.
+/// `attach` is the one way to hang something on the leaf's node, and only for a `headless` function that asks for a
+/// node to watch (`TooltipGroup::trigger`, `HoverCard::trigger`): given the leaf as it is made, what it hangs goes with
+/// it. It never sets what the leaf takes one of (a key handler, a context press): those are `on_key` / `on_menu`.
+///
+/// Unlike Radix's merged handlers, a slot's `on_press` cannot call off what an outer one does (no `preventDefault`).
 pub fn TriggerSlot::new(
   on_press? : () -> Unit,
   expanded? : () -> Bool,
@@ -60,39 +62,17 @@ pub fn TriggerSlot::new(
   disabled~ : () -> Bool = fn() -> Bool { false },
   on_key? : (view::Key) -> Bool,
   on_menu? : (view::Menu) -> Unit,
-  attach? : (view::View, view::View, () -> Bool) -> Unit,
+  attach? : (view::View) -> Unit,
 ) -> TriggerSlot {
-  TriggerSlot::{
-    on_press,
-    expanded,
-    controls,
-    haspopup,
-    disabled,
-    on_key,
-    on_menu,
-    attach,
-    made: signals::ref_new(None),
-    control: signals::ref_new(None),
-    told: signals::signal(0),
-  }
+  TriggerSlot::{ on_press, expanded, controls, haspopup, disabled, on_key, on_menu, attach, layer: signals::ref_new(None) }
 }
 
-/// Whether the trigger made with this slot is there: made, not let go, not on its way out (followed).
-fn TriggerSlot::here(self : TriggerSlot) -> Bool {
-  self.told.get()
-  match self.made.v {
-    Some(b) => b.alive() && !b.leaving()
-    None => false
-  }
-}
-
-/// The control while the slot's trigger is there (the outermost trigger's node, for one made in another): what is
-/// placed beside it, what the focus goes back to; None while it is not (followed).
+/// The slot's leaf now: the one pressable part its trigger holds there now (not on its way out), or its trigger's own
+/// control; None while there is none, or two (followed). What is placed beside it, where the focus goes back.
 pub fn TriggerSlot::node(self : TriggerSlot) -> Option[view::View] {
-  if self.here() {
-    self.control.v
-  } else {
-    None
+  match self.layer.v {
+    Some(l) => l.leaf()
+    None => None
   }
 }
 
@@ -103,42 +83,262 @@ fn TriggerSlot::reads(self : TriggerSlot, f : (view::View) -> Bool) -> Bool {
   }
 }
 
-/// Whether the pointer is over the control (false while the slot's trigger is not there).
+/// Whether the pointer is over the leaf (false while there is none).
 pub fn TriggerSlot::hovered(self : TriggerSlot) -> Bool {
   self.reads(fn(c : view::View) -> Bool { c.pointed() })
 }
 
-/// Whether the control is held down (false while the slot's trigger is not there).
+/// Whether the leaf is held down (false while there is none).
 pub fn TriggerSlot::pressed(self : TriggerSlot) -> Bool {
   self.reads(fn(c : view::View) -> Bool { c.press_shown() })
 }
 
-/// Whether the control has the keys' focus, shown (false while the slot's trigger is not there).
+/// Whether the leaf has the keys' focus, shown (false while there is none).
 pub fn TriggerSlot::focus_shown(self : TriggerSlot) -> Bool {
   self.reads(fn(c : view::View) -> Bool { c.focus_shown() })
 }
 
-/// The slot's trigger is `b`, its control `control`, for as long as `b` lives; what it attaches, attached.
-fn TriggerSlot::made_as(self : TriggerSlot, b : view::View, control : view::View) -> Unit {
-  self.made.v = Some(b)
-  self.control.v = Some(control)
+/// A trigger as the leaves made in it read it: its slot, and its leaves (`told` moving as one comes or goes).
+pub struct Layer {
+  slot : TriggerSlot
+  leaves : Array[view::View]
+  told : signals::Signal[Int]
+}
+
+fn present(v : view::View) -> Bool {
+  v.alive() && !v.leaving()
+}
+
+/// Its leaves there now (followed).
+fn Layer::present(self : Layer) -> Array[view::View] {
+  self.told.get()
+  let out : Array[view::View] = []
+  for v in self.leaves {
+    if present(v) {
+      out.push(v)
+    }
+  }
+  out
+}
+
+/// Its one leaf there now, if one.
+fn Layer::leaf(self : Layer) -> Option[view::View] {
+  let now = self.present()
+  if now.length() == 1 {
+    Some(now[0])
+  } else {
+    None
+  }
+}
+
+/// `v` its leaf while `v` lives.
+fn Layer::hold(self : Layer, v : view::View) -> Unit {
+  self.leaves.push(v)
   self.told.set(self.told.untracked() + 1)
-  b.owns(fn() -> Unit {
-    match self.made.v {
-      Some(m) if m.id() == b.id() => {
-        self.made.v = None
+  v.owns(fn() -> Unit {
+    for k in 0..<self.leaves.length() {
+      if self.leaves[k].id() == v.id() {
+        self.leaves.remove(k)
         self.told.set(self.told.untracked() + 1)
+        return
       }
-      _ => ()
     }
   })
 }
 
-/// What the slot attaches to `control`, its owner `b`.
-fn TriggerSlot::attach_to(self : TriggerSlot, control : view::View, b : view::View) -> Unit {
-  match self.attach {
-    Some(f) => f(control, b, fn() -> Bool { self.here() })
-    None => ()
+/// What is round a node, as a leaf made there reads it: the triggers said `as_child` it is in, from the innermost out
+/// (`layers`), or that it is in a trigger that is its own control (`own`: no leaf belongs there).
+struct Chain {
+  layers : Array[Layer]
+  own : Bool
+}
+
+fn no_chain() -> Chain {
+  Chain::{ layers: [], own: false }
+}
+
+fn same_chain(a : Chain, b : Chain) -> Bool {
+  physical_equal(a.layers, b.layers) && a.own == b.own
+}
+
+let chain_ctx : ui::Context[Chain] = ui::Context::new(no_chain, same=same_chain)
+
+// ---- faults -----------------------------------------------------------------------------------------------------------
+
+let trigger_fault_list : Array[String] = []
+
+fn fault(said : String) -> Unit {
+  trigger_fault_list.push(said)
+}
+
+/// The trigger faults told since the last were taken, taken (what `assert_craft` reports; a test of a fault takes it).
+pub fn take_trigger_faults() -> Array[String] {
+  let out = trigger_fault_list.copy()
+  trigger_fault_list.clear()
+  out
+}
+
+/// What a part that is no leaf (a Checkbox, a Switch, a field) says as it is made: in a trigger said `as_child`, a
+/// fault (it takes no trigger's behaviour; put the trigger round a Button).
+pub fn no_leaf_here(parent : view::View, what : String) -> Unit {
+  if chain_ctx.untracked(parent).layers.length() > 0 {
+    fault("[TRIGGER] a \{what} in a trigger said as_child: it is no leaf a trigger hands its behaviour to; hold a Button (or a Link) there")
+  }
+}
+
+// ---- leaves -----------------------------------------------------------------------------------------------------------
+
+/// What kind of control a leaf is: a button (it can be made a disclosure, read out expanded), or another (a link, a
+/// toggle) that cannot say it is expanded yet.
+#derive(Eq)
+pub enum LeafKind {
+  Button
+  Other
+}
+
+/// A leaf as it is made: the chain round it, and its node once made.
+pub struct Leaf {
+  layers : Array[Layer]
+  kind : LeafKind
+  node : signals::Ref[Option[view::View]]
+}
+
+/// A leaf of `kind` about to be made in `parent`: the chain round it, its faults told (a pressable part in a trigger of
+/// its own control; a chain saying `expanded` round a leaf that cannot say it). Every pressable part is made through
+/// one (`pressable` does it; a part made by another `headless` control calls it, then `Leaf::made`).
+pub fn leaf(parent : view::View, kind~ : LeafKind = LeafKind::Button) -> Leaf {
+  let c = chain_ctx.untracked(parent)
+  if c.own {
+    fault("[TRIGGER] a pressable part in a trigger that is its own control (a button in a button): say as_child on the trigger, or keep the part out of it")
+  }
+  let lf = Leaf::{ layers: c.layers, kind, node: signals::ref_new(None) }
+  if kind == LeafKind::Other && lf.open_layer() is Some(_) {
+    fault("[TRIGGER] a trigger saying expanded round a leaf that cannot say it (a link, a toggle): hold a Button there")
+  }
+  lf
+}
+
+fn Leaf::open_layer(self : Leaf) -> Option[Layer] {
+  for l in self.layers {
+    if l.slot.expanded is Some(_) {
+      return Some(l)
+    }
+  }
+  None
+}
+
+/// Whether its chain is unclear now (a trigger of it holding two leaves): its slots do nothing then.
+fn Leaf::unclear(self : Leaf) -> Bool {
+  view::array_any(self.layers, fn(l : Layer) -> Bool { l.present().length() > 1 })
+}
+
+fn Leaf::live(self : Leaf) -> Bool {
+  match self.node.v {
+    Some(v) => present(v) && !self.unclear()
+    None => false
+  }
+}
+
+/// What a press runs: the leaf's own, then (the leaf there, its chain clear) each slot's from the innermost out, all of
+/// them though the leaf's own takes it away.
+pub fn Leaf::press(self : Leaf, own : () -> Unit) -> () -> Unit {
+  fn() -> Unit {
+    let slots = signals::untracked(fn() -> Bool { self.live() })
+    own()
+    if slots {
+      for l in self.layers {
+        match l.slot.on_press {
+          Some(f) => f()
+          None => ()
+        }
+      }
+    }
+  }
+}
+
+/// Whether it is disabled: its own say, or any slot's.
+pub fn Leaf::disabled(self : Leaf, own : () -> Bool) -> () -> Bool {
+  fn() -> Bool { own() || view::array_any(self.layers, fn(l : Layer) -> Bool { (l.slot.disabled)() }) }
+}
+
+/// Whether what it opens is open, and what that is: the innermost slot saying `expanded` (a button leaf only); None
+/// where none says it.
+pub fn Leaf::expanded(self : Leaf) -> Option[(() -> Bool, () -> Option[view::NodeId])] {
+  if self.kind != LeafKind::Button {
+    return None
+  }
+  match self.open_layer() {
+    Some(l) =>
+    match l.slot.expanded {
+      Some(open) =>
+      Some(
+        (
+          open,
+          match l.slot.controls {
+            Some(c) => c
+            None => fn() -> Option[view::NodeId] { None }
+          },
+        ),
+      )
+      None => None
+    }
+    None => None
+  }
+}
+
+/// Whether what it opens is a popup: any slot says so.
+pub fn Leaf::haspopup(self : Leaf) -> () -> Bool {
+  let any = view::array_any(self.layers, fn(l : Layer) -> Bool { l.slot.haspopup })
+  fn() -> Bool { any }
+}
+
+/// The leaf is `v` (in its look, before what it holds is made): held by each trigger of its chain while it lives, its
+/// keys and context presses handed to the slots, what they attach attached, and nothing in it a leaf of the chain.
+pub fn Leaf::made(self : Leaf, v : view::View) -> Unit {
+  self.node.v = Some(v)
+  chain_ctx.provide_is(v, no_chain())
+  if self.layers.is_empty() {
+    return
+  }
+  for l in self.layers {
+    l.hold(v)
+  }
+  if signals::untracked(fn() -> Bool { self.unclear() }) {
+    fault("[TRIGGER] two pressable parts in one trigger said as_child: it hands its behaviour to one; keep one there (Radix's asChild takes one child)")
+  }
+  // (one way in for keys, after the leaf's own handling: none set by an owner, where one would put another's out)
+  v.owns(
+    v.on_key_removable(fn(k : view::Key) -> Bool {
+      if !v.has_focus_within() || !self.live() {
+        return false
+      }
+      for l in self.layers {
+        match l.slot.on_key {
+          Some(f) => if f(k) { return true }
+          None => ()
+        }
+      }
+      false
+    }),
+  )
+  if view::array_any(self.layers, fn(l : Layer) -> Bool { l.slot.on_menu is Some(_) }) {
+    let off = self.disabled(fn() -> Bool { false })
+    v.on_menu(fn(m : view::Menu) -> Unit {
+      if self.live() && !off() {
+        for l in self.layers {
+          match l.slot.on_menu {
+            Some(f) => f(m)
+            None => ()
+          }
+        }
+      }
+    })
+  }
+  for l in self.layers {
+    match l.slot.attach {
+      Some(f) => f(v)
+      None => ()
+    }
   }
 }
 
@@ -157,194 +357,99 @@ fn never() -> Bool {
   false
 }
 
-/// Whether the pointer is over it (in a trigger: over the trigger).
+/// Whether the pointer is over it.
 pub fn Press::hovered(self : Press) -> Bool {
   (self.hovered_)()
 }
 
-/// Whether it is held down (in a trigger: the trigger is).
+/// Whether it is held down.
 pub fn Press::pressed(self : Press) -> Bool {
   (self.pressed_)()
 }
 
-/// Whether it has the keys' focus, shown (in a trigger: the trigger has).
+/// Whether it has the keys' focus, shown.
 pub fn Press::focus_shown(self : Press) -> Bool {
   (self.focus_shown_)()
 }
 
-/// Whether what it opens is open (`aria-expanded="true"`): the trigger's slot's `expanded`; never outside a trigger.
+/// Whether what it opens is open (`aria-expanded="true"`): its trigger's slot's `expanded`; never outside a trigger.
 pub fn Press::expanded(self : Press) -> Bool {
   (self.expanded_)()
 }
 
-/// Whether it is disabled: its own `disabled`, or (in a trigger) the trigger is. Its look fades it
+/// Whether it is disabled: its own `disabled`, or a trigger's it is the leaf of. Its look fades it
 /// (`disabled:opacity-50`) by this.
 pub fn Press::disabled(self : Press) -> Bool {
   (self.disabled_)()
 }
 
-/// Whether what it opens is a popup (`aria-haspopup`): it is in a trigger whose slot says so. Such a part is not
-/// nudged as it is pressed.
+/// Whether what it opens is a popup (`aria-haspopup`): it is the leaf of a trigger whose slot says so. Such a part is
+/// not nudged as it is pressed.
 pub fn Press::haspopup(self : Press) -> Bool {
   (self.haspopup_)()
 }
 
-/// A part a trigger holds: what it does as the trigger is pressed, what it is called, whether it is disabled, by its
-/// node.
-struct Held {
-  node : view::View
-  press : () -> Unit
-  label : () -> String
-  disabled : () -> Bool
-}
-
-/// A trigger made in another, its slot merged into the outer one's: its node, its slot, its `label`.
-struct Inner {
-  node : view::View
-  slot : TriggerSlot
-  label : () -> String
-}
-
-/// A trigger as what it holds reads it: its node, its slot, its state, the parts it holds and the triggers made in it
-/// (`held`, `inner`; `told` moving as one comes or goes).
-struct Trigger {
-  node : view::View
-  slot : TriggerSlot
-  state : signals::Ref[Option[Press]]
-  held : Array[Held]
-  inner : Array[Inner]
-  told : signals::Signal[Int]
-}
-
-fn no_trigger() -> Option[Trigger] {
-  None
-}
-
-fn same_trigger(a : Option[Trigger], b : Option[Trigger]) -> Bool {
-  match (a, b) {
-    (Some(x), Some(y)) => physical_equal(x.held, y.held)
-    (None, None) => true
-    _ => false
-  }
-}
-
-let trigger_ctx : ui::Context[Option[Trigger]] = ui::Context::new(no_trigger, same=same_trigger)
-
-fn here(v : view::View) -> Bool {
-  v.alive() && !v.leaving()
-}
-
-/// The parts the trigger holds now, in the tree's order (followed as they come and go; one on its way out is gone, as
-/// an element taken away is).
-fn Trigger::parts(self : Trigger) -> Array[Held] {
-  self.told.get()
-  let live : Array[Held] = []
-  for h in self.held {
-    if here(h.node) {
-      live.push(h)
+/// The control made on `v` (or in `parent`, `in_node` false) for leaf `lf`: a `headless::disclosure` where its chain
+/// says `expanded`, else a `headless::button`; `look` given what it reads.
+fn leaf_control(
+  parent : view::View,
+  lf : Leaf,
+  label : () -> String,
+  on_press : () -> Unit,
+  look : (view::View, Press) -> Unit,
+  disabled : () -> Bool,
+  in_node~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  let off = lf.disabled(disabled)
+  let press = lf.press(on_press)
+  let popup = lf.haspopup()
+  let state = fn(v : view::View, open : () -> Bool) -> Press {
+    Press::{
+      hovered_: fn() -> Bool { v.pointed() },
+      pressed_: fn() -> Bool { v.press_shown() },
+      focus_shown_: fn() -> Bool { v.focus_shown() },
+      expanded_: open,
+      haspopup_: popup,
+      disabled_: off,
     }
   }
-  if live.length() < 2 {
-    return live
+  match lf.expanded() {
+    Some((open, controls)) =>
+    headless::disclosure(
+      parent,
+      label,
+      open,
+      fn(_v : view::View) -> Unit { press() },
+      fn(v : view::View, _d : headless::Disclosure) -> Unit {
+        lf.made(v)
+        look(v, state(v, open))
+      },
+      disabled=off,
+      controls~,
+      in_node~,
+      loc~,
+    )
+    None =>
+    headless::button(
+      parent,
+      label,
+      fn(_v : view::View) -> Unit { press() },
+      fn(v : view::View, _b : headless::Button) -> Unit {
+        lf.made(v)
+        look(v, state(v, never))
+      },
+      disabled=off,
+      in_node~,
+      loc~,
+    )
   }
-  let ids : Array[view::NodeId] = []
-  for h in live {
-    ids.push(h.node.id())
-  }
-  let ranks = live[0].node.tree.visual_ranks(ids)
-  let order : Array[(Int, Held)] = []
-  for i in 0..<live.length() {
-    order.push((ranks[i], live[i]))
-  }
-  collections::arr_sort_by(order, fn(a : (Int, Held), b : (Int, Held)) -> Int { a.0 - b.0 })
-  let out : Array[Held] = []
-  for o in order {
-    out.push(o.1)
-  }
-  out
 }
 
-/// How many nodes down from `top` `v` is.
-fn depth_below(v : view::View, top : view::View) -> Int {
-  let mut n = 0
-  let mut cur = v.parent()
-  while cur is Some(p) {
-    n = n + 1
-    if p.id() == top.id() {
-      return n
-    }
-    cur = p.parent()
-  }
-  n
-}
-
-/// The triggers made in this one, there now, from the outermost in.
-fn Trigger::inners(self : Trigger) -> Array[Inner] {
-  self.told.get()
-  let order : Array[(Int, Inner)] = []
-  for i in self.inner {
-    if here(i.node) {
-      order.push((depth_below(i.node, self.node), i))
-    }
-  }
-  collections::arr_sort_by(order, fn(a : (Int, Inner), b : (Int, Inner)) -> Int { a.0 - b.0 })
-  let out : Array[Inner] = []
-  for o in order {
-    out.push(o.1)
-  }
-  out
-}
-
-/// Every slot of the trigger, its own and those merged into it, from the innermost out.
-fn Trigger::slots(self : Trigger) -> Array[TriggerSlot] {
-  let out : Array[TriggerSlot] = []
-  let ins = self.inners()
-  for k in 0..<ins.length() {
-    out.push(ins[ins.length() - 1 - k].slot)
-  }
-  out.push(self.slot)
-  out
-}
-
-/// Tell what reads the trigger that what it holds changed.
-fn Trigger::tell(self : Trigger) -> Unit {
-  self.told.set(self.told.untracked() + 1)
-}
-
-/// `h` held by the trigger while its node lives.
-fn Trigger::hold(self : Trigger, h : Held) -> Unit {
-  self.held.push(h)
-  self.tell()
-  h.node.owns(fn() -> Unit {
-    for k in 0..<self.held.length() {
-      if self.held[k].node.id() == h.node.id() {
-        self.held.remove(k)
-        self.tell()
-        return
-      }
-    }
-  })
-}
-
-/// A trigger made in this one merged into it while its node lives.
-fn Trigger::join(self : Trigger, i : Inner) -> Unit {
-  self.inner.push(i)
-  self.tell()
-  i.node.owns(fn() -> Unit {
-    for k in 0..<self.inner.length() {
-      if self.inner[k].node.id() == i.node.id() {
-        self.inner.remove(k)
-        self.tell()
-        return
-      }
-    }
-  })
-}
-
-/// A pressable part in `parent` called `label`, `on_press` run as it is pressed, drawn by `look`: a `headless::button`;
-/// in a trigger, a part that only draws (the trigger is the control: its `on_press` runs as the trigger is pressed, its
-/// look reads the trigger's state). Every shadcn part a person presses is made by this, so any of them can sit in a
-/// trigger.
+/// A pressable part in `parent` called `label`, `on_press` run as it is pressed, drawn by `look`: a leaf, a
+/// `headless::button` (a `disclosure` where a trigger round it says `expanded`), taking the behaviour of the triggers
+/// said `as_child` round it. Every shadcn part a person presses is made by this (or by `leaf` and `Leaf::made` round
+/// another `headless` control), so any of them can be a trigger's leaf.
 pub fn pressable(
   parent : view::View,
   label : () -> String,
@@ -353,157 +458,45 @@ pub fn pressable(
   disabled~ : () -> Bool = fn() -> Bool { false },
   loc~ : String = "",
 ) -> view::View {
-  match trigger_ctx.untracked(parent) {
-    Some(tr) =>
-    parent.box(loc=loc, fn(v : view::View) -> Unit {
-      tr.hold(Held::{ node: v, press: on_press, label, disabled })
-      let state = match tr.state.v {
-        Some(s) => s
-        None => Press::{ hovered_: never, pressed_: never, focus_shown_: never, expanded_: never, haspopup_: never, disabled_: disabled }
-      }
-      look(v, { ..state, disabled_: fn() -> Bool { disabled() || (state.disabled_)() } })
-    })
-    None =>
-    headless::button(
-      parent,
-      label,
-      fn(_v : view::View) -> Unit { on_press() },
-      fn(v : view::View, b : headless::Button) -> Unit {
-        look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() }, expanded_: never, haspopup_: never, disabled_: disabled })
-      },
-      disabled=disabled,
-      loc=loc,
-    )
-  }
+  leaf_control(parent, leaf(parent), label, on_press, look, disabled, loc~)
 }
 
-/// A trigger in `parent` (`XxxTrigger` / `XxxClose`): its own node the one control (the keys' focus, the presses, what
-/// is read out), `content` made in it drawing from its state. A press runs what it holds' own `on_press` (in the tree's
-/// order) and then the slot's; it is called `label`, or, said empty, by the words of what it holds; it is disabled as
-/// its slot says or a part it holds is. Made in another trigger, it is no control: its slot joins the outermost
-/// trigger's (see the top of this file). A slot that says `expanded` (its own, or one joined as it is made) makes it a
-/// `headless::disclosure`, read out expanded or collapsed and what it `controls`; else a `headless::button` (one
-/// joined later with an `expanded` does not make it one: a control is made once). A context press is taken where a
-/// slot said `on_menu` as it was made, as for `expanded`.
-pub fn trigger_node(parent : view::View, slot : TriggerSlot, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
-  match trigger_ctx.untracked(parent) {
-    Some(outer) =>
+/// A trigger in `parent` (`XxxTrigger` / `XxxClose`), its slot `slot`, what is made in it by `content`. Said `as_child`,
+/// it makes no control: the leaf made in it (a Button, a Link) takes its slot, with those of the triggers said
+/// `as_child` round it. Not said so, it is its own control (a leaf: its node a `headless::button`, or `disclosure`
+/// where its chain says `expanded`), called `label` (said empty, by the words made in it), what is made in it only
+/// drawn: a pressable part there is a fault.
+pub fn trigger_node(
+  parent : view::View,
+  slot : TriggerSlot,
+  content : (view::View) -> Unit,
+  as_child~ : Bool = false,
+  label~ : () -> String = fn() -> String { "" },
+  loc~ : String = "",
+) -> view::View {
+  let round = chain_ctx.untracked(parent)
+  let layer = Layer::{ slot, leaves: [], told: signals::signal(0) }
+  slot.layer.v = Some(layer)
+  let chain : Array[Layer] = [layer]
+  for l in round.layers {
+    chain.push(l)
+  }
+  if as_child {
     return parent.box(loc=loc, fn(b : view::View) -> Unit {
       b.shrink(0.0)
-      slot.made_as(b, outer.node)
-      outer.join(Inner::{ node: b, slot, label })
+      chain_ctx.provide_is(b, Chain::{ layers: chain, own: round.own })
       content(b)
-      slot.attach_to(outer.node, b)
     })
-    None => ()
   }
+  if round.own {
+    fault("[TRIGGER] a trigger that is its own control in another (a button in a button): say as_child on the inner one, round a Button")
+  }
+  let lf = Leaf::{ layers: chain, kind: LeafKind::Button, node: signals::ref_new(None) }
   parent.box(loc=loc, fn(b : view::View) -> Unit {
     b.shrink(0.0)
-    slot.made_as(b, b)
-    let tr = Trigger::{ node: b, slot, state: signals::ref_new(None), held: [], inner: [], told: signals::signal(0) }
-    let name = fn() -> String {
-      let said = label()
-      if said != "" {
-        return said
-      }
-      for i in tr.inners() {
-        let w = (i.label)()
-        if w != "" {
-          return w
-        }
-      }
-      let mut words = ""
-      for h in tr.parts() {
-        let w = (h.label)()
-        if w != "" {
-          words = if words == "" { w } else { words + " " + w }
-        }
-      }
-      words
-    }
-    let off = fn() -> Bool {
-      view::array_any(tr.slots(), fn(s : TriggerSlot) -> Bool { (s.disabled)() }) ||
-      view::array_any(tr.parts(), fn(h : Held) -> Bool { (h.disabled)() })
-    }
-    let open = fn() -> Bool {
-      view::array_any(tr.slots(), fn(s : TriggerSlot) -> Bool {
-        match s.expanded {
-          Some(f) => f()
-          None => false
-        }
-      })
-    }
-    let popup = fn() -> Bool { view::array_any(tr.slots(), fn(s : TriggerSlot) -> Bool { s.haspopup }) }
-    let controls = fn() -> Option[view::NodeId] {
-      for sl in tr.slots() {
-        match sl.controls {
-          Some(f) =>
-          match f() {
-            Some(id) => return Some(id)
-            None => ()
-          }
-          None => ()
-        }
-      }
-      None
-    }
-    let press = fn(_v : view::View) -> Unit {
-      for h in tr.parts() {
-        (h.press)()
-      }
-      for sl in tr.slots() {
-        match sl.on_press {
-          Some(f) => f()
-          None => ()
-        }
-      }
-    }
-    // (what it holds reads the node's own state: the control is made on it once what it holds is, so a trigger made in
-    // it has joined)
-    tr.state.v = Some(Press::{
-      hovered_: fn() -> Bool { b.pointed() },
-      pressed_: fn() -> Bool { b.press_shown() },
-      focus_shown_: fn() -> Bool { b.focus_shown() },
-      expanded_: open,
-      haspopup_: popup,
-      disabled_: off,
-    })
-    trigger_ctx.provide_is(b, Some(tr))
+    leaf_control(b, lf, label, fn() -> Unit { () }, fn(_v : view::View, _p : Press) -> Unit { () }, fn() -> Bool { false }, in_node=true)
+    // (what is made in it only drawn)
+    chain_ctx.provide_is(b, Chain::{ layers: [], own: true })
     content(b)
-    let says_open = view::array_any(signals::untracked(fn() -> Array[TriggerSlot] { tr.slots() }), fn(sl : TriggerSlot) -> Bool { sl.expanded is Some(_) })
-    if says_open {
-      headless::disclosure(b, name, open, press, fn(_v : view::View, _d : headless::Disclosure) -> Unit { () }, disabled=off, controls=controls, in_node=true)
-    } else {
-      headless::button(b, name, press, fn(_v : view::View, _hb : headless::Button) -> Unit { () }, disabled=off, in_node=true)
-    }
-    // (the slots' keys and context presses, one way in each, from the innermost slot out: none of them set on the
-    // node by an owner, where one would put the other's out)
-    b.owns(
-      b.on_key_removable(fn(k : view::Key) -> Bool {
-        if !b.has_focus_within() {
-          return false
-        }
-        for sl in tr.slots() {
-          match sl.on_key {
-            Some(f) => if f(k) { return true }
-            None => ()
-          }
-        }
-        false
-      }),
-    )
-    if view::array_any(signals::untracked(fn() -> Array[TriggerSlot] { tr.slots() }), fn(sl : TriggerSlot) -> Bool { sl.on_menu is Some(_) }) {
-      b.on_menu(fn(m : view::Menu) -> Unit {
-        if !off() {
-          for sl in tr.slots() {
-            match sl.on_menu {
-              Some(f) => f(m)
-              None => ()
-            }
-          }
-        }
-      })
-    }
-    slot.attach_to(b, b)
   })
 }

@@ -13,7 +13,7 @@ test "collapsible_button_trigger_opens_and_closes_by_pointer_and_keys" {
       <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
         <ui::Col pad={24.0} gap={8.0}>
           <Collapsible open_by=>{ open.get() } on_open_change={fn(o : Bool) -> Unit { open.set(o) }} disabled_by=>{ off.get() }>
-            <CollapsibleTrigger>
+            <CollapsibleTrigger as_child>
               <shadcn_actions::Button label="Toggle" variant={.Outline} />
             </CollapsibleTrigger>
             <CollapsibleContent>
@@ -59,7 +59,7 @@ test "collapsible_uncontrolled_default_open" {
     <shadcn_tokens::ShadcnProvider in={root} ground>
       <ui::Col pad={24.0}>
         <Collapsible default_open>
-          <CollapsibleTrigger>
+          <CollapsibleTrigger as_child>
             <shadcn_actions::Button label="More" variant={.Ghost} />
           </CollapsibleTrigger>
           <CollapsibleContent>
@@ -81,7 +81,7 @@ test "collapsible_content_is_made_while_open_and_let_go_as_it_closes" {
   let made = signals::ref_new(0)
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     collapsible_node(root, fn() -> Bool { open.get() }, fn(o : Bool) -> Unit { open.set(o) }, fn(c : view::View) -> Unit {
-      collapsible_trigger_node(c, fn(b : view::View) -> Unit { shadcn_actions::button_node(b, fn() -> String { "Toggle" }, fn() -> Unit { () }) })
+      collapsible_trigger_node(c, fn(b : view::View) -> Unit { shadcn_actions::button_node(b, fn() -> String { "Toggle" }, fn() -> Unit { () }) }, as_child=true)
       collapsible_content_node(c, fn(k : view::View) -> Unit {
         made.v = made.v + 1
         k.words("Inside words")
@@ -129,9 +129,9 @@ test "collapsible_trigger_label_shorthand_is_a_button" {
   t.dispose()
 }
 
-test "a_collapsible_trigger_whose_button_is_hidden_and_shown_stays_one_control" {
-  // `asChild`: the trigger's node is the control; its Button hidden and shown again changes nothing of it (one
-  // disclosure read out, expanded as it is open, opening and closing it).
+test "a_collapsible_trigger_as_child_whose_button_comes_and_goes" {
+  // `as_child`: the Button is the control. Hidden, there is none (nothing read out, nothing to press); shown again, it
+  // is a new node with all the trigger's behaviour (a disclosure, expanded as it is open, opening and closing it).
   let open = signals::signal(false)
   let shown = signals::signal(true)
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
@@ -141,29 +141,36 @@ test "a_collapsible_trigger_whose_button_is_hidden_and_shown_stays_one_control" 
         collapsible_trigger_node(c, fn(b : view::View) -> Unit {
           b.box(fn(w : view::View) -> Unit { w.width(96.0).height(32.0).words("Words") })
           b.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
-            shadcn_actions::button_node(s, fn() -> String { "Part" }, fn() -> Unit { () })
+            shadcn_actions::button_node(s, fn() -> String { "Details" }, fn() -> Unit { () })
           }, at_once=true)
-        }, label=fn() -> String { "Details" })
+        }, as_child=true)
         collapsible_content_node(c, fn(k : view::View) -> Unit { k.words("Inside words") })
       })
     })
   })
+  let buttons = fn() -> Int {
+    let mut n = 0
+    for s in t.semantics() {
+      if s.role == view::Role::Button && !s.hidden {
+        n = n + 1
+      }
+    }
+    n
+  }
   let mut want = false
   for on in [false, true, false, true] {
     shown.set(on)
     shadcn_parts::run_ms(t, 50.0)
-    let mut buttons = 0
-    for s in t.semantics() {
-      if s.role == view::Role::Button && !s.hidden {
-        buttons = buttons + 1
-      }
+    if !on {
+      debug_assert(buttons() == 0, "its Button hidden: no control")
+      continue
     }
-    debug_assert(buttons == 1, "one control (its Button shown \{on}): \{buttons}")
+    debug_assert(buttons() == 1, "its Button shown: one control")
     debug_assert(t.get(view::Role::Button, label="Details").expanded == Some(want), "expanded as it is open")
     t.click(view::Role::Button, label="Details")
     shadcn_parts::run_ms(t, 50.0)
     want = !want
-    debug_assert(open.get() == want, "each press opens or closes it")
+    debug_assert(open.get() == want, "a press opens or closes it")
   }
   t.dispose()
 }

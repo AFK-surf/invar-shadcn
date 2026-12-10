@@ -48,16 +48,16 @@ pub fn collapsible_node(
   })
 }
 
-/// The trigger of the collapsible in `parent`: the trigger opening and closing it, read out expanded while it is open
-/// and controlling its content, what `content` makes (a Button) drawing from it.
-pub fn collapsible_trigger_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+/// The trigger of the collapsible in `parent`, opening and closing it, read out expanded while it is open and
+/// controlling its content: the leaf `content` makes (`as_child`: a Button), or the trigger itself.
+pub fn collapsible_trigger_node(parent : view::View, content : (view::View) -> Unit, as_child~ : Bool = false, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
   let info = collapsible_ctx.untracked(parent)
   shadcn_parts::trigger_node(parent, shadcn_parts::TriggerSlot::new(
     on_press=info.toggle,
     expanded=info.open,
     controls=fn() -> Option[view::NodeId] { if (info.open)() { info.panel.get() } else { None } },
     disabled=info.disabled,
-  ), content, label=label, loc=loc)
+  ), content, as_child~, label=label, loc=loc)
 }
 
 /// The content of the collapsible in `parent`, made by `content` while it is open.
@@ -105,11 +105,12 @@ pub fn Collapsible(
   collapsible_node(parent, now, change, children_or_none(children), disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
 }
 
-/// `<CollapsibleTrigger><Button label="Toggle" variant={.Ghost} /></CollapsibleTrigger>` (anything inside: the
-/// trigger opens and closes it, what it holds drawing from it), or the shorthand `<CollapsibleTrigger label="Toggle" />`
-/// (a Button, `variant` and `size` as said: ghost by default).
+/// `<CollapsibleTrigger as_child><Button label="Toggle" variant={.Ghost} /></CollapsibleTrigger>` (the Button opens
+/// and closes it), `<CollapsibleTrigger>…</CollapsibleTrigger>` (the trigger is the button, what it holds drawn), or the
+/// shorthand `<CollapsibleTrigger label="Toggle" />` (a Button, `variant` and `size` as said: ghost by default).
 pub fn CollapsibleTrigger(
   parent : view::View,
+  as_child~ : Bool = false,
   into label~ : view::Live[String] = .Is(""),
   label_by? : () -> String,
   variant~ : shadcn_actions::ButtonVariant = .Ghost,
@@ -131,7 +132,8 @@ pub fn CollapsibleTrigger(
       ()
     }
   }
-  collapsible_trigger_node(parent, content, label=name, loc=loc)
+  // (the shorthand's Button is the leaf)
+  collapsible_trigger_node(parent, content, as_child=as_child || children is None, label=name, loc=loc)
 }
 
 /// `<CollapsibleContent>…</CollapsibleContent>`

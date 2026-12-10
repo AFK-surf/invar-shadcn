@@ -1,0 +1,62 @@
+// The pressable parts of this category are leaves: in a trigger said `as_child` (a tooltip's), each stays itself, one
+// control, its press the slot's too.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn in_a_tip(parent : view::View, ran : signals::Ref[String], leaf : (view::View) -> Unit) -> Unit {
+  shadcn_parts::trigger_node(parent, shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit { ran.v = ran.v + "tip;" }), leaf, as_child=true)
+
+}
+
+fn controls(t : ui::Tester, role : view::Role) -> Int {
+  let mut n = 0
+  for s in t.semantics() {
+    if !s.hidden && (s.role == view::Role::Button || s.role == view::Role::Link) && s.role == role {
+      n = n + 1
+    }
+  }
+  n
+}
+
+test "a_badge_an_item_and_a_link_in_words_are_leaves_of_a_trigger" {
+  let ran = signals::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0)).gap(12.0).width(360.0)
+      in_a_tip(col, ran, fn(o : view::View) -> Unit {
+        badge_node(o, fn() -> String { "New" }, on_press=fn() -> Unit { ran.v = ran.v + "badge;" })
+      })
+      in_a_tip(col, ran, fn(o : view::View) -> Unit {
+        item_node(o, fn(i : view::View) -> Unit { i.words("An item") }, on_press=fn() -> Unit { ran.v = ran.v + "item;" }, label=fn() -> String { "An item" })
+
+      })
+      in_a_tip(col, ran, fn(o : view::View) -> Unit {
+        shadcn_parts::rich_words(
+          o,
+          fn() -> String { "Read the docs" },
+          fn() -> shadcn_tokens::TextStep { shadcn_tokens::ShadcnTokens::new().scale.text_sm },
+          fn() -> Int64 { 0xFF000000L },
+          pieces=fn() -> Array[shadcn_parts::WordsPiece] {
+            [shadcn_parts::text_piece("Read the "), shadcn_parts::link_piece("docs", on_press=fn() -> Unit { ran.v = ran.v + "link;" })]
+          },
+        )
+
+      })
+    })
+  })
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(controls(t, view::Role::Button) == 2 && controls(t, view::Role::Link) == 1, "each itself, one control a trigger")
+  for name in ["New", "An item"] {
+    t.click(view::Role::Button, label=name)
+    shadcn_parts::run_ms(t, 50.0)
+  }
+  t.click(view::Role::Link, label="docs")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "badge;tip;item;tip;link;tip;", "each its own, then the slot's: \{ran.v}")
+  debug_assert(shadcn_parts::take_trigger_faults().is_empty(), "no fault")
+  t.dispose()
+}

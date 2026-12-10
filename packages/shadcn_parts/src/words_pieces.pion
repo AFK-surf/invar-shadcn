@@ -119,16 +119,20 @@ pub fn rich_words(
                 continue
               }
               let area = ui::runs_link_piece(w, i, link_of(i))
+              // (a leaf: in a trigger said as_child, a link taking the trigger's behaviour)
+              let lf = leaf(holder, kind=LeafKind::Other)
+              let press = lf.press(fn() -> Unit {
+                match piece.on_press {
+                  Some(f) => f()
+                  None => ()
+                }
+              })
               headless::link(
                 holder,
                 fn() -> String { piece.text },
-                fn(_v : view::View) -> Unit {
-                  match piece.on_press {
-                    Some(f) => f()
-                    None => ()
-                  }
-                },
+                fn(_v : view::View) -> Unit { press() },
                 fn(l : view::View, hl : headless::Link) -> Unit {
+                  lf.made(l)
                   let at = fn() -> (Double, Double, Double, Double) {
                     match area(w.laid_size().0, 0.0) {
                       Some(b) => b
@@ -146,6 +150,7 @@ pub fn rich_words(
                   focus_ring(l, fn() -> Bool { hl.focus_shown() })
                 },
                 href=fn() -> String { piece.href },
+                disabled=lf.disabled(fn() -> Bool { false }),
               )
               ()
             }
