@@ -6,6 +6,7 @@
 // step (and take no press at the ends); the links one Tab stop, ← → Home End among them.
 
 import "headless"
+import "lucide"
 import "shadcn_actions"
 import "shadcn_parts"
 import "shadcn_tokens"
@@ -81,8 +82,8 @@ fn link_look(
   focus_shown : () -> Bool,
   disabled : () -> Bool,
   words : () -> String,
-  icon_start : Option[String],
-  icon_end : Option[String],
+  icon_start : Option[(view::View, Double) -> view::View],
+  icon_end : Option[(view::View, Double) -> view::View],
 ) -> Unit {
   let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
   let m = fn() -> shadcn_tokens::ButtonSize { shadcn_actions::button_size_of(t().scale.actions.button, size) }
@@ -135,8 +136,8 @@ fn link_look(
   })
   // `currentColor`: an icon or a child made in it takes the words' colour.
   shadcn_parts::provide_text_ink(v, ink)
-  let glyph = fn(name : String) -> Unit {
-    shadcn_parts::lucide(v, name, signals::untracked(fn() -> Double { m().icon }))
+  let glyph = fn(icon : (view::View, Double) -> view::View) -> Unit {
+    icon(v, signals::untracked(fn() -> Double { m().icon }))
     ()
   }
   match icon_start {
@@ -188,8 +189,10 @@ pub fn pagination_next_node(parent : view::View, text~ : () -> String = fn() -> 
 
 fn step_link(parent : view::View, back : Bool, text : () -> String, loc : String) -> view::View {
   let info = pagination_ctx.untracked(parent)
-  let start = if back { Some("chevron-left") } else { None }
-  let end = if back { None } else { Some("chevron-right") }
+  let left = fn(v : view::View, size : Double) -> view::View { lucide::ChevronLeft(v, size~) }
+  let right = fn(v : view::View, size : Double) -> view::View { lucide::ChevronRight(v, size~) }
+  let start = if back { Some(left) } else { None }
+  let end = if back { None } else { Some(right) }
   let look = fn(v : view::View, b : headless::Button) -> Unit {
     link_look(v, fn() -> shadcn_actions::ButtonVariant { .Ghost }, .Default, fn() -> Bool { b.hovered() }, fn() -> Bool { b.focus_shown() }, fn() -> Bool { b.disabled() }, text, start, end)
   }
@@ -211,7 +214,7 @@ pub fn pagination_ellipsis_node(parent : view::View, loc~ : String = "") -> view
     .width(fn() -> Option[Double] { Some(s().ellipsis_box) })
     .height(fn() -> Option[Double] { Some(s().ellipsis_box) })
     .points(false)
-    shadcn_parts::lucide(e, "ellipsis", signals::untracked(s).ellipsis_icon, ink=fn() -> Int64 { shadcn_tokens::palette(e).foreground })
+    lucide::Ellipsis(e, size=signals::untracked(s).ellipsis_icon, color_by=fn() -> Int64 { shadcn_tokens::palette(e).foreground })
     ()
   })
 }

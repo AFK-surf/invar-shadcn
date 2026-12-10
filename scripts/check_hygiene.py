@@ -22,6 +22,8 @@ PATTERNS = [
 ]
 
 SKIP_SUFFIXES = (".png", ".jpg", ".gif", ".lock")
+# Icon path data (numbers that read as an address, `10.702.5`): looked over for all but that.
+PATH_DATA = ("packages/lucide/upstream/icons.json", "packages/lucide/src/icons_gen.pion")
 
 
 def main():
@@ -36,6 +38,8 @@ def main():
             continue
         for n, line in enumerate(text.splitlines(), 1):
             for rx, what in PATTERNS:
+                if what == "a private IP" and path in PATH_DATA:
+                    continue
                 if rx.search(line):
                     bad.append(f"{path}:{n}: {what}")
     if bad:

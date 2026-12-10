@@ -4,6 +4,7 @@
 // `shadcn_parts::pressable`): hovered, its ground eases to the variant's link hover, and the keyboard's focus shows the
 // ring. The ghost's ground and the link's underline follow the pointer either way, as shadcn's `hover:` does.
 
+import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "text"
@@ -60,15 +61,14 @@ pub fn badge_paint(t : shadcn_tokens::ShadcnTokens, variant : BadgeVariant, hove
   if focused { { ..base, edge: p.ring } } else { base }
 }
 
-/// A badge in `parent` saying `text`; `icon_start` / `icon_end` Lucide icons at its ends (`data-icon="inline-*"`),
-/// `spinner` a spinner at its start; `on_press` makes it a link; `invalid` its `aria-invalid` ring. `content`, where
-/// given, is drawn in the words' place (as a Button's is: `text` then names it alone), between the start and end icons.
+/// A badge in `parent` saying `text`; `spinner` a spinner at its start; `on_press` makes it a link; `invalid` its
+/// `aria-invalid` ring. `content`, where given, is all it holds in the order made (as a Button's is: `text` then names
+/// it alone; words among it `Span`s in the badge's type, an icon given no size `size-3`, one that says it is at the start
+/// or end of its words tightening that side).
 pub fn badge_node(
   parent : view::View,
   text : () -> String,
   variant~ : () -> BadgeVariant = fn() -> BadgeVariant { BadgeVariant::Default },
-  icon_start? : String,
-  icon_end? : String,
   spinner~ : () -> Bool = fn() -> Bool { false },
   on_press? : () -> Unit,
   invalid~ : () -> Bool = fn() -> Bool { false },
@@ -84,9 +84,12 @@ pub fn badge_node(
     let ink = fn() -> Int64 { paint().ink }
     // Its own icons and any part made in it that says it is one (`data-icon="inline-*"`: a Spinner, a glyph).
     let icons = shadcn_parts::inline_icons(v)
-    let starts = fn() -> Bool { icon_start is Some(_) || spinner() || icons.start() }
-    let ends = fn() -> Bool { icon_end is Some(_) || icons.end() }
+    let starts = fn() -> Bool { spinner() || icons.start() }
+    let ends = fn() -> Bool { icons.end() }
     shadcn_parts::provide_text_ink(v, ink)
+    // its type and its icons' size for what its children make (`Span`, an icon given no size: `[&>svg]:size-3`)
+    shadcn_parts::provide_text_style(v, fn() -> shadcn_tokens::TextStep { m.text }, shadcn_parts::tokens_weight(v))
+    lucide::provide_size(v, fn() -> Double { m.icon })
     // `w-fit`: as wide as what it holds, never stretched across a column (in a row it lines up as the row says)
     v
     .row(true)
@@ -113,13 +116,6 @@ pub fn badge_node(
       spinner_node(s, size=m.icon, ink=ink)
       ()
     })
-    match icon_start {
-      Some(name) => {
-        icon_node(v, name, m.icon, ink)
-        ()
-      }
-      None => ()
-    }
     match content {
       // What it is given in its words' place (`text` then only names it), any inline icon among it tightening its side.
       Some(c) => c(v)
@@ -136,13 +132,6 @@ pub fn badge_node(
         })
       })
     }
-    match icon_end {
-      Some(name) => {
-        icon_node(v, name, m.icon, ink)
-        ()
-      }
-      None => ()
-    }
   }
   match on_press {
     Some(press) =>
@@ -157,16 +146,14 @@ pub fn badge_node(
   }
 }
 
-/// `<Badge text="New" variant={.Secondary} icon_start="badge-check" />`; a link: `<Badge text="Docs"
-/// icon_end="arrow-up-right" on_press=>{open()} />`.
+/// `<Badge text="New" variant={.Secondary} />`; with an icon: `<Badge variant={.Secondary}><lucide::BadgeCheck
+/// ref_view={shadcn::inline_start} /><Span text="Verified" /></Badge>`; a link: `on_press=>{open()}`.
 pub fn Badge(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
   text_by? : () -> String,
   variant~ : BadgeVariant = .Default,
   variant_by? : () -> BadgeVariant,
-  icon_start? : String,
-  icon_end? : String,
   into spinner~ : view::Live[Bool] = .Is(false),
   spinner_by? : () -> Bool,
   on_press? : () -> Unit,
@@ -182,8 +169,6 @@ pub fn Badge(
       Some(f) => f
       None => fn() -> BadgeVariant { variant }
     },
-    icon_start?=icon_start,
-    icon_end?=icon_end,
     spinner=shadcn_parts::live_getter(spinner, spinner_by),
     on_press?=on_press,
     invalid=shadcn_parts::live_getter(invalid, invalid_by),

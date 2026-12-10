@@ -1,0 +1,145 @@
+// Words among a Button's children (`shadcn_parts::Span`, shadcn's bare text in `<Button>`): set in the button's type
+// and colour, in the order written, beside icons that tighten the padding on the side they say.
+
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn spanned(t : ui::Tester, w : String) -> view::Drawn {
+  match shadcn_parts::words_node(t, w) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no words \{w}\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+test "words_among_a_buttons_children_take_its_type_and_colour_in_the_order_written" {
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Row in={root} pad={24.0} gap={8.0}>
+      <Button label="First">
+        <StartGlyph />
+        <shadcn_parts::Span text="Generating" />
+      </Button>
+      <Button label="Second">
+        <shadcn_parts::Span text="Downloading" />
+        <StartGlyph />
+      </Button>
+      <Button label="Plain words">
+        <shadcn_parts::Span text="Generating" />
+      </Button>
+    </ui::Row>
+  })
+  let first = shadcn_parts::need(t, "First")
+  let second = shadcn_parts::need(t, "Second")
+  let plain = shadcn_parts::need(t, "Plain words")
+  let gen = spanned(t, "Generating")
+  let down = spanned(t, "Downloading")
+  // the button's type (`text-sm font-medium`) and its words' colour (the primary's foreground)
+  let w500 = shadcn_parts::text_w("Downloading", tk.scale.text_sm, weight=500)
+  debug_assert(down.words_look.weight == 500 && down.words_look.size == tk.scale.text_sm.size, "text-sm font-medium: \{down.words_look.weight}")
+  debug_assert((down.w - w500).abs() < 0.6, "its width: \{down.w} vs \{w500}")
+  debug_assert(down.ink == tk.palette.primary_foreground, "the button's words' colour")
+  // in the order written: the glyph before "Generating", after "Downloading"
+  let mut glyph_in_first = -1.0
+  let mut glyph_in_second = -1.0
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.w <= 16.5 {
+      if d.x > first.x && d.x < first.x + first.w { glyph_in_first = d.x }
+      if d.x > second.x && d.x < second.x + second.w { glyph_in_second = d.x }
+    }
+  }
+  debug_assert(glyph_in_first > 0.0 && glyph_in_first < gen.x, "glyph first: \{glyph_in_first} words \{gen.x}")
+  debug_assert(glyph_in_second > down.x + down.w - 0.01, "glyph after the words: \{glyph_in_second} words end \{down.x + down.w}")
+  // the start icon tightens the start side wherever it is written (`has-data-[icon=inline-start]:pl-2`): 8 at the
+  // start, 10 at the end, as in the first; words alone 10 each side
+  debug_assert((down.x - second.x - 1.0 - 8.0).abs() < 0.01, "pl-2 with the icon after: \{down.x - second.x}")
+  debug_assert((gen.x - first.x - 1.0 - 8.0 - 16.0 - 6.0).abs() < 0.01, "pl-2, the icon, the gap: \{gen.x - first.x}")
+  let plain_words = shadcn_parts::text_w("Generating", tk.scale.text_sm, weight=500)
+  debug_assert((plain.w - (2.0 + 10.0 + plain_words + 10.0)).abs() < 0.6, "words alone: \{plain.w}")
+  shadcn_parts::assert_craft(t, "words among a button's children")
+  t.dispose()
+}
+
+test "a_spans_words_follow_text_by" {
+  let words = signals::signal("Saving")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Row in={root} pad={24.0}>
+      <Button label="Save" variant={.Outline}>
+        <shadcn_parts::Span text_by=>{ words.get() } />
+      </Button>
+    </ui::Row>
+  })
+  debug_assert(shadcn_parts::words_node(t, "Saving") is Some(_), "first")
+  words.set("Saved")
+  t.frame(ms=16.0)
+  debug_assert(shadcn_parts::words_node(t, "Saved") is Some(_) && shadcn_parts::words_node(t, "Saving") is None, "followed")
+  t.dispose()
+}
+
+test "a_span_outside_any_part_is_the_pages_small_regular_foreground_words" {
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Row in={root} pad={24.0}>
+      <shadcn_parts::Span text="Alone" />
+    </ui::Row>
+  })
+  let d = spanned(t, "Alone")
+  let w400 = shadcn_parts::text_w("Alone", tk.scale.text_sm, weight=400)
+  debug_assert(d.words_look.weight == 400 && d.words_look.size == tk.scale.text_sm.size, "text-sm, regular")
+  debug_assert((d.w - w400).abs() < 0.6 && d.ink == tk.palette.foreground, "the foreground: \{d.w} vs \{w400}")
+  t.dispose()
+}
+
+test "an_icon_given_no_size_in_a_button_is_the_buttons_icon_size" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Row in={root} pad={24.0} gap={8.0}>
+      <Button label="Small" size={.Sm} variant={.Outline}>
+        <lucide::GitBranch />
+        <shadcn_parts::Span text="New Branch" />
+      </Button>
+      <Button label="Sized" size={.Sm} variant={.Outline}>
+        <lucide::GitBranch size={16.0} />
+      </Button>
+      <lucide::GitBranch />
+    </ui::Row>
+  })
+  let small = shadcn_parts::need(t, "Small")
+  let sized = shadcn_parts::need(t, "Sized")
+  let mut in_small = 0.0
+  let mut in_sized = 0.0
+  let mut outside = 0.0
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.w <= 24.5 && d.w > 4.0 {
+      if d.x > small.x && d.x < small.x + small.w { in_small = d.w }
+      else if d.x > sized.x && d.x < sized.x + sized.w { in_sized = d.w }
+      else if d.x > sized.x + sized.w { outside = d.w }
+    }
+  }
+  // `[&_svg:not([class*='size-'])]:size-3.5` in a small button; a size given wins; none round it: Lucide's own 24
+  debug_assert(in_small == 14.0 && in_sized == 16.0 && outside == 24.0, "\{in_small} \{in_sized} \{outside}\n\{shadcn_parts::dump(t)}")
+  t.dispose()
+}
+
+test "a_button_given_no_label_is_named_by_the_words_it_holds_as_they_change" {
+  let words = signals::signal("New Branch")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Row in={root} pad={24.0}>
+      <Button variant={.Outline} size={.Sm}>
+        <lucide::GitBranch />
+        <shadcn_parts::Span text_by=>{ words.get() } />
+      </Button>
+    </ui::Row>
+  })
+  debug_assert(t.query(view::Role::Button, label="New Branch") is Some(_), "named by its words\n\{t.semantics_dump()}")
+  words.set("Branch off")
+  t.frame(ms=16.0)
+  debug_assert(t.query(view::Role::Button, label="Branch off") is Some(_), "the name follows them\n\{t.semantics_dump()}")
+  shadcn_parts::assert_craft(t, "named by its words")
+  t.dispose()
+}

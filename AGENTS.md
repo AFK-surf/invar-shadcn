@@ -12,18 +12,25 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
 - **Read the source for the measures.** The class lists of `apps/v4/registry/bases/radix/ui/*.tsx` and the style's
   `apps/v4/registry/styles/style-<style>.css` (MIT) give every height, padding, radius, colour and duration; restate
   them, never guess. Note the source in `THIRD_PARTY_NOTICES.md`.
-- **Icons by their Lucide name.** `shadcn_parts::lucide(parent, "chevron-down", ...)` draws any icon shadcn's radix
-  components and examples name, as the `lucide-react` release ui.shadcn.com uses draws it (`LUCIDE_VERSION` in
-  `gen_lucide.py`, shadcn's `apps/v4/package.json`: Lucide redraws icons between releases). `gen_lucide.py --scan` took
-  them all in (an icon costs a binary its path text alone, some 150 bytes); another goes in with `gen_lucide.py --add`.
+- **Icons are Lucide's tags.** An icon is a child, as shadcn's examples write it: `<lucide::ArrowUp />` for
+  `lucide-react`'s `<ArrowUpIcon />`, from `packages/lucide` (Invar alone, every icon of the `lucide-react` release
+  ui.shadcn.com draws with: `packages/lucide/scripts/gen_lucide.py`, shadcn's `apps/v4/package.json`; an icon a program
+  does not draw is not in it). No component takes an icon by its name (`icon="..."`): a part that holds icons says how
+  big they are where they say no size (`lucide::provide_size`, shadcn's `[&_svg:not([class*='size-'])]:size-4`), and a
+  part's own fixed icon (a select's chevron) is its tag, `lucide::ChevronDown(v, size=..)`.
 - **`opacity-*` is a group.** CSS's `opacity` on an element (`disabled:opacity-50`, an overlay's `fade-in`) fades it
   and all it holds once, as one picture: `View::group_alpha`, never `View::alpha` (that fades each part on its own,
   so white words on a half-faded ground turn grey). Tests read it with `shadcn_parts::group_layers`.
-- **`currentColor` and inline icons.** A part whose words have a colour (a Button, a Badge, an Alert, a menu item)
-  gives it to what it holds with `shadcn_parts::provide_text_ink`; an icon, a spinner or a key made in it takes it by
-  default (`shadcn_parts::text_ink`; `lucide` does). A part that tightens its padding beside an icon
-  (`has-data-[icon=inline-start]:pl-2`) counts them with `shadcn_parts::inline_icons`, and a part made in it that is
-  such an icon says so with `shadcn_parts::inline_icon(v, .Start)` (shadcn's `data-icon="inline-start"`).
+- **`currentColor`, words and inline icons.** A part whose words have a colour (a Button, a Badge, an Alert, a menu
+  item) gives it to what it holds with `shadcn_parts::provide_text_ink` (an icon, a spinner or a key made in it takes
+  it: `shadcn_parts::text_ink`, `lucide::ink_ctx`), and its type with `shadcn_parts::provide_text_style`: bare words
+  among a part's children are a `Span` (`<Span text="Generating" />`), set in that type and colour on one line, or,
+  outside any part, the page's `text-sm` wrapping as a block. A part's children are all it holds, in the order written,
+  and its `label` the shorthand for words alone (and what it is read out as; none said: the words it holds). A part that
+  tightens its padding beside an icon (`has-data-[icon=inline-start]:pl-2`) counts them with
+  `shadcn_parts::inline_icons`, and an icon made in it says it is one with `ref_view={shadcn::inline_start}` /
+  `inline_end` (shadcn's `data-icon="inline-start"`; a Spinner or a Kbd by `data_icon`). A part that lays out by an icon
+  made right in it (`has-[>svg]`: an Alert) is told of it by `lucide::watch`.
 - **Parts that know of each other go through slots.** shadcn's `in-data-[slot=…]` and `has-data-[slot=…]` /
   `has-data-[icon=…]` / `has-data-[size=…]`: an ancestor says its slot (`shadcn_parts::slot`) or counts a name
   (`holds`, read with `Holds::any` / `count`, followed as parts come and go), a part asks (`in_slot`, read once as it
@@ -49,7 +56,7 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
      registers, and the first of those there now, in the tree's order, is the one.
 - **Reuse before writing.** Behaviour comes from `invar/headless` (`headless::button`, `TextField`, `dialog`,
   `selector`, `overlay`, ...), placement from `View::beside`, motion from `invar/motion`. Parts two or more packages
-  share (the focus ring, Lucide icons, words, the press nudge, overlay presence, the floating layer, the craft gate,
+  share (the focus ring, words, the press nudge, overlay presence, the floating layer, the craft gate,
   test probes) live in `packages/shadcn_parts` and nowhere else. Missing framework primitives and behaviour bugs go
   upstream into `AFK-surf/invar` first, never as a workaround here.
 - **Lines as a browser sets them.** An app of this library calls `ui::set_web_lines(true)` once as it starts: Invar's
@@ -130,7 +137,7 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   whether it fails with the behaviour it pins taken out; take it out and run it once.
 - `pionc fmt --check`, `pionc check`, `pionc test` on the workspace; iterate on one package
   (`pionc test --package <pkg>`) and run the whole workspace once before pushing.
-- Generated files are current: `python3 scripts/gen_tokens.py --check`, `gen_lucide.py --check`,
+- Generated files are current: `python3 scripts/gen_tokens.py --check`, `packages/lucide/scripts/gen_lucide.py --check`,
   `gen_facade.py --check`; `python3 scripts/check_hygiene.py`.
 - **Pixel parity with the live reference.** Every difference from ui.shadcn.com is one kept on purpose, never one
   missed.
@@ -172,7 +179,8 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   saves caches (pull requests restore them) and `main` runs are never cancelled; the `ci-policy` job runs the org's
   pinned CI policy linter over `.github/workflows` on every push.
 - Generated files: `packages/shadcn_tokens/src/palette_gen.pion` (`scripts/gen_tokens.py` from
-  `scripts/upstream/*.css`), `packages/shadcn_parts/src/lucide_gen.pion` (`scripts/gen_lucide.py` from
-  `scripts/upstream/lucide.json`), `packages/shadcn/src/shadcn.pion` and README.md's table of components (`scripts/gen_facade.py`). Edit the inputs, never
-  the outputs.
+  `scripts/upstream/*.css`), `packages/lucide/src/icons_gen.pion` (`packages/lucide/scripts/gen_lucide.py` from
+  `packages/lucide/upstream/icons.json`, taken from the `lucide-react` tarball its sha512 holds),
+  `packages/shadcn/src/shadcn.pion` and README.md's table of components (`scripts/gen_facade.py`). Edit the inputs,
+  never the outputs.
 - One complete feature a pull request, its tests with it; run every local gate before pushing.
