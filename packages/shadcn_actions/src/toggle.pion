@@ -209,18 +209,24 @@ pub fn toggle_node(
     let l = label()
     if l != "" { l } else { (shows.text)() }
   }
-  headless::toggle(
+  // A leaf (`shadcn_parts::leaf`): in a trigger said `as_child` it is the control, a toggle still (pressed or not),
+  // its own turn first and then the slots' presses; it cannot say `expanded` (a fault round a slot that does).
+  let lf = shadcn_parts::leaf(parent, kind=shadcn_parts::LeafKind::Other)
+  let node = headless::toggle(
     parent,
     headless::ToggleKind::Button,
     named,
     on,
-    turn,
+    fn(b : Bool) -> Unit { lf.press(fn() -> Unit { turn(b) })() },
     fn(v : view::View, tg : headless::Toggle) -> Unit {
+      lf.made(v)
       toggle_look(v, tg, variant, size, shows, invalid=invalid, seat_in=parent)
     },
-    disabled=disabled,
+    disabled=lf.disabled(disabled),
     loc=loc,
   )
+  lf.wire(node)
+  node
 }
 
 /// `<Toggle label="Toggle bold" icon="bold" default_pressed />`, with words `<Toggle icon="bookmark" icon_start

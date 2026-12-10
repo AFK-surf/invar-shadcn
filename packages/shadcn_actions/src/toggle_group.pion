@@ -33,10 +33,12 @@ struct ToggleGroupInfo {
   variant : Option[() -> ToggleVariant]
   size : Option[() -> ToggleSize]
   seam : Bool
+  /// Each item's leaf by its value: a press of an item turns it, then runs the slots of the triggers round it.
+  leaves : shadcn_parts::Registry[(String, shadcn_parts::Leaf)]
 }
 
 fn no_toggle_group() -> ToggleGroupInfo {
-  ToggleGroupInfo::{ real: false, group: None, variant: None, size: None, seam: false }
+  ToggleGroupInfo::{ real: false, group: None, variant: None, size: None, seam: false, leaves: shadcn_parts::Registry::new() }
 }
 
 fn same_toggle_group(a : ToggleGroupInfo, b : ToggleGroupInfo) -> Bool {
@@ -67,7 +69,8 @@ pub fn toggle_group_node(
   loc~ : String = "",
 ) -> view::View {
   let is_on = fn(k : String) -> Bool { view::array_any(value(), fn(x : String) -> Bool { x == k }) }
-  let turn = fn(k : String, on : Bool) -> Unit {
+  let leaves : shadcn_parts::Registry[(String, shadcn_parts::Leaf)] = shadcn_parts::Registry::new()
+  let own_turn = fn(k : String, on : Bool) -> Unit {
     let now = signals::untracked(value)
     let next : Array[String] = []
     match type_ {
@@ -85,6 +88,19 @@ pub fn toggle_group_node(
     }
     turn_to(next)
   }
+  // (an item's own turn first, then the slots round its leaf, as a leaf's press is)
+  let turn = fn(k : String, on : Bool) -> Unit {
+    let mut found : Option[shadcn_parts::Leaf] = None
+    for e in leaves.items() {
+      if e.0 == k {
+        found = Some(e.1)
+      }
+    }
+    match found {
+      Some(lf) => lf.press(fn() -> Unit { own_turn(k, on) })()
+      None => own_turn(k, on)
+    }
+  }
   headless::toggle_group(
     parent,
     label,
@@ -92,7 +108,7 @@ pub fn toggle_group_node(
     turn,
     fn(v : view::View, g : headless::ToggleGroup[String]) -> Unit {
       let joined = spacing == 0.0
-      toggle_group_ctx.provide_is(v, ToggleGroupInfo::{ real: true, group: Some(g), variant, size, seam: joined })
+      toggle_group_ctx.provide_is(v, ToggleGroupInfo::{ real: true, group: Some(g), variant, size, seam: joined, leaves })
       let seam = if joined { Some(seam_group(v, vertical=fn() -> Bool { vertical })) } else { None }
       if !joined {
         no_seam_in(v)
@@ -145,16 +161,22 @@ pub fn toggle_group_item_node(
     Some(f) => f
     None => size
   }
-  g.item(
+  // A leaf, as a Toggle is (toggle.pion).
+  let lf = shadcn_parts::leaf(parent, kind=shadcn_parts::LeafKind::Other)
+  let node = g.item(
     parent,
     value,
     named,
     fn(v : view::View, tg : headless::Toggle) -> Unit {
+      lf.made(v)
+      info.leaves.add(v, (value, lf))
       toggle_look(v, tg, kind, sized, shows, invalid=invalid, seat_in?=if info.seam { Some(parent) } else { None }, group_item=info.seam)
     },
-    disabled=disabled,
+    disabled=lf.disabled(disabled),
     loc=loc,
   )
+  lf.wire(node)
+  node
 }
 
 /// `<ToggleGroup type_={.Single} variant={.Outline} default_value={["all"]}>…</ToggleGroup>`; controlled by `value` /

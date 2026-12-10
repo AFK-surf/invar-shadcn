@@ -1,0 +1,122 @@
+// Toggle and ToggleGroupItem are leaves (`shadcn_parts::leaf`): in a trigger said `as_child` (a tooltip's), each is the
+// one control, a toggle still (read out a button pressed or not), its own turn first and then the slots' presses from
+// the innermost out, a key to its own handling and then the slots'; on its way out it takes nothing from its slots;
+// two in one trigger, or one round which a trigger says `expanded`, is a fault.
+
+import "shadcn_parts"
+import "signals"
+import "ui"
+import "view"
+
+/// One toggle-like leaf in `host`: a Toggle, or an item of a group (`group`).
+fn a_leaf(host : view::View, group : Bool, ran : signals::Ref[String], name~ : String = "Bold") -> Unit {
+  if group {
+    toggle_group_node(host, fn(g : view::View) -> Unit {
+      toggle_group_item_node(g, "b", toggle_shows(text=fn() -> String { name }))
+      ()
+    }, fn() -> Array[String] { [] }, fn(_v : Array[String]) -> Unit { ran.v = ran.v + "own;" }, label=fn() -> String { "Format" })
+    ()
+  } else {
+    let on = signals::signal(false)
+    toggle_node(host, fn() -> String { name }, fn() -> Bool { on.get() }, fn(b : Bool) -> Unit {
+      on.set(b)
+      ran.v = ran.v + "own;"
+    }, toggle_shows(text=fn() -> String { name }))
+    ()
+  }
+}
+
+fn pressed_buttons(t : ui::Tester) -> (Int, Int) {
+  let mut buttons = 0
+  let mut pressable = 0
+  for s in t.semantics() {
+    if s.role == view::Role::Button && !s.hidden {
+      buttons = buttons + 1
+      if s.pressed is Some(_) {
+        pressable = pressable + 1
+      }
+    }
+  }
+  (buttons, pressable)
+}
+
+test "a_toggle_and_a_group_item_in_a_trigger_are_its_one_control_a_toggle_still" {
+  for group in [false, true] {
+    let ran = ui::ref_new("")
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      root.box(fn(col : view::View) -> Unit {
+        col.padding((24.0, 24.0, 24.0, 24.0))
+        Layer(col, name="outer", ran~, on_key=fn(k : view::Key) -> Bool {
+          ran.v = ran.v + "key;"
+          k.code == ui::key_code_down
+        }, children=fn(o : view::View) -> Unit {
+          Layer(o, name="inner", ran~, children=fn(i : view::View) -> Unit { a_leaf(i, group, ran) })
+          ()
+        })
+      })
+    })
+    t.frame()
+    let (buttons, pressable) = pressed_buttons(t)
+    debug_assert(buttons == 1 && pressable == 1, "group=\{group}: one control, a toggle (pressed said): \{buttons} \{pressable}")
+    t.click(view::Role::Button, label="Bold")
+    shadcn_parts::run_ms(t, 100.0)
+    debug_assert(ran.v == "own;inner;outer;", "group=\{group}: its own turn, then the slots from the innermost out: \{ran.v}")
+    debug_assert(t.get(view::Role::Button, label="Bold").pressed == Some(!group), "group=\{group}: read out pressed as it turned (a group held empty by its caller stays off)")
+    ran.v = ""
+    t.tab()
+    t.frame()
+    t.key(ui::key_code_down)
+    t.frame()
+    debug_assert(ran.v.contains("key;"), "group=\{group}: a key it does not take to the slots after it: \{ran.v}")
+    debug_assert(shadcn_parts::take_trigger_faults().is_empty(), "group=\{group}: no fault")
+    shadcn_parts::assert_craft(t, "a toggle as a trigger's leaf group=\{group}")
+    t.dispose()
+  }
+}
+
+test "a_toggle_on_its_way_out_takes_nothing_from_its_slots" {
+  for group in [false, true] {
+    let shown = signals::signal(true)
+    let ran = ui::ref_new("")
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      root.box(fn(col : view::View) -> Unit {
+        col.padding((24.0, 24.0, 24.0, 24.0))
+        Layer(col, name="slot", ran~, children=fn(o : view::View) -> Unit {
+          o.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit { a_leaf(s, group, ran) }, leave=300.0)
+        })
+      })
+    })
+    t.frame()
+    let at = shadcn_parts::need(t, "Bold")
+    view::transition(fn() { shown.set(false) })
+    t.frame(ms=16.0)
+    t.touch(0, at.x + 4.0, at.y + 4.0)
+    t.touch(2, at.x + 4.0, at.y + 4.0)
+    t.frame(ms=16.0)
+    debug_assert(!ran.v.contains("slot;"), "group=\{group}: on its way out, no slot's press: \{ran.v}")
+    shadcn_parts::run_ms(t, 400.0)
+    t.dispose()
+  }
+}
+
+test "two_toggles_in_one_trigger_and_a_toggle_round_which_a_trigger_says_expanded_are_faults" {
+  for group in [false, true] {
+    let ran = ui::ref_new("")
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      Layer(root, name="slot", ran~, children=fn(o : view::View) -> Unit {
+        a_leaf(o, group, ran)
+        a_leaf(o, group, ran, name="Italic")
+      })
+    })
+    t.frame()
+    debug_assert(told("two pressable parts in one trigger"), "group=\{group}: two leaves: a fault")
+    t.dispose()
+    let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+      Layer(root, name="slot", ran~, expanded=fn() -> Bool { true }, children=fn(o : view::View) -> Unit { a_leaf(o, group, ran) })
+    })
+    t2.frame()
+    debug_assert(told("hold a Button there"), "group=\{group}: expanded round a toggle: a fault")
+    debug_assert(t2.get(view::Role::Button, label="Bold").expanded is None, "group=\{group}: it says nothing of it")
+    t2.dispose()
+  }
+}
