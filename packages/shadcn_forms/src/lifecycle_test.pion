@@ -1,0 +1,648 @@
+// Every part shown, hidden and shown again (`ui::Show`): it is made each time without a reading that would not follow,
+// is let go whole, and what the parts round it kept of it goes with it.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// `body` inside a `Show` on `shown`: shown, hidden and shown again, a frame between; what is drawn each time it shows.
+fn cycle(body : (view::View) -> Unit, w~ : Double = 480.0, h~ : Double = 1600.0) -> (ui::Tester, signals::Signal[Bool]) {
+  let shown = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={w - 48.0} height={h}>
+        <ui::Show when=>{ shown.get() } children={body} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=w, h=h)
+  (t, shown)
+}
+
+fn again(t : ui::Tester, shown : signals::Signal[Bool]) -> Unit {
+  shown.set(false)
+  shadcn_parts::run_ms(t, 200.0)
+  shown.set(true)
+  shadcn_parts::run_ms(t, 200.0)
+}
+
+fn count_words(t : ui::Tester, w : String) -> Int {
+  let mut n = 0
+  for d in t.drawn() {
+    if d.words == w {
+      n = n + 1
+    }
+  }
+  n
+}
+
+fn icons(t : ui::Tester) -> Int {
+  let mut n = 0
+  for d in t.drawn() {
+    if d.shapes.length() > 0 {
+      n = n + 1
+    }
+  }
+  n
+}
+
+test "every_form_part_mounts_unmounts_and_mounts_again" {
+  let (t, shown) = cycle(fn(p : view::View) -> Unit {
+    <ui::Col in={p} gap={16.0}>
+      <FieldSet label="Set">
+        <FieldLegend text="Legend" />
+        <FieldDescription text="About the set." />
+        <FieldGroup>
+          <Field>
+            <Label text="Plain label" />
+            <Textarea placeholder="Area" />
+            <FieldError text="Wrong." />
+          </Field>
+          <FieldSeparator text="Or" />
+          <FieldLabel>
+            <Field orientation={.Horizontal}>
+              <Checkbox label="Card box" default_checked />
+              <FieldContent>
+                <FieldTitle text="Title" />
+                <FieldDescription text="Card words." />
+              </FieldContent>
+            </Field>
+          </FieldLabel>
+          <Field orientation={.Horizontal}>
+            <Switch label="Sw" />
+            <FieldLabel text="Switch label" />
+          </Field>
+          <RadioGroup label="Radio" default_value="a">
+            <RadioGroupItem value="a" label="A" />
+          </RadioGroup>
+          <Slider label="Slide" default_value={[30.0]} />
+          <InputGroup>
+            <InputGroupInput placeholder="Find" />
+            <InputGroupAddon><shadcn_parts::Icon name="search" /></InputGroupAddon>
+            <InputGroupAddon align={.InlineEnd}>
+              <InputGroupText text="txt" />
+              <InputGroupButton label="Go" />
+            </InputGroupAddon>
+          </InputGroup>
+          <InputOTP max_length={2} label="Code">
+            <InputOTPGroup>
+              <InputOTPSlot index={0} />
+              <InputOTPSlot index={1} />
+            </InputOTPGroup>
+            <InputOTPSeparator />
+          </InputOTP>
+          <NativeSelect label="Native">
+            <NativeSelectOption value="x" text="First" />
+          </NativeSelect>
+        </FieldGroup>
+      </FieldSet>
+    </ui::Col>
+  })
+  let before = t.drawn().length()
+  let icons_before = icons(t)
+  shadcn_parts::assert_craft(t, "lifecycle first")
+  for _i in 0..<2 {
+    again(t, shown)
+    shadcn_parts::assert_craft(t, "lifecycle again")
+  }
+  debug_assert(t.drawn().length() == before, "the same drawn after showing it again: \{before} -> \{t.drawn().length()}\n\{shadcn_parts::dump(t)}")
+  debug_assert(icons(t) == icons_before, "no addon or icon made twice: \{icons_before} -> \{icons(t)}")
+  debug_assert(count_words(t, "txt") == 1 && count_words(t, "Go") == 1, "the addon words once: \{count_words(t, "txt")} \{count_words(t, "Go")}\n\{shadcn_parts::dump(t)}")
+  t.dispose()
+}
+
+test "a_choice_card_forgets_a_checked_control_let_go" {
+  let boxed = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <FieldLabel>
+          <Field orientation={.Horizontal}>
+            <ui::Show when=>{ boxed.get() }>
+              <Checkbox label="Notify" default_checked />
+            </ui::Show>
+            <FieldContent>
+              <FieldTitle text="Enable notifications" />
+            </FieldContent>
+          </Field>
+        </FieldLabel>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let card = fn() -> Option[Int64] {
+    let mut c : Option[Int64] = None
+    for d in t.drawn() {
+      if d.radius == 10.0 && d.edge.0 == 1.0 {
+        c = Some(d.ground)
+      }
+    }
+    c
+  }
+  debug_assert(card() == Some(shadcn_tokens::alpha(p.primary, 0.05)), "checked: bg-primary/5")
+  boxed.set(false)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(card() == Some(0L), "its checkbox let go: the card no longer checked")
+  boxed.set(true)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(card() == Some(shadcn_tokens::alpha(p.primary, 0.05)), "back: checked again, once")
+  boxed.set(false)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(card() == Some(0L), "let go again: not checked")
+  t.dispose()
+}
+
+/// The parts round a part that comes and goes (`ui::Show`, the parts round it living on) follow it each time: shown,
+/// hidden, shown, hidden.
+fn toggle_rounds(t : ui::Tester, on : signals::Signal[Bool], check : (Bool, Int) -> Unit) -> Unit {
+  check(on.get(), 0)
+  for round in 1..<4 {
+    on.set(!on.get())
+    shadcn_parts::run_ms(t, 200.0)
+    check(on.get(), round)
+  }
+}
+
+test "a_field_label_is_a_card_while_it_holds_a_field" {
+  let inner = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <FieldLabel>
+          <ui::Show when=>{ inner.get() }>
+            <Field orientation={.Horizontal}>
+              <Checkbox label="Notify" />
+              <FieldContent><FieldTitle text="Card words" /></FieldContent>
+            </Field>
+          </ui::Show>
+          <ui::Show when=>{ !inner.get() }>
+            <FieldTitle text="Plain words" />
+          </ui::Show>
+        </FieldLabel>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let cards = fn() -> Int {
+    let mut n = 0
+    for d in t.drawn() {
+      if d.radius == 10.0 && d.edge.0 == 1.0 {
+        n = n + 1
+      }
+    }
+    n
+  }
+  toggle_rounds(t, inner, fn(on : Bool, round : Int) -> Unit {
+    debug_assert(cards() == (if on { 1 } else { 0 }), "round \{round}: a card while it holds a field (has-[>[data-slot=field]]): \{cards()}")
+  })
+  t.dispose()
+}
+
+test "a_horizontal_field_lines_up_at_the_start_while_it_holds_its_content" {
+  let content = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <Field orientation={.Horizontal}>
+          <Checkbox label="Notify" />
+          <ui::Show when=>{ content.get() }>
+            <FieldContent>
+              <FieldTitle text="Title" />
+              <FieldDescription text="Two lines of words, so the content is taller than the box." />
+            </FieldContent>
+          </ui::Show>
+          <ui::Show when=>{ !content.get() }>
+            <Textarea placeholder="A tall part" />
+          </ui::Show>
+        </Field>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let box_y = fn() -> Double {
+    let mut y = -1.0
+    for d in t.drawn() {
+      if d.w == 16.0 && d.h == 16.0 && d.edge.0 == 1.0 && y < 0.0 {
+        y = d.y
+      }
+    }
+    y
+  }
+  let top = box_y()
+  toggle_rounds(t, content, fn(on : Bool, round : Int) -> Unit {
+    if on {
+      debug_assert(box_y() == top, "round \{round}: with its content: items-start, the box at the top: \{box_y()}")
+    } else {
+      debug_assert(box_y() > top, "round \{round}: no content: items-center, the box lower: \{box_y()}")
+    }
+  })
+  t.dispose()
+}
+
+test "a_set_tightens_while_it_holds_a_radio_group" {
+  let radios = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <FieldSet>
+          <FieldDescription text="Above." />
+          <ui::Show when=>{ radios.get() }>
+            <RadioGroup default_value="a">
+              <RadioGroupItem value="a" label="Only" />
+            </RadioGroup>
+          </ui::Show>
+          <FieldDescription text="Middle." />
+          <FieldDescription text="Below." />
+        </FieldSet>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let gap = fn() -> Double {
+    match (shadcn_parts::words_node(t, "Middle."), shadcn_parts::words_node(t, "Below.")) {
+      (Some(a), Some(b)) => b.y - (a.y + a.h)
+      _ => -1.0
+    }
+  }
+  toggle_rounds(t, radios, fn(on : Bool, round : Int) -> Unit {
+    // (the last description pulls nothing: the set's gap alone)
+    debug_assert(gap() == (if on { 12.0 } else { 16.0 }), "round \{round}: gap-3 while it holds a radio group, gap-4 else: \{gap()}")
+  })
+  t.dispose()
+}
+
+test "a_code_groups_ends_follow_its_slots_shown" {
+  let first = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <InputOTP max_length={3} label="Code">
+          <InputOTPGroup>
+            <ui::Show when=>{ first.get() }>
+              <InputOTPSlot index={0} />
+            </ui::Show>
+            <InputOTPSlot index={1} />
+            <InputOTPSlot index={2} />
+          </InputOTPGroup>
+        </InputOTP>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let left_round = fn() -> Int {
+    let mut n = 0
+    for d in t.drawn() {
+      match d.corners {
+        Some(c) => if d.h == 32.0 && c.0 == 10.0 { n = n + 1 }
+        None => ()
+      }
+    }
+    n
+  }
+  let firsts_x = fn() -> Double {
+    let mut x = -1.0
+    for d in t.drawn() {
+      match d.corners {
+        Some(c) => if d.h == 32.0 && c.0 == 10.0 { x = d.x }
+        None => ()
+      }
+    }
+    x
+  }
+  let x0 = firsts_x()
+  toggle_rounds(t, first, fn(on : Bool, round : Int) -> Unit {
+    debug_assert(left_round() == 1, "round \{round}: one slot rounded on the left: \{left_round()}")
+    if on {
+      debug_assert(firsts_x() == x0, "round \{round}: the first slot's")
+    } else {
+      debug_assert(firsts_x() == x0, "round \{round}: the second, now first, at the group's start: \{firsts_x()}")
+    }
+  })
+  t.dispose()
+}
+
+test "an_addon_pulls_out_round_a_button_while_it_holds_one" {
+  let button = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <InputGroup>
+          <InputGroupInput placeholder="Link" />
+          <InputGroupAddon align={.InlineEnd}>
+            <InputGroupText text="Words" />
+            <ui::Show when=>{ button.get() }>
+              <InputGroupButton label="Go" />
+            </ui::Show>
+          </InputGroupAddon>
+        </InputGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let words_right = fn() -> Double {
+    match shadcn_parts::words_node(t, "Words") {
+      Some(w) => w.x + w.w
+      None => -1.0
+    }
+  }
+  // The words' place with the button (pulled out round it, `has-[>button]:mr-[-0.3rem]`) and without, the same each
+  // time round.
+  let with_button = words_right()
+  toggle_rounds(t, button, fn(on : Bool, round : Int) -> Unit {
+    if on {
+      debug_assert(words_right() == with_button, "round \{round}: with the button, as at first: \{words_right()}")
+    } else {
+      debug_assert(words_right() == 24.0 + 352.0 - 1.0 - 8.0, "round \{round}: words alone, pr-2 in, no pull: \{words_right()}")
+    }
+  })
+  t.dispose()
+}
+
+test "an_input_group_follows_its_control_and_addons_as_they_come_and_go" {
+  let area = signals::signal(true)
+  let addon = signals::signal(true)
+  let f = ui::Field::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <InputGroup>
+          <ui::Show when=>{ area.get() }>
+            <InputGroupTextarea placeholder="Long" />
+          </ui::Show>
+          <ui::Show when=>{ !area.get() }>
+            <InputGroupInput field={f} placeholder="Short" />
+          </ui::Show>
+          <ui::Show when=>{ addon.get() }>
+            <InputGroupAddon><shadcn_parts::Icon name="search" /></InputGroupAddon>
+          </ui::Show>
+        </InputGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let group = fn() -> view::Drawn {
+    let mut g = t.drawn()[0]
+    for d in t.drawn() {
+      if d.edge.0 == 1.0 && d.radius == 10.0 && d.w == 352.0 {
+        g = d
+      }
+    }
+    g
+  }
+  debug_assert(group().h > 32.0, "round a textarea: h-auto")
+  area.set(false)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(group().h == 32.0, "the textarea let go, an input in its place: h-8: \{group().h}")
+  // A press on the addon gives the keys to the input now held, not the textarea let go.
+  let g = group()
+  t.press_at(g.x + 12.0, g.y + 16.0)
+  t.release(g.x + 12.0, g.y + 16.0)
+  t.frame()
+  debug_assert(f.focused(), "the addon focuses the control the group holds now")
+  f.let_go()
+  t.frame()
+  // The addon hidden and shown: once each time, the input's padding following it.
+  for _i in 0..<2 {
+    addon.set(false)
+    shadcn_parts::run_ms(t, 100.0)
+    debug_assert(icons(t) == 0, "the addon let go with the Show holding it")
+    addon.set(true)
+    shadcn_parts::run_ms(t, 100.0)
+    debug_assert(icons(t) == 1, "one addon, not two: \{icons(t)}")
+  }
+  shadcn_parts::assert_craft(t, "input group again")
+  t.dispose()
+}
+
+test "words given later by text_by are drawn" {
+  let words = signals::signal("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={12.0} width={400.0}>
+        <Label text_by=>{ words.get() } />
+        <FieldSeparator text_by=>{ words.get() } />
+        <InputGroup>
+          <InputGroupInput placeholder="x" />
+          <InputGroupAddon align={.InlineEnd}><InputGroupText text_by=>{ words.get() } /></InputGroupAddon>
+        </InputGroup>
+        <FieldError text_by=>{ words.get() } />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  debug_assert(count_words(t, "Later") == 0, "nothing yet")
+  words.set("Later")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(count_words(t, "Later") == 4, "each part draws the words it is given later: \{count_words(t, "Later")}\n\{shadcn_parts::dump(t)}")
+  words.set("")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(count_words(t, "Later") == 0, "and lets them go")
+  t.dispose()
+}
+
+test "a_field_label_reaches_the_control_there_now_as_controls_are_swapped" {
+  let area = signals::signal(true)
+  let fa = ui::Field::new()
+  let fb = ui::Field::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <Field>
+          <FieldLabel text="Message" />
+          <InputGroup>
+            <ui::Show when=>{ area.get() }>
+              <InputGroupTextarea field={fa} placeholder="Long" />
+            </ui::Show>
+            <ui::Show when=>{ !area.get() }>
+              <InputGroupInput field={fb} placeholder="Short" />
+            </ui::Show>
+          </InputGroup>
+        </Field>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let press_label = fn() -> Unit {
+    match shadcn_parts::words_node(t, "Message") {
+      Some(w) => {
+        t.press_at(w.x + 4.0, w.y + 4.0)
+        t.release(w.x + 4.0, w.y + 4.0)
+      }
+      None => debug_assert(false, "no label")
+    }
+    t.frame()
+  }
+  press_label()
+  debug_assert(fa.focused(), "the textarea first")
+  fa.let_go()
+  // Each swap makes the new control before the old one is let go: the label follows the one there.
+  for round in 0..<2 {
+    area.set(false)
+    shadcn_parts::run_ms(t, 100.0)
+    press_label()
+    debug_assert(fb.focused(), "round \{round}: the input in the textarea's place")
+    fb.let_go()
+    area.set(true)
+    shadcn_parts::run_ms(t, 100.0)
+    press_label()
+    debug_assert(fa.focused(), "round \{round}: the textarea back")
+    fa.let_go()
+  }
+  t.dispose()
+}
+
+test "a_label_with_two_controls_takes_the_first_in_the_tree_whichever_came_last" {
+  let first = signals::signal(true)
+  let fa = ui::Field::new()
+  let fb = ui::Field::new()
+  let id = ControlId::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={400.0}>
+        <Label text="Name" for_={id} />
+        <ui::Show when=>{ first.get() }>
+          <Input field={fa} placeholder="First" id={id} />
+        </ui::Show>
+        <Input field={fb} placeholder="Second" id={id} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let press_label = fn() -> Unit {
+    match shadcn_parts::words_node(t, "Name") {
+      Some(w) => {
+        t.press_at(w.x + 4.0, w.y + 4.0)
+        t.release(w.x + 4.0, w.y + 4.0)
+      }
+      None => debug_assert(false, "no label")
+    }
+    t.frame()
+  }
+  press_label()
+  debug_assert(fa.focused(), "the first control")
+  fa.let_go()
+  first.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  press_label()
+  debug_assert(fb.focused(), "the first gone: the second")
+  fb.let_go()
+  first.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  press_label()
+  debug_assert(fa.focused() && !fb.focused(), "the first back, made last: still first in the tree")
+  fa.let_go()
+  first.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  press_label()
+  debug_assert(fb.focused(), "hidden again: the second")
+  t.dispose()
+}
+
+test "an_input_groups_addon_reaches_its_first_control_in_the_tree" {
+  let first = signals::signal(true)
+  let fa = ui::Field::new()
+  let fb = ui::Field::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <InputGroup>
+          <ui::Show when=>{ first.get() }>
+            <InputGroupInput field={fa} placeholder="First" />
+          </ui::Show>
+          <InputGroupInput field={fb} placeholder="Second" />
+          <InputGroupAddon><shadcn_parts::Icon name="search" /></InputGroupAddon>
+        </InputGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let press_addon = fn() -> Unit {
+    let mut g = t.drawn()[0]
+    for d in t.drawn() {
+      if d.edge.0 == 1.0 && d.radius == 10.0 && d.w == 352.0 {
+        g = d
+      }
+    }
+    t.press_at(g.x + 12.0, g.y + 16.0)
+    t.release(g.x + 12.0, g.y + 16.0)
+    t.frame()
+  }
+  press_addon()
+  debug_assert(fa.focused(), "the first control")
+  fa.let_go()
+  first.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  press_addon()
+  debug_assert(fb.focused(), "the first hidden: the second")
+  fb.let_go()
+  first.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  press_addon()
+  debug_assert(fa.focused() && !fb.focused(), "shown again: the first in the tree, not the last made")
+  t.dispose()
+}
+
+test "a_radio_groups_arrows_follow_its_items_in_the_tree" {
+  let mid = signals::signal(true)
+  let chosen = signals::signal("a")
+  let before = ui::Field::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={400.0}>
+        <Input field={before} placeholder="Before" />
+        <RadioGroup value_by=>{ chosen.get() } on_value_change={fn(v : String) -> Unit { chosen.set(v) }}>
+          <RadioGroupItem value="a" label="A" />
+          <ui::Show when=>{ mid.get() }>
+            <RadioGroupItem value="b" label="B" />
+          </ui::Show>
+          <RadioGroupItem value="c" label="C" />
+        </RadioGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  toggle_rounds(t, mid, fn(on : Bool, round : Int) -> Unit {
+    chosen.set("a")
+    shadcn_parts::run_ms(t, 100.0)
+    // (the keys from outside the group: Tab enters on the chosen item)
+    before.focus()
+    t.frame()
+    t.tab()
+    shadcn_parts::run_ms(t, 100.0)
+    t.key(ui::key_code_down)
+    t.frame()
+    debug_assert(chosen.get() == (if on { "b" } else { "c" }), "round \{round}: ↓ from A: the next item in the tree: \{chosen.get()}")
+  })
+  shadcn_parts::run_ms(t, 200.0)
+  t.dispose()
+}
+
+// What this pins is the state of things until Invar's `View::order` (docs/invar-gaps.md): an addon is made in its
+// side's box, so one shown again comes last on its side. When `View::order` lands, the addons are made where they are
+// said, in one flex container (`order-first` / `order-last`), and this turns into A < B < C every round.
+test "addons_on_one_side_shown_again_come_last_until_view_order" {
+  let mid = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <InputGroup>
+          <InputGroupInput placeholder="Find" />
+          <InputGroupAddon align={.InlineEnd}><InputGroupText text="AA" /></InputGroupAddon>
+          <ui::Show when=>{ mid.get() }>
+            <InputGroupAddon align={.InlineEnd}><InputGroupText text="BB" /></InputGroupAddon>
+          </ui::Show>
+          <InputGroupAddon align={.InlineEnd}><InputGroupText text="CC" /></InputGroupAddon>
+        </InputGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let x = fn(w : String) -> Double {
+    match shadcn_parts::words_node(t, w) {
+      Some(d) => d.x
+      None => -1.0
+    }
+  }
+  debug_assert(x("AA") < x("BB") && x("BB") < x("CC"), "as said at first: A < B < C")
+  // (each change looked at a while later, as a person comes back to it: what moves beside it is not judged as a step)
+  for round in 1..<4 {
+    mid.set(!signals::untracked(fn() -> Bool { mid.get() }))
+    t.frame(ms=1000.0)
+    let on = signals::untracked(fn() -> Bool { mid.get() })
+    if on {
+      debug_assert(x("AA") < x("CC") && x("CC") < x("BB"), "round \{round}: shown again, B comes last on its side (until View::order): \{x("AA")} \{x("BB")} \{x("CC")}")
+    } else {
+      debug_assert(x("AA") < x("CC") && x("BB") < 0.0, "round \{round}: B hidden")
+    }
+  }
+  t.dispose()
+}

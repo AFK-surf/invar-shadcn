@@ -1,0 +1,515 @@
+// InputGroup: shadcn/ui's `<InputGroup>` and its parts (`InputGroupAddon`, `InputGroupButton`, `InputGroupText`,
+// `InputGroupInput`, `InputGroupTextarea`). One bordered box (32 points high; as tall as it holds round a textarea or
+// a block addon) holding an edgeless input or textarea and addons: at its start or end (`inline-start` /
+// `inline-end`, beside the control, wherever they are said) or across its top or foot (`block-start` / `block-end`).
+// The box takes the control's states: the ring's edge and ring while the control has the keys, `aria-invalid`'s
+// destructive edge and ring, disabled on the input's wash at half opacity. A press on an addon (not on its button)
+// gives the control the keys.
+
+import "headless"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's addon `align`.
+#derive(Eq)
+pub enum InputGroupAlign {
+  InlineStart
+  InlineEnd
+  BlockStart
+  BlockEnd
+}
+
+/// shadcn's input group button `size`.
+#derive(Eq)
+pub enum InputGroupButtonSize {
+  Xs
+  Sm
+  IconXs
+  IconSm
+}
+
+/// What an input group's parts read of the group they are in: where each kind of addon goes, how many there are of
+/// each, and its control's states.
+pub struct InputGroupInfo {
+  real : Bool
+  block_start : view::View
+  inline_start : view::View
+  inline_end : view::View
+  block_end : view::View
+  addons : Array[shadcn_parts::Registry[Unit]]
+  controls : shadcn_parts::Registry[GroupControl]
+}
+
+/// A control in a group, as the group reads it.
+struct GroupControl {
+  label : () -> String
+  focused : () -> Bool
+  invalid : () -> Bool
+  disabled : () -> Bool
+  focus : () -> Unit
+  textarea : Bool
+}
+
+fn no_input_group(parent : view::View) -> InputGroupInfo {
+  InputGroupInfo::{
+    real: false,
+    block_start: parent,
+    inline_start: parent,
+    inline_end: parent,
+    block_end: parent,
+    addons: [shadcn_parts::Registry::new(), shadcn_parts::Registry::new(), shadcn_parts::Registry::new(), shadcn_parts::Registry::new()],
+    controls: shadcn_parts::Registry::new(),
+  }
+}
+
+fn no_group_info() -> Option[InputGroupInfo] {
+  None
+}
+
+fn same_group_info(a : Option[InputGroupInfo], b : Option[InputGroupInfo]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.controls, y.controls)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let input_group_ctx : ui::Context[Option[InputGroupInfo]] = ui::Context::new(no_group_info, same=same_group_info)
+
+fn align_index(a : InputGroupAlign) -> Int {
+  match a {
+    InlineStart => 0
+    InlineEnd => 1
+    BlockStart => 2
+    BlockEnd => 3
+  }
+}
+
+/// The input group `v` is in, if any.
+pub fn input_group_of(v : view::View) -> Option[InputGroupInfo] {
+  input_group_ctx.untracked(v)
+}
+
+/// Whether the group has an addon aligned `a` (followed).
+pub fn InputGroupInfo::has(self : InputGroupInfo, a : InputGroupAlign) -> Bool {
+  self.addons[align_index(a)].count() > 0
+}
+
+/// Whether the group is as tall as it holds (round a textarea or a block addon) rather than 32 points (followed).
+pub fn InputGroupInfo::tall(self : InputGroupInfo) -> Bool {
+  self.controls.any(fn(c : GroupControl) -> Bool { c.textarea }) || self.has(BlockStart) || self.has(BlockEnd)
+}
+
+/// A control in the group, made at `owner`: its states read by the group's box while it lives; `focus` what a press on
+/// an addon does (the first control's).
+pub fn InputGroupInfo::add_control(self : InputGroupInfo, owner : view::View, label : () -> String, focused : () -> Bool, invalid : () -> Bool, disabled : () -> Bool, focus : () -> Unit, textarea~ : Bool = false) -> Unit {
+  self.controls.add(owner, GroupControl::{ label, focused, invalid, disabled, focus, textarea })
+}
+
+/// The control a press on an addon gives the keys to, if any (followed).
+fn InputGroupInfo::first_control(self : InputGroupInfo) -> Option[GroupControl] {
+  let cs = self.controls.in_order()
+  if cs.length() > 0 { Some(cs[0]) } else { None }
+}
+
+fn any_of(info : InputGroupInfo, f : (GroupControl) -> Bool) -> Bool {
+  info.controls.any(f)
+}
+
+/// An input group in `parent`, its control and addons made by `content`.
+pub fn input_group_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(g : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(g) }
+    let s = fn() -> shadcn_tokens::InputGroupScale { t().scale.forms.input_group }
+    let border = fn() -> Double { t().scale.border }
+    let slot = fn(at : view::View, across : Bool) -> view::View {
+      at.box(fn(b : view::View) -> Unit {
+        b.shrink(0.0).fills_across(true)
+        if across {
+          b.row(true).lines_up(Some(view::Along::Middle))
+        }
+      })
+    }
+    // Its rows: what goes across its top, the control between what goes at its start and end, what goes across its foot.
+    let base = no_input_group(g)
+    let bs = slot(g, false)
+    // 32 high, the row is the group's inside: what it holds is centred on it and may stand out of it (an inline
+    // addon's `py-1.5` round a 24 point button is 36), as `items-center` lays it.
+    let row = g.box(fn(r : view::View) -> Unit {
+      r
+      .row(true)
+      .lines_up(Some(view::Along::Middle))
+      .fills_across(true)
+      .grow(1.0)
+      .height(fn() -> Option[Double] {
+        if base.tall() { None } else { Some(s().height - 2.0 * border()) }
+      })
+    })
+    let is_ = row.box(fn(b : view::View) -> Unit {
+      b.shrink(0.0).row(true).lines_up(Some(view::Along::Middle))
+    })
+    let mid = row.box(fn(b : view::View) -> Unit {
+      // (as wide as its control's own width where nothing gives the group one; all the room left otherwise)
+      b.grow(1.0).shrink(1.0).min_width(Some(0.0)).row(true).lines_up(Some(view::Along::Middle))
+    })
+    let ie = row.box(fn(b : view::View) -> Unit {
+      b.shrink(0.0).row(true).lines_up(Some(view::Along::Middle))
+    })
+    let be = slot(g, false)
+    let info = { ..base, real: true, block_start: bs, inline_start: is_, inline_end: ie, block_end: be }
+    input_group_ctx.provide_is(g, Some(info))
+    let focused = fn() -> Bool { any_of(info, fn(c : GroupControl) -> Bool { (c.focused)() }) }
+    let invalid = fn() -> Bool { any_of(info, fn(c : GroupControl) -> Bool { (c.invalid)() }) }
+    let off = fn() -> Bool { any_of(info, fn(c : GroupControl) -> Bool { (c.disabled)() }) }
+    let tall = fn() -> Bool { info.tall() }
+    g
+    .fills_across(true)
+    .shrink(0.0)
+    .min_width(Some(0.0))
+    .height(fn() -> Option[Double] { if tall() { None } else { Some(s().height) } })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let b = border()
+      (b, b, b, b)
+    })
+    .radius(fn() -> Double { t().r(s().radius) })
+    .ground(fn() -> Int64 {
+      let tk = t()
+      let p = tk.palette
+      if off() {
+        shadcn_tokens::alpha(p.input, tk.pick(s().disabled_ground))
+      } else if tk.dark() {
+        shadcn_tokens::alpha(p.input, s().dark_ground)
+      } else {
+        0L
+      }
+    })
+    .edge(fn() -> (Double, Int64) {
+      let tk = t()
+      let p = tk.palette
+      // (`has-[[aria-invalid=true]]:border-destructive`, dark as light: the group has no `/50` of its own)
+      let c = if invalid() {
+        p.destructive
+      } else if focused() {
+        p.ring
+      } else {
+        p.input
+      }
+      (border(), c)
+    })
+    .group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
+    shadcn_parts::focus_ring(g, focused, invalid=invalid)
+    content(mid)
+  })
+}
+
+/// An addon: what `content` makes, in the muted ink (`text-sm font-medium`, 8 apart), where `align` says. A press on it
+/// (not on a button in it) gives the group's control the keys. `icon`: a Lucide icon before what it holds.
+pub fn input_group_addon_node(parent : view::View, content : (view::View) -> Unit, align~ : InputGroupAlign = InlineStart, loc~ : String = "") -> view::View {
+  let info = match input_group_of(parent) {
+    Some(i) => i
+    None => no_input_group(parent)
+  }
+  let host = match align {
+    InlineStart => info.inline_start
+    InlineEnd => info.inline_end
+    BlockStart => info.block_start
+    BlockEnd => info.block_end
+  }
+  // Made where its align puts it, but let go with where it was said (shown and hidden with what holds it there).
+  host.box(loc=loc, fn(a : view::View) -> Unit {
+    a.lives_with(parent)
+    info.addons[align_index(align)].add(a, ())
+    let s = fn() -> shadcn_tokens::InputGroupScale { shadcn_tokens::scale(a).forms.input_group }
+    // (`text-muted-foreground`: what it holds takes it, `currentColor`; the buttons it holds, `has-[>button]`)
+    shadcn_parts::provide_text_ink(a, fn() -> Int64 { shadcn_tokens::palette(a).muted_foreground })
+    let buttons = shadcn_parts::holds(a, shadcn_parts::slot_button)
+    let holds_button = fn() -> Bool { buttons.any() }
+    let block = align == BlockStart || align == BlockEnd
+    a
+    .row(true)
+    .lines_up(Some(view::Along::Middle))
+    .lies_along(if block { view::Lies::Start } else { view::Lies::Middle })
+    .shrink(0.0)
+    .gap(fn() -> Double { s().addon_gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let k = s()
+      match align {
+        InlineStart => (k.addon_pad_inline, k.addon_pad_y, 0.0, k.addon_pad_y)
+        InlineEnd => (0.0, k.addon_pad_y, k.addon_pad_inline, k.addon_pad_y)
+        BlockStart => (k.addon_block_x, k.addon_block_y, k.addon_block_x, k.addon_pad_y)
+        BlockEnd => (k.addon_block_x, k.addon_pad_y, k.addon_block_x, k.addon_block_y)
+      }
+    })
+    // Round a button, pulled out toward the edge (`has-[>button]:ml-[-0.3rem]`).
+    .margin(fn() -> (Double, Double, Double, Double) {
+      let pull = if holds_button() { s().addon_button_pull } else { 0.0 }
+      match align {
+        InlineStart => (-pull, 0.0, 0.0, 0.0)
+        InlineEnd => (0.0, 0.0, -pull, 0.0)
+        _ => (0.0, 0.0, 0.0, 0.0)
+      }
+    })
+    if block {
+      a.fills_across(true)
+    }
+    // A press on it (beside what it holds) gives the control the keys: a layer under what it holds, so a button in it
+    // takes its own presses and keeps its own press room.
+    a.box(fn(under : view::View) -> Unit {
+      under
+      .over(true, edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+      // (`role="group"`, read out by the control it gives the keys to)
+      .says(fn() -> Option[view::Said] {
+        Some(view::said(view::Role::Group, label=match info.first_control() {
+          Some(c) => (c.label)()
+          None => ""
+        }))
+      })
+      // (none while its control is disabled: a press on it gives nothing)
+      .presses(fn() -> Bool {
+        match info.first_control() {
+          Some(c) => !(c.disabled)()
+          None => false
+        }
+      })
+      .on_press(fn() -> Unit {
+        match signals::untracked(fn() -> Option[GroupControl] { info.first_control() }) {
+          Some(c) => (c.focus)()
+          None => ()
+        }
+      })
+    })
+    content(a)
+  })
+}
+
+/// What follows is pushed to the far end of the row `parent` (`ml-auto`): the room between taken by a box that grows,
+/// less the row's gap it adds.
+fn push_rest(parent : view::View) -> Unit {
+  parent.box(fn(sp : view::View) -> Unit {
+    sp.grow(1.0).basis(Some(0.0)).points(false).margin(fn() -> (Double, Double, Double, Double) {
+      let g = shadcn_tokens::scale(sp).forms.input_group.addon_gap
+      (-g, 0.0, 0.0, 0.0)
+    })
+  })
+}
+
+/// Words (and what `content` makes: an icon, a key, a spinner) in an addon: `text-sm` in the muted ink, 8 apart. `push`: to the far end of what holds it
+/// (`ml-auto`).
+pub fn input_group_text_node(parent : view::View, text : () -> String, push~ : Bool = false, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  if push {
+    push_rest(parent)
+  }
+  parent.box(loc=loc, fn(w : view::View) -> Unit {
+    let s = fn() -> shadcn_tokens::InputGroupScale { shadcn_tokens::scale(w).forms.input_group }
+    let ink = fn() -> Int64 { shadcn_tokens::palette(w).muted_foreground }
+    w.row(true).lines_up(Some(view::Along::Middle)).shrink(0.0).gap(fn() -> Double { s().addon_gap }).points(false)
+    // Its words while it says some (`font-medium`, the addon's), then what it holds (a key, a spinner).
+    w.show(fn() -> Bool { text() != "" }, fn(host : view::View) -> Unit {
+      shadcn_parts::words(host, text, fn() -> shadcn_tokens::TextStep { s().text }, ink, weight=shadcn_parts::tokens_weight(host), wrap=false)
+    })
+    shadcn_parts::provide_text_ink(w, ink)
+    match content {
+      Some(make) => make(w)
+      None => ()
+    }
+  })
+}
+
+/// A button in an addon: a `Button` (`variant`: ghost unless said, in the addon's muted words but hovered) at the group's
+/// own measures (`xs`: 24 high, `px-1.5`, its radius 3 points less than the theme's; `sm`: the default button's 32;
+/// `icon-xs` / `icon-sm`: 24 / 32 square), its words `text-sm`. `icon`: the icon of an icon size; `push`: to the far
+/// end (`ml-auto`); `round`: a full circle (`rounded-full`).
+pub fn input_group_button_node(
+  parent : view::View,
+  label : () -> String,
+  on_press : () -> Unit,
+  variant~ : () -> shadcn_actions::ButtonVariant = fn() -> shadcn_actions::ButtonVariant { shadcn_actions::ButtonVariant::Ghost },
+  size~ : InputGroupButtonSize = InputGroupButtonSize::Xs,
+  icon? : String,
+  push~ : Bool = false,
+  round~ : Bool = false,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  content? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  if push {
+    push_rest(parent)
+  }
+  // (the Button's own size says only whether it is an icon's square: the measures are the group's)
+  let shape = match size {
+    InputGroupButtonSize::Xs => shadcn_actions::ButtonSize::Xs
+    InputGroupButtonSize::Sm => shadcn_actions::ButtonSize::Sm
+    InputGroupButtonSize::IconXs => shadcn_actions::ButtonSize::IconXs
+    InputGroupButtonSize::IconSm => shadcn_actions::ButtonSize::IconSm
+  }
+  shadcn_actions::button_node(
+    parent,
+    label,
+    on_press,
+    variant=variant,
+    size=shape,
+    disabled=disabled,
+    icon?=icon,
+    content?=content,
+    measures=fn() -> shadcn_tokens::ButtonSize {
+      let tk = shadcn_tokens::tokens(parent)
+      let s = tk.scale.forms.input_group
+      let m = match size {
+        InputGroupButtonSize::Xs => s.button_xs
+        InputGroupButtonSize::Sm => s.button_sm
+        InputGroupButtonSize::IconXs => s.button_icon_xs
+        InputGroupButtonSize::IconSm => s.button_icon_sm
+      }
+      let at = tk.r(m.radius)
+      let radius = if round {
+        // `rounded-full`: half its height, whatever the theme's radius.
+        shadcn_tokens::Radius::of(m.height / 2.0 / tk.radius)
+      } else if size == InputGroupButtonSize::Xs || size == InputGroupButtonSize::IconXs {
+        // `rounded-[calc(var(--radius)-3px)]` (none where that is none)
+        let less = at - s.button_radius_less
+        if less > 0.0 { shadcn_tokens::Radius::capped(m.radius.step, less) } else { shadcn_tokens::Radius::of(0.0) }
+      } else {
+        m.radius
+      }
+      { ..m, radius, }
+    },
+    loc=loc,
+  )
+}
+
+fn ig_kids(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {
+  match children {
+    Some(c) => c
+    None => fn(_v : view::View) -> Unit { () }
+  }
+}
+
+/// `<InputGroup><InputGroupInput placeholder="Search" /><InputGroupAddon><Icon name="search" /></InputGroupAddon></InputGroup>`
+pub fn InputGroup(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  input_group_node(parent, ig_kids(children), loc=loc)
+}
+
+/// `<InputGroupAddon align={.InlineEnd}><Icon name="info" /></InputGroupAddon>`
+pub fn InputGroupAddon(parent : view::View, align~ : InputGroupAlign = .InlineStart, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  input_group_addon_node(parent, ig_kids(children), align=align, loc=loc)
+}
+
+/// `<InputGroupText text="https://" />`, or an icon (`<InputGroupText push><Icon name="info" /></InputGroupText>`); `push` to the far end.
+pub fn InputGroupText(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, push~ : Bool = false, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  input_group_text_node(parent, shadcn_parts::live_getter(text, text_by), push=push, content?=children, loc=loc)
+}
+
+/// `<InputGroupButton label="Copy" size={.IconXs} icon="copy" on_press={…} />`
+pub fn InputGroupButton(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  variant~ : shadcn_actions::ButtonVariant = .Ghost,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : InputGroupButtonSize = .Xs,
+  icon? : String,
+  push~ : Bool = false,
+  round~ : Bool = false,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  input_group_button_node(
+    parent,
+    shadcn_parts::live_getter(label, label_by),
+    on_press,
+    variant=match variant_by {
+      Some(f) => f
+      None => fn() -> shadcn_actions::ButtonVariant { variant }
+    },
+    content?=children,
+    size=size,
+    icon?=icon,
+    push=push,
+    round=round,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    loc=loc,
+  )
+}
+
+/// `<InputGroupInput placeholder="Search…" />`: an `Input` without its own edge, ground or ring (the group draws them).
+/// As an `<input>` does, it keeps Enter (told to `on_submit`) and lets ↑ and ↓ go on to what holds it (a selector round
+/// it, as a combobox's list is moved while its input has the keys).
+pub fn InputGroupInput(
+  parent : view::View,
+  field? : ui::Field,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  into placeholder~ : view::Live[String] = .Is(""),
+  placeholder_by? : () -> String,
+  default_value~ : String = "",
+  type_~ : InputType = .Text,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  into invalid~ : view::Live[Bool] = .Is(false),
+  invalid_by? : () -> Bool,
+  on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  on_submit~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  id? : ControlId,
+  loc~ : String = "",
+) -> view::View {
+  Input(
+    parent,
+    field?=field,
+    label=label,
+    label_by?=label_by,
+    placeholder=placeholder,
+    placeholder_by?=placeholder_by,
+    default_value=default_value,
+    type_=type_,
+    disabled=disabled,
+    disabled_by?=disabled_by,
+    invalid=invalid,
+    invalid_by?=invalid_by,
+    on_value_change=on_value_change,
+    on_submit=on_submit,
+    id?=id,
+    loc=loc,
+  )
+}
+
+/// `<InputGroupTextarea placeholder="Ask anything…" />`: a `Textarea` without its own edge, ground or ring.
+pub fn InputGroupTextarea(
+  parent : view::View,
+  field? : ui::Field,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  into placeholder~ : view::Live[String] = .Is(""),
+  placeholder_by? : () -> String,
+  default_value~ : String = "",
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  into invalid~ : view::Live[Bool] = .Is(false),
+  invalid_by? : () -> Bool,
+  on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  id? : ControlId,
+  loc~ : String = "",
+) -> view::View {
+  Textarea(
+    parent,
+    field?=field,
+    label=label,
+    label_by?=label_by,
+    placeholder=placeholder,
+    placeholder_by?=placeholder_by,
+    default_value=default_value,
+    disabled=disabled,
+    disabled_by?=disabled_by,
+    invalid=invalid,
+    invalid_by?=invalid_by,
+    on_value_change=on_value_change,
+    id?=id,
+    loc=loc,
+  )
+}

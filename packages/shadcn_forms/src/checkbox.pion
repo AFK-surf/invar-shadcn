@@ -1,0 +1,156 @@
+// Checkbox: shadcn/ui's `<Checkbox>`. A 16 point box with 4 point corners inside the input's edge (`dark:bg-input/30`);
+// checked, filled with the primary and a 14 point check in its foreground. Indeterminate (Radix's `"indeterminate"`)
+// keeps the unchecked box and draws the check in the ink round it, as shadcn's indicator does. `aria-invalid`'s
+// destructive edge and ring (a checked one keeps the primary edge), the keys' ring, half opacity disabled. Behaviour is
+// `headless::toggle` (`ToggleKind::Checkbox`): a press or Space turns it, an indeterminate one on.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// The colours a checkbox is drawn with: ground (inside the edge), edge, the check's ink (0: none drawn).
+pub struct CheckboxPaint {
+  pub ground : Int64
+  pub edge : Int64
+  pub check : Int64
+}
+
+/// The paint of a checkbox on `t`: `checked`, `mixed` (indeterminate), keyboard `focused`, `invalid`; `in_card`: in a
+/// field label that draws the keys' focus itself (`group-has-[:focus-visible]/field-label`: the edge stays).
+pub fn checkbox_paint(t : shadcn_tokens::ShadcnTokens, checked : Bool, mixed : Bool, focused : Bool, invalid : Bool, in_card~ : Bool = false) -> CheckboxPaint {
+  let p = t.palette
+  let on = checked && !mixed
+  let ground = if on {
+    p.primary
+  } else if t.dark() {
+    shadcn_tokens::alpha(p.input, t.scale.forms.checkbox.dark_ground)
+  } else {
+    0L
+  }
+  let edge = if on && invalid {
+    p.primary
+  } else if invalid {
+    if t.dark() { shadcn_tokens::alpha(p.destructive, t.scale.invalid_edge_dark) } else { p.destructive }
+  } else if focused && !in_card {
+    p.ring
+  } else if on {
+    p.primary
+  } else {
+    p.input
+  }
+  let check = if on { p.primary_foreground } else if mixed { p.foreground } else { 0L }
+  CheckboxPaint::{ ground, edge, check }
+}
+
+/// A checkbox in `parent` called `label`, on as `checked` says (`indeterminate` while neither); a press tells
+/// `on_checked_change` what it is to be. `id` ties it to a label elsewhere (else the label or field it is in).
+pub fn checkbox_node(
+  parent : view::View,
+  checked : () -> Bool,
+  on_checked_change : (Bool) -> Unit,
+  label~ : () -> String = fn() -> String { "" },
+  indeterminate~ : () -> Bool = fn() -> Bool { false },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  invalid~ : () -> Bool = fn() -> Bool { false },
+  id? : ControlId,
+  loc~ : String = "",
+) -> view::View {
+  let off = fn() -> Bool { disabled() || headless::form_disabled_inherited(parent) }
+  let field = field_of(parent)
+  let card = label_box_of(parent)
+  headless::toggle(
+    parent,
+    headless::ToggleKind::Checkbox,
+    label,
+    checked,
+    on_checked_change,
+    fn(v : view::View, tg : headless::Toggle) -> Unit {
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+      let s = fn() -> shadcn_tokens::CheckboxScale { t().scale.forms.checkbox }
+      let in_card = card is Some(_)
+      // The indeterminate check is `text-current`: the ink round it.
+      let current = shadcn_parts::text_ink(parent)
+      let paint = fn() -> CheckboxPaint {
+        let k = checkbox_paint(t(), tg.on(), tg.mixed(), tg.focus_shown(), invalid(), in_card=in_card)
+        if tg.mixed() { { ..k, check: current() } } else { k }
+      }
+      let ground = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().ground }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
+      let edge = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().edge }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
+      bind_control(v, id, fn() -> Unit { tg.press() }, off, peer=true)
+      match card {
+        Some(lb) => lb.add_control(v, fn() -> Bool { tg.on() && !tg.mixed() }, fn() -> Bool { tg.focus_shown() })
+        None => ()
+      }
+      v
+      .center()
+      .shrink(0.0)
+      .width(fn() -> Option[Double] { Some(s().size) })
+      .height(fn() -> Option[Double] { Some(s().size) })
+      .radius(fn() -> Double { s().radius })
+      .ground(ground)
+      .edge(fn() -> (Double, Int64) { (t().scale.border, edge()) })
+      .group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
+      // Beside a field's content (its label over a description), a point down (`mt-px`).
+      .margin(fn() -> (Double, Double, Double, Double) {
+        let nudge = if field.real && (field.across)() && field.has_content() { t().scale.forms.field.control_nudge } else { 0.0 }
+        (0.0, nudge, 0.0, 0.0)
+      })
+      shadcn_parts::focus_ring(v, fn() -> Bool { tg.focus_shown() && !in_card }, invalid=invalid)
+      // The indicator (`transition-none`): there at once as it turns.
+      v.show(fn() -> Bool { paint().check != 0L }, fn(mark : view::View) -> Unit {
+        mark.points(false).center()
+        shadcn_parts::lucide(mark, "check", signals::untracked(s).icon, ink=fn() -> Int64 { paint().check })
+      })
+    },
+    disabled=off,
+    mixed=indeterminate,
+    loc=loc,
+  )
+}
+
+/// `<Checkbox label="Accept terms" default_checked on_checked_change={…} />`, or controlled by `checked` / `checked_by`.
+pub fn Checkbox(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  checked? : Bool,
+  checked_by? : () -> Bool,
+  default_checked~ : Bool = false,
+  on_checked_change~ : (Bool) -> Unit = fn(_b : Bool) -> Unit { () },
+  into indeterminate~ : view::Live[Bool] = .Is(false),
+  indeterminate_by? : () -> Bool,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  into invalid~ : view::Live[Bool] = .Is(false),
+  invalid_by? : () -> Bool,
+  id? : ControlId,
+  loc~ : String = "",
+) -> view::View {
+  let own = signals::signal(default_checked)
+  let mixed_own = signals::signal(false)
+  let given_mixed = shadcn_parts::live_getter(indeterminate, indeterminate_by)
+  let ctl = shadcn_parts::opt_getter(checked, checked_by)
+  let on = match ctl {
+    Some(f) => f
+    None => fn() -> Bool { own.get() }
+  }
+  checkbox_node(
+    parent,
+    on,
+    fn(b : Bool) -> Unit {
+      own.set(b)
+      mixed_own.set(true)
+      on_checked_change(b)
+    },
+    label=shadcn_parts::live_getter(label, label_by),
+    // Uncontrolled, a press settles an indeterminate box (Radix's own state); controlled, the caller says.
+    indeterminate=fn() -> Bool { given_mixed() && (ctl is Some(_) || !mixed_own.get()) },
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    id?=id,
+    loc=loc,
+  )
+}

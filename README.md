@@ -38,7 +38,7 @@ import "shadcn"
 | --- | --- |
 | `shadcn_parts` | `Icon` |
 | `shadcn_actions` | `Button` |
-| `shadcn_forms` | `Input`, `Select`, `SelectTrigger`, `SelectValue`, `SelectContent`, `SelectGroup`, `SelectLabel`, `SelectItem`, `SelectSeparator` |
+| `shadcn_forms` | `Checkbox`, `FieldSet`, `FieldLegend`, `FieldGroup`, `Field`, `FieldContent`, `FieldLabel`, `FieldTitle`, `FieldDescription`, `FieldSeparator`, `FieldError`, `Input`, `InputGroup`, `InputGroupAddon`, `InputGroupText`, `InputGroupButton`, `InputGroupInput`, `InputGroupTextarea`, `InputOTP`, `InputOTPGroup`, `InputOTPSlot`, `InputOTPSeparator`, `Label`, `NativeSelect`, `NativeSelectOption`, `NativeSelectOptGroup`, `RadioGroup`, `RadioGroupItem`, `Select`, `SelectTrigger`, `SelectValue`, `SelectContent`, `SelectGroup`, `SelectLabel`, `SelectItem`, `SelectSeparator`, `Slider`, `Switch`, `Textarea` |
 | `shadcn_surfaces` | `Alert`, `AlertTitle`, `AlertDescription`, `AlertAction`, `AspectRatio`, `Avatar`, `AvatarImage`, `AvatarFallback`, `AvatarBadge`, `AvatarGroup`, `AvatarGroupCount`, `Badge`, `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardAction`, `CardContent`, `CardFooter`, `Empty`, `EmptyHeader`, `EmptyMedia`, `EmptyTitle`, `EmptyDescription`, `EmptyContent`, `Item`, `ItemMedia`, `ItemContent`, `ItemTitle`, `ItemDescription`, `ItemActions`, `ItemHeader`, `ItemFooter`, `ItemGroup`, `ItemSeparator`, `Kbd`, `KbdGroup`, `Progress`, `Separator`, `Skeleton`, `Spinner` |
 | `shadcn_overlays` | `Dialog`, `DialogTrigger`, `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter`, `DialogClose` |
 | `shadcn_navigation` | none yet |
