@@ -118,22 +118,13 @@ test "badge_link_underline_and_invalid_edge" {
     }, w=600.0)
     let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
     let words = word(t, "Docs")
-    let line = fn() -> Option[view::Drawn] {
-      for d in t.drawn() {
-        if d.h == 1.0 && d.ground == p.primary && d.x == words.x && d.w == words.w {
-          return Some(d)
-        }
-      }
-      None
-    }
-    debug_assert(line() is None, "no underline at rest")
+    let under = fn() -> Bool { word(t, "Docs").runs.length() == 1 && word(t, "Docs").runs[0].underline }
+    debug_assert(!under(), "no underline at rest")
     let d = shadcn_parts::need(t, "Docs")
     t.move_to(d.x + d.w * 0.5, d.y + d.h * 0.5)
     shadcn_parts::run_ms(t, 200.0)
-    match line() {
-      Some(l) => debug_assert(l.y > words.y + 12.0 && l.y < words.y + words.h + 4.0, "hover:underline under the words (underline-offset-4): \{l.y - words.y}")
-      None => debug_assert(false, "hovered, the link variant underlines its words\n\{shadcn_parts::dump(t)}")
-    }
+    // `hover:underline`: the words' own underline.
+    debug_assert(under(), "hovered, the link variant underlines its words\n\{shadcn_parts::dump(t)}")
     debug_assert(word(t, "Docs").w == words.w, "and keeps its words")
     let bad = word(t, "Bad")
     let mut edge = 0L

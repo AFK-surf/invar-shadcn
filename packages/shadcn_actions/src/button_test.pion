@@ -474,3 +474,69 @@ test "the_first_pressable_in_a_trigger_claims_it_as_parts_come_and_go" {
   debug_assert(!open.get() && opened.v == "second;", "and the second presses itself alone again")
   t.dispose()
 }
+
+test "a_trigger_made_with_its_only_part_hidden_runs_its_press_once" {
+  // (a) Its box claims it as it is made; the part shown later claims it, and a press of it runs the slot once.
+  let shown = signals::signal(false)
+  let ran = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      shadcn_parts::trigger_node(
+        col,
+        shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit { ran.v = ran.v + "slot;" }),
+        fn(v : view::View) -> Unit {
+          v.box(fn(w : view::View) -> Unit { w.words("Words") })
+          v.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+            button_node(s, fn() -> String { "Part" }, fn() { ran.v = ran.v + "part;" })
+          }, at_once=true)
+        },
+        label=fn() -> String { "Box" },
+      )
+    })
+  })
+  t.frame()
+  t.click(view::Role::Button, label="Box")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "slot;", "the box claims it: \{ran.v}")
+  ran.v = ""
+  shown.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  t.click(view::Role::Button, label="Part")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "part;slot;", "the part claims it, the slot run once: \{ran.v}")
+  t.dispose()
+}
+
+test "a_trigger_whose_only_part_is_hidden_later_claims_nothing" {
+  // (b) Made with a part that claims it; that part hidden, the box (settled as a box as it was made) presses nothing
+  // and is no button: the limit trigger_node's doc says. Shown again, the part has it back.
+  let shown = signals::signal(true)
+  let ran = ui::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      shadcn_parts::trigger_node(
+        col,
+        shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit { ran.v = ran.v + 1 }),
+        fn(v : view::View) -> Unit {
+          v.box(fn(w : view::View) -> Unit { w.words("Words") })
+          v.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+            button_node(s, fn() -> String { "Part" }, fn() { () })
+          }, at_once=true)
+        },
+        label=fn() -> String { "Box" },
+      )
+    })
+  })
+  t.frame()
+  shown.set(false)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(t.drawn_by_name("Box") is None && t.drawn_by_name("Part") is None, "no button left")
+  shown.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  t.click(view::Role::Button, label="Part")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == 1, "shown again, the part claims it: \{ran.v}")
+  t.dispose()
+}

@@ -14,9 +14,20 @@ pub struct Registry[T] {
   priv rev : signals::Signal[Int]
   priv next : signals::Ref[Int]
   // The entries in the tree's order, worked out again only as one comes or goes or an owner's place changes.
-  priv order : signals::Computed[Array[(T, view::View)]]
+  priv order : signals::Computed[Ordered[T]]
+  // Each owner's place in that order (by its node's index: its generation, its place), told it in the tree's
+  // structured pass once the frame's parts are made, so a part reading its own place wakes only as that changes.
+  priv places : collections::OrderedMap[Int, (Int, signals::Signal[Int])]
+  // What tells the places (the entry whose node holds it, and what stops it).
+  priv telling : signals::Ref[Option[(Int, () -> Unit)]]
   // How many times the order was worked out (what the tests count).
   priv sorts : signals::Ref[Int]
+}
+
+/// The entries in the tree's order (`version`: the count of times it was worked out).
+struct Ordered[T] {
+  list : Array[(T, view::View)]
+  version : Int
 }
 
 /// None kept.
@@ -24,14 +35,31 @@ pub fn Registry::new[T]() -> Registry[T] {
   let items : Array[(Int, T, view::View)] = []
   let rev = signals::signal(0)
   let sorts = signals::ref_new(0)
-  let order = signals::computed_ref(fn(_was : Option[Array[(T, view::View)]]) -> Array[(T, view::View)] {
+  let order = signals::computed_ref(fn(_was : Option[Ordered[T]]) -> Ordered[T] {
     rev.get()
     sorts.v = sorts.v + 1
-    in_tree_order(items)
+    Ordered::{ list: in_tree_order(items), version: sorts.v }
   })
-  // A hub read by every part of the container (each row its place): a change of order is meant to reach them all.
-  order.set_broadcast(true)
-  Registry::{ items, rev, next: signals::ref_new(0), order, sorts }
+  Registry::{ items, rev, next: signals::ref_new(0), order, places: collections::ordered_map_new(), telling: signals::ref_new(None), sorts }
+}
+
+/// Each owner told its place in the order now.
+fn Registry::tell_places[T](self : Registry[T]) -> Unit {
+  let list = signals::untracked(fn() -> Array[(T, view::View)] { self.order.get().list })
+  for i in 0..<list.length() {
+    let id = list[i].1.id()
+    match collections::ordered_map_get_mapkey(self.places, id.at) {
+      Some((gen, sig)) if gen == id.gen => sig.set(i)
+      _ => ()
+    }
+  }
+}
+
+/// The places told, from the tree of the entry `id` made by `owner`, once each frame's structure has settled (the
+/// order worked out once for the frame however many parts came).
+fn Registry::start_telling[T](self : Registry[T], id : Int, owner : view::View) -> Unit {
+  let stop = owner.tree.watch_structured(fn() -> Int { self.order.get().version }, fn(_v : Int) -> Unit { self.tell_places() })
+  self.telling.v = Some((id, stop))
 }
 
 /// `item` kept while `owner` lives.
@@ -39,7 +67,13 @@ pub fn Registry::add[T](self : Registry[T], owner : view::View, item : T) -> Uni
   let id = self.next.v
   self.next.v = id + 1
   self.items.push((id, item, owner))
+  let node = owner.id()
+  // (its place till the frame's structure settles: where it came, as parts made one after another are)
+  collections::ordered_map_set_mapkey(self.places, node.at, (node.gen, signals::signal(self.items.length() - 1)))
   self.rev.set(self.rev.untracked() + 1)
+  if self.telling.v is None {
+    self.start_telling(id, owner)
+  }
   owner.owns(fn() -> Unit {
     let mut at = -1
     for i in 0..<self.items.length() {
@@ -49,7 +83,22 @@ pub fn Registry::add[T](self : Registry[T], owner : view::View, item : T) -> Uni
     }
     if at >= 0 {
       self.items.remove(at)
+      match collections::ordered_map_get_mapkey(self.places, node.at) {
+        Some((gen, _)) if gen == node.gen => collections::ordered_map_remove_mapkey(self.places, node.at)
+        _ => ()
+      }
       self.rev.set(self.rev.untracked() + 1)
+    }
+    // What told the places went with this node: another entry's tells them from now.
+    match self.telling.v {
+      Some((holder, stop)) if holder == id => {
+        stop()
+        self.telling.v = None
+        if self.items.length() > 0 {
+          self.start_telling(self.items[0].0, self.items[0].2)
+        }
+      }
+      _ => ()
     }
   })
 }
@@ -140,12 +189,39 @@ fn in_tree_order[T](items : Array[(Int, T, view::View)]) -> Array[(T, view::View
   let index : collections::OrderedMap[Int, Int] = collections::ordered_map_new()
   let seen : collections::OrderedMap[Int, Bool] = collections::ordered_map_new()
   let placed : Array[(Array[Int], T, view::View)] = []
+  // (the order of every owner's ancestors followed once a parent: owners sharing one follow the same order)
+  let followed : collections::OrderedMap[Int, Bool] = collections::ordered_map_new()
   for e in items {
     let v = e.2
-    v.tree.track_order_of(v.id())
+    let pat = match v.parent() {
+      Some(p) => p.id().at
+      None => -1
+    }
+    if collections::ordered_map_get_mapkey(followed, pat) is None {
+      collections::ordered_map_set_mapkey(followed, pat, true)
+      v.tree.track_order_of(v.id())
+    }
     placed.push((tree_path(v, index, seen), e.1, v))
   }
-  collections::arr_sort_by(placed, fn(x : (Array[Int], T, view::View), y : (Array[Int], T, view::View)) -> Int { path_cmp(x.0, y.0) })
+  // Registered in the order they were made, so mostly in the tree's order already: put each in its place from where it
+  // is (as many steps as are out of order: none for rows added at the end), a full sort once that grows past a few a
+  // row (an order turned round).
+  let mut steps = 0
+  let mut i = 1
+  while i < placed.length() && steps <= placed.length() * 8 {
+    let mut j = i
+    while j > 0 && path_cmp(placed[j].0, placed[j - 1].0) < 0 {
+      let x = placed[j]
+      placed[j] = placed[j - 1]
+      placed[j - 1] = x
+      j = j - 1
+      steps = steps + 1
+    }
+    i = i + 1
+  }
+  if steps > placed.length() * 8 {
+    collections::arr_sort_by(placed, fn(x : (Array[Int], T, view::View), y : (Array[Int], T, view::View)) -> Int { path_cmp(x.0, y.0) })
+  }
   let out : Array[(T, view::View)] = []
   for p in placed {
     out.push((p.1, p.2))
@@ -158,20 +234,23 @@ fn in_tree_order[T](items : Array[(Int, T, view::View)]) -> Array[(T, view::View
 /// for every reader till something changes.
 pub fn Registry::in_order[T](self : Registry[T]) -> Array[T] {
   let out : Array[T] = []
-  for e in self.order.get() {
+  for e in self.order.get().list {
     out.push(e.0)
   }
   out
 }
 
-/// Where the entry `owner` made is in the tree's order now (from 0: the first column, the first item), -1 where
-/// `owner` made none kept (followed as `in_order` is).
+/// Where the entry `owner` made is in the tree's order (from 0: the first column, the first item), -1 where `owner`
+/// made none kept. Followed: it changes as the order does, told once the frame's structure has settled (till then, a
+/// part just made is where it came); a part reading its own place wakes only as that changes.
 pub fn Registry::place_of[T](self : Registry[T], owner : view::View) -> Int {
-  let all = self.order.get()
-  for i in 0..<all.length() {
-    if all[i].1.id() == owner.id() {
-      return i
+  let id = owner.id()
+  match collections::ordered_map_get_mapkey(self.places, id.at) {
+    Some((gen, sig)) if gen == id.gen => sig.get()
+    _ => {
+      // (none yet: read again as entries come)
+      self.rev.get()
+      -1
     }
   }
-  -1
 }

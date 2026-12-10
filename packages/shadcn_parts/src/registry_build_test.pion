@@ -1,0 +1,31 @@
+// What building a table of 1000 rows costs, each row reading its own place (no bound asserted: the time is printed
+// for the record, `pionc test --filter registry_build`).
+
+import "bench"
+import "halt"
+import "signals"
+import "ui"
+import "view"
+
+test "registry_build_1000_rows_each_reading_its_place" {
+  let n = 1000
+  let woke = signals::ref_new(0)
+  let t0 = bench::now_ms()
+  let reg : Registry[Int] = Registry::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(body : view::View) -> Unit {
+      for i in 0..<n {
+        body.box(fn(row : view::View) -> Unit {
+          row.height(1.0)
+          reg.add(row, i)
+          row.reacts(fn() -> Int { reg.place_of(row) }, fn(_p : Int) -> Unit { woke.v = woke.v + 1 })
+        })
+      }
+    })
+  }, h=4000.0)
+  t.frame()
+  let ms = bench::now_ms() - t0
+  debug_assert(woke.v == n, "each row told its place once: \{woke.v}")
+  halt::println("registry: \{n} rows each reading its place built and drawn in \{ms} ms, the order worked out \{reg.sorts.v} times")
+  t.dispose()
+}

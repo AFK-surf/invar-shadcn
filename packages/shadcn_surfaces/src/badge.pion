@@ -6,6 +6,7 @@
 
 import "shadcn_parts"
 import "shadcn_tokens"
+import "text"
 import "view"
 
 /// shadcn's badge `variant`.
@@ -123,20 +124,13 @@ pub fn badge_node(
       None =>
       v.show(fn() -> Bool { text().length() > 0 }, fn(w : view::View) -> Unit {
         w.shrink(0.0)
+        // The words, underlined while the link variant is hovered (`hover:underline`): the words' own decoration, where
+        // the text puts it (`underline-offset-4` cannot be said: docs/invar-gaps.md).
         w.box(fn(words : view::View) -> Unit {
-          words.words(text, look=shadcn_parts::text_look(m.text, weight=shadcn_parts::tokens_weight(words))).ink(ink).shrink(0.0)
-        })
-        // The link's underline (`underline-offset-4`), under the words while hovered.
-        w.show(fn() -> Bool { paint().underline }, fn(line : view::View) -> Unit {
-          line
-          .over(true)
-          .points(false)
-          .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
-            let b = shadcn_tokens::scale(line).surfaces.badge
-            (Some(0.0), Some(b.text.line * 0.5 + b.text.size * b.underline_baseline + b.underline_offset - b.underline_thickness), Some(0.0), None)
-          })
-          .height(fn() -> Option[Double] { Some(shadcn_tokens::scale(line).surfaces.badge.underline_thickness) })
-          .ground(ink)
+          words
+          .words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(text()), underline: paint().underline }] }, look=shadcn_parts::text_look(m.text, weight=shadcn_parts::tokens_weight(words)))
+          .ink(ink)
+          .shrink(0.0)
         })
       })
     }
