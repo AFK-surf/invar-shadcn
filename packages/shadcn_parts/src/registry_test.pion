@@ -271,3 +271,35 @@ test "the_first_on_its_way_out_moves_every_other_up_in_the_same_frame" {
   }
   t.dispose()
 }
+
+test "a_place_read_unfollowed_in_the_first_frame_of_an_earlier_entrys_way_out_is_already_moved" {
+  // Read with nothing following it (`untracked`), the first frame of `a`'s way out (a `show` without `at_once`, its
+  // change a transition: `a` leaves over its way out, the tree's structure unchanged that frame). Red on the registry
+  // that told each owner its place from the tree's structured pass (`b` still at 1 while `count` was 1).
+  let show_a = signals::signal(true)
+  let reg : Registry[String] = Registry::new()
+  let owners : Array[(String, view::View)] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.show(fn() -> Bool { show_a.get() }, fn(slot : view::View) -> Unit {
+        let a = slot.box(fn(v : view::View) -> Unit { v.height(Some(20.0)) })
+        reg.add(a, "a")
+        owners.push(("a", a))
+      })
+      let b = col.box(fn(v : view::View) -> Unit { v.height(Some(20.0)) })
+      reg.add(b, "b")
+      owners.push(("b", b))
+    })
+  })
+  run_ms(t, 100.0)
+  signals::untracked(fn() { places_agree(reg, owners) })
+  view::transition(fn() { show_a.set(false) })
+  t.frame(ms=16.0)
+  let pb = signals::untracked(fn() -> Int { reg.place_of(owners[1].1) })
+  let pa = signals::untracked(fn() -> Int { reg.place_of(owners[0].1) })
+  debug_assert(pa == -1 && pb == 0, "a on its way out at -1, b at 0: \{pa} \{pb}")
+  signals::untracked(fn() { places_agree(reg, owners) })
+  run_ms(t, 600.0)
+  signals::untracked(fn() { places_agree(reg, owners) })
+  t.dispose()
+}

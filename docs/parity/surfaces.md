@@ -30,19 +30,28 @@ Progress 7, each light and dark.
 | Component | Cells | Median RMSE | Cells with any change outside words and icons | Largest such change |
 | --- | ---: | ---: | ---: | --- |
 | Alert | 26 (+2, below) | 7.0 | 26 (all ≤ 80 px: glyph edges at the words' boxes) | `title` dark, 80 px |
-| Badge | 80 | 6.8 | 38 | `default-link-focus` dark, 1 438 px: the browser's own focus outline, below |
+| Badge | 80 | 6.3 | 38 | `default-link-focus` dark, 1 438 px: the browser's own focus outline, below |
 | Avatar | 32 | 2.1 | 16 | `in-empty` light, 7 160 px: the empty state's description wraps alike, set 1 px apart |
-| Separator | 8 | 19.6 | 8 | `in-list` light, 8 448 px: the cell 2 px off, from the comparison tool, below (not counted as matched) |
+| Separator | 8 | 4.8 | 4 | `vertical-menu` light, 336 px: the rules on Chrome's rows, glyph edges beside them |
 | Skeleton | 10 | 0.1 | 0 | none |
 | Spinner | 6 (+2, below) | 4.6 | 0 | none (the `empty` cells set apart: its description breaks elsewhere, below) |
 | Kbd | 14 | 4.0 | 2 | `samp` dark, 308 px: `<samp>`'s monospace, below |
-| Empty | 2 (+6, below) | 7.6 | 2 | `muted` dark, 2 604 px: the link's colour (the example's class), below; `basic`, `in-card` and `icon` set apart: their descriptions break elsewhere, below |
-| Item | 164 | 11.5 | 72 | `separator` light, 18 811 px: the words set 1 px lower down four items (W0's) |
+| Empty | 2 (+6, below) | 9.0 | 1 | `muted` dark, 2 616 px: the link's colour (the example's class), below; `basic`, `in-card` and `icon` set apart: their descriptions break elsewhere, below |
+| Item | 164 | 12.0 | 72 | `separator` light, 18 811 px: the words set 1 px lower down four items (W0's) |
 | AspectRatio | 8 | 0.3 | 0 | none |
-| Progress | 14 | 38.5 | 2 | the bars 2 px off, from the comparison tool, below (not counted as matched) |
+| Progress | 14 | 0.1 | 2 | `file-list` dark, 478 px: the example's own rows (its classes, below); every bar on Chrome's rows |
 
-Measured on `main` @ `61d2682` (the cells drawn on the commit before it, `066aff1`, whose drawing of this category is
-the same).
+Measured on the shared-layer follow-up branch (`feat/parts-followups`), references taken again with `controlAt` and
+`laidAt` (2026-12-10); all 374 cells' median RMSE 9.8 → 8.6. Against the numbers before it: Progress 38.5 → 0.1 and
+Separator 19.6 → 4.8 (placed where Chrome draws them: 0 device pixels off, against 2); Badge 6.8 → 6.3. Five Item
+cells came out 4-5 worse (`default-actions`, `default-sm-actions`, both themes, and `image-outline-xs`): Chrome rounds
+each box inside an item to a whole CSS pixel on its own, so the words of one item sit 1 device pixel from where its
+layout puts them and those of the next 2; a twin is placed as a whole, so whichever one offset it takes, some of its
+parts are 1-2 device pixels off (`default-actions`: its words 1 px, its buttons 2 px lower than Chrome's; with the old
+placement both happened to land on Chrome's rows). The rest within 0.6. Two reference cells came out wrong once and
+were taken again (`badge/default-icon-end` dark: something of the page beside the badge in the cell, 28.3 → 7.4;
+`badge/link-link-hover` light: two new takes alike, 33.2 → 22.0); `badge/link-link-hover` dark differs between takes
+(the hovered link's state as Chrome holds it), kept as taken.
 
 Sizes, paddings, radii, borders, grounds, inks, type sizes and weights, icons, gaps, rings and placement match: the
 boxes `parity_report.py` measures (`ref_box` / `cand_box`) of every control with a drawn edge or ground are within 1
@@ -76,6 +85,14 @@ device pixel of the reference's, but where listed below. The skeletons and pictu
   behaviour of each component was broken once to see a test go red.
 - The twins first drew without Geist (the tree read an empty environment for the font directory: fixed in
   `parity.pion` for every category) and without pictures (likewise; now `ref_image`).
+
+## Boxes and words a fraction apart
+
+Chrome rounds a box's x to a whole CSS pixel and not its words' ([`w0.md`](w0.md#method)); a twin with words goes where
+its words are. 32 badge cells whose layout x has a fraction (`destructive`, `outline`, `ghost` and their icon, spinner and
+link states) have their box's left and right edges 1 device pixel off Chrome's, never more, their words on Chrome's. Not
+a difference of the component: Invar draws a box where it is laid out, Chrome on the nearest whole pixel (listed as an
+`invar` gap, with the other categories' cases).
 
 ## Differences kept
 
@@ -141,7 +158,7 @@ device pixel of the reference's, but where listed below. The skeletons and pictu
 | `alert/title-description` | light | 5.8 | 0.72 % | 48 |
 | `badge/default` | dark | 7.1 | 0.98 % | 86 |
 | `badge/default` | light | 7.8 | 1.00 % | 86 |
-| `badge/default-icon-end` | dark | 28.3 | 11.56 % | 6135 |
+| `badge/default-icon-end` | dark | 7.4 | 1.09 % | 106 |
 | `badge/default-icon-end` | light | 8.1 | 1.11 % | 106 |
 | `badge/default-icon-start` | dark | 7.3 | 1.15 % | 112 |
 | `badge/default-icon-start` | light | 8.0 | 1.20 % | 128 |
@@ -188,7 +205,7 @@ device pixel of the reference's, but where listed below. The skeletons and pictu
 | `badge/link-link` | dark | 8.5 | 0.72 % | 0 |
 | `badge/link-link` | light | 9.0 | 0.73 % | 0 |
 | `badge/link-link-hover` | dark | 20.7 | 1.48 % | 0 |
-| `badge/link-link-hover` | light | 33.2 | 2.78 % | 749 |
+| `badge/link-link-hover` | light | 22.0 | 1.48 % | 0 |
 | `badge/link-spinner` | dark | 6.1 | 0.67 % | 0 |
 | `badge/link-spinner` | light | 6.4 | 0.68 % | 0 |
 | `badge/long-text` | dark | 9.2 | 1.56 % | 0 |
