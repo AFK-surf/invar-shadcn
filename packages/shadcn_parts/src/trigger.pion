@@ -6,6 +6,14 @@
 // the trigger's state (hovered, held, the keys' focus, disabled, expanded, `haspopup`); its own `on_press` runs as the
 // trigger is pressed, before the slot's. One pressable part a trigger, as Radix's `asChild` takes one child; where
 // there are more, each draws and each one's `on_press` runs; with none, the trigger presses all the same.
+//
+// A trigger in a trigger (`<TooltipTrigger asChild><DialogTrigger asChild><Button/>`, Radix's `Slot`s merged into one
+// element) makes no control of its own: its slot joins the outermost trigger's, which stays the one control (one key
+// stop, one button read out), for as long as the inner trigger's node lives. Merged as Radix merges props: a press runs
+// what is held, then the slots from the innermost out (a child's handler before its slot's); disabled if any slot or
+// held part says so; `haspopup` if any slot says so; expanded while any slot's `expanded` says so (a Tooltip round a
+// Dialog's trigger: read out as the Dialog is open); called by the outermost `label` said, else the next one in, else
+// the words of what it holds. Every slot's `bind` is given the outermost trigger's node.
 
 import "collections"
 import "headless"
@@ -94,12 +102,21 @@ struct Held {
   disabled : () -> Bool
 }
 
-/// A trigger as what it holds reads it: its slot, its state, and the parts it holds (`held`, `told` moving as one comes
-/// or goes).
+/// A trigger made in another, its slot merged into the outer one's: its node, its slot, its `label`.
+struct Inner {
+  node : view::View
+  slot : TriggerSlot
+  label : () -> String
+}
+
+/// A trigger as what it holds reads it: its node, its slot, its state, the parts it holds and the triggers made in it
+/// (`held`, `inner`; `told` moving as one comes or goes).
 struct Trigger {
+  node : view::View
   slot : TriggerSlot
   state : signals::Ref[Option[Press]]
   held : Array[Held]
+  inner : Array[Inner]
   told : signals::Signal[Int]
 }
 
@@ -117,12 +134,17 @@ fn same_trigger(a : Option[Trigger], b : Option[Trigger]) -> Bool {
 
 let trigger_ctx : ui::Context[Option[Trigger]] = ui::Context::new(no_trigger, same=same_trigger)
 
-/// The parts the trigger holds now, in the tree's order (followed as they come and go).
+fn here(v : view::View) -> Bool {
+  v.alive() && !v.leaving()
+}
+
+/// The parts the trigger holds now, in the tree's order (followed as they come and go; one on its way out is gone, as
+/// an element taken away is).
 fn Trigger::parts(self : Trigger) -> Array[Held] {
   self.told.get()
   let live : Array[Held] = []
   for h in self.held {
-    if h.node.alive() && !h.node.leaving() {
+    if here(h.node) {
       live.push(h)
     }
   }
@@ -146,21 +168,79 @@ fn Trigger::parts(self : Trigger) -> Array[Held] {
   out
 }
 
+/// How many nodes down from `top` `v` is.
+fn depth_below(v : view::View, top : view::View) -> Int {
+  let mut n = 0
+  let mut cur = v.parent()
+  while cur is Some(p) {
+    n = n + 1
+    if p.id() == top.id() {
+      return n
+    }
+    cur = p.parent()
+  }
+  n
+}
+
+/// The triggers made in this one, there now, from the outermost in.
+fn Trigger::inners(self : Trigger) -> Array[Inner] {
+  self.told.get()
+  let order : Array[(Int, Inner)] = []
+  for i in self.inner {
+    if here(i.node) {
+      order.push((depth_below(i.node, self.node), i))
+    }
+  }
+  collections::arr_sort_by(order, fn(a : (Int, Inner), b : (Int, Inner)) -> Int { a.0 - b.0 })
+  let out : Array[Inner] = []
+  for o in order {
+    out.push(o.1)
+  }
+  out
+}
+
+/// Every slot of the trigger, its own and those merged into it, from the innermost out.
+fn Trigger::slots(self : Trigger) -> Array[TriggerSlot] {
+  let out : Array[TriggerSlot] = []
+  let ins = self.inners()
+  for k in 0..<ins.length() {
+    out.push(ins[ins.length() - 1 - k].slot)
+  }
+  out.push(self.slot)
+  out
+}
+
+/// Tell what reads the trigger that what it holds changed.
+fn Trigger::tell(self : Trigger) -> Unit {
+  self.told.set(self.told.untracked() + 1)
+}
+
 /// `h` held by the trigger while its node lives.
 fn Trigger::hold(self : Trigger, h : Held) -> Unit {
   self.held.push(h)
-  self.told.set(self.told.untracked() + 1)
+  self.tell()
   h.node.owns(fn() -> Unit {
-    let mut at = -1
-    for i in 0..<self.held.length() {
-      if physical_equal(self.held[i].press, h.press) {
-        at = i
+    for k in 0..<self.held.length() {
+      if self.held[k].node.id() == h.node.id() {
+        self.held.remove(k)
+        self.tell()
+        return
       }
     }
-    if at >= 0 {
-      self.held.remove(at)
-      self.told.set(self.told.untracked() + 1)
-      ()
+  })
+}
+
+/// A trigger made in this one merged into it while its node lives.
+fn Trigger::join(self : Trigger, i : Inner) -> Unit {
+  self.inner.push(i)
+  self.tell()
+  i.node.owns(fn() -> Unit {
+    for k in 0..<self.inner.length() {
+      if self.inner[k].node.id() == i.node.id() {
+        self.inner.remove(k)
+        self.tell()
+        return
+      }
     }
   })
 }
@@ -180,8 +260,6 @@ pub fn pressable(
   match trigger_ctx.untracked(parent) {
     Some(tr) =>
     parent.box(loc=loc, fn(v : view::View) -> Unit {
-      // (what it holds presses on its own again: the trigger holds this part alone)
-      trigger_ctx.provide_is(v, None)
       tr.hold(Held::{ node: v, press: on_press, label, disabled })
       let state = match tr.state.v {
         Some(s) => s
@@ -206,17 +284,34 @@ pub fn pressable(
 /// A trigger in `parent` (`XxxTrigger` / `XxxClose`): its own node the one control (a `headless::button` in it: the
 /// keys' focus, the presses, what is read out), `content` made in it drawing from its state. A press runs what it
 /// holds' own `on_press` (in the tree's order) and then the slot's; it is called `label`, or, said empty, by the words
-/// of what it holds; it is disabled as its slot says or a part it holds is. `bind` is given its node once. Not yet
-/// read out as expanded or collapsed, whatever the slot's `expanded` says: `headless::disclosure` has no `in_node` in
-/// the pinned `invar` (docs/invar-gaps.md).
+/// of what it holds; it is disabled as its slot says or a part it holds is. `bind` is given its node once. Made in
+/// another trigger, it is no control: its slot joins the outermost trigger's (see the top of this file), `bind` given
+/// that trigger's node. Not yet read out as expanded or collapsed, whatever the slot's `expanded` says:
+/// `headless::disclosure` has no `in_node` in the pinned `invar` (docs/invar-gaps.md).
 pub fn trigger_node(parent : view::View, slot : TriggerSlot, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  match trigger_ctx.untracked(parent) {
+    Some(outer) =>
+    return parent.box(loc=loc, fn(b : view::View) -> Unit {
+      b.shrink(0.0)
+      outer.join(Inner::{ node: b, slot, label })
+      content(b)
+      (slot.bind)(outer.node)
+    })
+    None => ()
+  }
   parent.box(loc=loc, fn(b : view::View) -> Unit {
     b.shrink(0.0)
-    let tr = Trigger::{ slot, state: signals::ref_new(None), held: [], told: signals::signal(0) }
+    let tr = Trigger::{ node: b, slot, state: signals::ref_new(None), held: [], inner: [], told: signals::signal(0) }
     let name = fn() -> String {
       let said = label()
       if said != "" {
         return said
+      }
+      for i in tr.inners() {
+        let w = (i.label)()
+        if w != "" {
+          return w
+        }
       }
       let mut words = ""
       for h in tr.parts() {
@@ -227,7 +322,19 @@ pub fn trigger_node(parent : view::View, slot : TriggerSlot, content : (view::Vi
       }
       words
     }
-    let off = fn() -> Bool { (slot.disabled)() || view::array_any(tr.parts(), fn(h : Held) -> Bool { (h.disabled)() }) }
+    let off = fn() -> Bool {
+      view::array_any(tr.slots(), fn(s : TriggerSlot) -> Bool { (s.disabled)() }) ||
+      view::array_any(tr.parts(), fn(h : Held) -> Bool { (h.disabled)() })
+    }
+    let open = fn() -> Bool {
+      view::array_any(tr.slots(), fn(s : TriggerSlot) -> Bool {
+        match s.expanded {
+          Some(f) => f()
+          None => false
+        }
+      })
+    }
+    let popup = fn() -> Bool { view::array_any(tr.slots(), fn(s : TriggerSlot) -> Bool { s.haspopup }) }
     headless::button(
       b,
       name,
@@ -235,9 +342,11 @@ pub fn trigger_node(parent : view::View, slot : TriggerSlot, content : (view::Vi
         for h in tr.parts() {
           (h.press)()
         }
-        match slot.on_press {
-          Some(f) => f()
-          None => ()
+        for s in tr.slots() {
+          match s.on_press {
+            Some(f) => f()
+            None => ()
+          }
         }
       },
       fn(_v : view::View, hb : headless::Button) -> Unit {
@@ -245,11 +354,8 @@ pub fn trigger_node(parent : view::View, slot : TriggerSlot, content : (view::Vi
           hovered_: fn() -> Bool { hb.hovered() },
           pressed_: fn() -> Bool { hb.pressed() },
           focus_shown_: fn() -> Bool { hb.focus_shown() },
-          expanded_: match slot.expanded {
-            Some(f) => f
-            None => never
-          },
-          haspopup_: fn() -> Bool { slot.haspopup },
+          expanded_: open,
+          haspopup_: popup,
           disabled_: off,
         })
       },

@@ -63,8 +63,10 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   pressed), `disabled` that it is disabled (`<Collapsible disabled>`). Every part a person presses is made by
   `shadcn_parts::pressable`; made in a trigger it only draws, from the trigger's state (hovered, held, focus, disabled,
   expanded), and its own `on_press` runs as the trigger is pressed. One pressable part a trigger, as Radix's `asChild`
-  takes one child; with more, each draws and each one's `on_press` runs, in the tree's order. Keep a `label` shorthand
-  beside the children. Never give a component its own press-to-open wiring outside the slot.
+  takes one child; with more, each draws and each one's `on_press` runs, in the tree's order. A trigger made in a
+  trigger (a Tooltip's round a Dialog's) is no second control: its slot joins the outermost one's while it lives
+  (`bind` given that node; presses from the innermost slot out). Keep a `label` shorthand beside the children. Never
+  give a component its own press-to-open wiring outside the slot.
 - **Two entry points.** A `*_node(parent, ...) -> view::View` builder taking getters (`() -> T`) and a PascalCase
   Pion-JSX tag with leading-dot enums. Run `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag, the
   package's types its signature names, and what the package marks `// @facade` on the line before it (doc lines and
