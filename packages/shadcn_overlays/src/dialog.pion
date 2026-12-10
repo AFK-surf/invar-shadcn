@@ -78,9 +78,9 @@ pub fn dialog_node(
   })
 }
 
-/// What opens the nearest dialog (`<DialogTrigger asChild>…</DialogTrigger>`): `content` made in a trigger slot whose
-/// claimant (the first pressable part in it, or the trigger itself) opens the dialog, is read out as a disclosure open
-/// while the dialog is, and gets the focus back as the dialog closes.
+/// What opens the nearest dialog (`<DialogTrigger asChild>…</DialogTrigger>`): a trigger (`shadcn_parts::trigger_node`)
+/// holding what `content` makes, which opens the dialog and gets the focus back as it closes; what it holds draws as
+/// the trigger is.
 pub fn dialog_trigger_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
   let info = dialog_ctx.untracked(parent)
   shadcn_parts::trigger_node(
@@ -244,8 +244,8 @@ pub fn dialog_footer_node(parent : view::View, content : (view::View) -> Unit, l
   })
 }
 
-/// What closes the nearest dialog (`<DialogClose asChild>…</DialogClose>`): `content` made in a trigger slot whose
-/// claimant closes it.
+/// What closes the nearest dialog (`<DialogClose asChild>…</DialogClose>`): a trigger holding what `content` makes,
+/// which closes it.
 pub fn dialog_close_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, on_press~ : () -> Unit = fn() -> Unit { () }, loc~ : String = "") -> view::View {
   let info = dialog_ctx.untracked(parent)
   shadcn_parts::trigger_node(
@@ -364,7 +364,8 @@ pub fn DialogClose(
       ()
     }
   }
-  // `on_press` is the slot's, run whatever claims it (the shorthand's Button, a child, the box itself), before the
-  // dialog closes.
-  dialog_close_node(parent, body, label=name, on_press=on_press, loc=loc)
+  // `on_press` is the slot's, run as the close is pressed (after what it holds runs its own), before the dialog closes.
+  // Read out by its label where it draws its own Button, by the words of what it holds otherwise.
+  let said = if children is Some(_) { fn() -> String { "" } } else { name }
+  dialog_close_node(parent, body, label=said, on_press=on_press, loc=loc)
 }

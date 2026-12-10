@@ -44,8 +44,8 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   2. Where a part is among others (the n-th column, the first item, the last row, a panel's index) is read from
      `Registry::in_order` / `place_of`, the tree's order now: never from `kids()` indexes (a hidden `ui::Show` keeps a
      node there) nor from a count of what was made.
-  3. "The one" (the control a label is for, a group's first control, a trigger's claimant) is no first-come slot:
-     every candidate registers, and the first of those there now, in the tree's order, is the one (`TriggerSlot`).
+  3. "The one" (the control a label is for, a group's first control) is no first-come slot: every candidate
+     registers, and the first of those there now, in the tree's order, is the one.
 - **Reuse before writing.** Behaviour comes from `invar/headless` (`headless::button`, `TextField`, `dialog`,
   `selector`, `overlay`, ...), placement from `View::beside`, motion from `invar/motion`. Parts two or more packages
   share (the focus ring, Lucide icons, words, the press nudge, overlay presence, the floating layer, the craft gate,
@@ -56,12 +56,14 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   The parity pictures are drawn so; a test that measures words of such a line gives its Tester the face's metrics
   (`Tester::tree(text=...)`) and `begun=fn() { ui::set_web_lines(true) }` (`dialog_lines_test.pion`).
 - **Triggers take any child (`asChild`).** A component's `XxxTrigger` / `XxxClose` is `shadcn_parts::trigger_node`
-  with a `TriggerSlot`: the owner binds its behaviour to the claimant (`bind`: anchor, opener, hover, context press),
-  and gives `on_press` / `expanded` where a press opens or closes it, and `haspopup=true` where what it opens is a
-  popup (Radix's `aria-haspopup`: a dialog, menu, popover; its claimant is then not nudged as it is pressed), and
-  `disabled` where the owner is (`<Collapsible disabled>`: the claimant is disabled with it). Every part a person
-  presses is made by `shadcn_parts::pressable`, so the first such part in a trigger, in the tree's order now, claims it
-  (deeper ones do not; one hidden, the next takes it); with none, the trigger's own box does. Keep a `label` shorthand
+  with a `TriggerSlot`: the trigger's own node is the one control (it takes the keys' focus and the presses, is read
+  out by its `label` or else the words of what it holds, and is what the owner binds its behaviour to, once: `bind`,
+  an anchor, a hover, a key, a context press); `on_press` / `expanded` say what a press does and whether what it opens
+  is open, `haspopup=true` that it opens a popup (Radix's `aria-haspopup`: what it holds is not nudged as it is
+  pressed), `disabled` that it is disabled (`<Collapsible disabled>`). Every part a person presses is made by
+  `shadcn_parts::pressable`; made in a trigger it only draws, from the trigger's state (hovered, held, focus, disabled,
+  expanded), and its own `on_press` runs as the trigger is pressed. One pressable part a trigger, as Radix's `asChild`
+  takes one child; with more, each draws and each one's `on_press` runs, in the tree's order. Keep a `label` shorthand
   beside the children. Never give a component its own press-to-open wiring outside the slot.
 - **Two entry points.** A `*_node(parent, ...) -> view::View` builder taking getters (`() -> T`) and a PascalCase
   Pion-JSX tag with leading-dot enums. Run `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag, the

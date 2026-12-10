@@ -212,7 +212,6 @@ test "dialog_trigger_and_close_take_any_child" {
       <Dialog>
         <DialogTrigger>
           <shadcn_actions::Button label="Settings" size={.Icon} icon="info" variant={.Ghost} />
-          <shadcn_actions::Button label="Not the trigger" />
         </DialogTrigger>
         <DialogContent show_close_button={false}>
           <DialogHeader>
@@ -227,18 +226,65 @@ test "dialog_trigger_and_close_take_any_child" {
       </Dialog>
     </ui::Col>
   }, w=1024.0, h=768.0)
-  // The icon button is the trigger, read out as a disclosure, closed.
-  t.click(view::Role::Button, label="Not the trigger")
+  // The trigger is the control, read out by its icon button's name; the button draws.
+  t.click(view::Role::Button, label="Settings")
   shadcn_parts::run_ms(t, 200.0)
-  debug_assert(panel(t).is_none(), "only the first pressable part claims the trigger")
-  t.click(view::Role::Button, label="Settings", expanded=false)
-  shadcn_parts::run_ms(t, 200.0)
-  debug_assert(panel(t).is_some(), "the claimed Button opens the dialog")
+  debug_assert(panel(t).is_some(), "the trigger holding a Button opens the dialog")
   shadcn_parts::assert_craft(t, "opened by an icon button")
   t.click(view::Role::Button, label="Done")
   shadcn_parts::run_ms(t, 200.0)
   debug_assert(panel(t).is_none(), "a Button inside DialogClose closes it")
-  debug_assert(focused_label(t) == "Settings", "the focus returns to the claimant: \{focused_label(t)}")
+  debug_assert(focused_label(t) == "Settings", "the focus returns to the trigger: \{focused_label(t)}")
+  t.dispose()
+}
+
+test "a_dialog_trigger_whose_button_comes_and_goes_stays_one_control" {
+  // Its Button in a `ui::Show`, hidden and shown again: the trigger opens the dialog every time, one key stop, one
+  // button read out.
+  let shown = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} gap={12.0}>
+      <shadcn_actions::Button label="Before" />
+      <Dialog>
+        <DialogTrigger label="Edit">
+          <ui::Show when={fn() -> Bool { shown.get() }} at_once>
+            <shadcn_actions::Button label="Edit" variant={.Outline} />
+          </ui::Show>
+        </DialogTrigger>
+        <DialogContent>
+          <DialogTitle text="Edit" />
+        </DialogContent>
+      </Dialog>
+    </ui::Col>
+  }, w=1024.0, h=768.0)
+  for on in [false, true] {
+    shown.set(on)
+    shadcn_parts::run_ms(t, 50.0)
+    let mut edits = 0
+    for s in t.semantics() {
+      if s.role == view::Role::Button && s.label == "Edit" && !s.hidden {
+        edits = edits + 1
+      }
+    }
+    debug_assert(edits == 1, "one button read out (shown \{on}): \{edits}")
+    t.tab()
+    t.frame()
+    debug_assert(focused_label(t) == "Before", "the keys first on the Button before it")
+    t.tab()
+    t.frame()
+    debug_assert(focused_label(t) == "Edit", "then the trigger")
+    t.tab()
+    t.frame()
+    debug_assert(focused_label(t) == "Before", "then round again: one key stop for the trigger")
+    t.tab()
+    t.frame()
+    // (Enter on it: with its Button hidden it holds nothing to point at)
+    t.key(ui::key_enter)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(panel(t).is_some(), "it opens (shown \{on})")
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 200.0)
+  }
   t.dispose()
 }
 
@@ -287,10 +333,10 @@ test "a_dialog_close_with_children_runs_its_on_press_and_closes" {
 
 /// How far `label`'s button moves down while a finger holds it.
 fn nudged_by(t : ui::Tester, label : String) -> Double {
-  let d = shadcn_parts::need(t, label)
+  let d = shadcn_parts::words_node(t, label).unwrap_or(t.drawn()[0])
   t.touch(0, d.x + d.w * 0.5, d.y + d.h * 0.5)
   shadcn_parts::run_ms(t, 100.0)
-  let held = shadcn_parts::need(t, label)
+  let held = shadcn_parts::words_node(t, label).unwrap_or(t.drawn()[0])
   t.touch(3, d.x + d.w * 0.5, d.y + d.h * 0.5)
   shadcn_parts::run_ms(t, 100.0)
   held.y - d.y
