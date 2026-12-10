@@ -21,7 +21,8 @@ struct DialogInfo {
   set_open : (Bool) -> Unit
   title : signals::Signal[String]
   description : signals::Signal[String]
-  trigger : signals::Ref[Option[view::View]]
+  panel : signals::Signal[Option[view::NodeId]]
+  opener : shadcn_parts::Opener
 }
 
 fn no_dialog() -> DialogInfo {
@@ -30,7 +31,8 @@ fn no_dialog() -> DialogInfo {
     set_open: fn(_o : Bool) -> Unit { () },
     title: signals::signal(""),
     description: signals::signal(""),
-    trigger: signals::ref_new(None),
+    panel: signals::signal(None),
+    opener: shadcn_parts::Opener::new(),
   }
 }
 
@@ -65,12 +67,16 @@ pub fn dialog_node(
         on_open_change(o)
       }
     }
+    // (who opened it, for that opening alone)
+    let opener = shadcn_parts::Opener::new()
+    opener.follow(root, open)
     dialog_ctx.provide_is(root, DialogInfo::{
       open,
       set_open,
       title: signals::signal(""),
       description: signals::signal(""),
-      trigger: signals::ref_new(None),
+      panel: signals::signal(None),
+      opener,
     })
     // Laid out as what it holds is (a trigger in a row stays in the row).
     root.shrink(0.0)
@@ -78,18 +84,46 @@ pub fn dialog_node(
   })
 }
 
-/// What opens the nearest dialog (`<DialogTrigger asChild>…</DialogTrigger>`): `content` made in a trigger slot whose
-/// claimant (the first pressable part in it, or the trigger itself) opens the dialog, is read out as a disclosure open
-/// while the dialog is, and gets the focus back as the dialog closes.
-pub fn dialog_trigger_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+/// What opens the nearest dialog (`<DialogTrigger as_child>…</DialogTrigger>`): a trigger (`shadcn_parts::trigger_node`)
+/// whose leaf (what `content` makes, `as_child`; else the trigger itself) opens the dialog. As it closes, the focus goes
+/// back to the leaf whose press opened it (`shadcn_parts::Opener`, a stopgap), or where it was as it opened (the
+/// framework's rule, `headless::dialog`). Unlike Radix (the focus always to the trigger), one opened by its caller gives
+/// it back to what had it then.
+pub fn dialog_trigger_node(parent : view::View, content : (view::View) -> Unit, as_child~ : Bool = false, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
   let info = dialog_ctx.untracked(parent)
-  shadcn_parts::trigger_node(
-    parent,
-    shadcn_parts::TriggerSlot::new(bind=fn(v : view::View) -> Unit { info.trigger.v = Some(v) }, on_press=fn() -> Unit { (info.set_open)(true) }, expanded=info.open, haspopup=true),
-    content,
-    label=label,
-    loc=loc,
+  let made : signals::Ref[Option[shadcn_parts::TriggerSlot]] = signals::ref_new(None)
+  let slot = shadcn_parts::TriggerSlot::new(
+    on_press=fn() -> Unit {
+      // (the leaf pressed: what the focus goes back to, where this press opened it)
+      match made.v {
+        Some(s) => info.opener.opening(s, info.open, fn() -> Unit { (info.set_open)(true) })
+        None => (info.set_open)(true)
+      }
+    },
+    expanded=info.open,
+    controls=fn() -> Option[view::NodeId] { info.panel.get() },
+    haspopup=true,
   )
+  made.v = Some(slot)
+  shadcn_parts::trigger_node(parent, slot, content, as_child~, label~, loc~)
+}
+
+/// What has the focus now, where that is not `panel` nor in it.
+fn outside_focus(panel : view::View) -> Option[view::NodeId] {
+  let (id, _) = panel.tree.focused_now()
+  match id {
+    Some(f) => {
+      let mut at = panel.tree.view_of(f)
+      while at is Some(v) {
+        if v.id() == panel.id() {
+          return None
+        }
+        at = v.parent()
+      }
+      Some(f)
+    }
+    None => None
+  }
 }
 
 /// The overlay and the panel of the nearest dialog, made while it is open (and its 100 ms way out): the panel holds
@@ -131,6 +165,31 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
           info.open,
           fn() -> Unit { (info.set_open)(false) },
           fn(panel : view::View, _hd : headless::Dialog) -> Unit {
+            // (what its trigger controls, while it is made)
+            info.panel.set(Some(panel.id()))
+            panel.owns(fn() -> Unit {
+              if info.panel.untracked() == Some(panel.id()) {
+                info.panel.set(None)
+              }
+            })
+            // (each opening says to the panel where the focus goes back, the one it was made for and one opened again
+            // on its way out alike: the leaf pressed, else what has the focus as it opens; the last said holds,
+            // `View::opened_by`)
+            panel.reacts(info.open, fn(open : Bool) -> Unit {
+              if open {
+                let to = match info.opener.take() {
+                  Some(o) => Some(o.id())
+                  None => outside_focus(panel)
+                }
+                match to {
+                  Some(id) => {
+                    panel.opened_by(view::Opener::ByNode(id))
+                    ()
+                  }
+                  None => ()
+                }
+              }
+            })
             let reduced = fn() -> Bool { t().reduced_motion }
             panel
             .width(fn() -> Option[Double] { Some(d().max_w) })
@@ -164,7 +223,6 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
             }
           },
           description=fn() -> String { info.description.get() },
-          return_focus?=info.trigger.v,
           loc=loc,
         )
       })
@@ -244,9 +302,9 @@ pub fn dialog_footer_node(parent : view::View, content : (view::View) -> Unit, l
   })
 }
 
-/// What closes the nearest dialog (`<DialogClose asChild>…</DialogClose>`): `content` made in a trigger slot whose
-/// claimant closes it.
-pub fn dialog_close_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, on_press~ : () -> Unit = fn() -> Unit { () }, loc~ : String = "") -> view::View {
+/// What closes the nearest dialog (`<DialogClose as_child>…</DialogClose>`): a trigger whose leaf (what `content` makes,
+/// `as_child`; else the trigger itself) closes it.
+pub fn dialog_close_node(parent : view::View, content : (view::View) -> Unit, as_child~ : Bool = false, label~ : () -> String = fn() -> String { "" }, on_press~ : () -> Unit = fn() -> Unit { () }, loc~ : String = "") -> view::View {
   let info = dialog_ctx.untracked(parent)
   shadcn_parts::trigger_node(
     parent,
@@ -255,6 +313,7 @@ pub fn dialog_close_node(parent : view::View, content : (view::View) -> Unit, la
       (info.set_open)(false)
     }),
     content,
+    as_child~,
     label=label,
     loc=loc,
   )
@@ -280,11 +339,12 @@ pub fn Dialog(
   dialog_node(parent, kids(children), open_by?=shadcn_parts::opt_getter(open, open_by), default_open=default_open, on_open_change=on_open_change, loc=loc)
 }
 
-/// `<DialogTrigger><Button label="Edit profile" variant={.Outline} /></DialogTrigger>` (anything inside: the first
-/// pressable part opens the dialog, or the whole of it), or the shorthand `<DialogTrigger label="Edit profile" />` (an
-/// outline Button).
+/// `<DialogTrigger as_child><Button label="Edit profile" variant={.Outline} /></DialogTrigger>` (the Button opens the
+/// dialog), `<DialogTrigger>Open</DialogTrigger>` (the trigger is the button, what it holds drawn), or the shorthand
+/// `<DialogTrigger label="Edit profile" />` (an outline Button).
 pub fn DialogTrigger(
   parent : view::View,
+  as_child~ : Bool = false,
   into label~ : view::Live[String] = .Is(""),
   label_by? : () -> String,
   variant~ : shadcn_actions::ButtonVariant = .Outline,
@@ -294,10 +354,12 @@ pub fn DialogTrigger(
   loc~ : String = "",
 ) -> view::View {
   let name = shadcn_parts::live_getter(label, label_by)
-  dialog_trigger_node(parent, shorthand(children, name, variant_getter(variant, variant_by), size), label=name, loc=loc)
+  // (the shorthand, children none and a label said, is a Button, the leaf; `as_child` with none holds no control)
+  let short = children is None && !as_child && shadcn_parts::words_said(label, label_by)
+  let content = if short { shorthand(children, name, variant_getter(variant, variant_by), size) } else { kids(children) }
+  dialog_trigger_node(parent, content, as_child=as_child || short, label=name, loc=loc)
 }
 
-/// The children, or the shorthand's Button named `name`.
 /// A Button variant said as a value or followed (`variant_by`).
 fn variant_getter(v : shadcn_actions::ButtonVariant, by : Option[() -> shadcn_actions::ButtonVariant]) -> () -> shadcn_actions::ButtonVariant {
   match by {
@@ -306,6 +368,7 @@ fn variant_getter(v : shadcn_actions::ButtonVariant, by : Option[() -> shadcn_ac
   }
 }
 
+/// The children, or the shorthand's Button named `name`.
 fn shorthand(children : Option[(view::View) -> Unit], name : () -> String, variant : () -> shadcn_actions::ButtonVariant, size : shadcn_actions::ButtonSize) -> (view::View) -> Unit {
   match children {
     Some(c) => c
@@ -343,10 +406,11 @@ pub fn DialogFooter(parent : view::View, children? : (view::View) -> Unit, loc~ 
   dialog_footer_node(parent, kids(children), loc=loc)
 }
 
-/// `<DialogClose><Button label="Cancel" variant={.Outline} /></DialogClose>`, or the shorthand
+/// `<DialogClose as_child><Button label="Cancel" variant={.Outline} /></DialogClose>`, or the shorthand
 /// `<DialogClose label="Cancel" />` (an outline Button); `on_press` runs before it closes.
 pub fn DialogClose(
   parent : view::View,
+  as_child~ : Bool = false,
   into label~ : view::Live[String] = .Is("Close"),
   label_by? : () -> String,
   variant~ : shadcn_actions::ButtonVariant = .Outline,
@@ -356,15 +420,17 @@ pub fn DialogClose(
   loc~ : String = "",
 ) -> view::View {
   let name = shadcn_parts::live_getter(label, label_by)
+  let short = children is None && !as_child && shadcn_parts::words_said(label, label_by)
   let body = match children {
     Some(c) => c
+    None if !short => fn(_p : view::View) -> Unit { () }
     None =>
     fn(p : view::View) -> Unit {
       shadcn_actions::button_node(p, name, fn() -> Unit { () }, variant=variant_getter(variant, variant_by))
       ()
     }
   }
-  // `on_press` is the slot's, run whatever claims it (the shorthand's Button, a child, the box itself), before the
-  // dialog closes.
-  dialog_close_node(parent, body, label=name, on_press=on_press, loc=loc)
+  // `on_press` is the slot's, run as the close is pressed (after the leaf's own), before the dialog closes. The
+  // shorthand's Button is the leaf; a close of its own control is read out by the words of what it holds.
+  dialog_close_node(parent, body, as_child=as_child || short, on_press=on_press, loc=loc)
 }

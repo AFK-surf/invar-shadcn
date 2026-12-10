@@ -176,6 +176,7 @@ FIXED_PROPS = [
     "icon", "icon_*", "*_icon",
     "width", "height", "min_*", "max_*", "gap",
     "full",
+    "as_child",
     "default_*",
     "open_delay", "close_delay", "delay_duration", "skip_delay_duration",
 ]

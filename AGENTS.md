@@ -38,14 +38,15 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   hidden and shown again:
   1. A part is made where it is said. It is not made in another host and kept alive there with `lives_with` where its
      order among others counts (shown again, it would be put last): a place first or last is the flex order
-     (`order-first` / `order-last`: `View::order`, coming with `invar` #898, not in the pinned revision yet). Only a
-     part that is the one of its kind in its host may be drawn there, made at a mark where it is said and let go with
-     it (`CardAction` in the header's action column, an avatar's badge, a floating layer).
+     (`order-first` / `order-last`: `View::order`; it moves the layout alone, what is drawn, pressed, read out and
+     tabbed to keeping the tree's order, and once any node says an order every layout reads each box's kids once
+     more). Only a part that is the one of its kind in its host may be drawn there, made at a mark where it is said
+     and let go with it (`CardAction` in the header's action column, an avatar's badge, a floating layer).
   2. Where a part is among others (the n-th column, the first item, the last row, a panel's index) is read from
      `Registry::in_order` / `place_of`, the tree's order now: never from `kids()` indexes (a hidden `ui::Show` keeps a
      node there) nor from a count of what was made.
-  3. "The one" (the control a label is for, a group's first control, a trigger's claimant) is no first-come slot:
-     every candidate registers, and the first of those there now, in the tree's order, is the one (`TriggerSlot`).
+  3. "The one" (the control a label is for, a group's first control) is no first-come slot: every candidate
+     registers, and the first of those there now, in the tree's order, is the one.
 - **Reuse before writing.** Behaviour comes from `invar/headless` (`headless::button`, `TextField`, `dialog`,
   `selector`, `overlay`, ...), placement from `View::beside`, motion from `invar/motion`. Parts two or more packages
   share (the focus ring, Lucide icons, words, the press nudge, overlay presence, the floating layer, the craft gate,
@@ -55,14 +56,29 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   native line setting grows a line shorter than its face (`leading-none`) and seats its glyphs differently from CSS.
   The parity pictures are drawn so; a test that measures words of such a line gives its Tester the face's metrics
   (`Tester::tree(text=...)`) and `begun=fn() { ui::set_web_lines(true) }` (`dialog_lines_test.pion`).
-- **Triggers take any child (`asChild`).** A component's `XxxTrigger` / `XxxClose` is `shadcn_parts::trigger_node`
-  with a `TriggerSlot`: the owner binds its behaviour to the claimant (`bind`: anchor, opener, hover, context press),
-  and gives `on_press` / `expanded` where a press opens or closes it, and `haspopup=true` where what it opens is a
-  popup (Radix's `aria-haspopup`: a dialog, menu, popover; its claimant is then not nudged as it is pressed), and
-  `disabled` where the owner is (`<Collapsible disabled>`: the claimant is disabled with it). Every part a person
-  presses is made by `shadcn_parts::pressable`, so the first such part in a trigger, in the tree's order now, claims it
-  (deeper ones do not; one hidden, the next takes it); with none, the trigger's own box does. Keep a `label` shorthand
-  beside the children. Never give a component its own press-to-open wiring outside the slot.
+- **Triggers and their leaf (`asChild`).** A component's `XxxTrigger` / `XxxClose` is `shadcn_parts::trigger_node` with
+  a `TriggerSlot`, in one of two ways, as Radix's `asChild`: said `as_child` (`<DialogTrigger as_child><Button
+  …/></DialogTrigger>`, where shadcn writes `asChild`), it makes no control and hands its slot to the one leaf made in
+  it (none there: nothing to press; two: a fault); not said so (`<DialogTrigger>Open</DialogTrigger>`, a `label`
+  shorthand where a label is said), it is its own control (a ContextMenuTrigger's own region) and what it holds is only
+  drawn (a leaf there: a fault). The leaf is the control and keeps its role (a Button a button, a Link a link): triggers
+  said `as_child` in one another hand it their slots as it is made, its own `on_press` first and then theirs from the
+  innermost out, a key to its own handling and then their `on_key`, a context press to their `on_menu`, read out
+  `expanded` / `controls` (a button made a disclosure; a link or a toggle cannot say it yet: a fault), `haspopup` (not
+  nudged as it is pressed; not read out yet: docs/invar-gaps.md), disabled as any slot says. One judgement decides
+  whether the slots hold the leaf (`Leaf::live`: there, not on its way out, its chain clear of a second leaf): a press,
+  a key, a context press, `disabled`, `expanded` and what is attached all go by it. An owner never touches the leaf: it
+  says all of that on the slot and reads the leaf through it (`node()`: an anchor, read as it is used; `hovered()`,
+  `pressed()`, `focus_shown()`), following them on a node of its own; `attach` hangs on the leaf only what a `headless`
+  function asking for a node needs (`TooltipGroup::trigger`, disabled by the judgement it is given), never a key or
+  context press handler. Where the focus goes back is `shadcn_parts::Opener`'s: the leaf whose press opened it, none
+  where it was opened otherwise. Everything goes with the leaf. **Leaves** are every part a person can put in a trigger:
+  Button, a Badge or an Item that presses (`shadcn_parts::pressable`), BreadcrumbLink and the links in words
+  (`shadcn_parts::leaf`, `Leaf::made` and `Leaf::wire` round a `headless` control); the pull request that brings Toggle
+  and ToggleGroupItem makes them leaves and tests each. Anything else under a trigger said `as_child` that can be
+  pressed or take the focus (an Input, a Checkbox, a bare `headless` control) is a fault, found in the tree: no list of
+  controls is kept. The faults are told by `assert_craft`; a slot's `on_press` cannot call off an outer one's (no
+  `preventDefault`). Never give a component its own press-to-open wiring outside the slot.
 - **Two entry points.** A `*_node(parent, ...) -> view::View` builder taking getters (`() -> T`) and a PascalCase
   Pion-JSX tag with leading-dot enums. Run `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag, the
   package's types its signature names, and what the package marks `// @facade` on the line before it (doc lines and

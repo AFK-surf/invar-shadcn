@@ -1,0 +1,849 @@
+// Triggers and their leaf (`shadcn_parts/src/trigger.pion`): triggers said `as_child` in one another hand their slots
+// to the one leaf made in the innermost (`<TooltipTrigger asChild><DialogTrigger asChild><Button/>`), which stays
+// what it is; a trigger not said so is its own control. What is unclear is a fault, told by `assert_craft`.
+
+import "headless"
+import "shadcn_parts"
+import "signals"
+import "ui"
+import "view"
+
+/// Every node read out as a button.
+fn all_buttons(t : ui::Tester) -> Int {
+  let mut n = 0
+  for s in t.semantics() {
+    if s.role == view::Role::Button && !s.hidden {
+      n = n + 1
+    }
+  }
+  n
+}
+
+/// The label of what has the keys, after `tabs` presses of Tab from where the keys are.
+fn tab_to(t : ui::Tester, tabs : Int) -> String {
+  for _i in 0..<tabs {
+    t.tab()
+    t.frame()
+  }
+  match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+}
+
+fn a_ring_drawn(t : ui::Tester) -> Bool {
+  view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.ring.0 > 0.0 })
+}
+
+/// The faults told, taken; whether one says `words`.
+fn told(words : String) -> Bool {
+  view::array_any(shadcn_parts::take_trigger_faults(), fn(f : String) -> Bool { f.contains(words) })
+}
+
+/// A test-only trigger said `as_child`: `name;` added to `ran` as its leaf is pressed, disabled while `off` says so.
+fn Layer(
+  parent : view::View,
+  name~ : String,
+  ran~ : signals::Ref[String],
+  off? : signals::Signal[Bool],
+  haspopup~ : Bool = false,
+  expanded? : () -> Bool,
+  on_key? : (view::Key) -> Bool,
+  attach? : (view::View, () -> Bool) -> Unit,
+  on_menu? : (view::Menu) -> Unit,
+  made? : signals::Ref[Option[shadcn_parts::TriggerSlot]],
+  as_child~ : Bool = true,
+  label~ : String = "",
+  children~ : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let slot = shadcn_parts::TriggerSlot::new(
+    on_press=fn() -> Unit { ran.v = ran.v + name + ";" },
+    haspopup~,
+    expanded?=expanded,
+    disabled=fn() -> Bool {
+      match off {
+        Some(o) => o.get()
+        None => false
+      }
+    },
+    on_key?=on_key,
+    attach?=attach,
+    on_menu?=on_menu,
+  )
+  match made {
+    Some(r) => r.v = Some(slot)
+    None => ()
+  }
+  shadcn_parts::trigger_node(parent, slot, children, as_child~, label=fn() -> String { label }, loc~)
+}
+
+test "a_trigger_in_a_trigger_hands_both_slots_to_its_one_leaf" {
+  let ran = ui::ref_new("")
+  let outer_off = signals::signal(false)
+  let inner_off = signals::signal(false)
+  let open = signals::signal(false)
+  let made : signals::Ref[Option[shadcn_parts::TriggerSlot]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0)).gap(12.0)
+      button_node(col, fn() -> String { "Before" }, fn() { () })
+      Layer(col, name="tooltip", ran~, off=outer_off, children=fn(o : view::View) -> Unit {
+        Layer(o, name="dialog", ran~, off=inner_off, haspopup=true, expanded=fn() -> Bool { open.get() }, made~, children=fn(i : view::View) -> Unit {
+          button_node(i, fn() -> String { "Open" }, fn() { ran.v = ran.v + "button;" }, variant=fn() -> ButtonVariant { .Ghost })
+        })
+      })
+      button_node(col, fn() -> String { "After" }, fn() { () })
+    })
+  })
+  t.frame()
+  debug_assert(all_buttons(t) == 3 && buttons_called(t, "Open") == 1, "the Button is the one control: \{all_buttons(t)}")
+  let leaf = signals::untracked(fn() -> Option[view::View] {
+    match made.v {
+      Some(s) => s.node()
+      None => None
+    }
+  })
+  debug_assert(
+    match leaf {
+      Some(v) => v.id() == shadcn_parts::need(t, "Open").id
+      None => false
+    },
+    "the slot's node is the Button",
+  )
+  debug_assert(tab_to(t, 1) == "Before" && tab_to(t, 1) == "Open" && a_ring_drawn(t), "one key stop, its ring drawn")
+  debug_assert(tab_to(t, 1) == "After", "and on")
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "button;dialog;tooltip;", "the Button's own, then the slots from the innermost out: \{ran.v}")
+  debug_assert(held_down_by(t, "Open") == 0.0, "the inner slot's popup: not nudged")
+  debug_assert(t.get(view::Role::Button, label="Open").expanded == Some(false), "read out collapsed")
+  let muted = shadcn_tokens::ShadcnTokens::new().palette.muted
+  t.move_to(1.0, 1.0)
+  open.set(true)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(t.get(view::Role::Button, label="Open").expanded == Some(true), "read out expanded")
+  debug_assert(shadcn_parts::ground_in(t, shadcn_parts::need(t, "Open"), muted).is_some(), "drawn expanded")
+  for k in 0..<2 {
+    outer_off.set(k == 0)
+    inner_off.set(k == 1)
+    shadcn_parts::run_ms(t, 50.0)
+    debug_assert(read_disabled(t, "Open"), "either slot disables it (\{k})")
+    let (layers, _) = shadcn_parts::group_layers(t)
+    debug_assert(layers == [0.5], "the Button drawn faded, once")
+  }
+  t.dispose()
+}
+
+test "three_triggers_round_one_button_take_its_press_from_the_innermost_out" {
+  let ran = ui::ref_new("")
+  let off = [signals::signal(false), signals::signal(false), signals::signal(false)]
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      Layer(col, name="a", ran~, off=off[0], children=fn(a : view::View) -> Unit {
+        Layer(a, name="b", ran~, off=off[1], children=fn(b : view::View) -> Unit {
+          Layer(b, name="c", ran~, off=off[2], children=fn(c : view::View) -> Unit {
+            button_node(c, fn() -> String { "Deep" }, fn() { ran.v = ran.v + "button;" })
+          })
+        })
+      })
+    })
+  })
+  t.frame()
+  debug_assert(all_buttons(t) == 1 && buttons_called(t, "Deep") == 1, "one control, the Button")
+  debug_assert(tab_to(t, 1) == "Deep" && a_ring_drawn(t), "its one key stop, ringed")
+  t.key(ui::key_enter)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "button;c;b;a;", "a key's press as a pointer's, once: \{ran.v}")
+  for k in 0..<3 {
+    off[k].set(true)
+    shadcn_parts::run_ms(t, 50.0)
+    debug_assert(read_disabled(t, "Deep"), "layer \{k} disabled: the Button too")
+    off[k].set(false)
+  }
+  t.dispose()
+}
+
+test "a_key_goes_to_the_leaf_then_the_slots_from_the_innermost_out" {
+  let ran = ui::ref_new("")
+  let key = fn(name : String, takes : Int) -> (view::Key) -> Bool {
+    fn(k : view::Key) -> Bool {
+      ran.v = ran.v + name + ":" + k.code.to_string() + ";"
+      k.code == takes
+    }
+  }
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      Layer(col, name="outer", ran~, on_key=key("outer", ui::key_code_down), children=fn(o : view::View) -> Unit {
+        Layer(o, name="inner", ran~, on_key=key("inner", ui::key_code_up), children=fn(i : view::View) -> Unit {
+          button_node(i, fn() -> String { "Menu" }, fn() { () })
+        })
+      })
+    })
+  })
+  t.frame()
+  debug_assert(tab_to(t, 1) == "Menu", "the Button has the keys")
+  t.key(ui::key_code_up)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "inner:\{ui::key_code_up};", "the inner slot takes it, the outer never asked: \{ran.v}")
+  ran.v = ""
+  t.key(ui::key_code_down)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "inner:\{ui::key_code_down};outer:\{ui::key_code_down};", "the inner first, then the outer: \{ran.v}")
+  t.dispose()
+}
+
+test "a_leaf_that_comes_and_goes_a_hundred_times_leaves_nothing_behind" {
+  // `as_child`, its Button in a `ui::Show`: hidden, there is no control; shown, a new node with all of it. What its
+  // slots hang (a key, a context press, a hover attached) goes with it.
+  let shown = signals::signal(true)
+  let ran = ui::ref_new("")
+  let box : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let made : signals::Ref[Option[shadcn_parts::TriggerSlot]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      box.v = Some(
+        Layer(
+          col,
+          name="slot",
+          ran~,
+          on_key=fn(_k : view::Key) -> Bool { false },
+          attach=fn(v : view::View, _held : () -> Bool) -> Unit { v.reacts(fn() -> Bool { v.pointed() }, fn(_p : Bool) -> Unit { () }) },
+          made~,
+          children=fn(o : view::View) -> Unit {
+            o.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+              button_node(s, fn() -> String { "Leaf" }, fn() { () })
+            }, at_once=true)
+          },
+        ),
+      )
+    })
+  })
+  t.frame()
+  let slot_node = fn() -> Option[view::View] {
+    signals::untracked(fn() -> Option[view::View] {
+      match made.v {
+        Some(s) => s.node()
+        None => None
+      }
+    })
+  }
+  let owned = fn() -> Int {
+    match box.v {
+      Some(b) => b.owned_count()
+      None => -1
+    }
+  }
+  shown.set(false)
+  shadcn_parts::run_ms(t, 20.0)
+  debug_assert(all_buttons(t) == 0 && slot_node() is None, "hidden: no control, the slot's node none")
+  shown.set(true)
+  shadcn_parts::run_ms(t, 20.0)
+  t.click(view::Role::Button, label="Leaf")
+  shadcn_parts::run_ms(t, 20.0)
+  debug_assert(all_buttons(t) == 1 && slot_node() is Some(_) && ran.v == "slot;", "shown: a new node, the slot's: \{ran.v}")
+  let owned0 = owned()
+  let nodes0 = signals::live_node_count()
+  for _i in 0..<100 {
+    shown.set(false)
+    shadcn_parts::run_ms(t, 20.0)
+    shown.set(true)
+    shadcn_parts::run_ms(t, 20.0)
+  }
+  debug_assert(owned() == owned0, "nothing more kept by the trigger: \{owned0} then \{owned()}")
+  debug_assert(signals::live_node_count() <= nodes0, "no more reactive nodes: \{nodes0} then \{signals::live_node_count()}")
+  t.dispose()
+}
+
+test "a_leaf_on_its_way_out_takes_nothing_from_its_slots" {
+  let shown = signals::signal(true)
+  let ran = ui::ref_new("")
+  let made : signals::Ref[Option[shadcn_parts::TriggerSlot]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      Layer(col, name="slot", ran~, on_key=fn(_k : view::Key) -> Bool {
+        ran.v = ran.v + "key;"
+        true
+      }, made~, children=fn(o : view::View) -> Unit {
+        o.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+          button_node(s, fn() -> String { "Leaf" }, fn() { ran.v = ran.v + "own;" })
+        }, leave=300.0)
+      })
+    })
+  })
+  t.frame()
+  debug_assert(tab_to(t, 1) == "Leaf", "the keys on it")
+  let at = shadcn_parts::need(t, "Leaf")
+  view::transition(fn() { shown.set(false) })
+  t.frame(ms=16.0)
+  debug_assert(
+    signals::untracked(fn() -> Bool {
+      match made.v {
+        Some(s) => s.node() is None
+        None => false
+      }
+    }),
+    "on its way out: the slot's node none",
+  )
+  t.key(ui::key_code_down)
+  t.touch(0, at.x + 4.0, at.y + 4.0)
+  t.touch(2, at.x + 4.0, at.y + 4.0)
+  t.frame(ms=16.0)
+  debug_assert(!ran.v.contains("slot;") && !ran.v.contains("key;"), "no slot's press, no slot's key: \{ran.v}")
+  shadcn_parts::run_ms(t, 400.0)
+  t.dispose()
+}
+
+test "a_tooltip_attached_to_a_leaf_goes_with_it" {
+  // `attach`: a `headless` tooltip watching the leaf; the leaf gone, hovering where it was shows nothing.
+  let shown = signals::signal(true)
+  let tip : signals::Signal[Option[Int]] = signals::signal(None)
+  let group = headless::TooltipGroup::new(fn() -> Option[Int] { tip.get() }, fn(k : Option[Int]) -> Unit { tip.set(k) }, open_delay_ms=100.0)
+  let ran = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      Layer(col, name="tip", ran~, attach=fn(v : view::View, held : () -> Bool) -> Unit { group.trigger(v, 1, disabled=fn() -> Bool { !held() }) }, children=fn(o : view::View) -> Unit {
+        o.box(fn(room : view::View) -> Unit {
+          room.width(96.0).height(36.0)
+          room.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+            button_node(s, fn() -> String { "Hover me" }, fn() { () })
+          }, at_once=true)
+        })
+      })
+    })
+  })
+  t.frame()
+  let at = shadcn_parts::need(t, "Hover me")
+  let hover = fn() -> Option[Int] {
+    t.move_to(at.x + at.w * 0.5, at.y + at.h * 0.5)
+    shadcn_parts::run_ms(t, 300.0)
+    let now = tip.get()
+    t.move_to(1.0, 1.0)
+    shadcn_parts::run_ms(t, 300.0)
+    now
+  }
+  debug_assert(hover() == Some(1), "there: hovering the leaf shows its tip")
+  shown.set(false)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(hover() is None, "gone: nothing shows")
+  shown.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(hover() == Some(1), "made again: attached again")
+  t.dispose()
+}
+
+test "a_leaf_made_after_its_triggers_is_read_out_as_they_say" {
+  // The chain is whole as its leaf is made, whenever that is: a Button shown later in a trigger saying `expanded`,
+  // inside another, is read out expanded.
+  let show = signals::signal(false)
+  let ran = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      Layer(col, name="outer", ran~, children=fn(o : view::View) -> Unit {
+        o.show(fn() -> Bool { show.get() }, fn(s : view::View) -> Unit {
+          Layer(s, name="menu", ran~, expanded=fn() -> Bool { true }, children=fn(i : view::View) -> Unit {
+            button_node(i, fn() -> String { "Menu" }, fn() { () })
+          })
+        }, at_once=true)
+      })
+    })
+  })
+  t.frame()
+  show.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(t.get(view::Role::Button, label="Menu").expanded == Some(true), "read out expanded")
+  t.dispose()
+}
+
+test "a_trigger_of_its_own_control_draws_what_it_holds" {
+  // Not said `as_child`: the trigger is the button (read out by its label, pressed, disabled, expanded as its slot
+  // says), what it holds only drawn.
+  let ran = ui::ref_new("")
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0)).gap(12.0)
+      Layer(col, name="slot", ran~, off~, expanded=fn() -> Bool { false }, as_child=false, label="Open the card", children=fn(o : view::View) -> Unit {
+        o.box(fn(w : view::View) -> Unit { w.words("A card that opens") })
+      })
+      button_node(col, fn() -> String { "After" }, fn() { () })
+    })
+  })
+  t.frame()
+  debug_assert(all_buttons(t) == 2 && buttons_called(t, "Open the card") == 1, "the trigger is the button")
+  debug_assert(t.get(view::Role::Button, label="Open the card").expanded == Some(false), "a disclosure, collapsed")
+  t.click(view::Role::Button, label="Open the card")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "slot;", "pressed: \{ran.v}")
+  off.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(read_disabled(t, "Open the card") && tab_to(t, 1) == "After", "disabled: out of the keys' way")
+  shadcn_parts::assert_craft(t, "own control")
+  t.dispose()
+}
+
+test "two_leaves_in_one_trigger_are_a_fault_and_its_slot_does_nothing" {
+  let ran = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      Layer(col, name="slot", ran~, on_key=fn(_k : view::Key) -> Bool {
+        ran.v = ran.v + "key;"
+        true
+      }, on_menu=fn(_m : view::Menu) -> Unit { ran.v = ran.v + "menu;" }, children=fn(o : view::View) -> Unit {
+        o.row(true).gap(8.0)
+        button_node(o, fn() -> String { "One" }, fn() { ran.v = ran.v + "one;" })
+        button_node(o, fn() -> String { "Two" }, fn() { ran.v = ran.v + "two;" })
+      })
+    })
+  })
+  t.frame()
+  debug_assert(told("keep one there"), "told, with what to do")
+  t.click(view::Role::Button, label="Two")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(tab_to(t, 1) == "One", "the keys on one")
+  t.key(ui::key_code_down)
+  let at = shadcn_parts::need(t, "One")
+  t.right_click(at.x + at.w * 0.5, at.y + at.h * 0.5)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "two;", "each its own; the slot, unclear, takes no press, key or context press: \{ran.v}")
+  t.dispose()
+}
+
+test "a_leaf_in_a_trigger_of_its_own_control_is_a_fault" {
+  let ran = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      Layer(col, name="slot", ran~, as_child=false, label="Outer", children=fn(o : view::View) -> Unit {
+        button_node(o, fn() -> String { "Inner" }, fn() { ran.v = ran.v + "inner;" })
+      })
+    })
+  })
+  t.frame()
+  debug_assert(told("say as_child on the trigger"), "a Button in a trigger of its own control: told")
+  t.dispose()
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    Layer(root, name="outer", ran~, as_child=false, label="Outer", children=fn(o : view::View) -> Unit {
+      Layer(o, name="inner", ran~, as_child=false, label="Inner", children=fn(_i : view::View) -> Unit { () })
+    })
+  })
+  t2.frame()
+  debug_assert(told("say as_child on the inner one"), "a trigger of its own control in another: told")
+  t2.dispose()
+}
+
+test "a_trigger_said_as_child_hands_its_slot_to_a_button" {
+  // A Button is a leaf (made by `shadcn_parts::pressable`): in a tooltip's trigger said `as_child`, it stays itself,
+  // one control, its press the slot's too.
+  let ran = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0)).gap(12.0)
+      Layer(col, name="tip", ran~, children=fn(o : view::View) -> Unit {
+        button_node(o, fn() -> String { "Save" }, fn() { ran.v = ran.v + "save;" })
+      })
+    })
+  })
+  t.frame()
+  debug_assert(all_buttons(t) == 1, "one control")
+  t.click(view::Role::Button, label="Save")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "save;tip;", "its own, then the slot's: \{ran.v}")
+  shadcn_parts::assert_craft(t, "a Button as a trigger's leaf")
+  t.dispose()
+}
+
+test "a_leaf_s_own_key_handling_comes_before_its_slots" {
+  // The leaf's own handling first: a key it leaves goes on to the slots, one it takes goes no further.
+  for takes in [false, true] {
+    let ran = signals::ref_new("")
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      Layer(root, name="slot", ran~, on_key=fn(_k : view::Key) -> Bool {
+        ran.v = ran.v + "slot;"
+        true
+      }, children=fn(host : view::View) -> Unit {
+        shadcn_parts::pressable(host, fn() -> String { "Leaf" }, fn() { () }, fn(v : view::View, _p : shadcn_parts::Press) -> Unit {
+          v.width(90.0).height(36.0).on_key(fn(_k : view::Key) -> Bool {
+            ran.v = ran.v + "native;"
+            takes
+          })
+        })
+      })
+    })
+    t.frame()
+    t.tab()
+    t.frame()
+    ran.v = ""
+    t.key(ui::key_code_down)
+    t.frame()
+    let want = if takes { "native;" } else { "native;slot;" }
+    debug_assert(ran.v == want, "its own taking it \{takes}: \{ran.v}")
+    t.dispose()
+  }
+}
+
+test "a_context_press_on_a_leaf_goes_to_its_slots_from_the_innermost_out" {
+  let ran = ui::ref_new("")
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      Layer(col, name="outer", ran~, off~, on_menu=fn(_m : view::Menu) -> Unit { ran.v = ran.v + "outer-menu;" }, children=fn(o : view::View) -> Unit {
+        Layer(o, name="inner", ran~, on_menu=fn(_m : view::Menu) -> Unit { ran.v = ran.v + "inner-menu;" }, children=fn(i : view::View) -> Unit {
+          button_node(i, fn() -> String { "Leaf" }, fn() { () })
+        })
+      })
+    })
+  })
+  t.frame()
+  let at = shadcn_parts::need(t, "Leaf")
+  t.right_click(at.x + at.w * 0.5, at.y + at.h * 0.5)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "inner-menu;outer-menu;", "the inner slot's, then the outer's: \{ran.v}")
+  ran.v = ""
+  off.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  t.right_click(at.x + at.w * 0.5, at.y + at.h * 0.5)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "", "disabled: none: \{ran.v}")
+  t.dispose()
+}
+
+test "while_a_trigger_holds_two_leaves_none_of_its_slot_reaches_them" {
+  // Unclear: no tooltip it attaches opens, its disabled fades neither, its expanded is said of neither.
+  let tip : signals::Signal[Option[Int]] = signals::signal(None)
+  let group = headless::TooltipGroup::new(fn() -> Option[Int] { tip.get() }, fn(k : Option[Int]) -> Unit { tip.set(k) }, open_delay_ms=100.0)
+  let ran = ui::ref_new("")
+  let off = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      Layer(
+        col,
+        name="tip",
+        ran~,
+        off~,
+        expanded=fn() -> Bool { true },
+        attach=fn(v : view::View, held : () -> Bool) -> Unit { group.trigger(v, 1, disabled=fn() -> Bool { !held() }) },
+        children=fn(o : view::View) -> Unit {
+          o.row(true).gap(8.0)
+          button_node(o, fn() -> String { "One" }, fn() { () })
+          button_node(o, fn() -> String { "Two" }, fn() { () })
+        },
+      )
+    })
+  })
+  t.frame()
+  debug_assert(told("keep one there"), "told")
+  debug_assert(!read_disabled(t, "One") && !read_disabled(t, "Two"), "its disabled reaches neither")
+  debug_assert(t.get(view::Role::Button, label="One").expanded != Some(true), "its expanded said of neither")
+  let at = shadcn_parts::need(t, "Two")
+  t.move_to(at.x + at.w * 0.5, at.y + at.h * 0.5)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(tip.get() is None, "its tooltip opens on neither")
+  t.dispose()
+}
+
+test "a_slot_takes_a_key_only_while_its_leaf_has_the_keys" {
+  let ran = ui::ref_new("")
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0)).gap(12.0)
+      Layer(col, name="slot", ran~, off~, on_key=fn(_k : view::Key) -> Bool {
+        ran.v = ran.v + "key;"
+        true
+      }, children=fn(o : view::View) -> Unit {
+        button_node(o, fn() -> String { "Leaf" }, fn() { () })
+      })
+      button_node(col, fn() -> String { "After" }, fn() { () })
+    })
+  })
+  t.frame()
+  debug_assert(tab_to(t, 2) == "After", "the keys elsewhere")
+  t.key(ui::key_code_down)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "", "its leaf without the keys: none: \{ran.v}")
+  debug_assert(tab_to(t, 1) == "Leaf", "the keys on the leaf")
+  off.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  t.key(ui::key_code_down)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "", "disabled as it has the keys: none: \{ran.v}")
+  t.dispose()
+}
+
+test "a_leaf_that_takes_itself_away_as_it_is_pressed_still_runs_its_slots" {
+  let ran = ui::ref_new("")
+  let shown = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      Layer(col, name="outer", ran~, children=fn(o : view::View) -> Unit {
+        Layer(o, name="inner", ran~, children=fn(i : view::View) -> Unit {
+          i.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+            button_node(s, fn() -> String { "Done" }, fn() {
+              ran.v = ran.v + "own;"
+              shown.set(false)
+            })
+          }, at_once=true)
+        })
+      })
+    })
+  })
+  t.frame()
+  t.click(view::Role::Button, label="Done")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "own;inner;outer;", "the whole of that press: \{ran.v}")
+  t.dispose()
+}
+
+test "a_trigger_of_its_own_control_in_one_said_as_child_is_its_leaf" {
+  // `<TooltipTrigger as_child><DialogTrigger>Open</DialogTrigger>`: the inner trigger is the button, the outer's slot
+  // handed to it; one button.
+  let ran = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      Layer(col, name="outer", ran~, children=fn(o : view::View) -> Unit {
+        Layer(o, name="inner", ran~, as_child=false, label="Open", children=fn(i : view::View) -> Unit {
+          i.box(fn(w : view::View) -> Unit { w.words("Open") })
+        })
+      })
+    })
+  })
+  t.frame()
+  debug_assert(all_buttons(t) == 1 && buttons_called(t, "Open") == 1, "one button")
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "inner;outer;", "its slot, then the outer's: \{ran.v}")
+  debug_assert(shadcn_parts::take_trigger_faults().is_empty(), "no fault")
+  t.dispose()
+}
+
+test "a_pressable_part_in_a_leaf_is_no_leaf_of_its_chain" {
+  // What a leaf holds is its own: a Button drawn in a Button said as a trigger's leaf takes none of the trigger's slot.
+  let ran = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      Layer(col, name="slot", ran~, children=fn(o : view::View) -> Unit {
+        button_node(o, fn() -> String { "Outer" }, fn() { ran.v = ran.v + "outer;" }, content=fn(c : view::View) -> Unit {
+          button_node(c, fn() -> String { "Inner" }, fn() { ran.v = ran.v + "inner;" })
+        })
+      })
+    })
+  })
+  t.frame()
+  debug_assert(shadcn_parts::take_trigger_faults().is_empty(), "one leaf: no fault")
+  t.click(view::Role::Button, label="Inner")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v.contains("inner;") && !ran.v.contains("slot;"), "the inner one is itself: \{ran.v}")
+  t.dispose()
+}
+
+test "a_leaf_on_its_way_out_shows_no_tooltip" {
+  let shown = signals::signal(true)
+  let tip : signals::Signal[Option[Int]] = signals::signal(None)
+  let group = headless::TooltipGroup::new(fn() -> Option[Int] { tip.get() }, fn(k : Option[Int]) -> Unit { tip.set(k) }, open_delay_ms=50.0)
+  let ran = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      Layer(col, name="tip", ran~, attach=fn(v : view::View, held : () -> Bool) -> Unit { group.trigger(v, 1, disabled=fn() -> Bool { !held() }) }, children=fn(o : view::View) -> Unit {
+        o.box(fn(room : view::View) -> Unit {
+          room.width(96.0).height(36.0)
+          room.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+            button_node(s, fn() -> String { "Hover me" }, fn() { () })
+          }, leave=600.0)
+        })
+      })
+    })
+  })
+  t.frame()
+  let at = shadcn_parts::need(t, "Hover me")
+  view::transition(fn() { shown.set(false) })
+  t.frame(ms=16.0)
+  t.move_to(at.x + at.w * 0.5, at.y + at.h * 0.5)
+  for _i in 0..<10 {
+    t.frame(ms=16.0)
+  }
+  debug_assert(tip.get() is None, "on its way out: its tooltip not opened")
+  shadcn_parts::run_ms(t, 800.0)
+  t.dispose()
+}
+
+test "triggers_said_as_child_made_and_let_go_leave_nothing_held" {
+  // What is kept of a trigger said `as_child` (to look it over for what is no leaf) goes with its node, faults never
+  // taken with theirs: a hundred made and let go keep nothing.
+  let shown = signals::signal(true)
+  let ran = ui::ref_new("")
+  let before = shadcn_parts::delegating_count()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+      for _i in 0..<100 {
+        Layer(s, name="tip", ran~, children=fn(o : view::View) -> Unit { button_node(o, fn() -> String { "Leaf" }, fn() { () }) })
+      }
+    }, at_once=true)
+  })
+  t.frame()
+  debug_assert(shadcn_parts::delegating_count() == before + 100, "a hundred kept while there")
+  shown.set(false)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(shadcn_parts::delegating_count() == before, "none kept once let go: \{shadcn_parts::delegating_count()}")
+  t.dispose()
+}
+
+test "a_tree_is_told_its_own_trigger_faults_alone" {
+  // One Tester at a time (the framework holds to it): faults a tree left untaken are not told to the next.
+  let ran = ui::ref_new("")
+  let bad = ui::Tester::tree(fn(root : view::View) -> Unit {
+    Layer(root, name="slot", ran~, children=fn(o : view::View) -> Unit {
+      button_node(o, fn() -> String { "One" }, fn() { () })
+      button_node(o, fn() -> String { "Two" }, fn() { () })
+    })
+  })
+  bad.frame()
+  bad.dispose()
+  let good = ui::Tester::tree(fn(root : view::View) -> Unit { button_node(root, fn() -> String { "Fine" }, fn() { () }) })
+  good.frame()
+  debug_assert(shadcn_parts::take_trigger_faults().is_empty(), "the tree drawn now has none of the other's")
+  shadcn_parts::assert_craft(good, "a tree after one with faults")
+  good.dispose()
+}
+
+test "a_slot_gives_no_node_while_an_outer_trigger_of_its_leaf_is_unclear" {
+  // The inner trigger holds one leaf, the outer two: the chain is unclear, so the inner slot's node is none, as what
+  // it attaches is let go.
+  let attached = signals::signal(false)
+  let inside = shadcn_parts::TriggerSlot::new(attach=fn(v : view::View, held : () -> Bool) -> Unit {
+    v.reacts(held, fn(h : Bool) -> Unit { attached.set(h) })
+  })
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn_parts::trigger_node(root, shadcn_parts::TriggerSlot::new(), fn(o : view::View) -> Unit {
+      shadcn_parts::trigger_node(o, inside, fn(i : view::View) -> Unit {
+        button_node(i, fn() -> String { "Menu" }, fn() { () })
+      }, as_child=true)
+      button_node(o, fn() -> String { "Sibling" }, fn() { () })
+    }, as_child=true)
+  })
+  t.frame()
+  debug_assert(told("keep one there"), "told")
+  debug_assert(!attached.get(), "what it attached let go")
+  debug_assert(signals::untracked(fn() -> Bool { inside.node() is None }), "and no node")
+  t.dispose()
+}
+
+test "what_is_attached_goes_to_the_leaf_the_slots_hold_once_whichever_stays" {
+  // A hover card's trigger attached (it keeps one opener). A first leaf, then a second while it is there: the second
+  // is not attached (unclear); it gone, the first still opens the card. Then the first gone, the second staying: the
+  // second is attached as the chain clears, and opens the card.
+  for first_goes in [false, true] {
+    let card_open = signals::signal(false)
+    let card = headless::HoverCard::new(fn() -> Bool { card_open.get() }, fn(o : Bool) -> Unit { card_open.set(o) }, open_delay_ms=50.0, close_delay_ms=50.0)
+    let first = signals::signal(true)
+    let second = signals::signal(false)
+    let attached : signals::Ref[Array[String]] = signals::ref_new([])
+    let ran = ui::ref_new("")
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      root.box(fn(col : view::View) -> Unit {
+        col.padding((24.0, 24.0, 24.0, 24.0))
+        Layer(col, name="card", ran~, attach=fn(v : view::View, held : () -> Bool) -> Unit {
+          attached.v.push(v.id().at.to_string())
+          card.trigger(v, disabled=fn() -> Bool { !held() })
+        }, children=fn(o : view::View) -> Unit {
+          o.row(true).gap(8.0)
+          o.box(fn(a : view::View) -> Unit {
+            a.width(96.0).height(36.0)
+            a.show(fn() -> Bool { first.get() }, fn(s : view::View) -> Unit {
+              button_node(s, fn() -> String { "First" }, fn() { () })
+            }, at_once=true)
+          })
+          o.box(fn(b : view::View) -> Unit {
+            b.width(96.0).height(36.0)
+            b.show(fn() -> Bool { second.get() }, fn(s : view::View) -> Unit {
+              button_node(s, fn() -> String { "Second" }, fn() { () })
+            }, at_once=true)
+          })
+        })
+      })
+    })
+    t.frame()
+    let at_first = shadcn_parts::need(t, "First")
+    second.set(true)
+    shadcn_parts::run_ms(t, 50.0)
+    debug_assert(told("keep one there"), "two leaves: told")
+    debug_assert(attached.v.length() == 1, "the second, unclear, not attached: \{attached.v.length()}")
+    let hover = fn(x : Double, y : Double) -> Bool {
+      t.move_to(x, y)
+      shadcn_parts::run_ms(t, 200.0)
+      let o = card_open.get()
+      t.move_to(1.0, 1.0)
+      shadcn_parts::run_ms(t, 300.0)
+      o
+    }
+    if first_goes {
+      let at_second = shadcn_parts::need(t, "Second")
+      first.set(false)
+      shadcn_parts::run_ms(t, 50.0)
+      debug_assert(attached.v.length() == 2, "the second attached as the first goes: \{attached.v.length()}")
+      debug_assert(hover(at_second.x + 8.0, at_second.y + 8.0), "and it opens the card")
+    } else {
+      second.set(false)
+      shadcn_parts::run_ms(t, 50.0)
+      debug_assert(attached.v.length() == 1, "attached once")
+      debug_assert(hover(at_first.x + 8.0, at_first.y + 8.0), "the first still opens the card")
+    }
+    t.dispose()
+  }
+}
+
+test "a_leaf_that_goes_closes_the_hover_card_its_successor_opened" {
+  // A known gap of `headless::HoverCard`, pinned as it is (docs/invar-gaps.md): a first leaf on its way out (600 ms), a
+  // second shown 16 ms on, the only leaf held, opens the card as it is hovered; the first let go closes it. Once a card
+  // of many triggers is in upstream, this turns round: the card stays open.
+  let card_open = signals::signal(false)
+  let card = headless::HoverCard::new(fn() -> Bool { card_open.get() }, fn(o : Bool) -> Unit { card_open.set(o) }, open_delay_ms=50.0, close_delay_ms=50.0)
+  let first = signals::signal(true)
+  let second = signals::signal(false)
+  let ran = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      Layer(col, name="card", ran~, attach=fn(v : view::View, held : () -> Bool) -> Unit { card.trigger(v, disabled=fn() -> Bool { !held() }) }, children=fn(o : view::View) -> Unit {
+        o.row(true).gap(8.0)
+        o.box(fn(a : view::View) -> Unit {
+          a.width(96.0).height(36.0)
+          a.show(fn() -> Bool { first.get() }, fn(s : view::View) -> Unit {
+            button_node(s, fn() -> String { "First" }, fn() { () })
+          }, leave=600.0)
+        })
+        o.box(fn(b : view::View) -> Unit {
+          b.width(96.0).height(36.0)
+          b.show(fn() -> Bool { second.get() }, fn(s : view::View) -> Unit {
+            button_node(s, fn() -> String { "Second" }, fn() { () })
+          }, at_once=true)
+        })
+      })
+    })
+  })
+  t.frame()
+  view::transition(fn() { first.set(false) })
+  t.frame(ms=16.0)
+  second.set(true)
+  t.frame(ms=16.0)
+  let at = shadcn_parts::need(t, "Second")
+  t.move_to(at.x + 8.0, at.y + 8.0)
+  shadcn_parts::run_ms(t, 120.0)
+  debug_assert(card_open.get(), "the second opens the card while the first is on its way out")
+  shadcn_parts::run_ms(t, 750.0)
+  debug_assert(!card_open.get(), "as it is: the first let go closes it (to stay open)")
+  t.dispose()
+}
