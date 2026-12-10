@@ -1,0 +1,196 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn sliders(root : view::View, dark : Bool, one : signals::Signal[Array[Double]], two : signals::Signal[Array[Double]], off : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={32.0} width={400.0}>
+      <Slider label="Volume" value_by=>{ one.get() } on_value_change={fn(v : Array[Double]) -> Unit { one.set(v) }} disabled_by=>{ off.get() } />
+      <Slider label="Price" value_by=>{ two.get() } on_value_change={fn(v : Array[Double]) -> Unit { two.set(v) }} step={5.0} />
+      <ui::Row gap={24.0}>
+        <Slider label="Up" default_value={[50.0]} orientation={.Vertical} />
+      </ui::Row>
+      <Slider label="Off" default_value={[50.0]} disabled />
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn thumbs(t : ui::Tester) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.w == 12.0 && d.h == 12.0 && d.radius == 6.0 && d.edge.0 == 1.0 {
+      out.push(d)
+    }
+  }
+  out
+}
+
+fn track_of(t : ui::Tester, y : Double) -> view::Drawn {
+  for d in t.drawn() {
+    if d.h == 4.0 && d.radius == 2.0 && (d.y - y).abs() < 1.0 && d.w > 100.0 {
+      return d
+    }
+  }
+  debug_assert(false, "no track at \{y}\n\{shadcn_parts::dump(t)}")
+  t.drawn()[0]
+}
+
+test "slider_measures_paint_and_pass_craft" {
+  for dark in [false, true] {
+    let one = signals::signal([50.0])
+    let two = signals::signal([25.0, 50.0])
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { sliders(root, dark, one, two, off) }, h=600.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let th = thumbs(t)
+    debug_assert(th.length() == 5, "one, two, one, one thumbs: \{th.length()}")
+    let a = th[0]
+    let tr = track_of(t, 24.0)
+    debug_assert(tr.w == 352.0 && tr.ground == p.muted, "h-1 w-full rounded-full bg-muted: \{tr.w}")
+    debug_assert(a.ground == 0xFFFFFFFFL && a.edge.1 == p.ring, "bg-white border-ring")
+    debug_assert(a.x + 6.0 == tr.x + 176.0 && a.y + 6.0 == tr.y + 2.0, "at 50 %, centred on the track: \{a.x + 6.0 - tr.x}")
+    // The range: its thumbs kept inside the track's ends (Radix's in-bounds offset), the primary between them.
+    let lo = th[1]
+    let hi = th[2]
+    let tr2 = track_of(t, lo.y + 4.0)
+    debug_assert(lo.x + 6.0 == tr2.x + 6.0 + 0.25 * 340.0 && hi.x + 6.0 == tr2.x + 6.0 + 0.5 * 340.0, "thumbs inside the ends: \{lo.x - tr2.x} \{hi.x - tr2.x}")
+    let mut range_ok = false
+    for d in t.drawn() {
+      if d.ground == p.primary && d.h == 4.0 && d.x == tr2.x + 88.0 && d.w == 88.0 {
+        range_ok = true
+      }
+    }
+    debug_assert(range_ok, "the range from 25 % to 50 % of the track\n\{shadcn_parts::dump(t)}")
+    // Vertical: 4 wide, 160 tall, the thumb half way up.
+    let up = th[3]
+    let mut vt_ok = false
+    for d in t.drawn() {
+      if d.w == 4.0 && d.h == 160.0 && d.ground == p.muted && d.x == up.x + 4.0 && up.y + 6.0 == d.y + 80.0 {
+        vt_ok = true
+      }
+    }
+    debug_assert(vt_ok, "vertical: w-1 min-h-40, the thumb at 50 %\n\{shadcn_parts::dump(t)}")
+    debug_assert(shadcn_parts::ring_on(t, a).is_none(), "no ring at rest")
+    shadcn_parts::assert_craft(t, "sliders dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "slider_pointer_keys_range_and_disabled" {
+  let one = signals::signal([50.0])
+  let two = signals::signal([25.0, 50.0])
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { sliders(root, false, one, two, off) }, h=600.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let tr = track_of(t, 24.0)
+  // The keys alone (no pointer over it): Tab gives the thumb the ring.
+  t.tab()
+  t.frame()
+  debug_assert(shadcn_parts::ring_on(t, thumbs(t)[0]) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))), "focus-visible: the thumb rings")
+  // A press along the track: the value where it lands (Radix: along the whole width).
+  t.press_at(tr.x + 352.0 * 0.8, tr.y + 2.0)
+  t.release(tr.x + 352.0 * 0.8, tr.y + 2.0)
+  t.frame()
+  debug_assert(one.get() == [80.0], "a press at 80 %: \{one.get()[0]}")
+  // The keys: a step, ten, the ends.
+  t.key(ui::key_code_right)
+  t.frame()
+  debug_assert(one.get() == [81.0], "→ a step: \{one.get()[0]}")
+  // The pointer still over it: the hover's ring (`hover:ring-3`; the keys' was pinned by Tab above).
+  debug_assert(shadcn_parts::ring_on(t, thumbs(t)[0]) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))), "hovered: the thumb rings")
+  shadcn_parts::assert_craft(t, "slider hovered")
+  // Gone from it, after a pointer's press: no ring (no `focus-visible`).
+  t.leave()
+  t.frame()
+  debug_assert(shadcn_parts::ring_on(t, thumbs(t)[0]) is None, "pressed, not hovered: no ring")
+  debug_assert(t.key_named("end"), "End")
+  t.frame()
+  debug_assert(one.get() == [100.0], "End: the max")
+  debug_assert(t.key_named("home"), "Home")
+  t.frame()
+  debug_assert(one.get() == [0.0], "Home: the min")
+  // The range: a press picks the nearest thumb; steps of 5.
+  let th = thumbs(t)
+  let tr2 = track_of(t, th[1].y + 4.0)
+  t.press_at(tr2.x + 352.0 * 0.6, tr2.y + 2.0)
+  t.release(tr2.x + 352.0 * 0.6, tr2.y + 2.0)
+  t.frame()
+  debug_assert(two.get() == [25.0, 60.0], "the nearer (high) thumb moves to 60: \{two.get()[0]}, \{two.get()[1]}")
+  t.key(ui::key_code_left)
+  t.frame()
+  debug_assert(two.get() == [25.0, 55.0], "← a step of 5 on the thumb pressed: \{two.get()[1]}")
+  // Disabled: nothing moves it, at half opacity.
+  off.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  t.press_at(tr.x + 352.0 * 0.5, tr.y + 2.0)
+  t.release(tr.x + 352.0 * 0.5, tr.y + 2.0)
+  t.frame()
+  debug_assert(one.get() == [0.0], "disabled takes no press")
+  shadcn_parts::assert_craft(t, "slider disabled")
+  t.dispose()
+}
+
+test "slider_follows_its_number_of_values_takes_its_label_and_stays_one_value_upright" {
+  let vals = signals::signal([40.0])
+  let up = signals::signal([20.0, 70.0])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={32.0} width={400.0}>
+        <Field>
+          <FieldLabel text="Volume" />
+          <Slider label="Volume" value_by=>{ vals.get() } on_value_change={fn(v : Array[Double]) -> Unit { vals.set(v) }} />
+        </Field>
+        <Slider label="Upright" value_by=>{ up.get() } on_value_change={fn(v : Array[Double]) -> Unit { up.set(v) }} orientation={.Vertical} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, h=600.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  debug_assert(thumbs(t).length() == 2, "one thumb each (upright: its first value alone): \{thumbs(t).length()}")
+  match shadcn_parts::words_node(t, "Volume") {
+    Some(w) => {
+      t.press_at(w.x + 4.0, w.y + 4.0)
+      t.release(w.x + 4.0, w.y + 4.0)
+    }
+    None => debug_assert(false, "no label")
+  }
+  t.frame()
+  debug_assert(shadcn_parts::ring_on(t, thumbs(t)[0]) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))), "a press on its label gives it the keys")
+  // Two values: a range; none: a thumb at the start; one again.
+  // The label's control is let go and another made in its place: a press on the label reaches the one there now.
+  let press_label = fn() -> Unit {
+    match shadcn_parts::words_node(t, "Volume") {
+      Some(w) => {
+        t.press_at(w.x + 4.0, w.y + 4.0)
+        t.release(w.x + 4.0, w.y + 4.0)
+      }
+      None => debug_assert(false, "no label")
+    }
+    t.leave()
+    t.frame()
+  }
+  vals.set([10.0, 60.0])
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(thumbs(t).length() == 3, "two values: a range: \{thumbs(t).length()}")
+  press_label()
+  debug_assert(shadcn_parts::ring_on(t, thumbs(t)[0]) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))), "a press on its label gives the range's low thumb the keys")
+  vals.set([40.0])
+  shadcn_parts::run_ms(t, 100.0)
+  press_label()
+  debug_assert(shadcn_parts::ring_on(t, thumbs(t)[0]) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))), "and the one thumb again")
+  vals.set([10.0, 60.0])
+  shadcn_parts::run_ms(t, 100.0)
+  vals.set([])
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(thumbs(t).length() == 2, "no value: one thumb at its min, no fault")
+  vals.set([40.0])
+  shadcn_parts::run_ms(t, 100.0)
+  // The upright one moved by its keys keeps its second value.
+  t.click(view::Role::Slider, label="Upright")
+  t.key(ui::key_code_up)
+  t.frame()
+  debug_assert(up.get().length() == 2 && up.get()[1] == 70.0, "upright: the first value moves, the rest kept: \{up.get().length()}")
+  shadcn_parts::assert_craft(t, "sliders changing")
+  t.dispose()
+}

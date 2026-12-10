@@ -30,10 +30,17 @@ pub fn input_node(
   description~ : () -> String = fn() -> String { "" },
   on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
   on_submit~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  id? : ControlId,
   loc~ : String = "",
 ) -> view::View {
+  let off = fn() -> Bool { disabled() || headless::form_disabled_inherited(parent) }
+  let disabled = off
   let tf = headless::TextField::new(label, description=description, invalid=invalid, disabled=disabled)
+  // In an input group, edgeless (`InputGroupInput`): the group draws the edge, ground and ring round it.
+  let group = input_group_of(parent)
   parent.box(loc=loc, fn(frame : view::View) -> Unit {
+    // A press on its label gives it the keys (`<label htmlFor>`).
+    bind_control(frame, id, fn() -> Unit { tf.focus() }, disabled)
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(frame) }
     let s = fn() -> shadcn_tokens::InputScale { t().scale.forms.input }
     let border = fn() -> Double { t().scale.border }
@@ -44,63 +51,142 @@ pub fn input_node(
     .shrink(1.0)
     .grow(1.0)
     .min_width(Some(0.0))
-    .height(fn() -> Option[Double] { Some(s().height) })
-    .padding(fn() -> (Double, Double, Double, Double) {
-      let k = border() + s().pad_x
-      (k, 0.0, k, 0.0)
-    })
-    .radius(fn() -> Double { t().r(s().radius) })
-    .ground(fn() -> Int64 {
-      let tk = t()
-      let p = tk.palette
-      if disabled() {
-        shadcn_tokens::alpha(p.input, tk.pick(s().disabled_ground))
-      } else if tk.dark() {
-        shadcn_tokens::alpha(p.input, s().dark_ground)
-      } else {
-        0L
+    // In a group 32 high, as tall as its row (the group's inside: `h-8` centred in it, its words where they would be);
+    // round a block addon, `h-8` itself.
+    .height(fn() -> Option[Double] {
+      match group {
+        Some(g) if !g.tall() => None
+        Some(g) => {
+          let ig = t().scale.forms.input_group
+          let ys = (if g.has(BlockEnd) { ig.control_block } else { ig.control_pad_y }) +
+          (if g.has(BlockStart) { ig.control_block } else { ig.control_pad_y })
+          Some(shadcn_parts::dmax(s().height, ys + ig.control_line_least))
+        }
+        None => Some(s().height)
       }
     })
-    .edge(fn() -> (Double, Int64) {
-      let tk = t()
-      let p = tk.palette
-      let c = if invalid() {
-        if tk.dark() { shadcn_tokens::alpha(p.destructive, tk.scale.invalid_edge_dark) } else { p.destructive }
-      } else if focused() {
-        p.ring
-      } else {
-        p.input
+    if group is Some(_) {
+      frame.fills_across(true)
+    }
+    match group {
+      Some(g) => {
+        g.add_control(frame, label, focused, invalid, disabled, fn() -> Unit { tf.focus() })
+        // (its own `disabled:opacity-50` still, under the group's)
+        frame.group_alpha(fn() -> Double { if disabled() { t().scale.disabled_alpha } else { 1.0 } })
+        // `pl-1.5` / `pr-1.5` beside an inline addon, `pt-3` / `pb-3` over and under a block one, `py-1` else.
+        frame.padding(fn() -> (Double, Double, Double, Double) {
+          let k = s().pad_x
+          let ig = t().scale.forms.input_group
+          (
+            if g.has(InlineStart) { ig.control_beside } else { k },
+            if g.has(BlockEnd) { ig.control_block } else { ig.control_pad_y },
+            if g.has(InlineEnd) { ig.control_beside } else { k },
+            if g.has(BlockStart) { ig.control_block } else { ig.control_pad_y },
+          )
+        })
+        ()
       }
-      (border(), c)
-    })
-    .group_alpha(fn() -> Double { if disabled() { t().scale.disabled_alpha } else { 1.0 } })
-    shadcn_parts::focus_ring(frame, focused, invalid=invalid)
+      None => input_frame(frame, s, t, border, focused, invalid, disabled)
+    }
     frame.box(fn(wrap : view::View) -> Unit {
-      wrap.grow(1.0).basis(Some(0.0)).shrink(1.0).min_width(Some(0.0)).clips(true)
-      let step = fn() -> shadcn_tokens::TextStep { s().text }
-      let typed = ui::field(
-        wrap,
-        field,
-        placeholder_by=placeholder,
-        max_lines=1,
-        enter_sends=true,
-        secret=type_ == Password,
-        label=signals::untracked(label),
-        size_by=fn() -> Double { step().size },
-        line_by=fn() -> Double { step().line },
-        submitted=on_submit,
-        edited=on_value_change,
-        colors_by=fn() -> (Int64, Int64, Int64) {
-          let p = t().palette
-          (p.foreground, p.muted_foreground, p.foreground)
-        },
-      )
-      typed
-      .presses(fn() -> Bool { !disabled() })
-      .focusable(fn() -> Bool { !disabled() }, keys=0)
-      tf.control_node(typed)
+      input_text(wrap, field, s, t, label, placeholder, type_, on_submit, on_value_change, disabled, tf)
     })
   })
+}
+
+/// An input's own edge, ground, ring and disabled look (outside an input group).
+fn input_frame(
+  frame : view::View,
+  s : () -> shadcn_tokens::InputScale,
+  t : () -> shadcn_tokens::ShadcnTokens,
+  border : () -> Double,
+  focused : () -> Bool,
+  invalid : () -> Bool,
+  disabled : () -> Bool,
+) -> Unit {
+  frame
+  .padding(fn() -> (Double, Double, Double, Double) {
+    let k = border() + s().pad_x
+    (k, 0.0, k, 0.0)
+  })
+  .radius(fn() -> Double { t().r(s().radius) })
+  .ground(fn() -> Int64 {
+    let tk = t()
+    let p = tk.palette
+    if disabled() {
+      shadcn_tokens::alpha(p.input, tk.pick(s().disabled_ground))
+    } else if tk.dark() {
+      shadcn_tokens::alpha(p.input, s().dark_ground)
+    } else {
+      0L
+    }
+  })
+  .edge(fn() -> (Double, Int64) {
+    let tk = t()
+    let p = tk.palette
+    let c = if invalid() {
+      if tk.dark() { shadcn_tokens::alpha(p.destructive, tk.scale.invalid_edge_dark) } else { p.destructive }
+    } else if focused() {
+      p.ring
+    } else {
+      p.input
+    }
+    (border(), c)
+  })
+  .group_alpha(fn() -> Double { if disabled() { t().scale.disabled_alpha } else { 1.0 } })
+  shadcn_parts::focus_ring(frame, focused, invalid=invalid)
+}
+
+/// The words of an input in `wrap`: a field of `ui`'s, one line, the placeholder in the muted ink.
+fn input_text(
+  wrap : view::View,
+  field : ui::Field,
+  s : () -> shadcn_tokens::InputScale,
+  t : () -> shadcn_tokens::ShadcnTokens,
+  label : () -> String,
+  placeholder : () -> String,
+  type_ : InputType,
+  on_submit : (String) -> Unit,
+  on_value_change : (String) -> Unit,
+  disabled : () -> Bool,
+  tf : headless::TextField,
+) -> Unit {
+  let step = fn() -> shadcn_tokens::TextStep { s().text }
+  // Its own width (HTML's `size` average characters) where nothing gives it one, all the room it is given otherwise:
+  // the field over a box of that basis, which grows and shrinks (a field measures as wide as the room it is offered,
+  // so held in the box's flow it would make the box as wide as all of it).
+  wrap
+  .grow(1.0)
+  .basis(fn() -> Option[Double] {
+    let per = (s().avg_char_em * step().size * s().char_units).round() / s().char_units
+    Some(s().size_chars * per)
+  })
+  .shrink(1.0)
+  .min_width(Some(0.0))
+  .height(fn() -> Option[Double] { Some(step().line) })
+  .clips(true)
+  let place = wrap.box(fn(o : view::View) -> Unit { o.over(true) })
+  let typed = ui::field(
+    place,
+    field,
+    placeholder_by=placeholder,
+    max_lines=1,
+    enter_sends=true,
+    secret=type_ == Password,
+    label=signals::untracked(label),
+    size_by=fn() -> Double { step().size },
+    line_by=fn() -> Double { step().line },
+    submitted=on_submit,
+    edited=on_value_change,
+    colors_by=fn() -> (Int64, Int64, Int64) {
+      let p = t().palette
+      (p.foreground, p.muted_foreground, p.foreground)
+    },
+  )
+  typed
+  .presses(fn() -> Bool { !disabled() })
+  .focusable(fn() -> Bool { !disabled() }, keys=0)
+  tf.control_node(typed)
 }
 
 /// `<Input placeholder="Email" field={email} invalid_by=>{...} />`; `field` defaults to one of its own.
@@ -119,6 +205,7 @@ pub fn Input(
   invalid_by? : () -> Bool,
   on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
   on_submit~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  id? : ControlId,
   loc~ : String = "",
 ) -> view::View {
   let f = match field {
@@ -141,6 +228,7 @@ pub fn Input(
     invalid=shadcn_parts::live_getter(invalid, invalid_by),
     on_value_change=on_value_change,
     on_submit=on_submit,
+    id?=id,
     loc=loc,
   )
 }

@@ -1,0 +1,119 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn radios(root : view::View, dark : Bool, value : signals::Signal[String], off : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={24.0} width={400.0}>
+      <RadioGroup label="Density" value_by=>{ value.get() } on_value_change={fn(v : String) -> Unit { value.set(v) }} disabled_by=>{ off.get() }>
+        <Field orientation={.Horizontal}>
+          <RadioGroupItem value="default" label="Default" />
+          <FieldLabel text="Default" font_normal />
+        </Field>
+        <Field orientation={.Horizontal}>
+          <RadioGroupItem value="comfortable" label="Comfortable" />
+          <FieldLabel text="Comfortable" font_normal />
+        </Field>
+        <Field orientation={.Horizontal}>
+          <RadioGroupItem value="compact" label="Compact" />
+          <FieldLabel text="Compact" font_normal />
+        </Field>
+      </RadioGroup>
+      <RadioGroup label="Notify" default_value="email">
+        <Field orientation={.Horizontal} invalid>
+          <RadioGroupItem value="email" label="Email" invalid />
+          <FieldLabel text="Email only" font_normal />
+        </Field>
+        <Field orientation={.Horizontal} invalid>
+          <RadioGroupItem value="sms" label="SMS" invalid />
+          <FieldLabel text="SMS only" font_normal />
+        </Field>
+      </RadioGroup>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn item(t : ui::Tester, name : String) -> view::Drawn {
+  shadcn_parts::need(t, name, role=view::Role::Radio)
+}
+
+fn dot_in(t : ui::Tester, it : view::Drawn) -> Bool {
+  for d in t.drawn() {
+    if d.w == 8.0 && d.h == 8.0 && d.x == it.x + 4.0 && d.y == it.y + 4.0 && d.ground != 0L {
+      return true
+    }
+  }
+  false
+}
+
+test "radio_items_measure_paint_and_pass_craft" {
+  for dark in [false, true] {
+    let value = signals::signal("comfortable")
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { radios(root, dark, value, off) })
+    shadcn_parts::run_ms(t, 200.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let a = item(t, "Default")
+    debug_assert(a.w == 16.0 && a.radius == 8.0 && a.edge == (1.0, p.input), "size-4 rounded-full border-input")
+    debug_assert(a.ground == (if dark { shadcn_tokens::alpha(p.input, 0.3) } else { 0L }) && !dot_in(t, a), "unchosen: no dot")
+    let b = item(t, "Comfortable")
+    debug_assert(b.ground == p.primary && b.edge.1 == p.primary && dot_in(t, b), "chosen: bg-primary, a size-2 dot")
+    debug_assert(b.y == a.y + 16.0 + 8.0, "grid gap-2: \{b.y - a.y}")
+    match shadcn_parts::words_node(t, "Default") {
+      Some(w) => debug_assert(w.words_look.weight == 400 && w.x == a.x + 24.0, "font-normal label, gap-2")
+      None => debug_assert(false, "no label")
+    }
+    let bad = item(t, "SMS")
+    debug_assert(bad.edge.1 == (if dark { shadcn_tokens::alpha(p.destructive, 0.5) } else { p.destructive }), "aria-invalid:border-destructive")
+    debug_assert(item(t, "Email").edge.1 == p.primary, "aria-invalid:aria-checked:border-primary")
+    shadcn_parts::assert_craft(t, "radios dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "radio_pointer_arrows_label_and_disabled" {
+  let value = signals::signal("comfortable")
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { radios(root, false, value, off) })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  t.click(view::Role::Radio, label="Compact")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(value.get() == "compact" && dot_in(t, item(t, "Compact")), "a press chooses")
+  match shadcn_parts::words_node(t, "Default") {
+    Some(w) => {
+      t.press_at(w.x + 10.0, w.y + 6.0)
+      t.release(w.x + 10.0, w.y + 6.0)
+    }
+    None => ()
+  }
+  t.frame()
+  debug_assert(value.get() == "default", "its label chooses it: \{value.get()}")
+  // Tab enters on the chosen item; ↓ moves along and chooses, wrapping.
+  t.tab()
+  shadcn_parts::run_ms(t, 200.0)
+  let d = item(t, "Default")
+  debug_assert(shadcn_parts::ring_on(t, d) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))), "focus-visible ring on the chosen item")
+  shadcn_parts::assert_craft(t, "radio focused")
+  t.key(ui::key_code_down)
+  t.frame()
+  debug_assert(value.get() == "comfortable", "↓ chooses the next: \{value.get()}")
+  t.key(ui::key_code_up)
+  t.key(ui::key_code_up)
+  t.frame()
+  debug_assert(value.get() == "compact", "↑ past the first wraps to the last: \{value.get()}")
+  off.set(true)
+  shadcn_parts::run_ms(t, 200.0)
+  t.key(ui::key_code_down)
+  t.click(view::Role::Radio, label="Default")
+  t.frame()
+  debug_assert(value.get() == "compact", "disabled: nothing chooses")
+  debug_assert(shadcn_parts::group_alpha_over(t, item(t, "Default")) == 0.5, "disabled at half")
+  match shadcn_parts::words_node(t, "Default") {
+    Some(w) => debug_assert(shadcn_parts::group_alpha_over(t, w) == 0.5, "peer-disabled: its label at half")
+    None => ()
+  }
+  shadcn_parts::assert_craft(t, "radio disabled")
+  t.dispose()
+}

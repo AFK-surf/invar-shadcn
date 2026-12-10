@@ -1,0 +1,600 @@
+// Field: shadcn/ui's `<Field>` and its parts (`FieldSet`, `FieldLegend`, `FieldGroup`, `FieldContent`, `FieldLabel`,
+// `FieldTitle`, `FieldDescription`, `FieldSeparator`, `FieldError`). A field lays a label, a control and what describes
+// it in a column 8 points apart (`orientation={.Horizontal}`: a row, centred, the label taking what is left;
+// `.Responsive`: a column until its group is 28rem wide, a row from there). A group stacks fields 20 points apart; a
+// set (`<fieldset>`, `headless::fieldset`: disabling it disables what it holds) 16, under its legend. `invalid` turns the
+// field's words destructive; `disabled` draws its labels at half opacity. A field label round a whole field is a choice
+// card: bordered, washed in the primary while what it holds is checked, ringed while it has the keys.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_surfaces"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's field `orientation`.
+#derive(Eq)
+pub enum FieldOrientation {
+  Vertical
+  Horizontal
+  Responsive
+}
+
+/// shadcn's legend `variant`.
+#derive(Eq)
+pub enum FieldLegendVariant {
+  Legend
+  Label
+}
+
+/// What a field's parts read of the field they are in.
+pub struct FieldInfo {
+  /// Whether there is a field (else the defaults below).
+  pub real : Bool
+  pub orientation : FieldOrientation
+  pub disabled : () -> Bool
+  pub invalid : () -> Bool
+  /// Whether it lies in a row now (horizontal, or responsive in a wide group).
+  pub across : () -> Bool
+  /// The `FieldContent`s it holds (`has-[>[data-slot=field-content]]`: lined up at the top, a checkbox nudged).
+  contents : Option[shadcn_parts::Holds]
+}
+
+/// Whether the field holds a `FieldContent` now (followed).
+pub fn FieldInfo::has_content(self : FieldInfo) -> Bool {
+  match self.contents {
+    Some(h) => h.any()
+    None => false
+  }
+}
+
+fn no_field() -> FieldInfo {
+  FieldInfo::{
+    real: false,
+    orientation: FieldOrientation::Vertical,
+    disabled: fn() -> Bool { false },
+    invalid: fn() -> Bool { false },
+    across: fn() -> Bool { false },
+    contents: None,
+  }
+}
+
+fn same_field(a : FieldInfo, b : FieldInfo) -> Bool {
+  physical_equal(a.across, b.across)
+}
+
+let field_ctx : ui::Context[FieldInfo] = ui::Context::new(no_field, same=same_field)
+
+/// The field `v` is in (the defaults where none is).
+pub fn field_of(v : view::View) -> FieldInfo {
+  field_ctx.untracked(v)
+}
+
+/// The ink of a field's words where `v` is: the destructive while its field is invalid, the foreground else.
+pub fn field_ink(v : view::View) -> Int64 {
+  let p = shadcn_tokens::palette(v)
+  if (field_of(v).invalid)() { p.destructive } else { p.foreground }
+}
+
+/// What a field group's fields read of it: the width it is given (followed: a responsive field's row).
+struct GroupInfo {
+  real : Bool
+  wide : signals::Signal[Double]
+}
+
+fn no_group() -> GroupInfo {
+  GroupInfo::{ real: false, wide: signals::signal(0.0) }
+}
+
+fn new_group() -> GroupInfo {
+  { ..no_group(), real: true }
+}
+
+fn same_group(a : GroupInfo, b : GroupInfo) -> Bool {
+  physical_equal(a.wide, b.wide)
+}
+
+let group_ctx : ui::Context[GroupInfo] = ui::Context::new(no_group, same=same_group)
+
+/// What a set's legend reads of it: the gap it lays between what it holds (followed), which a rendered legend does not
+/// take.
+struct SetInfo {
+  gap : () -> Double
+}
+
+fn no_set() -> SetInfo {
+  SetInfo::{ gap: fn() -> Double { 0.0 } }
+}
+
+fn same_set(a : SetInfo, b : SetInfo) -> Bool {
+  physical_equal(a.gap, b.gap)
+}
+
+let set_ctx : ui::Context[SetInfo] = ui::Context::new(no_set, same=same_set)
+
+/// What lies in a field-like box (a field, a set, a field's content), so a description takes its pull from where it is
+/// among what the box holds (`nth-last-2:-mt-1`, `[[data-variant=legend]+&]:-mt-1.5`), again as parts come and go.
+struct KidsInfo {
+  real : Bool
+  box : view::View
+  /// The parts made in it, each kept while it lives (read in the tree's order: what is hidden is no part).
+  parts : shadcn_parts::Registry[view::View]
+  /// The legends made in it and their variants now (`[[data-variant=legend]+&]` reads only `variant="legend"`).
+  legends : shadcn_parts::Registry[(view::View, () -> FieldLegendVariant)]
+}
+
+fn no_kids() -> Option[KidsInfo] {
+  None
+}
+
+fn same_kids(a : Option[KidsInfo], b : Option[KidsInfo]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.parts, y.parts)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let kids_ctx : ui::Context[Option[KidsInfo]] = ui::Context::new(no_kids, same=same_kids)
+
+/// A part, `owner`, is made in `v`: the box of fields round it reads its parts' places again, as it comes and goes.
+pub fn note_field_part(v : view::View, owner : view::View) -> Unit {
+  match kids_ctx.untracked(v) {
+    Some(k) => k.parts.add(owner, owner)
+    None => ()
+  }
+}
+
+/// `box` holds parts whose margins depend on their place.
+fn placed_kids(box : view::View, content : (view::View) -> Unit) -> Unit {
+  let k = KidsInfo::{ real: true, box, parts: shadcn_parts::Registry::new(), legends: shadcn_parts::Registry::new() }
+  kids_ctx.provide_is(box, Some(k))
+  content(box)
+  // (made: each reads its place among all of them)
+  k.parts.touch()
+}
+
+/// The box's own kid that `d` is in, if any.
+fn top_in(k : KidsInfo, d : view::View) -> Option[view::View] {
+  let mut cur : Option[view::View] = Some(d)
+  while cur is Some(c) {
+    match c.parent() {
+      Some(p) if p.id() == k.box.id() => return Some(c)
+      Some(p) => cur = Some(p)
+      None => cur = None
+    }
+  }
+  None
+}
+
+/// What the box holds now, as CSS's siblings: its kids that hold a part made in it, in the tree's order (a `ui::Show`
+/// hiding its part holds none, so it is no sibling, as an element not rendered is none).
+fn placed_parts(k : KidsInfo) -> Array[view::View] {
+  let out : Array[view::View] = []
+  for owner in k.parts.in_order() {
+    match top_in(k, owner) {
+      Some(top) =>
+      if !view::array_any(out, fn(o : view::View) -> Bool { o.id() == top.id() }) {
+        out.push(top)
+      }
+      None => ()
+    }
+  }
+  out
+}
+
+/// Where `v` is among `seq` (-1: not there).
+fn index_in(seq : Array[view::View], v : Option[view::View]) -> Int {
+  match v {
+    Some(x) => {
+      for i in 0..<seq.length() {
+        if seq[i].id() == x.id() {
+          return i
+        }
+      }
+      -1
+    }
+    None => -1
+  }
+}
+
+/// How far up a description in `k` is pulled (followed: as parts come and go).
+fn description_pull(k : KidsInfo, d : view::View, fs : shadcn_tokens::FieldScale) -> Double {
+  let seq = placed_parts(k)
+  let at = index_in(seq, top_in(k, d))
+  if at < 0 {
+    return 0.0
+  }
+  let after_legend = at > 0 && k.legends.any(fn(l : (view::View, () -> FieldLegendVariant)) -> Bool {
+    (l.1)() == FieldLegendVariant::Legend && index_in(seq, top_in(k, l.0)) == at - 1
+  })
+  // (`nth-last-2:-mt-1` is a utility, after the style's `[[data-variant=legend]+&]:-mt-1.5`: it wins where both hold)
+  if at == seq.length() - 2 {
+    fs.description_pull
+  } else if after_legend {
+    fs.description_pull_legend
+  } else {
+    0.0
+  }
+}
+
+/// A set of fields (`<fieldset>`): its legend, what describes it and its fields, 16 points apart (12 round a checkbox or
+/// radio group). `disabled` disables everything it holds (`headless::fieldset`). Read out a group called `label` (its
+/// legend's words, where given).
+pub fn field_set_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, disabled~ : () -> Bool = fn() -> Bool { false }, loc~ : String = "") -> view::View {
+  headless::fieldset(parent, label, fn(v : view::View, _f : headless::Fieldset) -> Unit {
+    // (`has-[>[data-slot=checkbox-group]]:gap-3`, `has-[>[data-slot=radio-group]]:gap-3`)
+    let boxes = shadcn_parts::holds(v, slot_checkbox_group)
+    let radios = shadcn_parts::holds(v, slot_radio_group)
+    let gap = fn() -> Double {
+      let fs = shadcn_tokens::scale(v).forms.field
+      if boxes.any() || radios.any() { fs.set_gap_choices } else { fs.set_gap }
+    }
+    set_ctx.provide_is(v, SetInfo::{ gap, })
+    v.fills_across(true).gap(gap)
+    placed_kids(v, content)
+  }, disabled=disabled, loc=loc)
+}
+
+/// A set's legend: `text-base font-medium`, 6 points above what follows (`variant={.Label}`: `text-sm`).
+pub fn field_legend_node(parent : view::View, text : () -> String, variant~ : () -> FieldLegendVariant = fn() -> FieldLegendVariant { Legend }, loc~ : String = "") -> view::View {
+  let node = parent.box(loc=loc, fn(l : view::View) -> Unit {
+    let fs = fn() -> shadcn_tokens::FieldScale { shadcn_tokens::scale(l).forms.field }
+    // A fieldset's legend is no item of its flex layout (a browser lays the rendered legend apart): no gap after it,
+    // only its own `mb-1.5`.
+    let set = set_ctx.untracked(parent)
+    l.margin(fn() -> (Double, Double, Double, Double) {
+      (0.0, 0.0, 0.0, fs().legend_mb - (set.gap)())
+    })
+    // (made again in the other type step as `variant` changes)
+    for v in [FieldLegendVariant::Legend, FieldLegendVariant::Label] {
+      l.show(fn() -> Bool { variant() == v }, fn(host : view::View) -> Unit {
+        shadcn_parts::words(
+          host,
+          text,
+          fn() -> shadcn_tokens::TextStep { if v == FieldLegendVariant::Label { fs().legend_label } else { fs().legend } },
+          fn() -> Int64 { field_ink(l) },
+          weight=shadcn_parts::tokens_weight(l),
+        )
+      })
+    }
+  })
+  match kids_ctx.untracked(parent) {
+    Some(k) => {
+      k.legends.add(node, (node, variant))
+      k.parts.add(node, node)
+    }
+    None => ()
+  }
+  node
+}
+
+/// A group of fields, 20 points apart (16 inside another group); a responsive field in it lies in a row from 28rem.
+/// `checkbox_group`: a group of checkboxes (`data-slot="checkbox-group"`), 12 apart, the set round it tightened too.
+/// `gap`: its own gap where the caller sets one, in Tailwind's spacing steps (`className="gap-3"`: `gap={3.0}`).
+pub fn field_group_node(parent : view::View, content : (view::View) -> Unit, checkbox_group~ : Bool = false, gap? : Double, loc~ : String = "") -> view::View {
+  let nested = group_ctx.untracked(parent).real
+  parent.by_room(loc=loc, fn(v : view::View, room : view::Room) -> Unit {
+    if checkbox_group {
+      shadcn_parts::mark(v, slot_checkbox_group)
+    }
+    note_field_part(parent, v)
+    let g = new_group()
+    group_ctx.provide_is(v, g)
+    v.reacts(fn() -> Double { room.width() }, fn(w : Double) -> Unit { g.wide.set(w) })
+    v
+    .fills_across(true)
+    .gap(fn() -> Double {
+      let fs = shadcn_tokens::scale(v).forms.field
+      if gap is Some(k) {
+        k * fs.spacing
+      } else if checkbox_group {
+        fs.group_gap_choices
+      } else if nested {
+        fs.group_gap_nested
+      } else {
+        fs.group_gap
+      }
+    })
+    content(v)
+  })
+}
+
+/// A field: what `content` makes (a label, a control, what describes it) laid out by `orientation`. `invalid`: its
+/// words destructive (`data-invalid`); `disabled`: its labels at half opacity (`data-disabled`).
+pub fn field_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  orientation~ : FieldOrientation = FieldOrientation::Vertical,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  invalid~ : () -> Bool = fn() -> Bool { false },
+  for_? : ControlId,
+  loc~ : String = "",
+) -> view::View {
+  let group = group_ctx.untracked(parent)
+  parent.box(loc=loc, fn(f : view::View) -> Unit {
+    shadcn_parts::mark(f, slot_field)
+    note_field_part(parent, f)
+    let fs = fn() -> shadcn_tokens::FieldScale { shadcn_tokens::scale(f).forms.field }
+    let across = fn() -> Bool {
+      match orientation {
+        FieldOrientation::Vertical => false
+        FieldOrientation::Horizontal => true
+        FieldOrientation::Responsive => group.real && group.wide.get() >= fs().responsive_at
+      }
+    }
+    let info = FieldInfo::{ real: true, orientation, disabled, invalid, across, contents: Some(shadcn_parts::holds(f, slot_field_content)) }
+    field_ctx.provide_is(f, info)
+    // (`data-invalid:text-destructive`: what takes the ink round it, `currentColor`, takes it)
+    shadcn_parts::provide_text_ink(f, fn() -> Int64 { field_ink(f) })
+    // The control the field's label presses: the one given, the one of the label round the field, or its own.
+    match for_ {
+      Some(id) => control_ctx.provide_is(f, Some(id))
+      None =>
+      match control_ctx.untracked(f) {
+        Some(_) if label_box_of(parent) is Some(_) => ()
+        _ => control_ctx.provide_is(f, Some(ControlId::new()))
+      }
+    }
+    f
+    .fills_across(true)
+    .row(across)
+    .lines_up(fn() -> Option[view::Along] {
+      if !across() {
+        None
+      } else if info.has_content() {
+        Some(view::Along::Start)
+      } else {
+        Some(view::Along::Middle)
+      }
+    })
+    .gap(fn() -> Double { fs().gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      // A field held by a label is the card's inside (`*:data-[slot=field]:p-2.5`).
+      let p = if label_box_of(parent) is Some(_) { fs().card_pad } else { 0.0 }
+      (p, p, p, p)
+    })
+    .says(fn() -> Option[view::Said] { Some(view::said(view::Role::Group)) })
+    placed_kids(f, content)
+  })
+}
+
+/// What a horizontal field holds beside its control: its label and what describes it, 2 points apart, taking the rest
+/// of the row.
+pub fn field_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(c : view::View) -> Unit {
+    shadcn_parts::mark(c, slot_field_content)
+    note_field_part(parent, c)
+    c
+    .grow(1.0)
+    .basis(Some(0.0))
+    .shrink(1.0)
+    .min_width(Some(0.0))
+    .gap(fn() -> Double { shadcn_tokens::scale(c).forms.field.content_gap })
+    placed_kids(c, content)
+  })
+}
+
+/// A field's label: a `Label` (`text-sm leading-none font-medium`, 8 apart from what it holds); round a whole field, a
+/// choice card.
+pub fn field_label_node(
+  parent : view::View,
+  text : () -> String,
+  for_? : ControlId,
+  font_normal~ : () -> Bool = fn() -> Bool { false },
+  content? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  label_core(parent, text, for_, fn() -> Bool { false }, font_normal, content, true, loc)
+}
+
+/// A field's title (a label that labels nothing): `text-sm leading-snug font-medium`.
+pub fn field_title_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  let field = field_of(parent)
+  parent.box(loc=loc, fn(l : view::View) -> Unit {
+    note_field_part(parent, l)
+    let fs = fn() -> shadcn_tokens::FieldScale { shadcn_tokens::scale(l).forms.field }
+    l.group_alpha(fn() -> Double { if (field.disabled)() { shadcn_tokens::scale(l).disabled_alpha } else { 1.0 } })
+    shadcn_parts::words(l, text, fn() -> shadcn_tokens::TextStep { fs().title }, fn() -> Int64 { field_ink(l) }, weight=shadcn_parts::tokens_weight(l))
+  })
+}
+
+/// What describes a field: `text-sm leading-normal` in the muted ink, pulled 4 points up where one more part follows it
+/// and 6 under a legend.
+pub fn field_description_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  let kids = kids_ctx.untracked(parent)
+  parent.box(loc=loc, fn(d : view::View) -> Unit {
+    note_field_part(parent, d)
+    let fs = fn() -> shadcn_tokens::FieldScale { shadcn_tokens::scale(d).forms.field }
+    d
+    .fills_across(true)
+    .margin(fn() -> (Double, Double, Double, Double) {
+      let pull = match kids {
+        Some(k) => description_pull(k, d, fs())
+        None => 0.0
+      }
+      (0.0, -pull, 0.0, 0.0)
+    })
+    shadcn_parts::words(d, text, fn() -> shadcn_tokens::TextStep { fs().description }, fn() -> Int64 { shadcn_tokens::palette(d).muted_foreground })
+  })
+}
+
+/// A rule between fields, 20 points high with 8 taken back above and below: a hairline through its middle, and
+/// `text` (where given) centred over it on the background in the muted ink.
+pub fn field_separator_node(parent : view::View, text : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(s : view::View) -> Unit {
+    let fs = fn() -> shadcn_tokens::FieldScale { shadcn_tokens::scale(s).forms.field }
+    s
+    .fills_across(true)
+    .shrink(0.0)
+    .center()
+    .height(fn() -> Option[Double] { Some(fs().separator_h) })
+    .margin(fn() -> (Double, Double, Double, Double) {
+      let m = fs().separator_my
+      (0.0, -m, 0.0, -m)
+    })
+    .says(fn() -> Option[view::Said] { Some(view::said(view::Role::Separator)) })
+    // shadcn's `<Separator className="absolute inset-0 top-1/2" />`.
+    shadcn_surfaces::separator_node(s)
+    .over(true)
+    .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+      (Some(0.0), Some(fs().separator_h / 2.0), Some(0.0), None)
+    })
+    note_field_part(parent, s)
+    // Its words while it says some (none drawn, no box, while it says none).
+    s.show(fn() -> Bool { text() != "" }, fn(host : view::View) -> Unit {
+      host.box(fn(w : view::View) -> Unit {
+        w
+        .shrink(0.0)
+        .padding(fn() -> (Double, Double, Double, Double) {
+          let p = fs().separator_pad_x
+          (p, 0.0, p, 0.0)
+        })
+        .ground(fn() -> Int64 { shadcn_tokens::palette(w).background })
+        shadcn_parts::words(w, text, fn() -> shadcn_tokens::TextStep { fs().separator_text }, fn() -> Int64 { shadcn_tokens::palette(w).muted_foreground }, wrap=false)
+      })
+    })
+  })
+}
+
+/// What is wrong with a field: `text-sm` in the destructive ink, read out as it comes (a status). `errors`: one is said
+/// as it is, more as a list (`ml-4 list-disc gap-1`), the same words once; nothing is drawn while there are none.
+pub fn field_error_node(parent : view::View, errors : () -> Array[String], loc~ : String = "") -> view::View {
+  let unique = fn() -> Array[String] {
+    let out : Array[String] = []
+    for e in errors() {
+      if e != "" && !view::array_any(out, fn(o : String) -> Bool { o == e }) {
+        out.push(e)
+      }
+    }
+    out
+  }
+  // Nothing made while there are none (`return null`: no box, no gap for it).
+  parent.show(fn() -> Bool { unique().length() > 0 }, loc=loc, fn(host : view::View) -> Unit {
+    host.box(fn(v : view::View) -> Unit {
+      note_field_part(parent, v)
+      let fs = fn() -> shadcn_tokens::FieldScale { shadcn_tokens::scale(v).forms.field }
+      let ink = fn() -> Int64 { shadcn_tokens::palette(v).destructive }
+      v
+      .fills_across(true)
+      .says(fn() -> Option[view::Said] {
+        let u = unique()
+        let mut said = ""
+        for e in u {
+          said = if said == "" { e } else { said + " " + e }
+        }
+        Some(view::said(view::Role::Status, label=said))
+      })
+      v.show(fn() -> Bool { unique().length() == 1 }, fn(one : view::View) -> Unit {
+        one.fills_across(true)
+        shadcn_parts::words(one, fn() -> String {
+          let u = unique()
+          if u.length() > 0 { u[0] } else { "" }
+        }, fn() -> shadcn_tokens::TextStep { fs().error }, ink)
+      })
+      v.show(fn() -> Bool { unique().length() > 1 }, fn(list : view::View) -> Unit {
+        list
+        .fills_across(true)
+        .gap(fn() -> Double { fs().error_list_gap })
+        .padding(fn() -> (Double, Double, Double, Double) { (fs().error_list_indent, 0.0, 0.0, 0.0) })
+        list.each(unique, fn(e : String) -> String { e }, fn(row : view::View, e : signals::Signal[String]) -> Unit {
+          row.row(true).lines_up(Some(view::Along::Start)).fills_across(true)
+          // The list's disc, hanging in the indent (`list-disc`: outside the item).
+          shadcn_parts::words(row, fn() -> String { "\u{2022}" }, fn() -> shadcn_tokens::TextStep { fs().error }, ink, wrap=false)
+          shadcn_parts::words(row, fn() -> String { e.get() }, fn() -> shadcn_tokens::TextStep { fs().error }, ink)
+        })
+      })
+    })
+  })
+  parent
+}
+
+fn kids_of(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {
+  match children {
+    Some(c) => c
+    None => fn(_v : view::View) -> Unit { () }
+  }
+}
+
+/// `<FieldSet disabled>…</FieldSet>`
+pub fn FieldSet(parent : view::View, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, into disabled~ : view::Live[Bool] = .Is(false), disabled_by? : () -> Bool, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  field_set_node(parent, kids_of(children), label=shadcn_parts::live_getter(label, label_by), disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
+}
+
+/// `<FieldLegend text="Payment Method" variant={.Label} />`
+pub fn FieldLegend(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, variant~ : FieldLegendVariant = .Legend, variant_by? : () -> FieldLegendVariant, loc~ : String = "") -> view::View {
+  let kind = match variant_by {
+    Some(f) => f
+    None => fn() -> FieldLegendVariant { variant }
+  }
+  field_legend_node(parent, shadcn_parts::live_getter(text, text_by), variant=kind, loc=loc)
+}
+
+/// `<FieldGroup>…</FieldGroup>`; a group of checkboxes `<FieldGroup checkbox_group>`; its own gap in Tailwind's spacing
+/// steps, `gap={3.0}` (`gap-3`).
+pub fn FieldGroup(parent : view::View, checkbox_group~ : Bool = false, gap? : Double, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  field_group_node(parent, kids_of(children), checkbox_group=checkbox_group, gap?=gap, loc=loc)
+}
+
+/// `<Field orientation={.Horizontal} invalid>…</Field>`
+pub fn Field(
+  parent : view::View,
+  orientation~ : FieldOrientation = .Vertical,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  into invalid~ : view::Live[Bool] = .Is(false),
+  invalid_by? : () -> Bool,
+  for_? : ControlId,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  field_node(
+    parent,
+    kids_of(children),
+    orientation=orientation,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    for_?=for_,
+    loc=loc,
+  )
+}
+
+/// `<FieldContent>…</FieldContent>`
+pub fn FieldContent(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  field_content_node(parent, kids_of(children), loc=loc)
+}
+
+/// `<FieldLabel text="Email" />`, or a choice card round a field: `<FieldLabel><Field orientation={.Horizontal}>…`.
+pub fn FieldLabel(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, for_? : ControlId, font_normal~ : Bool = false, font_normal_by? : () -> Bool, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let normal = match font_normal_by {
+    Some(f) => f
+    None => fn() -> Bool { font_normal }
+  }
+  field_label_node(parent, shadcn_parts::live_getter(text, text_by), for_?=for_, font_normal=normal, content?=children, loc=loc)
+}
+
+/// `<FieldTitle text="Enable notifications" />`
+pub fn FieldTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  field_title_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<FieldDescription text="We'll never share your email." />`
+pub fn FieldDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  field_description_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<FieldSeparator />`, or with words over it: `<FieldSeparator text="Or continue with" />`.
+pub fn FieldSeparator(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  field_separator_node(parent, text=shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<FieldError text="Enter a valid email." />` or `<FieldError errors_by=>{ form.errors("email") } />`.
+pub fn FieldError(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, errors? : Array[String], errors_by? : () -> Array[String], loc~ : String = "") -> view::View {
+  let one = shadcn_parts::live_getter(text, text_by)
+  field_error_node(parent, match shadcn_parts::opt_getter(errors, errors_by) {
+    Some(f) => f
+    None => fn() -> Array[String] { [one()] }
+  }, loc=loc)
+}

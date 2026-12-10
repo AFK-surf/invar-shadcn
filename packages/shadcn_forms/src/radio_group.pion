@@ -1,0 +1,189 @@
+// RadioGroup: shadcn/ui's `<RadioGroup>` and `<RadioGroupItem>`. Its items 8 points apart; an item a 16 point circle in
+// the input's edge (`dark:bg-input/30`), chosen filled with the primary and an 8 point dot of its foreground.
+// `aria-invalid`'s destructive edge and ring (a chosen one keeps the primary edge), the keys' ring, half opacity
+// disabled. Behaviour is `headless::radio_group`: a press chooses, the arrow keys move along and choose, Tab enters on
+// the chosen item.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn no_group_handle() -> Option[headless::RadioGroup[String]] {
+  None
+}
+
+fn same_group_handle(a : Option[headless::RadioGroup[String]], b : Option[headless::RadioGroup[String]]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x, y)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let radio_ctx : ui::Context[Option[headless::RadioGroup[String]]] = ui::Context::new(no_group_handle, same=same_group_handle)
+
+/// A radio group in `parent` called `label`, its items made by `content`; `value` says the chosen item's value ("" none),
+/// `on_value_change` is told the one chosen.
+pub fn radio_group_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  value : () -> String,
+  on_value_change : (String) -> Unit,
+  label~ : () -> String = fn() -> String { "" },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  let off = fn() -> Bool { disabled() || headless::form_disabled_inherited(parent) }
+  headless::radio_group(
+    parent,
+    label,
+    value,
+    on_value_change,
+    fn(v : view::View, rg : headless::RadioGroup[String]) -> Unit {
+      radio_ctx.provide_is(v, Some(rg))
+      shadcn_parts::mark(v, slot_radio_group)
+      note_field_part(parent, v)
+      v.fills_across(true).gap(fn() -> Double { shadcn_tokens::scale(v).forms.radio.gap })
+      content(v)
+    },
+    axis=headless::GroupAxis::Both,
+    disabled=off,
+    loc=loc,
+  )
+}
+
+/// The colours an item is drawn with: ground, edge, dot (0: none).
+pub fn radio_paint(t : shadcn_tokens::ShadcnTokens, on : Bool, focused : Bool, invalid : Bool, in_card~ : Bool = false) -> CheckboxPaint {
+  let base = checkbox_paint(t, on, false, focused, invalid, in_card=in_card)
+  let ground = if !on && t.dark() { shadcn_tokens::alpha(t.palette.input, t.scale.forms.radio.dark_ground) } else { base.ground }
+  { ..base, ground }
+}
+
+/// An item of the radio group it is in: `value` what the group's value becomes, `label` what a screen reader calls it
+/// (its value where none is given).
+pub fn radio_group_item_node(
+  parent : view::View,
+  value : String,
+  label~ : () -> String = fn() -> String { "" },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  invalid~ : () -> Bool = fn() -> Bool { false },
+  id? : ControlId,
+  loc~ : String = "",
+) -> view::View {
+  guard radio_ctx.untracked(parent) is Some(rg) else { return parent }
+  let field = field_of(parent)
+  let card = label_box_of(parent)
+  rg.item(
+    parent,
+    fn() -> String { value },
+    fn() -> String {
+      let n = label()
+      if n != "" { n } else { value }
+    },
+    fn(v : view::View, it : headless::RadioItem) -> Unit {
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+      let s = fn() -> shadcn_tokens::RadioScale { t().scale.forms.radio }
+      let in_card = card is Some(_)
+      let paint = fn() -> CheckboxPaint { radio_paint(t(), it.chosen(), it.focus_shown(), invalid(), in_card=in_card) }
+      let ms = shadcn_tokens::tokens_now(v).scale.control_ms
+      let ground = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().ground }, ms=ms)
+      let edge = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().edge }, ms=ms)
+      bind_control(v, id, fn() -> Unit { it.press() }, fn() -> Bool { it.disabled() }, peer=true)
+      match card {
+        Some(lb) => lb.add_control(v, fn() -> Bool { it.chosen() }, fn() -> Bool { it.focus_shown() })
+        None => ()
+      }
+      v
+      .center()
+      .shrink(0.0)
+      .width(fn() -> Option[Double] { Some(s().size) })
+      .height(fn() -> Option[Double] { Some(s().size) })
+      .radius(fn() -> Double { s().size / 2.0 })
+      .ground(ground)
+      .edge(fn() -> (Double, Int64) { (t().scale.border, edge()) })
+      .group_alpha(fn() -> Double { if it.disabled() { t().scale.disabled_alpha } else { 1.0 } })
+      .margin(fn() -> (Double, Double, Double, Double) {
+        let nudge = if field.real && (field.across)() && field.has_content() { t().scale.forms.field.control_nudge } else { 0.0 }
+        (0.0, nudge, 0.0, 0.0)
+      })
+      shadcn_parts::focus_ring(v, fn() -> Bool { it.focus_shown() && !in_card }, invalid=invalid)
+      v.show(fn() -> Bool { it.chosen() }, fn(dot : view::View) -> Unit {
+        dot
+        .points(false)
+        .shrink(0.0)
+        .width(fn() -> Option[Double] { Some(s().dot) })
+        .height(fn() -> Option[Double] { Some(s().dot) })
+        .radius(fn() -> Double { s().dot / 2.0 })
+        .ground(fn() -> Int64 { paint().check })
+      })
+    },
+    disabled=disabled,
+    loc=loc,
+  )
+}
+
+fn radio_kids(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {
+  match children {
+    Some(c) => c
+    None => fn(_v : view::View) -> Unit { () }
+  }
+}
+
+/// `<RadioGroup default_value="comfortable" on_value_change={…}>…</RadioGroup>` (or controlled by `value` / `value_by`).
+pub fn RadioGroup(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  value? : String,
+  value_by? : () -> String,
+  default_value~ : String = "",
+  on_value_change~ : (String) -> Unit = fn(_v : String) -> Unit { () },
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let own = signals::signal(default_value)
+  radio_group_node(
+    parent,
+    radio_kids(children),
+    match shadcn_parts::opt_getter(value, value_by) {
+      Some(f) => f
+      None => fn() -> String { own.get() }
+    },
+    fn(v : String) -> Unit {
+      own.set(v)
+      on_value_change(v)
+    },
+    label=shadcn_parts::live_getter(label, label_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    loc=loc,
+  )
+}
+
+/// `<RadioGroupItem value="compact" label="Compact" />`
+pub fn RadioGroupItem(
+  parent : view::View,
+  value~ : String,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  into invalid~ : view::Live[Bool] = .Is(false),
+  invalid_by? : () -> Bool,
+  id? : ControlId,
+  loc~ : String = "",
+) -> view::View {
+  radio_group_item_node(
+    parent,
+    value,
+    label=shadcn_parts::live_getter(label, label_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    id?=id,
+    loc=loc,
+  )
+}

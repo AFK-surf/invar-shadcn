@@ -1,0 +1,88 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// The `i`th textarea frame drawn (top to bottom): the boxes with an edge at least 64 high.
+fn area_n(t : ui::Tester, i : Int) -> view::Drawn {
+  let all : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.edge.0 > 0.0 && d.h >= 64.0 && d.radius == 10.0 {
+      all.push(d)
+    }
+  }
+  debug_assert(i < all.length(), "no textarea \{i}\n\{shadcn_parts::dump(t)}")
+  all[i]
+}
+
+test "textarea_states_measure_and_pass_craft" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} gap={16.0} width={400.0}>
+          <Textarea placeholder="Type your message here." />
+          <Textarea placeholder="Type your message here." invalid />
+          <Textarea placeholder="Type your message here." />
+          <Textarea placeholder="Type your message here." disabled />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, h=900.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let a = area_n(t, 0)
+    debug_assert(a.h == 64.0 && a.w == 352.0 && a.edge == (1.0, p.input), "min-h-16 w-full rounded-lg border-input: \{a.w}x\{a.h}")
+    debug_assert(a.ground == (if dark { shadcn_tokens::alpha(p.input, 0.3) } else { 0L }), "dark:bg-input/30")
+    let mut line_ok = false
+    for d in t.drawn() {
+      if d.x == a.x + 11.0 && d.y == a.y + 9.0 && d.h == 20.0 {
+        line_ok = true
+      }
+    }
+    debug_assert(line_ok, "the first line px-2.5 py-2 inside the edge\n\{shadcn_parts::dump(t)}")
+    let bad = area_n(t, 1)
+    debug_assert(bad.edge.1 == (if dark { shadcn_tokens::alpha(p.destructive, 0.5) } else { p.destructive }), "aria-invalid:border-destructive")
+    debug_assert(shadcn_parts::ring_on(t, bad) == Some((3.0, shadcn_tokens::alpha(p.destructive, if dark { 0.4 } else { 0.2 }))), "aria-invalid:ring-3 ring-destructive/20 (dark /40)")
+    debug_assert(area_n(t, 2).h == 64.0, "field-sizing-content: no rows, min-h-16: \{area_n(t, 2).h}")
+    let off = area_n(t, 3)
+    debug_assert(shadcn_parts::group_alpha_over(t, off) == 0.5 && off.ground == shadcn_tokens::alpha(p.input, if dark { 0.8 } else { 0.5 }), "disabled: bg-input/50, opacity-50")
+    shadcn_parts::assert_craft(t, "textareas dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "textarea_grows_with_its_words_focus_and_disabled" {
+  let f = ui::Field::new()
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <Textarea field={f} placeholder="Message" disabled_by=>{ off.get() } />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, h=900.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  t.tab()
+  t.frame()
+  debug_assert(f.focused(), "Tab gives it the keys")
+  debug_assert(shadcn_parts::ring_on(t, area_n(t, 0)) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))), "focused: ring-3 ring/50")
+  debug_assert(area_n(t, 0).edge.1 == p.ring, "focused: border-ring")
+  shadcn_parts::assert_craft(t, "textarea focused")
+  t.type_text("one")
+  t.key(ui::key_enter)
+  t.type_text("two")
+  t.key(ui::key_enter)
+  t.type_text("three")
+  t.key(ui::key_enter)
+  t.type_text("four")
+  t.frame()
+  debug_assert(f.text() == "one\ntwo\nthree\nfour", "Enter is a new line: \{f.text()}")
+  debug_assert(area_n(t, 0).h == 4.0 * 20.0 + 18.0, "field-sizing-content: as tall as four lines: \{area_n(t, 0).h}")
+  f.let_go()
+  off.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  t.tab()
+  t.frame()
+  debug_assert(!f.focused(), "disabled takes no focus")
+  shadcn_parts::assert_craft(t, "textarea disabled")
+  t.dispose()
+}

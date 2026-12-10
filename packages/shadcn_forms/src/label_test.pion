@@ -1,0 +1,144 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn labels(root : view::View, dark : Bool, field : ui::Field, off : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={24.0} width={360.0}>
+      <Field>
+        <Label text="Username" />
+        <Input field={field} placeholder="Username" disabled_by=>{ off.get() } />
+      </Field>
+      <Field disabled>
+        <Label text="Disabled" />
+        <Input placeholder="Disabled" disabled />
+      </Field>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+test "label_measures_paint_and_pass_craft_light_and_dark" {
+  for dark in [false, true] {
+    let f = ui::Field::new()
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { labels(root, dark, f, off) })
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    match shadcn_parts::words_node(t, "Username") {
+      Some(w) => {
+        debug_assert(w.words_look.size == 14.0 && w.words_look.weight == 500, "text-sm font-medium: \{w.words_look.size} \{w.words_look.weight}")
+        debug_assert(w.ink == p.foreground && w.alpha == 1.0, "the foreground, whole")
+        debug_assert(w.x == 24.0 && w.y == 24.0, "at the field's top left: \{w.x},\{w.y}")
+      }
+      None => debug_assert(false, "no label\n\{shadcn_parts::dump(t)}")
+    }
+    // The input 8 under the label's 14 pt line (`gap-2`, `leading-none`).
+    let mut input_y = -1.0
+    for d in t.drawn() {
+      if d.edge.0 > 0.0 && d.h == 32.0 && input_y < 0.0 {
+        input_y = d.y
+      }
+    }
+    debug_assert(input_y == 24.0 + 14.0 + 8.0, "the input 8 under a 14 pt label: \{input_y}")
+    // A plain label in a disabled field stays whole (only a field label reads `data-disabled`; an input is no `peer`).
+    match shadcn_parts::words_node(t, "Disabled") {
+      Some(d) => debug_assert(shadcn_parts::group_alpha_over(t, d) == 1.0, "a label beside a disabled input stays whole: \{shadcn_parts::group_alpha_over(t, d)}")
+      None => debug_assert(false, "no label")
+    }
+    shadcn_parts::assert_craft(t, "labels dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "label_press_gives_its_control_the_keys" {
+  let f = ui::Field::new()
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { labels(root, false, f, off) })
+  let w = match shadcn_parts::words_node(t, "Username") {
+    Some(d) => d
+    None => t.drawn()[0]
+  }
+  t.press_at(w.x + 4.0, w.y + 4.0)
+  t.release(w.x + 4.0, w.y + 4.0)
+  t.frame()
+  debug_assert(f.focused(), "a press on the label focuses its input")
+  f.let_go()
+  t.frame()
+  // Disabled, its label at half and a press gives nothing.
+  off.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  t.press_at(w.x + 4.0, w.y + 4.0)
+  t.release(w.x + 4.0, w.y + 4.0)
+  t.frame()
+  debug_assert(!f.focused(), "a disabled control takes no focus from its label")
+  match shadcn_parts::words_node(t, "Username") {
+    Some(d) => debug_assert(shadcn_parts::group_alpha_over(t, d) == 1.0, "an input is no peer: its label stays whole: \{shadcn_parts::group_alpha_over(t, d)}")
+    None => ()
+  }
+  shadcn_parts::assert_craft(t, "label disabled")
+  t.dispose()
+}
+
+test "label_for_ties_a_label_to_a_control_elsewhere" {
+  let f = ui::Field::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    let id = ControlId::new()
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={24.0} width={360.0}>
+        <Label text="Email" for_={id} />
+        <ui::Col gap={12.0}>
+          <Input field={f} placeholder="Email" id={id} />
+        </ui::Col>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let w = match shadcn_parts::words_node(t, "Email") {
+    Some(d) => d
+    None => t.drawn()[0]
+  }
+  t.press_at(w.x + 4.0, w.y + 4.0)
+  t.release(w.x + 4.0, w.y + 4.0)
+  t.frame()
+  debug_assert(f.focused(), "htmlFor: the label's press focuses the input it names")
+  t.dispose()
+}
+
+test "peer_disabled_dims_a_label_after_its_control_not_one_before" {
+  let shown = signals::signal(true)
+  let after = ControlId::new()
+  let before = ControlId::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={400.0}>
+        <ui::Row gap={8.0}>
+          <ui::Show when=>{ shown.get() }>
+            <Checkbox label="A" id={after} disabled />
+          </ui::Show>
+          <Label text="After it" for_={after} />
+        </ui::Row>
+        <ui::Row gap={8.0}>
+          <Label text="Before it" for_={before} />
+          <Checkbox label="B" id={before} disabled />
+        </ui::Row>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let alpha = fn(w : String) -> Double {
+    match shadcn_parts::words_node(t, w) {
+      Some(d) => shadcn_parts::group_alpha_over(t, d)
+      None => -1.0
+    }
+  }
+  debug_assert(alpha("After it") == 0.5, "a label after its disabled checkbox: peer-disabled:opacity-50: \{alpha("After it")}")
+  debug_assert(alpha("Before it") == 1.0, "a label before it: no peer before it, whole: \{alpha("Before it")}")
+  for round in 0..<2 {
+    shown.set(false)
+    shadcn_parts::run_ms(t, 100.0)
+    debug_assert(alpha("After it") == 1.0, "round \{round}: its checkbox gone: whole")
+    shown.set(true)
+    shadcn_parts::run_ms(t, 100.0)
+    debug_assert(alpha("After it") == 0.5, "round \{round}: back, before the label again: dimmed")
+  }
+  t.dispose()
+}

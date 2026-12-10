@@ -1,0 +1,149 @@
+// Switch: shadcn/ui's `<Switch size>`. A 32 x 18.4 point pill (`size={.Sm}`: 24 x 14) inside a transparent edge, the
+// input's colour off (`dark:bg-input/80`), the primary on; its round thumb on the background (dark: the foreground off,
+// the primary's foreground on) slides from the left to a whole thumb less two points across in 150 ms. `aria-invalid`'s
+// destructive edge and ring, the keys' ring, half opacity disabled. Behaviour is `headless::toggle`
+// (`ToggleKind::Switch`): a press, Space or Enter turns it.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's switch `size`.
+#derive(Eq)
+pub enum SwitchSize {
+  Default
+  Sm
+}
+
+/// The colours a switch is drawn with: its track (inside the edge), its edge, its thumb.
+pub struct SwitchPaint {
+  pub track : Int64
+  pub edge : Int64
+  pub thumb : Int64
+}
+
+/// The paint of a switch on `t`, `on`, keyboard `focused` (not where a field label rings it), `invalid`.
+pub fn switch_paint(t : shadcn_tokens::ShadcnTokens, on : Bool, focused : Bool, invalid : Bool) -> SwitchPaint {
+  let p = t.palette
+  let dark = t.dark()
+  let track = if on { p.primary } else if dark { shadcn_tokens::alpha(p.input, t.scale.forms.switch_.dark_ground) } else { p.input }
+  let edge = if invalid {
+    if dark { shadcn_tokens::alpha(p.destructive, t.scale.invalid_edge_dark) } else { p.destructive }
+  } else if focused {
+    p.ring
+  } else {
+    0L
+  }
+  let thumb = if !dark { p.background } else if on { p.primary_foreground } else { p.foreground }
+  SwitchPaint::{ track, edge, thumb }
+}
+
+/// A switch in `parent` called `label`, on as `checked` says; a press tells `on_checked_change` what it is to be.
+pub fn switch_node(
+  parent : view::View,
+  checked : () -> Bool,
+  on_checked_change : (Bool) -> Unit,
+  label~ : () -> String = fn() -> String { "" },
+  size~ : SwitchSize = SwitchSize::Default,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  invalid~ : () -> Bool = fn() -> Bool { false },
+  id? : ControlId,
+  loc~ : String = "",
+) -> view::View {
+  let off = fn() -> Bool { disabled() || headless::form_disabled_inherited(parent) }
+  let card = label_box_of(parent)
+  headless::toggle(
+    parent,
+    headless::ToggleKind::Switch,
+    label,
+    checked,
+    on_checked_change,
+    fn(v : view::View, tg : headless::Toggle) -> Unit {
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+      let s = fn() -> shadcn_tokens::SwitchScale { t().scale.forms.switch_ }
+      let in_card = card is Some(_)
+      let w = fn() -> Double { if size == SwitchSize::Sm { s().width_sm } else { s().width } }
+      let h = fn() -> Double { if size == SwitchSize::Sm { s().height_sm } else { s().height } }
+      let k = fn() -> Double { if size == SwitchSize::Sm { s().thumb_sm } else { s().thumb } }
+      let paint = fn() -> SwitchPaint { switch_paint(t(), tg.on(), tg.focus_shown() && !in_card, invalid()) }
+      let ms = shadcn_tokens::tokens_now(v).scale.control_ms
+      let track = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().track }, ms=ms)
+      let edge = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().edge }, ms=ms)
+      let thumb_ink = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().thumb }, ms=ms)
+      // The thumb's way along: 0 off, a thumb less `travel_less` on.
+      let at = shadcn_parts::eases(v, fn() -> Double { if tg.on() { k() - s().travel_less } else { 0.0 } }, ms=ms)
+      bind_control(v, id, fn() -> Unit { tg.press() }, off, peer=true)
+      match card {
+        Some(lb) => lb.add_control(v, fn() -> Bool { tg.on() }, fn() -> Bool { tg.focus_shown() })
+        None => ()
+      }
+      v
+      .row(true)
+      .lines_up(Some(view::Along::Middle))
+      .shrink(0.0)
+      .width(fn() -> Option[Double] { Some(w()) })
+      .height(fn() -> Option[Double] { Some(h()) })
+      .padding(fn() -> (Double, Double, Double, Double) {
+        let b = t().scale.border
+        (b, b, b, b)
+      })
+      .radius(fn() -> Double { h() / 2.0 })
+      .ground(track)
+      .edge(fn() -> (Double, Int64) { (t().scale.border, edge()) })
+      .group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
+      shadcn_parts::focus_ring(v, fn() -> Bool { tg.focus_shown() && !in_card }, invalid=invalid)
+      v.box(fn(th : view::View) -> Unit {
+        th
+        .points(false)
+        .shrink(0.0)
+        .width(fn() -> Option[Double] { Some(k()) })
+        .height(fn() -> Option[Double] { Some(k()) })
+        .radius(fn() -> Double { k() / 2.0 })
+        .ground(thumb_ink)
+        .offset(fn() -> (Double, Double) { (at(), 0.0) })
+      })
+    },
+    disabled=off,
+    loc=loc,
+  )
+}
+
+/// `<Switch label="Airplane Mode" size={.Sm} default_checked on_checked_change={…} />`, or controlled by `checked` / `checked_by`.
+pub fn Switch(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  checked? : Bool,
+  checked_by? : () -> Bool,
+  default_checked~ : Bool = false,
+  on_checked_change~ : (Bool) -> Unit = fn(_b : Bool) -> Unit { () },
+  size~ : SwitchSize = .Default,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  into invalid~ : view::Live[Bool] = .Is(false),
+  invalid_by? : () -> Bool,
+  id? : ControlId,
+  loc~ : String = "",
+) -> view::View {
+  let own = signals::signal(default_checked)
+  switch_node(
+    parent,
+    match shadcn_parts::opt_getter(checked, checked_by) {
+      Some(f) => f
+      None => fn() -> Bool { own.get() }
+    },
+    fn(b : Bool) -> Unit {
+      own.set(b)
+      on_checked_change(b)
+    },
+    label=shadcn_parts::live_getter(label, label_by),
+    size=size,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    id?=id,
+    loc=loc,
+  )
+}
