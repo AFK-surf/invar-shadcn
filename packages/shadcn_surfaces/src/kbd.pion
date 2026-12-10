@@ -1,0 +1,70 @@
+// Kbd: shadcn/ui's `<Kbd>` and `<KbdGroup>`. A key: `h-5 min-w-5 rounded-sm px-1` on the muted colour, its words
+// `text-xs font-medium` in the muted foreground, `size-3` icons beside them; takes no pointer. A group lays keys out
+// in a row `gap-1` apart.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "view"
+
+/// A key in `parent` showing `text` (none: only what `content` and `icon_start` make), `icon_start` a Lucide icon
+/// before the words, `content` more after them.
+pub fn kbd_node(parent : view::View, text : () -> String, icon_start? : String, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(k : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(k) }
+    let m = shadcn_tokens::tokens_now(k).scale.surfaces.kbd
+    // In a tooltip's content (`in-data-[slot=tooltip-content]:…`) it is drawn on the tooltip's own ground.
+    let in_tooltip = shadcn_parts::in_slot(k, shadcn_parts::slot_tooltip_content)
+    shadcn_parts::mark(k, shadcn_parts::slot_kbd)
+    let ink = fn() -> Int64 { if in_tooltip { t().palette.background } else { t().palette.muted_foreground } }
+    shadcn_parts::provide_text_ink(k, ink)
+    k
+    .row(true)
+    .center()
+    .shrink(0.0)
+    .points(false)
+    .height(fn() -> Option[Double] { Some(t().scale.surfaces.kbd.height) })
+    .min_width(fn() -> Option[Double] { Some(t().scale.surfaces.kbd.height) })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let p = t().scale.surfaces.kbd.pad_x
+      (p, 0.0, p, 0.0)
+    })
+    .gap(fn() -> Double { t().scale.surfaces.kbd.gap })
+    .radius(fn() -> Double { t().r(t().scale.surfaces.kbd.radius) })
+    .ground(fn() -> Int64 {
+      let tk = t()
+      if in_tooltip { shadcn_tokens::alpha(tk.palette.background, tk.pick(tk.scale.surfaces.kbd.in_tooltip_ground)) } else { tk.palette.muted }
+    })
+    match icon_start {
+      Some(name) => {
+        icon_node(k, name, m.icon, ink)
+        ()
+      }
+      None => ()
+    }
+    k.show(fn() -> Bool { text().length() > 0 }, fn(w : view::View) -> Unit {
+      w.words(text, look=shadcn_parts::text_look(m.text, weight=shadcn_parts::tokens_weight(w))).ink(ink).shrink(0.0)
+    })
+    match content {
+      Some(c) => c(k)
+      None => ()
+    }
+  })
+}
+
+/// Keys in a row (`KbdGroup`), `gap-1` apart.
+pub fn kbd_group_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(g : view::View) -> Unit {
+    g.row(true).lines_up(Some(view::Along::Middle)).shrink(0.0).gap(fn() -> Double { shadcn_tokens::scale(g).surfaces.kbd.group_gap })
+    content(g)
+  })
+}
+
+/// `<Kbd text="⌘K" />`, `<Kbd text="Left" icon_start="arrow-left" />`, `<Kbd icon_start="circle-dashed" />`.
+pub fn Kbd(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, icon_start? : String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  kbd_node(parent, shadcn_parts::live_getter(text, text_by), icon_start?=icon_start, content?=children, loc=loc)
+}
+
+/// `<KbdGroup><Kbd text="Ctrl" /><Kbd text="P" /></KbdGroup>`.
+pub fn KbdGroup(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  kbd_group_node(parent, children_of(children), loc=loc)
+}

@@ -1,0 +1,175 @@
+// Empty: shadcn/ui's `<Empty>` and its parts (`EmptyHeader`, `EmptyMedia`, `EmptyTitle`, `EmptyDescription`,
+// `EmptyContent`). A column centred both ways, `gap-4 rounded-xl p-6`, its words centred and balanced; `border` draws
+// its dashed edge (`border border-dashed`). The header (`max-w-sm gap-2`) holds the media (`mb-2`; `variant={.Icon}`: a
+// `size-8 rounded-lg` muted tile with a `size-4` icon), the title (`text-sm font-medium tracking-tight`) and the
+// description (`text-sm/relaxed`, the muted foreground; links in it given as pieces, underlined); the content (`max-w-sm
+// gap-2.5`) holds what is done about it.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "view"
+
+/// shadcn's empty media `variant`.
+#derive(Eq)
+pub enum EmptyMediaVariant {
+  Default
+  Icon
+}
+
+/// An empty state in `parent`, its parts made by `content`; `border` its dashed edge, `ground` a colour under it
+/// (`bg-muted`), `min_height` how tall it is at least (`min-h-[300px]`).
+pub fn empty_node(parent : view::View, content : (view::View) -> Unit, border~ : Bool = false, ground? : () -> Int64, min_height? : Double, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(e : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(e) }
+    e
+    .center()
+    .fills_across(true)
+    .grow(1.0)
+    .min_width(Some(0.0))
+    .shrink(0.0)
+    .gap(fn() -> Double { t().scale.surfaces.empty.gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let p = t().scale.surfaces.empty.pad + if border { t().scale.border } else { 0.0 }
+      (p, p, p, p)
+    })
+    .radius(fn() -> Double { t().r(t().scale.surfaces.empty.radius) })
+    match ground {
+      Some(g) => e.ground(g)
+      None => e
+    }
+    match min_height {
+      Some(h) => e.min_height(Some(h))
+      None => e
+    }
+    if border {
+      e.edge(fn() -> (Double, Int64) { (t().scale.border, t().palette.border) }).edge_dashed(true)
+    }
+    content(e)
+  })
+}
+
+/// A column of `content` centred, `max-w-sm`, `gap` apart.
+fn empty_column(parent : view::View, content : (view::View) -> Unit, gap : (shadcn_tokens::EmptyScale) -> Double, full : Bool, loc~ : String) -> view::View {
+  parent.box(loc=loc, fn(h : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(h) }
+    h
+    .lines_up(Some(view::Along::Middle))
+    .shrink(0.0)
+    .min_width(Some(0.0))
+    .max_width(fn() -> Option[Double] { Some(t().scale.surfaces.empty.max_width) }, within=true)
+    .gap(fn() -> Double { gap(t().scale.surfaces.empty) })
+    if full {
+      h.width_share(1.0)
+    }
+    content(h)
+  })
+}
+
+/// The empty state's header: its media, title and description, `gap-2`, `max-w-sm`.
+pub fn empty_header_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  empty_column(parent, content, fn(s : shadcn_tokens::EmptyScale) -> Double { s.header_gap }, false, loc=loc)
+}
+
+/// The empty state's content: what is done about it, `gap-2.5`, as wide as it may be up to `max-w-sm`.
+pub fn empty_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  empty_column(parent, content, fn(s : shadcn_tokens::EmptyScale) -> Double { s.content_gap }, true, loc=loc)
+}
+
+/// The empty state's media, `mb-2` above the title: what `content` makes as it is, or (`Icon`) a muted tile with `icon`
+/// (a Lucide icon) or `content` in it.
+pub fn empty_media_node(parent : view::View, content : (view::View) -> Unit, variant~ : EmptyMediaVariant = EmptyMediaVariant::Default, icon? : String, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(m : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(m) }
+    let s = shadcn_tokens::tokens_now(m).scale.surfaces.empty
+    m.center().shrink(0.0).margin(fn() -> (Double, Double, Double, Double) { (0.0, 0.0, 0.0, t().scale.surfaces.empty.media_below) })
+    if variant == EmptyMediaVariant::Icon {
+      let side = fn() -> Option[Double] { Some(t().scale.surfaces.empty.media_side) }
+      let ink = fn() -> Int64 { t().palette.foreground }
+      shadcn_parts::provide_text_ink(m, ink)
+      m
+      .width(side)
+      .height(side)
+      .radius(fn() -> Double { t().r(t().scale.surfaces.empty.media_radius) })
+      .ground(fn() -> Int64 { t().palette.muted })
+      match icon {
+        Some(name) => {
+          icon_node(m, name, s.media_icon, ink)
+          ()
+        }
+        None => ()
+      }
+    } else {
+      match icon {
+        Some(name) => {
+          icon_node(m, name, s.media_icon, shadcn_parts::text_ink(m))
+          ()
+        }
+        None => ()
+      }
+    }
+    content(m)
+  })
+}
+
+/// The empty state's title: `text-sm font-medium tracking-tight`, centred.
+pub fn empty_title_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  let node = rich_words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).surfaces.empty.title },
+    fn() -> Int64 { shadcn_tokens::palette(parent).foreground },
+    weight=shadcn_parts::tokens_weight(parent),
+    balance=true,
+    center=true,
+    tracking=shadcn_tokens::tokens_now(parent).scale.surfaces.empty.title_tracking,
+    loc=loc,
+  )
+  node.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Heading, label=text())) })
+  node
+}
+
+/// The empty state's description: `text-sm/relaxed` in the muted foreground, centred and balanced; `pieces`
+/// (`text_piece` / `link_piece`) for words with links in them (`[&>a]:underline`).
+pub fn empty_description_node(parent : view::View, text : () -> String, pieces? : () -> Array[WordsPiece], loc~ : String = "") -> view::View {
+  rich_words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).surfaces.empty.text },
+    fn() -> Int64 { shadcn_tokens::palette(parent).muted_foreground },
+    pieces?=pieces,
+    balance=true,
+    center=true,
+    loc=loc,
+  )
+}
+
+/// `<Empty border>…</Empty>`, `<Empty ground_by=>{ shadcn::tokens(p).palette.muted }>…</Empty>`.
+pub fn Empty(parent : view::View, border~ : Bool = false, ground_by? : () -> Int64, min_height? : Double, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  empty_node(parent, children_of(children), border=border, ground?=ground_by, min_height?=min_height, loc=loc)
+}
+
+/// `<EmptyHeader>…</EmptyHeader>`.
+pub fn EmptyHeader(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  empty_header_node(parent, children_of(children), loc=loc)
+}
+
+/// `<EmptyMedia variant={.Icon} icon="folder" />`, or what its children make.
+pub fn EmptyMedia(parent : view::View, variant~ : EmptyMediaVariant = .Default, icon? : String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  empty_media_node(parent, children_of(children), variant=variant, icon?=icon, loc=loc)
+}
+
+/// `<EmptyTitle text="No projects yet" />`.
+pub fn EmptyTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  empty_title_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<EmptyDescription text="No posts yet." />`; with a link: `pieces={[text_piece("Get started by "),
+/// link_piece("creating your first post", on_press=create)]}`.
+pub fn EmptyDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, pieces? : Array[WordsPiece], pieces_by? : () -> Array[WordsPiece], loc~ : String = "") -> view::View {
+  empty_description_node(parent, shadcn_parts::live_getter(text, text_by), pieces?=shadcn_parts::opt_getter(pieces, pieces_by), loc=loc)
+}
+
+/// `<EmptyContent>…</EmptyContent>`.
+pub fn EmptyContent(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  empty_content_node(parent, children_of(children), loc=loc)
+}

@@ -1,0 +1,89 @@
+// Skeleton: shadcn/ui's `<Skeleton>`. A block of the muted colour, `rounded-md`, pulsing (`animate-pulse`: down to half
+// its opacity and back every 2 s), sized as the caller says (`h-4 w-[150px]`, `w-2/3`, `size-10 rounded-full`,
+// `aspect-square w-full`, `flex-1`).
+
+import "motion"
+import "shadcn_tokens"
+import "view"
+
+// `animate-pulse`: 50 % { opacity: .5 } on cubic-bezier(0.4, 0, 0.6, 1), each half eased.
+let pulse_ease : (Double) -> Double = motion::cubic_bezier(0.4, 0.0, 0.6, 1.0)
+
+/// How opaque a pulse of `low` at its middle is at `k` (0 to 1) of its period.
+pub fn pulse_alpha(k : Double, low : Double) -> Double {
+  if k < 0.5 {
+    1.0 - (1.0 - low) * pulse_ease(k * 2.0)
+  } else {
+    low + (1.0 - low) * pulse_ease((k - 0.5) * 2.0)
+  }
+}
+
+/// A skeleton in `parent`: `width` / `height` in points, or `share` of what holds it across (`w-2/3`); `full` as wide
+/// as what holds it (`w-full`); `grow` taking what is left of a row (`flex-1`); `aspect` as wide for as tall
+/// (`aspect-square` 1); `round` a circle (`rounded-full`).
+pub fn skeleton_node(
+  parent : view::View,
+  width? : Double,
+  height? : Double,
+  share? : Double,
+  full~ : Bool = false,
+  grow~ : Bool = false,
+  aspect? : Double,
+  round~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(s : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(s) }
+    s
+    .shrink(0.0)
+    .points(false)
+    .ground(fn() -> Int64 { t().palette.muted })
+    .radius(fn() -> Double {
+      if round { 1.0e6 } else { t().r(t().scale.surfaces.skeleton.radius) }
+    })
+    // `animate-pulse` fades the element as a whole (CSS opacity): what it holds with it.
+    .group_alpha(fn() -> Double {
+      let k = t().scale.surfaces.skeleton
+      pulse_alpha(s.cycle(k.pulse_ms), k.pulse_low)
+    })
+    match width {
+      Some(w) => s.width(Some(w))
+      None => s
+    }
+    match height {
+      Some(h) => s.height(Some(h))
+      None => s
+    }
+    match share {
+      Some(k) => s.width_share(k)
+      None => s
+    }
+    if full {
+      s.fills_across(true)
+    }
+    if grow {
+      s.grow(1.0).basis(Some(0.0)).shrink(1.0)
+    }
+    match aspect {
+      Some(a) => s.aspect(a)
+      None => s
+    }
+    ()
+  })
+}
+
+/// `<Skeleton width={150.0} height={16.0} />`, `<Skeleton share={0.66} height={16.0} />`, `<Skeleton width={40.0}
+/// height={40.0} round />`, `<Skeleton full aspect={1.0} />`.
+pub fn Skeleton(
+  parent : view::View,
+  width? : Double,
+  height? : Double,
+  share? : Double,
+  full~ : Bool = false,
+  grow~ : Bool = false,
+  aspect? : Double,
+  round~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  skeleton_node(parent, width?=width, height?=height, share?=share, full=full, grow=grow, aspect?=aspect, round=round, loc=loc)
+}

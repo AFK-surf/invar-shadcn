@@ -1,0 +1,162 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn badges(root : view::View, dark : Bool) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={12.0}>
+      <ui::Row gap={8.0}>
+        <Badge text="Default" />
+        <Badge text="Secondary" variant={.Secondary} />
+        <Badge text="Destructive" variant={.Destructive} />
+        <Badge text="Outline" variant={.Outline} />
+        <Badge text="Ghost" variant={.Ghost} />
+        <Badge text="Link" variant={.Link} />
+      </ui::Row>
+      <ui::Row gap={8.0}>
+        <Badge text="Verified" icon_start="badge-check" />
+        <Badge text="Next" variant={.Secondary} icon_end="arrow-right" />
+        <Badge text="Loading" variant={.Outline} spinner />
+      </ui::Row>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn badge_box(t : ui::Tester, words : String) -> view::Drawn {
+  let w = match shadcn_parts::words_node(t, words) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no words \{words}\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+  // The badge: the 20 pt tall box round the words.
+  let mut found = w
+  for d in t.drawn() {
+    if d.h == 20.0 && d.x <= w.x && d.x + d.w >= w.x + w.w && d.y <= w.y && d.y + d.h >= w.y + w.h && d.words == "" {
+      found = d
+    }
+  }
+  found
+}
+
+test "badge_variants_measure_and_paint_light_and_dark" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { badges(root, dark) }, w=700.0)
+    shadcn_parts::assert_craft(t, "badges dark=\{dark}")
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    let d = badge_box(t, "Default")
+    let words = shadcn_parts::text_w("Default", tk.scale.text_xs, weight=500)
+    debug_assert(d.h == 20.0 && d.radius == 10.0, "h-5 rounded-4xl (a pill): \{d.h} r\{d.radius}")
+    debug_assert((d.w - (2.0 + 16.0 + words)).abs() < 0.6, "px-2 inside a 1 pt border: \{d.w} vs \{words}\n\{shadcn_parts::dump(t)}")
+    debug_assert(d.ground == p.primary && d.edge == (1.0, 0L), "bg-primary, border-transparent")
+    let w = word(t, "Default")
+    debug_assert(w.words_look.size == 12.0 && w.words_look.weight == 500 && w.ink == p.primary_foreground, "text-xs font-medium text-primary-foreground")
+    debug_assert(badge_box(t, "Secondary").ground == p.secondary, "bg-secondary")
+    let want = shadcn_tokens::alpha(p.destructive, if dark { 0.2 } else { 0.1 })
+    debug_assert(badge_box(t, "Destructive").ground == want, "bg-destructive/10 (dark /20)")
+    debug_assert(word(t, "Destructive").ink == p.destructive, "text-destructive")
+    debug_assert(badge_box(t, "Outline").edge == (1.0, p.border), "border-border")
+    debug_assert(badge_box(t, "Ghost").ground == 0L, "ghost: no ground at rest")
+    debug_assert(word(t, "Link").ink == p.primary, "link: text-primary")
+    // Beside an icon the padding is px-1.5, the gap gap-1, the icon size-3.
+    let v = badge_box(t, "Verified")
+    let vw = shadcn_parts::text_w("Verified", tk.scale.text_xs, weight=500)
+    debug_assert((v.w - (2.0 + 6.0 + 12.0 + 4.0 + vw + 8.0)).abs() < 0.6, "pl-1.5, size-3 icon, gap-1: \{v.w}")
+    let n = badge_box(t, "Next")
+    let nw = shadcn_parts::text_w("Next", tk.scale.text_xs, weight=500)
+    debug_assert((n.w - (2.0 + 8.0 + nw + 4.0 + 12.0 + 6.0)).abs() < 0.6, "pr-1.5 beside an end icon: \{n.w}")
+    let s = badge_box(t, "Loading")
+    let sw = shadcn_parts::text_w("Loading", tk.scale.text_xs, weight=500)
+    debug_assert((s.w - (2.0 + 6.0 + 12.0 + 4.0 + sw + 8.0)).abs() < 0.6, "a spinner takes an icon's place: \{s.w}")
+    t.dispose()
+  }
+}
+
+test "badge_link_hover_focus_press" {
+  for dark in [false, true] {
+    let clicks = ui::ref_new(0)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} gap={12.0}>
+          <Badge text="Docs" icon_end="arrow-up-right" on_press=>{ clicks.v = clicks.v + 1 } />
+          <Badge text="Remove" variant={.Destructive} on_press=>{ clicks.v = clicks.v + 10 } />
+          <Badge text="Plain" variant={.Outline} />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    t.click(view::Role::Button, label="Docs")
+    debug_assert(clicks.v == 1, "a press follows the link")
+    debug_assert(shadcn_parts::ring_on(t, shadcn_parts::need(t, "Docs")).is_none(), "no ring on a pointer press")
+    let d = shadcn_parts::need(t, "Docs")
+    t.move_to(d.x + d.w * 0.5, d.y + d.h * 0.5)
+    shadcn_parts::run_ms(t, 300.0)
+    debug_assert(shadcn_parts::need(t, "Docs").ground == shadcn_tokens::alpha(p.primary, 0.8), "[a]:hover:bg-primary/80\n\{shadcn_parts::dump(t)}")
+    shadcn_parts::assert_craft(t, "badge link hovered dark=\{dark}")
+    t.move_to(1.0, 1.0)
+    shadcn_parts::run_ms(t, 300.0)
+    t.tab()
+    t.tab()
+    shadcn_parts::run_ms(t, 200.0)
+    let r = shadcn_parts::need(t, "Remove")
+    debug_assert(shadcn_parts::ring_on(t, r) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))), "ring-ring/50, the destructive's too (as measured)\n\{shadcn_parts::dump(t)}")
+    debug_assert(r.edge.1 == p.ring, "focus-visible:border-ring")
+    shadcn_parts::assert_craft(t, "badge link focused dark=\{dark}")
+    t.press("Enter")
+    debug_assert(clicks.v == 11, "Enter follows the focused link: \{clicks.v}")
+    debug_assert(t.drawn_by_name("Plain", role=view::Role::Button) is None, "a badge with no press is no button")
+    t.dispose()
+  }
+}
+
+test "badge_hover_eases_frame_by_frame" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Badge text="Open" variant={.Outline} on_press=>{ () } />
+    </ui::Col>
+  })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let d = shadcn_parts::need(t, "Open")
+  t.move_to(d.x + 4.0, d.y + 4.0)
+  // The ground eases from none to the muted over 150 ms: every frame between, never a jump to the end.
+  let mut last = -1.0
+  for _i in 0..<12 {
+    t.frame(ms=16.0)
+    let g = shadcn_parts::need(t, "Open").ground
+    let a = (g & 0xFFL).to_double() / 255.0
+    debug_assert(a >= last - 0.001, "the ground only comes in: \{a} after \{last}")
+    debug_assert(last < 0.0 || a - last < 0.5, "no single-frame jump: \{last} to \{a}")
+    last = a
+  }
+  debug_assert(shadcn_parts::need(t, "Open").ground == p.muted, "at rest on bg-muted")
+  t.dispose()
+}
+
+test "badge_spinner_turns_without_a_jump" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Badge text="Saving" spinner />
+    </ui::Col>
+  })
+  let spin = fn() -> Double {
+    for d in t.drawn() {
+      if d.turn != 0.0 || d.shapes.length() > 0 {
+        return d.turn
+      }
+    }
+    -1.0
+  }
+  let mut last = spin()
+  for _i in 0..<70 {
+    t.frame(ms=16.0)
+    let r = spin()
+    let step = if r >= last { r - last } else { r + 2.0 * 3.141592653589793 - last }
+    debug_assert(step < 0.2, "one turn a second: at most 0.11 rad a frame, got \{step}")
+    last = r
+  }
+  t.dispose()
+}

@@ -1,0 +1,349 @@
+// What review found the first tests let through: conditional mounting, children in a badge's words' place, the
+// link badge's underline and the invalid edge, a group's overlap, a separator's role, pieces that change.
+
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// Whether any node above `d` (in its tree) cuts what it holds (`View::clips`).
+fn clipped(t : ui::Tester, d : view::Drawn) -> Bool {
+  let cutters : Array[view::NodeId] = []
+  for e in t.drawn() {
+    if e.clips {
+      cutters.push(e.id)
+    }
+  }
+  match ui::view_tree() {
+    Some(tr) =>
+    match tr.view_of(d.id) {
+      Some(v) => {
+        let mut up = v.parent()
+        while up is Some(p) {
+          if cutters.contains(p.id()) {
+            return true
+          }
+          up = p.parent()
+        }
+        false
+      }
+      None => false
+    }
+    None => false
+  }
+}
+
+test "avatar_image_and_badge_mounted_on_condition" {
+  let on = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Avatar label="@c">
+        <ui::Show when=>{ on.get() }>
+          <AvatarImage src="face.png" />
+          <AvatarBadge icon="check" />
+        </ui::Show>
+        <AvatarFallback text="CN" />
+      </Avatar>
+    </ui::Col>
+  }, images=[("face.png", 96, 96)])
+  debug_assert(shadcn_parts::words_node(t, "CN") is Some(_), "no image: the fallback")
+  on.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(shadcn_parts::words_node(t, "CN") is None, "the image mounted on a condition shows, no panic")
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let badges = all_grounded(t, p.primary)
+  debug_assert(badges.length() == 1, "the badge said inside a Show\n\{shadcn_parts::dump(t)}")
+  let a = shadcn_parts::need(t, "@c", role=view::Role::Image)
+  debug_assert(badges[0].x + badges[0].w == a.x + a.w && badges[0].y + badges[0].h == a.y + a.h, "at the avatar's bottom right")
+  debug_assert(!clipped(t, badges[0]), "drawn outside the circle's cut, however deep it is said")
+  shadcn_parts::assert_craft(t, "avatar image and badge shown")
+  on.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(shadcn_parts::words_node(t, "CN") is Some(_), "the image let go of: the fallback again")
+  debug_assert(all_grounded(t, p.primary).length() == 0, "and the badge with its mark")
+  t.dispose()
+}
+
+test "badge_children_take_the_words_place" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Row in={root} pad={24.0} gap={16.0}>
+      <Badge text="Verified" icon_start="badge-check" children={fn(b : view::View) -> Unit {
+        shadcn_parts::words(b, fn() -> String { "Verified" }, fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(b).text_xs }, shadcn_parts::text_ink(b), weight=500, wrap=false)
+        ()
+      }} />
+      <Badge text="Saving" children={fn(b : view::View) -> Unit {
+        <Spinner in={b} data_icon={.Start} />
+        shadcn_parts::words(b, fn() -> String { "Saving" }, fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(b).text_xs }, shadcn_parts::text_ink(b), weight=500, wrap=false)
+        ()
+      }} />
+    </ui::Row>
+  }, w=600.0)
+  let v = word(t, "Verified")
+  let mut check = v
+  let mut spin = v
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.x < v.x {
+      check = d
+    }
+    if d.shapes.length() > 0 && d.x > v.x + v.w {
+      spin = d
+    }
+  }
+  debug_assert(v.x == check.x + check.w + 4.0, "an icon and the children gap-1 apart, no empty words between: \{v.x - check.x - check.w}")
+  let s = word(t, "Saving")
+  debug_assert(spin.x + spin.w + 4.0 == s.x, "the spinner before the words, as made")
+  let mut badge = s
+  for d in t.drawn() {
+    if d.h == 20.0 && d.x <= spin.x && d.x + d.w >= s.x + s.w && d.words == "" {
+      badge = d
+    }
+  }
+  debug_assert(spin.x == badge.x + 1.0 + 6.0, "the left side tightened beside it (pl-1.5): \{spin.x - badge.x}")
+  debug_assert((badge.x + badge.w) - (s.x + s.w) == 1.0 + 8.0, "the right side px-2: \{badge.x + badge.w - s.x - s.w}")
+  shadcn_parts::assert_craft(t, "badges with children")
+  t.dispose()
+}
+
+test "badge_link_underline_and_invalid_edge" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Row pad={24.0} gap={16.0}>
+          <Badge text="Docs" variant={.Link} on_press=>{ () } />
+          <Badge text="Bad" variant={.Outline} invalid />
+        </ui::Row>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=600.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let words = word(t, "Docs")
+    let line = fn() -> Option[view::Drawn] {
+      for d in t.drawn() {
+        if d.h == 1.0 && d.ground == p.primary && d.x == words.x && d.w == words.w {
+          return Some(d)
+        }
+      }
+      None
+    }
+    debug_assert(line() is None, "no underline at rest")
+    let d = shadcn_parts::need(t, "Docs")
+    t.move_to(d.x + d.w * 0.5, d.y + d.h * 0.5)
+    shadcn_parts::run_ms(t, 200.0)
+    match line() {
+      Some(l) => debug_assert(l.y > words.y + 12.0 && l.y < words.y + words.h + 4.0, "hover:underline under the words (underline-offset-4): \{l.y - words.y}")
+      None => debug_assert(false, "hovered, the link variant underlines its words\n\{shadcn_parts::dump(t)}")
+    }
+    debug_assert(word(t, "Docs").w == words.w, "and keeps its words")
+    let bad = word(t, "Bad")
+    let mut edge = 0L
+    for e in t.drawn() {
+      if e.h == 20.0 && e.x < bad.x && e.x + e.w > bad.x + bad.w && e.edge.0 == 1.0 {
+        edge = e.edge.1
+      }
+    }
+    debug_assert(edge == p.destructive, "aria-invalid:border-destructive")
+    match shadcn_parts::ring_on(t, shadcn_parts::need(t, "Bad", role=view::Role::Text)) {
+      Some((w, c)) => debug_assert(w == 3.0 && c == shadcn_tokens::alpha(p.destructive, if dark { 0.4 } else { 0.2 }), "aria-invalid:ring-destructive/20 (/40 dark)")
+      None => debug_assert(false, "the invalid ring\n\{shadcn_parts::dump(t)}")
+    }
+    shadcn_parts::assert_craft(t, "badge link hovered, invalid dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "avatar_group_overlaps_by_two_steps" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <AvatarGroup>
+        <Avatar label="one">
+          <AvatarFallback text="A" />
+        </Avatar>
+        <Avatar label="two">
+          <AvatarFallback text="B" />
+        </Avatar>
+      </AvatarGroup>
+    </ui::Col>
+  })
+  let a = shadcn_parts::need(t, "one", role=view::Role::Image)
+  let b = shadcn_parts::need(t, "two", role=view::Role::Image)
+  debug_assert(b.x == a.x + a.w - 8.0, "-space-x-2: \{b.x - a.x - a.w}")
+  t.dispose()
+}
+
+test "separator_decorative_reads_out_nothing_and_spans_what_holds_it" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(c : view::View) -> Unit {
+      // A column that lines what it holds up at its start: the separator spans it of itself (`w-full`).
+      c.width(Some(300.0)).lines_up(Some(view::Along::Start))
+      <Separator in={c} />
+    })
+  })
+  debug_assert(t.drawn_by_name("", role=view::Role::Separator) is None, "decorative (the default): no role")
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let line = all_grounded(t, p.border)
+  debug_assert(line.length() == 1 && line[0].w == 300.0 && line[0].h == 1.0, "w-full h-px\n\{shadcn_parts::dump(t)}")
+  t.dispose()
+}
+
+test "pieces_that_change_are_drawn_again" {
+  let linked = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} width={400.0}>
+      <Item label="it">
+        <ItemContent>
+          <ItemTitle text="Notes" />
+          <ItemDescription pieces_by=>{
+            if linked.get() {
+              [text_piece("Read "), link_piece("the notes", href="/notes"), text_piece(".")]
+            } else {
+              [text_piece("Read the notes.")]
+            }
+          } />
+        </ItemContent>
+      </Item>
+    </ui::Col>
+  })
+  debug_assert(t.drawn_by_name("the notes", role=view::Role::Link) is None, "no link yet")
+  linked.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(t.drawn_by_name("the notes", role=view::Role::Link) is Some(_), "the link comes with its piece\n\{shadcn_parts::dump(t)}")
+  debug_assert(word(t, "Read the notes.").runs.length() == 3, "the words in three pieces")
+  linked.set(false)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(t.drawn_by_name("the notes", role=view::Role::Link) is None, "and goes with it")
+  t.dispose()
+}
+
+test "avatar_image_made_inside_a_show_from_the_first" {
+  let on = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Avatar label="@c">
+        <ui::Show when=>{ on.get() }>
+          <AvatarImage src="face.png" />
+        </ui::Show>
+        <AvatarFallback text="CN" />
+      </Avatar>
+    </ui::Col>
+  }, images=[("face.png", 96, 96)])
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(shadcn_parts::words_node(t, "CN") is None, "made with its Show, no panic: the image shows")
+  on.set(false)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(shadcn_parts::words_node(t, "CN") is Some(_), "gone with it: the fallback")
+  on.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(shadcn_parts::words_node(t, "CN") is None, "and back")
+  t.dispose()
+}
+
+test "avatar_image_source_changing_inside_a_show" {
+  let src = signals::signal("face.png")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Avatar label="@c">
+        <ui::Show when=>{ true }>
+          <AvatarImage src_by=>{ src.get() } />
+        </ui::Show>
+        <AvatarFallback text="CN" />
+      </Avatar>
+    </ui::Col>
+  }, images=[("face.png", 96, 96)])
+  src.set("x.png")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(shadcn_parts::words_node(t, "CN") is Some(_), "a source that cannot be decoded: the fallback")
+  t.dispose()
+}
+
+test "badge_without_words_holds_no_empty_words" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Row in={root} pad={24.0}>
+      <Badge icon_start="badge-check" />
+    </ui::Row>
+  })
+  let mut badge : Option[view::Drawn] = None
+  for d in t.drawn() {
+    if d.h == 20.0 && d.radius == 10.0 {
+      badge = Some(d)
+    }
+  }
+  match badge {
+    Some(b) => debug_assert(b.w == 2.0 + 6.0 + 12.0 + 8.0, "pl-1.5, size-3, pr-2, no gap after the icon: \{b.w}")
+    None => debug_assert(false, "no badge\n\{shadcn_parts::dump(t)}")
+  }
+  t.dispose()
+}
+
+test "item_second_content_takes_what_it_needs" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} width={400.0}>
+      <Item label="file">
+        <ItemContent>
+          <ItemTitle text="document.pdf" />
+        </ItemContent>
+        <ItemContent>
+          <ItemTitle text="45%" />
+        </ItemContent>
+      </Item>
+    </ui::Col>
+  })
+  let name = word(t, "document.pdf")
+  let pct = word(t, "45%")
+  let item = shadcn_parts::need(t, "file", role=view::Role::ListItem)
+  debug_assert(pct.x + pct.w == item.x + item.w - 13.0, "the second content at the end, as wide as its words: \{item.x + item.w - pct.x - pct.w}")
+  debug_assert(name.x == item.x + 13.0, "the first takes the rest")
+  t.dispose()
+}
+
+test "pieces_follow_a_new_press_alone" {
+  let second = signals::signal(false)
+  let ran = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} width={400.0}>
+      <Alert>
+        <AlertDescription pieces_by=>{
+          let which = if second.get() { "second;" } else { "first;" }
+          [text_piece("See "), link_piece("the notes", href="/notes", on_press=fn() -> Unit { ran.v = ran.v + which })]
+        } />
+      </Alert>
+    </ui::Col>
+  })
+  t.click(view::Role::Link, label="the notes")
+  second.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  t.click(view::Role::Link, label="the notes")
+  debug_assert(ran.v == "first;second;", "the same words and href, a new press: it runs the new one: \{ran.v}")
+  t.dispose()
+}
+
+test "badge_ghost_hover_ground" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Row pad={24.0}>
+          <Badge text="Ghost" variant={.Ghost} />
+        </ui::Row>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let w = word(t, "Ghost")
+    let badge = fn() -> view::Drawn {
+      let mut found = w
+      for d in t.drawn() {
+        if d.h == 20.0 && d.x < w.x && d.x + d.w > w.x + w.w && d.words == "" {
+          found = d
+        }
+      }
+      found
+    }
+    debug_assert(badge().ground == 0L && w.ink == p.foreground, "no ground at rest, the foreground")
+    t.move_to(w.x + 2.0, w.y + 2.0)
+    shadcn_parts::run_ms(t, 300.0)
+    let want = if dark { shadcn_tokens::alpha(p.muted, 0.5) } else { p.muted }
+    debug_assert(badge().ground == want, "hover:bg-muted (dark:hover:bg-muted/50)\n\{shadcn_parts::dump(t)}")
+    debug_assert(word(t, "Ghost").ink == p.muted_foreground, "hover:text-muted-foreground")
+    shadcn_parts::assert_craft(t, "ghost badge hovered dark=\{dark}")
+    t.dispose()
+  }
+}

@@ -1,0 +1,277 @@
+// Avatar: shadcn/ui's `<Avatar size>` (Radix's) and its parts (`AvatarImage`, `AvatarFallback`, `AvatarBadge`,
+// `AvatarGroup`, `AvatarGroupCount`). A circle `size-8` (`sm` 6, `lg` 10) showing its image once the image is decoded,
+// its fallback (`bg-muted`, the muted foreground, `text-sm`, `text-xs` small) while it is not or where it cannot be, a
+// hairline of the border colour round it (`after:border`). A badge sits at its bottom right (`size-2.5`, the primary,
+// `ring-2` of the background), an icon in it but on a small one. A group overlaps its avatars (`-space-x-2`), each
+// ringed in the background (`ring-2`); its count is a muted circle the size of its avatars.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's avatar `size`.
+#derive(Eq)
+pub enum AvatarSize {
+  Default
+  Sm
+  Lg
+}
+
+/// The measures of `size` in `s`.
+pub fn avatar_size_of(s : shadcn_tokens::AvatarScale, size : AvatarSize) -> shadcn_tokens::AvatarSize {
+  match size {
+    AvatarSize::Default => s.md
+    AvatarSize::Sm => s.sm
+    AvatarSize::Lg => s.lg
+  }
+}
+
+/// What an avatar's parts read of it: its size, and whether its image shows.
+struct AvatarInfo {
+  size : AvatarSize
+  shown : signals::Signal[Bool]
+  /// Where a badge goes: the avatar itself, outside the circle's cut.
+  host : Option[view::View]
+}
+
+fn no_avatar() -> AvatarInfo {
+  AvatarInfo::{ size: AvatarSize::Default, shown: signals::signal(false), host: None }
+}
+
+fn same_avatar(a : AvatarInfo, b : AvatarInfo) -> Bool {
+  physical_equal(a.shown, b.shown) && a.size == b.size
+}
+
+let avatar_ctx : ui::Context[AvatarInfo] = ui::Context::new(no_avatar, same=same_avatar)
+
+/// What a group's count reads of it: whether it holds large and small avatars (`group-has-data-[size=lg]`).
+struct GroupInfo {
+  sizes : Option[(shadcn_parts::Holds, shadcn_parts::Holds)]
+}
+
+fn no_group() -> GroupInfo {
+  GroupInfo::{ sizes: None }
+}
+
+fn same_group(a : GroupInfo, b : GroupInfo) -> Bool {
+  match (a.sizes, b.sizes) {
+    (Some(x), Some(y)) => physical_equal(x.0, y.0)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let group_ctx : ui::Context[GroupInfo] = ui::Context::new(no_group, same=same_group)
+
+/// The size a group's count takes: large where a large avatar is in it, small where a small one is.
+fn group_size(v : view::View) -> AvatarSize {
+  match group_ctx.get(v).sizes {
+    Some((lg, sm)) => if lg.any() { AvatarSize::Lg } else if sm.any() { AvatarSize::Sm } else { AvatarSize::Default }
+    None => AvatarSize::Default
+  }
+}
+
+/// The ring a circle wears in a group (`ring-2 ring-background`), none outside one.
+fn group_ring(v : view::View) -> Unit {
+  let grouped = shadcn_parts::in_slot(v, slot_avatar_group)
+  v.ring(fn() -> (Double, Double, Int64) {
+    if grouped {
+      let t = shadcn_tokens::tokens(v)
+      (t.scale.surfaces.avatar.ring, 0.0, t.palette.background)
+    } else {
+      (0.0, 0.0, 0L)
+    }
+  })
+}
+
+/// An avatar in `parent` of `size`, its parts (`AvatarImage`, `AvatarFallback`, `AvatarBadge`) made by `content`.
+pub fn avatar_node(parent : view::View, content : (view::View) -> Unit, size~ : AvatarSize = AvatarSize::Default, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(a : view::View) -> Unit {
+    let shown = signals::signal(false)
+    avatar_ctx.provide_is(a, AvatarInfo::{ size, shown, host: Some(a) })
+    // Its size, for a group that holds it.
+    match size {
+      AvatarSize::Lg => shadcn_parts::mark(a, size_lg)
+      AvatarSize::Sm => shadcn_parts::mark(a, size_sm)
+      AvatarSize::Default => ()
+    }
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(a) }
+    let side = fn() -> Option[Double] { Some(avatar_size_of(t().scale.surfaces.avatar, size).side) }
+    a.width(side).height(side).shrink(0.0).radius(fn() -> Double { avatar_size_of(t().scale.surfaces.avatar, size).side * 0.5 })
+    group_ring(a)
+    a.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Image, label=label())) })
+    // The circle itself: what shows in it, cut round, the hairline over it.
+    a.box(fn(c : view::View) -> Unit {
+      c.over(true).clips(true).radius(fn() -> Double { avatar_size_of(t().scale.surfaces.avatar, size).side * 0.5 })
+      content(c)
+      c.box(fn(edge : view::View) -> Unit {
+        edge
+        .over(true)
+        .points(false)
+        .stacked(1)
+        .radius(fn() -> Double { avatar_size_of(t().scale.surfaces.avatar, size).side * 0.5 })
+        .edge(fn() -> (Double, Int64) { (t().scale.surfaces.avatar.edge, t().palette.border) })
+      })
+    })
+  })
+}
+
+/// The avatar's image from `src` (a file path, a URL, or a key handed to `ui::add_image`), covering the circle once it
+/// is decoded; till then, or where it cannot be, the fallback shows (and once it is, the fallback is let go of).
+pub fn avatar_image_node(parent : view::View, src : () -> String, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(i : view::View) -> Unit {
+    let info = avatar_ctx.untracked(i)
+    let ready = fn() -> Bool { src().length() > 0 && ui::image_state(src()) == 1 }
+    let side = fn() -> Double { avatar_size_of(shadcn_tokens::scale(i).surfaces.avatar, info.size).side }
+    // Drawn from the first (what draws it asks for its decode; till it is ready it draws nothing, the fallback shows),
+    // the fallback let go of once it is.
+    i.reacts(ready, fn(r : Bool) -> Unit { info.shown.set(r) })
+    // Gone, the fallback shows again.
+    i.owns(fn() -> Unit { info.shown.set(false) })
+    i
+    .over(true)
+    .points(false)
+    .radius(fn() -> Double { side() * 0.5 })
+    .image(fn() -> Option[(String, String, Int)] {
+      let s = src()
+      if s.length() == 0 { None } else { Some((s, "", (side() * shadcn_tokens::scale(i).surfaces.avatar.decode_scale).to_int())) }
+    })
+    .image_covers(true)
+    .image_fades(false)
+  })
+}
+
+/// The avatar's fallback: `text` (initials) on the muted colour, shown while its image is not.
+pub fn avatar_fallback_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(f : view::View) -> Unit {
+    let info = avatar_ctx.untracked(f)
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(f) }
+    f.over(true).points(false)
+    f.show(fn() -> Bool { !info.shown.get() }, fn(g : view::View) -> Unit {
+      let step = avatar_size_of(shadcn_tokens::tokens_now(g).scale.surfaces.avatar, info.size).text
+      g
+      .center()
+      .fills_across(true)
+      .grow(1.0)
+      .ground(fn() -> Int64 { t().palette.muted })
+      g.box(fn(w : view::View) -> Unit {
+        w.words(text, look=shadcn_parts::text_look(step)).ink(fn() -> Int64 { t().palette.muted_foreground }).shrink(0.0)
+      })
+    })
+  })
+}
+
+/// The avatar's badge at its bottom right: the primary, `ring-2` of the background, `icon` (a Lucide icon) in it but on
+/// a small avatar.
+pub fn avatar_badge_node(parent : view::View, icon? : String, loc~ : String = "") -> view::View {
+  // Made where it is said (a mark that holds nothing), drawn on the avatar itself, outside the circle's cut, however
+  // deep it is said, and let go with that mark.
+  parent.box(loc=loc, fn(mark : view::View) -> Unit {
+    mark.width(Some(0.0)).height(Some(0.0)).points(false).over(true)
+    let info = avatar_ctx.untracked(mark)
+    let host = match info.host {
+      Some(h) => h
+      None => mark
+    }
+    host.box(fn(b : view::View) -> Unit {
+      b.lives_with(mark)
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(b) }
+      let m = avatar_size_of(shadcn_tokens::tokens_now(b).scale.surfaces.avatar, info.size)
+      let side = fn() -> Option[Double] { Some(avatar_size_of(t().scale.surfaces.avatar, info.size).badge) }
+      b
+      .over(true, edges=(None, None, Some(0.0), Some(0.0)))
+      .stacked(2)
+      .points(false)
+      .center()
+      .width(side)
+      .height(side)
+      .radius(fn() -> Double { avatar_size_of(t().scale.surfaces.avatar, info.size).badge * 0.5 })
+      .ground(fn() -> Int64 { t().palette.primary })
+      .ring(fn() -> (Double, Double, Int64) { (t().scale.surfaces.avatar.ring, 0.0, t().palette.background) })
+      match icon {
+        Some(name) if m.badge_icon > 0.0 => {
+          icon_node(b, name, m.badge_icon, fn() -> Int64 { t().palette.primary_foreground })
+          ()
+        }
+        _ => ()
+      }
+    })
+  })
+}
+
+/// Avatars overlapping in a row (`-space-x-2`), each ringed in the background.
+pub fn avatar_group_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(g : view::View) -> Unit {
+    shadcn_parts::slot(g, slot_avatar_group)
+    let lg = shadcn_parts::holds(g, size_lg)
+    let sm = shadcn_parts::holds(g, size_sm)
+    group_ctx.provide_is(g, GroupInfo::{ sizes: Some((lg, sm)) })
+    g.row(true).lines_up(Some(view::Along::Middle)).shrink(0.0).gap(fn() -> Double { -shadcn_tokens::scale(g).surfaces.avatar.overlap })
+    content(g)
+  })
+}
+
+/// The group's count: `text` (`+3`) or `icon` on a muted circle the size of the group's avatars, ringed as they are.
+pub fn avatar_group_count_node(parent : view::View, text : () -> String, icon? : String, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(c : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(c) }
+    let m = fn() -> shadcn_tokens::AvatarSize { avatar_size_of(t().scale.surfaces.avatar, group_size(c)) }
+    let side = fn() -> Option[Double] { Some(m().side) }
+    c
+    .center()
+    .shrink(0.0)
+    .width(side)
+    .height(side)
+    .radius(fn() -> Double { m().side * 0.5 })
+    .ground(fn() -> Int64 { t().palette.muted })
+    group_ring(c)
+    let ink = fn() -> Int64 { t().palette.muted_foreground }
+    match icon {
+      Some(name) => {
+        c.pick(fn() -> AvatarSize { group_size(c) }, fn(box : view::View, s : AvatarSize) -> Unit {
+          icon_node(box, name, avatar_size_of(shadcn_tokens::tokens_now(box).scale.surfaces.avatar, s).count_icon, ink)
+          ()
+        })
+        ()
+      }
+      None => {
+        c.box(fn(w : view::View) -> Unit {
+          w.words(text, look=shadcn_parts::text_look(shadcn_tokens::tokens_now(w).scale.text_sm)).ink(ink).shrink(0.0)
+        })
+      }
+    }
+    c.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Text, label=text())) })
+  })
+}
+
+/// `<Avatar size={.Lg} label="@shadcn">…</Avatar>`.
+pub fn Avatar(parent : view::View, size~ : AvatarSize = .Default, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  avatar_node(parent, children_of(children), size=size, label=shadcn_parts::live_getter(label, label_by), loc=loc)
+}
+
+/// `<AvatarImage src="https://github.com/shadcn.png" />`.
+pub fn AvatarImage(parent : view::View, into src~ : view::Live[String] = .Is(""), src_by? : () -> String, loc~ : String = "") -> view::View {
+  avatar_image_node(parent, shadcn_parts::live_getter(src, src_by), loc=loc)
+}
+
+/// `<AvatarFallback text="CN" />`.
+pub fn AvatarFallback(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  avatar_fallback_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<AvatarBadge />`, `<AvatarBadge icon="plus" />`.
+pub fn AvatarBadge(parent : view::View, icon? : String, loc~ : String = "") -> view::View {
+  avatar_badge_node(parent, icon?=icon, loc=loc)
+}
+
+/// `<AvatarGroup>…</AvatarGroup>`.
+pub fn AvatarGroup(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  avatar_group_node(parent, children_of(children), loc=loc)
+}
+
+/// `<AvatarGroupCount text="+3" />`, `<AvatarGroupCount icon="plus" text="More" />`.
+pub fn AvatarGroupCount(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, icon? : String, loc~ : String = "") -> view::View {
+  avatar_group_count_node(parent, shadcn_parts::live_getter(text, text_by), icon?=icon, loc=loc)
+}

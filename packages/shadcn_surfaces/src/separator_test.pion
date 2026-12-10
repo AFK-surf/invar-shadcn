@@ -1,0 +1,44 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+fn separators(root : view::View, dark : Bool) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={16.0} width={320.0}>
+      <ui::Text text="shadcn/ui" />
+      <Separator />
+      <ui::Row gap={16.0} height={20.0}>
+        <ui::Text text="Blog" />
+        <Separator orientation={.Vertical} decorative={false} />
+        <ui::Text text="Docs" />
+      </ui::Row>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+test "separator_horizontal_and_vertical_light_and_dark" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { separators(root, dark) })
+    shadcn_parts::assert_craft(t, "separators dark=\{dark}")
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let lines : Array[view::Drawn] = []
+    for d in t.drawn() {
+      if d.ground == p.border {
+        lines.push(d)
+      }
+    }
+    debug_assert(lines.length() == 2, "two hairlines\n\{shadcn_parts::dump(t)}")
+    let h = lines[0]
+    debug_assert(h.h == 1.0 && h.w == 272.0, "h-px w-full: \{h.w}x\{h.h}")
+    let v = lines[1]
+    debug_assert(v.w == 1.0 && v.h == 20.0, "w-px self-stretch in an h-5 row: \{v.w}x\{v.h}")
+    let blog = match shadcn_parts::words_node(t, "Blog") {
+      Some(d) => d
+      None => h
+    }
+    debug_assert(v.x == blog.x + blog.w + 16.0, "gap-4 either side")
+    debug_assert(t.drawn_by_name("", role=view::Role::Separator) is Some(_), "decorative={false} reads out as a separator")
+    t.dispose()
+  }
+}
