@@ -42,24 +42,23 @@ fn Layer(
   haspopup~ : Bool = false,
   expanded? : () -> Bool,
   label~ : String = "",
-  bound? : signals::Ref[Option[view::View]],
+  made? : signals::Ref[Option[shadcn_parts::TriggerSlot]],
   children~ : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
+  let slot = shadcn_parts::TriggerSlot::new(
+    on_press=fn() -> Unit { ran.v = ran.v + name + ";" },
+    haspopup~,
+    expanded?=expanded,
+    disabled=fn() -> Bool { off.get() },
+  )
+  match made {
+    Some(r) => r.v = Some(slot)
+    None => ()
+  }
   shadcn_parts::trigger_node(
     parent,
-    shadcn_parts::TriggerSlot::new(
-      bind=fn(v : view::View) -> Unit {
-        match bound {
-          Some(r) => r.v = Some(v)
-          None => ()
-        }
-      },
-      on_press=fn() -> Unit { ran.v = ran.v + name + ";" },
-      haspopup~,
-      expanded?=expanded,
-      disabled=fn() -> Bool { off.get() },
-    ),
+    slot,
     children,
     label=fn() -> String { label },
     loc=loc,
@@ -71,7 +70,7 @@ test "a_trigger_in_a_trigger_is_one_control_that_runs_every_slot_from_the_innerm
   let outer_off = signals::signal(false)
   let inner_off = signals::signal(false)
   let outer : signals::Ref[Option[view::View]] = signals::ref_new(None)
-  let bound : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let made : signals::Ref[Option[shadcn_parts::TriggerSlot]] = signals::ref_new(None)
   let open = signals::signal(false)
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     root.box(fn(col : view::View) -> Unit {
@@ -79,7 +78,7 @@ test "a_trigger_in_a_trigger_is_one_control_that_runs_every_slot_from_the_innerm
       button_node(col, fn() -> String { "Before" }, fn() { () })
       outer.v = Some(
         Layer(col, name="tooltip", ran~, off=outer_off, children=fn(o : view::View) -> Unit {
-          Layer(o, name="dialog", ran~, off=inner_off, haspopup=true, expanded=fn() -> Bool { open.get() }, bound~, children=fn(i : view::View) -> Unit {
+          Layer(o, name="dialog", ran~, off=inner_off, haspopup=true, expanded=fn() -> Bool { open.get() }, made~, children=fn(i : view::View) -> Unit {
             button_node(i, fn() -> String { "Open" }, fn() { ran.v = ran.v + "button;" }, variant=fn() -> ButtonVariant { .Ghost })
           })
         }),
@@ -90,11 +89,16 @@ test "a_trigger_in_a_trigger_is_one_control_that_runs_every_slot_from_the_innerm
   t.frame()
   debug_assert(all_buttons(t) == 3 && buttons_called(t, "Open") == 1, "one control for both triggers: \{all_buttons(t)}")
   debug_assert(
-    match (outer.v, bound.v) {
+    match (outer.v, signals::untracked(fn() -> Option[view::View] {
+      match made.v {
+        Some(sl) => sl.node()
+        None => None
+      }
+    })) {
       (Some(o), Some(b)) => o.id() == b.id()
       _ => false
     },
-    "the inner slot bound to the outer trigger's node",
+    "the inner slot's control: the outer trigger's node",
   )
   let first = tab_to(t, 1)
   let second = tab_to(t, 1)

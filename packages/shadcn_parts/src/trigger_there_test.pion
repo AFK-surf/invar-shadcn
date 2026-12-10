@@ -1,13 +1,96 @@
-// What a slot's `bind` hangs on the control's node holds while the slot's trigger is there (`TriggerSlot::there`): a
-// trigger made in another binds to the outermost trigger's node, which lives on when the inner trigger goes.
+// What an owner says on its slot (a key, a context press, a `headless` function attached) acts while the slot's
+// trigger is there, and nothing of it piles up on the control as a trigger made in another comes and goes.
 
+import "headless"
 import "signals"
 import "ui"
 import "view"
 
-test "a_hover_an_inner_trigger_binds_stops_as_the_inner_trigger_goes" {
+fn key_slot(name : String, ran : signals::Ref[String], takes : Int) -> TriggerSlot {
+  TriggerSlot::new(on_press=fn() -> Unit { () }, on_key=fn(k : view::Key) -> Bool {
+    ran.v = ran.v + name + ":" + k.code.to_string() + ";"
+    k.code == takes
+  })
+}
+
+test "nested_triggers_take_a_key_from_the_innermost_slot_out" {
+  let ran = signals::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      trigger_node(col, key_slot("outer", ran, ui::key_code_down), fn(o : view::View) -> Unit {
+        trigger_node(o, key_slot("inner", ran, ui::key_code_up), fn(i : view::View) -> Unit {
+          i.box(fn(w : view::View) -> Unit { w.width(96.0).height(32.0).words("Menu") })
+        })
+      })
+    })
+  })
+  t.frame()
+  t.tab()
+  t.frame()
+  t.key(ui::key_code_up)
+  run_ms(t, 50.0)
+  let up = "inner:\{ui::key_code_up};"
+  debug_assert(ran.v == up, "the inner slot takes it, the outer never asked: \{ran.v}")
+  ran.v = ""
+  t.key(ui::key_code_down)
+  run_ms(t, 50.0)
+  let down = "inner:\{ui::key_code_down};outer:\{ui::key_code_down};"
+  debug_assert(ran.v == down, "the inner first, then the outer, which takes it: \{ran.v}")
+  t.dispose()
+}
+
+test "a_trigger_made_in_another_a_hundred_times_leaves_nothing_on_the_control" {
   let shown = signals::signal(true)
-  let hovered = signals::signal(false)
+  let control : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let ran = signals::ref_new("")
+  let outer = key_slot("outer", ran, ui::key_code_down)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      control.v = Some(
+        trigger_node(col, outer, fn(o : view::View) -> Unit {
+          o.box(fn(w : view::View) -> Unit { w.width(96.0).height(32.0).words("Menu") })
+          o.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+            trigger_node(
+              s,
+              TriggerSlot::new(on_key=fn(_k : view::Key) -> Bool { false }, on_menu=fn(_m : view::Menu) -> Unit { () }),
+              fn(_i : view::View) -> Unit { () },
+            )
+          }, at_once=true)
+        }),
+      )
+    })
+  })
+  t.frame()
+  let owned = fn() -> Int {
+    match control.v {
+      Some(c) => c.owned_count()
+      None => -1
+    }
+  }
+  // (one round first: what a first showing makes once, the tree's own, is not counted)
+  shown.set(false)
+  run_ms(t, 20.0)
+  shown.set(true)
+  run_ms(t, 20.0)
+  let owned0 = owned()
+  let nodes0 = signals::live_node_count()
+  for _i in 0..<100 {
+    shown.set(false)
+    run_ms(t, 20.0)
+    shown.set(true)
+    run_ms(t, 20.0)
+  }
+  debug_assert(owned() == owned0, "nothing more kept by the control: \{owned0} then \{owned()}")
+  debug_assert(signals::live_node_count() <= nodes0, "no more reactive nodes: \{nodes0} then \{signals::live_node_count()}")
+  t.dispose()
+}
+
+test "a_slot_whose_trigger_has_gone_takes_no_key_and_reads_nothing" {
+  let shown = signals::signal(true)
+  let ran = signals::ref_new("")
+  let inner = key_slot("inner", ran, ui::key_code_up)
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     root.box(fn(col : view::View) -> Unit {
       col.padding((24.0, 24.0, 24.0, 24.0))
@@ -15,24 +98,9 @@ test "a_hover_an_inner_trigger_binds_stops_as_the_inner_trigger_goes" {
         col,
         TriggerSlot::new(on_press=fn() -> Unit { () }),
         fn(o : view::View) -> Unit {
-          o.box(fn(w : view::View) -> Unit { w.width(120.0).height(36.0).words("Hover me") })
+          o.box(fn(w : view::View) -> Unit { w.width(96.0).height(32.0).words("Menu") })
           o.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
-            let made : signals::Ref[Option[TriggerSlot]] = signals::ref_new(None)
-            let slot = TriggerSlot::new(bind=fn(v : view::View) -> Unit {
-              v.reacts(
-                fn() -> Bool {
-                  v.pointed() &&
-                  (match made.v {
-                    Some(m) => m.there()
-                    None => false
-                  })
-                },
-                fn(p : Bool) -> Unit { hovered.set(p) },
-                at_start=false,
-              )
-            })
-            made.v = Some(slot)
-            trigger_node(s, slot, fn(_i : view::View) -> Unit { () })
+            trigger_node(s, inner, fn(_i : view::View) -> Unit { () })
           }, at_once=true)
         },
         label=fn() -> String { "Outer" },
@@ -41,127 +109,70 @@ test "a_hover_an_inner_trigger_binds_stops_as_the_inner_trigger_goes" {
   })
   t.frame()
   let o = need(t, "Outer")
-  let hover = fn(on : Bool) -> Bool {
-    if on {
+  t.move_to(o.x + o.w * 0.5, o.y + o.h * 0.5)
+  run_ms(t, 50.0)
+  debug_assert(inner.hovered() && inner.node() is Some(_), "there: it reads the control, hovered")
+  shown.set(false)
+  run_ms(t, 50.0)
+  debug_assert(!inner.hovered() && inner.node() is None, "gone: it reads nothing")
+  t.tab()
+  t.frame()
+  t.key(ui::key_code_up)
+  run_ms(t, 50.0)
+  debug_assert(ran.v == "", "gone: its key not asked: \{ran.v}")
+  t.dispose()
+}
+
+test "a_tooltip_attached_by_an_inner_trigger_shows_no_more_once_it_goes" {
+  // `attach`: a `headless` tooltip watches the control; disabled by the slot's trigger being there, it shows nothing
+  // once that has gone (what it hangs stays on the control, doing nothing, till `headless` takes an owner).
+  for leave in [false, true] {
+    let shown = signals::signal(true)
+    let tip : signals::Signal[Option[Int]] = signals::signal(None)
+    let group = headless::TooltipGroup::new(fn() -> Option[Int] { tip.get() }, fn(k : Option[Int]) -> Unit { tip.set(k) }, open_delay_ms=100.0)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      root.box(fn(col : view::View) -> Unit {
+        col.padding((24.0, 24.0, 24.0, 24.0))
+        trigger_node(
+          col,
+          TriggerSlot::new(on_press=fn() -> Unit { () }),
+          fn(o : view::View) -> Unit {
+            o.box(fn(w : view::View) -> Unit { w.width(96.0).height(32.0).words("Hover me") })
+            o.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+              let slot = TriggerSlot::new(attach=fn(control : view::View, _owner : view::View, here : () -> Bool) -> Unit {
+                group.trigger(control, 1, disabled=fn() -> Bool { !here() })
+              })
+              trigger_node(s, slot, fn(_i : view::View) -> Unit { () })
+            }, at_once=!leave, leave=if leave { 300.0 } else { 0.0 })
+          },
+          label=fn() -> String { "Outer" },
+        )
+      })
+    })
+    t.frame()
+    let o = need(t, "Outer")
+    let hover = fn() -> Option[Int] {
       t.move_to(o.x + o.w * 0.5, o.y + o.h * 0.5)
-    } else {
+      run_ms(t, 300.0)
+      let now = tip.get()
       t.move_to(1.0, 1.0)
+      run_ms(t, 300.0)
+      now
     }
-    run_ms(t, 50.0)
-    hovered.get()
+    debug_assert(hover() == Some(1), "there: hovering the control shows its tip (leave \{leave})")
+    if leave {
+      view::transition(fn() { shown.set(false) })
+      t.frame(ms=16.0)
+      t.move_to(o.x + o.w * 0.5, o.y + o.h * 0.5)
+      run_ms(t, 200.0)
+      debug_assert(tip.get() is None, "on its way out: no tip")
+      t.move_to(1.0, 1.0)
+      run_ms(t, 400.0)
+    } else {
+      shown.set(false)
+      run_ms(t, 50.0)
+    }
+    debug_assert(hover() is None, "gone: hovering the control shows nothing (leave \{leave})")
+    t.dispose()
   }
-  debug_assert(hover(true) && !hover(false), "the inner trigger there: the hover it bound follows the pointer")
-  shown.set(false)
-  run_ms(t, 50.0)
-  debug_assert(!hover(true), "the inner trigger gone: its hover with it")
-  debug_assert(!hover(false), "away")
-  shown.set(true)
-  run_ms(t, 50.0)
-  debug_assert(hover(true), "made again: bound again")
-  t.dispose()
-}
-
-test "a_key_an_inner_trigger_binds_stops_as_the_inner_trigger_goes" {
-  // A handler hung on the control's node (a menu's ↓) is the node's, not the inner trigger's: it stays when the inner
-  // trigger goes, and acts only while its slot is there.
-  let shown = signals::signal(true)
-  let downs = signals::ref_new(0)
-  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
-    root.box(fn(col : view::View) -> Unit {
-      col.padding((24.0, 24.0, 24.0, 24.0))
-      trigger_node(
-        col,
-        TriggerSlot::new(on_press=fn() -> Unit { () }),
-        fn(o : view::View) -> Unit {
-          o.box(fn(w : view::View) -> Unit { w.width(120.0).height(36.0).words("Menu") })
-          o.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
-            let made : signals::Ref[Option[TriggerSlot]] = signals::ref_new(None)
-            let slot = TriggerSlot::new(bind=fn(v : view::View) -> Unit {
-              v.on_focused_key(fn(k : view::Key) -> Bool {
-                let there = match made.v {
-                  Some(m) => m.there()
-                  None => false
-                }
-                if there && k.code == ui::key_code_down {
-                  downs.v = downs.v + 1
-                  return true
-                }
-                false
-              })
-            })
-            made.v = Some(slot)
-            trigger_node(s, slot, fn(_i : view::View) -> Unit { () })
-          }, at_once=true)
-        },
-        label=fn() -> String { "Outer" },
-      )
-    })
-  })
-  t.frame()
-  t.tab()
-  t.frame()
-  t.key(ui::key_code_down)
-  run_ms(t, 50.0)
-  debug_assert(downs.v == 1, "the inner trigger there: its key acts: \{downs.v}")
-  shown.set(false)
-  run_ms(t, 50.0)
-  t.key(ui::key_code_down)
-  run_ms(t, 50.0)
-  debug_assert(downs.v == 1, "the inner trigger gone: its key with it: \{downs.v}")
-  shown.set(true)
-  run_ms(t, 50.0)
-  t.key(ui::key_code_down)
-  run_ms(t, 50.0)
-  debug_assert(downs.v == 2, "made again: one key acting, the new one's: \{downs.v}")
-  t.dispose()
-}
-
-test "a_key_an_inner_trigger_binds_stops_as_the_inner_trigger_starts_leaving" {
-  // On its way out, the inner trigger is no longer there.
-  let shown = signals::signal(true)
-  let downs = signals::ref_new(0)
-  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
-    root.box(fn(col : view::View) -> Unit {
-      col.padding((24.0, 24.0, 24.0, 24.0))
-      trigger_node(
-        col,
-        TriggerSlot::new(on_press=fn() -> Unit { () }),
-        fn(o : view::View) -> Unit {
-          o.box(fn(w : view::View) -> Unit { w.width(120.0).height(36.0).words("Menu") })
-          o.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
-            let made : signals::Ref[Option[TriggerSlot]] = signals::ref_new(None)
-            let slot = TriggerSlot::new(bind=fn(v : view::View) -> Unit {
-              v.on_focused_key(fn(k : view::Key) -> Bool {
-                let there = match made.v {
-                  Some(m) => m.there()
-                  None => false
-                }
-                if there && k.code == ui::key_code_down {
-                  downs.v = downs.v + 1
-                  return true
-                }
-                false
-              })
-            })
-            made.v = Some(slot)
-            trigger_node(s, slot, fn(_i : view::View) -> Unit { () })
-          }, leave=300.0)
-        },
-        label=fn() -> String { "Outer" },
-      )
-    })
-  })
-  t.frame()
-  t.tab()
-  t.frame()
-  t.key(ui::key_code_down)
-  run_ms(t, 50.0)
-  debug_assert(downs.v == 1, "the inner trigger there: its key acts: \{downs.v}")
-  view::transition(fn() { shown.set(false) })
-  t.frame(ms=16.0)
-  t.key(ui::key_code_down)
-  t.frame(ms=16.0)
-  debug_assert(downs.v == 1, "on its way out: its key no longer acts: \{downs.v}")
-  run_ms(t, 400.0)
-  t.dispose()
 }

@@ -21,7 +21,7 @@ struct DialogInfo {
   set_open : (Bool) -> Unit
   title : signals::Signal[String]
   description : signals::Signal[String]
-  trigger : signals::Ref[Option[(view::View, () -> Bool)]]
+  trigger : signals::Ref[Option[shadcn_parts::TriggerSlot]]
   panel : signals::Signal[Option[view::NodeId]]
 }
 
@@ -86,16 +86,9 @@ pub fn dialog_node(
 /// the trigger is.
 pub fn dialog_trigger_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
   let info = dialog_ctx.untracked(parent)
-  // (the control it gives the focus back to: while this trigger is there, as a trigger made in another lives on)
-  let made : signals::Ref[Option[shadcn_parts::TriggerSlot]] = signals::ref_new(None)
-  let there = fn() -> Bool {
-    match made.v {
-      Some(s) => s.there()
-      None => false
-    }
-  }
-  let slot = shadcn_parts::TriggerSlot::new(bind=fn(v : view::View) -> Unit { info.trigger.v = Some((v, there)) }, on_press=fn() -> Unit { (info.set_open)(true) }, expanded=info.open, controls=fn() -> Option[view::NodeId] { info.panel.get() }, haspopup=true)
-  made.v = Some(slot)
+  let slot = shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit { (info.set_open)(true) }, expanded=info.open, controls=fn() -> Option[view::NodeId] { info.panel.get() }, haspopup=true)
+  // (what the focus goes back to: the control, read through the slot as the dialog opens)
+  info.trigger.v = Some(slot)
   shadcn_parts::trigger_node(
     parent,
     slot,
@@ -185,7 +178,7 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
           },
           description=fn() -> String { info.description.get() },
           return_focus?=match info.trigger.v {
-            Some((v, there)) => if signals::untracked(there) { Some(v) } else { None }
+            Some(s) => signals::untracked(fn() -> Option[view::View] { s.node() })
             None => None
           },
           loc=loc,

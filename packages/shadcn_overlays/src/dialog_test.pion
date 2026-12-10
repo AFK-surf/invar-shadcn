@@ -454,3 +454,41 @@ test "a_dialog_trigger_is_read_out_expanded_and_controlling_the_dialog" {
   debug_assert(what == Some(view::Role::Dialog), "and controlling the dialog")
   t.dispose()
 }
+
+test "a_dialog_whose_trigger_goes_while_it_is_open_gives_the_focus_back_to_the_control" {
+  // The dialog's trigger made in another trigger (a Tooltip's, say), hidden while the dialog is open: the control (the
+  // outer trigger's node) is still there, and the focus goes back to it as the dialog closes.
+  let shown = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0)).gap(12.0)
+      dialog_node(col, fn(d : view::View) -> Unit {
+        shadcn_parts::trigger_node(
+          d,
+          shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit { () }),
+          fn(o : view::View) -> Unit {
+            o.box(fn(w : view::View) -> Unit { w.width(96.0).height(32.0).words("Words") })
+            o.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+              dialog_trigger_node(s, fn(_i : view::View) -> Unit { () })
+            }, at_once=true)
+          },
+          label=fn() -> String { "Outer" },
+        )
+        dialog_content_node(d, fn(c : view::View) -> Unit {
+          shadcn_actions::button_node(c, fn() -> String { "Inside" }, fn() -> Unit { () })
+        }, show_close_button=false)
+      })
+    })
+  }, w=1024.0, h=768.0)
+  t.frame()
+  t.click(view::Role::Button, label="Outer")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_some(), "the outer control opens the dialog its inner trigger is of")
+  shown.set(false)
+  shadcn_parts::run_ms(t, 50.0)
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_none(), "Escape closes it")
+  debug_assert(focused_label(t) == "Outer", "the focus back on the control: \{focused_label(t)}")
+  t.dispose()
+}

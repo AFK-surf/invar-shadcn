@@ -1,7 +1,9 @@
 // What a component's trigger (`DialogTrigger`, `PopoverTrigger`, `TooltipTrigger`, ...) or close (`DialogClose`)
 // is: shadcn's `asChild`, Invar's way. The trigger's own node is the one control (a `headless::button` in it): it takes
-// the keys' focus and the presses, is read out (as its `label`, else the words of what it holds), and is the node the
-// component's behaviour is bound to (`bind`: an anchor, a hover, a key, a context press), once. What it holds only
+// the keys' focus and the presses, is read out (as its `label`, else the words of what it holds). Its owner touches
+// that node not: it says on the slot what the trigger does (a press, a key, a context press) and reads the control
+// through it (`node()`, `hovered()`, `pressed()`, `focus_shown()`), all of it the slot's while its trigger is there;
+// `attach` alone hangs something on the control, for a `headless` function that asks for a node. What it holds only
 // draws: a pressable part made in it (`pressable`: a Button, a Badge, ...) makes no control of its own and draws from
 // the trigger's state (hovered, held, the keys' focus, disabled, expanded, `haspopup`); its own `on_press` runs as the
 // trigger is pressed, before the slot's. One pressable part a trigger, as Radix's `asChild` takes one child; where
@@ -13,7 +15,8 @@
 // what is held, then the slots from the innermost out (a child's handler before its slot's); disabled if any slot or
 // held part says so; `haspopup` if any slot says so; expanded while any slot's `expanded` says so (a Tooltip round a
 // Dialog's trigger: read out as the Dialog is open); called by the outermost `label` said, else the next one in, else
-// the words of what it holds. Every slot's `bind` is given the outermost trigger's node.
+// the words of what it holds; a key goes to the slots' `on_key` from the innermost out till one takes it, a context
+// press to their `on_menu`. A slot whose trigger has gone (or is on its way out) takes part in none of it.
 
 import "collections"
 import "headless"
@@ -21,41 +24,61 @@ import "signals"
 import "ui"
 import "view"
 
-/// A trigger's slot: what a press does and says, and what its owner binds to the trigger.
+/// A trigger's slot: what a press, a key and a context press do, what it says, and the control as its owner reads it.
 pub struct TriggerSlot {
-  bind : (view::View) -> Unit
   on_press : Option[() -> Unit]
   expanded : Option[() -> Bool]
   controls : Option[() -> Option[view::NodeId]]
   haspopup : Bool
   disabled : () -> Bool
+  on_key : Option[(view::Key) -> Bool]
+  on_menu : Option[(view::Menu) -> Unit]
+  attach : Option[(view::View, view::View, () -> Bool) -> Unit]
   made : signals::Ref[Option[view::View]]
+  control : signals::Ref[Option[view::View]]
   told : signals::Signal[Int]
 }
 
-/// A slot: `bind` is given the trigger's node once it is made; `on_press` runs when it is pressed (after what it holds
-/// runs its own); `expanded`, where given, is what it opens being open (`aria-expanded`), and `controls` the node of
-/// what it opens while there is one (`aria-controls`); `haspopup`: what it opens is a popup (a dialog, a menu, a
-/// popover: Radix's `aria-haspopup`), so what it holds is not nudged down as it is pressed
-/// (`active:not-aria-[haspopup]:translate-y-px`); `disabled`: while it says so, the trigger is disabled (read out
-/// disabled, out of the keys' way, pressing nothing), what it holds drawn so (Radix puts a disabled Collapsible's
-/// `disabled` on its trigger). What `bind` hangs on the node it is given (a hover, a key, a context press, an anchor)
-/// holds while `there()` says so: in a trigger made in another, that node is the outermost trigger's, which lives on
-/// when this one goes.
+/// A slot: `on_press` runs when it is pressed (after what it holds runs its own); `expanded`, where given, is what it
+/// opens being open (`aria-expanded`), and `controls` the node of what it opens while there is one (`aria-controls`);
+/// `haspopup`: what it opens is a popup (a dialog, a menu, a popover: Radix's `aria-haspopup`), so what it holds is
+/// not nudged down as it is pressed (`active:not-aria-[haspopup]:translate-y-px`); `disabled`: while it says so, the
+/// trigger is disabled (read out disabled, out of the keys' way, pressing nothing), what it holds drawn so (Radix puts
+/// a disabled Collapsible's `disabled` on its trigger). `on_key`: a key while the control has the keys' focus, true
+/// where it takes it; `on_menu`: a context press on it (a right click, a long press), never while it is disabled.
+///
+/// `attach` is the one way to hang something on the control's node, and only for a `headless` function that asks for
+/// a node to watch (`TooltipGroup::trigger`, `HoverCard::trigger`): given the control, the slot's own trigger node (its
+/// owner: what goes with the slot) and whether the slot's trigger is there, which what it hangs is to be disabled by.
+/// What it hangs stays on the control till that goes: a trigger made in another and made again and again leaves one
+/// more there each time (doing nothing), till those functions take an owner of their own.
 pub fn TriggerSlot::new(
-  bind~ : (view::View) -> Unit = fn(_v : view::View) -> Unit { () },
   on_press? : () -> Unit,
   expanded? : () -> Bool,
   controls? : () -> Option[view::NodeId],
   haspopup~ : Bool = false,
   disabled~ : () -> Bool = fn() -> Bool { false },
+  on_key? : (view::Key) -> Bool,
+  on_menu? : (view::Menu) -> Unit,
+  attach? : (view::View, view::View, () -> Bool) -> Unit,
 ) -> TriggerSlot {
-  TriggerSlot::{ bind, on_press, expanded, controls, haspopup, disabled, made: signals::ref_new(None), told: signals::signal(0) }
+  TriggerSlot::{
+    on_press,
+    expanded,
+    controls,
+    haspopup,
+    disabled,
+    on_key,
+    on_menu,
+    attach,
+    made: signals::ref_new(None),
+    control: signals::ref_new(None),
+    told: signals::signal(0),
+  }
 }
 
-/// Whether the trigger made with this slot is there: made, not let go, not on its way out (followed). What `bind`
-/// hangs on the control's node acts only while it says so (the control outlives a trigger made in another).
-pub fn TriggerSlot::there(self : TriggerSlot) -> Bool {
+/// Whether the trigger made with this slot is there: made, not let go, not on its way out (followed).
+fn TriggerSlot::here(self : TriggerSlot) -> Bool {
   self.told.get()
   match self.made.v {
     Some(b) => b.alive() && !b.leaving()
@@ -63,9 +86,42 @@ pub fn TriggerSlot::there(self : TriggerSlot) -> Bool {
   }
 }
 
-/// The slot's trigger is `b`, for as long as `b` lives.
-fn TriggerSlot::made_as(self : TriggerSlot, b : view::View) -> Unit {
+/// The control while the slot's trigger is there (the outermost trigger's node, for one made in another): what is
+/// placed beside it, what the focus goes back to; None while it is not (followed).
+pub fn TriggerSlot::node(self : TriggerSlot) -> Option[view::View] {
+  if self.here() {
+    self.control.v
+  } else {
+    None
+  }
+}
+
+fn TriggerSlot::reads(self : TriggerSlot, f : (view::View) -> Bool) -> Bool {
+  match self.node() {
+    Some(c) => f(c)
+    None => false
+  }
+}
+
+/// Whether the pointer is over the control (false while the slot's trigger is not there).
+pub fn TriggerSlot::hovered(self : TriggerSlot) -> Bool {
+  self.reads(fn(c : view::View) -> Bool { c.pointed() })
+}
+
+/// Whether the control is held down (false while the slot's trigger is not there).
+pub fn TriggerSlot::pressed(self : TriggerSlot) -> Bool {
+  self.reads(fn(c : view::View) -> Bool { c.press_shown() })
+}
+
+/// Whether the control has the keys' focus, shown (false while the slot's trigger is not there).
+pub fn TriggerSlot::focus_shown(self : TriggerSlot) -> Bool {
+  self.reads(fn(c : view::View) -> Bool { c.focus_shown() })
+}
+
+/// The slot's trigger is `b`, its control `control`, for as long as `b` lives; what it attaches, attached.
+fn TriggerSlot::made_as(self : TriggerSlot, b : view::View, control : view::View) -> Unit {
   self.made.v = Some(b)
+  self.control.v = Some(control)
   self.told.set(self.told.untracked() + 1)
   b.owns(fn() -> Unit {
     match self.made.v {
@@ -76,6 +132,14 @@ fn TriggerSlot::made_as(self : TriggerSlot, b : view::View) -> Unit {
       _ => ()
     }
   })
+}
+
+/// What the slot attaches to `control`, its owner `b`.
+fn TriggerSlot::attach_to(self : TriggerSlot, control : view::View, b : view::View) -> Unit {
+  match self.attach {
+    Some(f) => f(control, b, fn() -> Bool { self.here() })
+    None => ()
+  }
 }
 
 /// What a pressable part's look reads of it: hovered, held, the keys' focus shown, whether what it opens is open
@@ -316,25 +380,26 @@ pub fn pressable(
 /// A trigger in `parent` (`XxxTrigger` / `XxxClose`): its own node the one control (the keys' focus, the presses, what
 /// is read out), `content` made in it drawing from its state. A press runs what it holds' own `on_press` (in the tree's
 /// order) and then the slot's; it is called `label`, or, said empty, by the words of what it holds; it is disabled as
-/// its slot says or a part it holds is. `bind` is given its node once. Made in another trigger, it is no control: its
-/// slot joins the outermost trigger's (see the top of this file), `bind` given that trigger's node. A slot that says
-/// `expanded` (its own, or one joined as it is made) makes it a `headless::disclosure`, read out expanded or collapsed
-/// and what it `controls`; else a `headless::button`.
+/// its slot says or a part it holds is. Made in another trigger, it is no control: its slot joins the outermost
+/// trigger's (see the top of this file). A slot that says `expanded` (its own, or one joined as it is made) makes it a
+/// `headless::disclosure`, read out expanded or collapsed and what it `controls`; else a `headless::button` (one
+/// joined later with an `expanded` does not make it one: a control is made once). A context press is taken where a
+/// slot said `on_menu` as it was made, as for `expanded`.
 pub fn trigger_node(parent : view::View, slot : TriggerSlot, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
   match trigger_ctx.untracked(parent) {
     Some(outer) =>
     return parent.box(loc=loc, fn(b : view::View) -> Unit {
       b.shrink(0.0)
-      slot.made_as(b)
+      slot.made_as(b, outer.node)
       outer.join(Inner::{ node: b, slot, label })
       content(b)
-      (slot.bind)(outer.node)
+      slot.attach_to(outer.node, b)
     })
     None => ()
   }
   parent.box(loc=loc, fn(b : view::View) -> Unit {
     b.shrink(0.0)
-    slot.made_as(b)
+    slot.made_as(b, b)
     let tr = Trigger::{ node: b, slot, state: signals::ref_new(None), held: [], inner: [], told: signals::signal(0) }
     let name = fn() -> String {
       let said = label()
@@ -411,6 +476,34 @@ pub fn trigger_node(parent : view::View, slot : TriggerSlot, content : (view::Vi
     } else {
       headless::button(b, name, press, fn(_v : view::View, _hb : headless::Button) -> Unit { () }, disabled=off, in_node=true)
     }
-    (slot.bind)(b)
+    // (the slots' keys and context presses, one way in each, from the innermost slot out: none of them set on the
+    // node by an owner, where one would put the other's out)
+    b.owns(
+      b.on_key_removable(fn(k : view::Key) -> Bool {
+        if !b.has_focus_within() {
+          return false
+        }
+        for sl in tr.slots() {
+          match sl.on_key {
+            Some(f) => if f(k) { return true }
+            None => ()
+          }
+        }
+        false
+      }),
+    )
+    if view::array_any(signals::untracked(fn() -> Array[TriggerSlot] { tr.slots() }), fn(sl : TriggerSlot) -> Bool { sl.on_menu is Some(_) }) {
+      b.on_menu(fn(m : view::Menu) -> Unit {
+        if !off() {
+          for sl in tr.slots() {
+            match sl.on_menu {
+              Some(f) => f(m)
+              None => ()
+            }
+          }
+        }
+      })
+    }
+    slot.attach_to(b, b)
   })
 }

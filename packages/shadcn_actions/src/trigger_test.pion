@@ -1,5 +1,5 @@
-// The trigger slot's shape is enough for a trigger that is not pressed: a hover trigger binds the hover to the trigger's
-// node through `bind` alone, the Button it holds knowing nothing of it.
+// The trigger slot's shape is enough for a trigger that is not pressed: a hover trigger follows the hover read through
+// its slot (`TriggerSlot::hovered`), on a node of its own, the Button it holds knowing nothing of it.
 
 import "shadcn_parts"
 import "signals"
@@ -8,10 +8,8 @@ import "view"
 
 /// A test-only hover trigger (a tooltip's would be so): `hovered` follows the pointer over the trigger.
 fn HoverTrigger(parent : view::View, hovered~ : signals::Signal[Bool], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  let slot = shadcn_parts::TriggerSlot::new(bind=fn(v : view::View) -> Unit {
-    v.reacts(fn() -> Bool { v.pointed() }, fn(p : Bool) -> Unit { hovered.set(p) }, at_start=false)
-  })
-  shadcn_parts::trigger_node(
+  let slot = shadcn_parts::TriggerSlot::new()
+  let node = shadcn_parts::trigger_node(
     parent,
     slot,
     match children {
@@ -20,6 +18,9 @@ fn HoverTrigger(parent : view::View, hovered~ : signals::Signal[Bool], children?
     },
     loc=loc,
   )
+  // (followed on its own node, let go with it)
+  node.reacts(fn() -> Bool { slot.hovered() }, fn(p : Bool) -> Unit { hovered.set(p) }, at_start=false)
+  node
 }
 
 test "a_hover_trigger_binds_to_the_trigger_it_is" {
@@ -36,7 +37,7 @@ test "a_hover_trigger_binds_to_the_trigger_it_is" {
   let help = shadcn_parts::need(t, "Help")
   t.move_to(help.x + help.w * 0.5, help.y + help.h * 0.5)
   t.frame()
-  debug_assert(hovered.get(), "the slot's bind follows the pointer over the trigger")
+  debug_assert(hovered.get(), "the slot's hover follows the pointer over the trigger")
   let other = shadcn_parts::need(t, "Elsewhere")
   t.move_to(other.x + 4.0, other.y + 4.0)
   t.frame()

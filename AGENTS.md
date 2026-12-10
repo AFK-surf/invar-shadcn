@@ -58,17 +58,21 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   (`Tester::tree(text=...)`) and `begun=fn() { ui::set_web_lines(true) }` (`dialog_lines_test.pion`).
 - **Triggers take any child (`asChild`).** A component's `XxxTrigger` / `XxxClose` is `shadcn_parts::trigger_node` with
   a `TriggerSlot`: the trigger's own node is the one control (it takes the keys' focus and the presses, is read out by
-  its `label` or else the words of what it holds, and is what the owner binds its behaviour to, once: `bind`, an anchor,
-  a hover, a key, a context press, acting only while `slot.there()` says so); `on_press` / `expanded` / `controls` say
-  what a press does, whether what it opens is open (the trigger then a `headless::disclosure`, read out expanded) and
-  what that is, `haspopup=true` that it opens a popup (Radix's `aria-haspopup`: what it holds is not nudged as it is
-  pressed), `disabled` that it is disabled (`<Collapsible disabled>`). Every part a person presses is made by
-  `shadcn_parts::pressable`; made in a trigger it only draws, from the trigger's state (hovered, held, focus, disabled,
-  expanded), and its own `on_press` runs as the trigger is pressed. One pressable part a trigger, as Radix's `asChild`
-  takes one child; with more, each draws and each one's `on_press` runs, in the tree's order. A trigger made in a
-  trigger (a Tooltip's round a Dialog's) is no second control: its slot joins the outermost one's while it lives (`bind`
-  given that node; presses from the innermost slot out). Keep a `label` shorthand beside the children. Never give a
-  component its own press-to-open wiring outside the slot.
+  its `label` or else the words of what it holds). Its owner never touches that node: it says on the slot what the
+  trigger does (`on_press`, `on_key`, `on_menu`), whether what it opens is open and what that is (`expanded`,
+  `controls`: the trigger then a `headless::disclosure`, read out expanded), `haspopup=true` that it opens a popup
+  (Radix's `aria-haspopup`: what it holds is not nudged as it is pressed), `disabled` that it is disabled (`<Collapsible
+  disabled>`), and reads the control through the slot (`node()`: an anchor, where the focus goes back; `hovered()`,
+  `pressed()`, `focus_shown()`), what it follows of them followed on a node of its own. `attach` is the one way to hang
+  something on the control, only for a `headless` function that asks for a node (`TooltipGroup::trigger`,
+  `HoverCard::trigger`), disabled by the slot's trigger being there (what it hangs stays on the control till `headless`
+  takes an owner: docs/invar-gaps.md). Every part a person presses is made by `shadcn_parts::pressable`; made in a
+  trigger it only draws, from the trigger's state (hovered, held, focus, disabled, expanded), and its own `on_press`
+  runs as the trigger is pressed. One pressable part a trigger, as Radix's `asChild` takes one child; with more, each
+  draws and each one's `on_press` runs, in the tree's order. A trigger made in a trigger (a Tooltip's round a Dialog's)
+  is no second control: its slot joins the outermost one's while it is there (presses and keys from the innermost slot
+  out). Keep a `label` shorthand beside the children. Never give a component its own press-to-open wiring outside the
+  slot.
 - **Two entry points.** A `*_node(parent, ...) -> view::View` builder taking getters (`() -> T`) and a PascalCase
   Pion-JSX tag with leading-dot enums. Run `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag, the
   package's types its signature names, and what the package marks `// @facade` on the line before it (doc lines and
