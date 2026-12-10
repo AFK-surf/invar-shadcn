@@ -114,12 +114,23 @@ jobs:
             printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
           ) &
           P_CHK=$!
+          # The offscreen evidence package lives outside the workspace (it links the native host): type-check it here.
+          (
+            set -euo pipefail
+            for P in packages/shadcn_shots; do
+              OUT="$("$PIONC" check --json "$P")"
+              printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
+              OUT="$("$PIONC" fmt --check --json "$P")"
+              printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
+            done
+          ) &
+          P_SHOTS=$!
           # The tests run beside the checks (they share nothing but the content-addressed cache): the checks no
           # longer hold up the longest step.
           (
             set -euo pipefail
             OUT="$("$PIONC" test --json)"
-            printf '%s\n' "$OUT" | tail -c 2000
+            printf '%s' "$OUT" | grep -o '"ok":[a-z]*,"total":[0-9]*,"passed":[0-9]*,"failed":[0-9]*' || printf '%s\n' "$OUT" | tail -c 2000
             printf '%s' "$OUT" | grep -q '"ok":true'
             printf '%s' "$OUT" | grep -q '"failed":0'
           ) &
@@ -127,6 +138,7 @@ jobs:
           RC=0
           wait "$P_FMT" || RC=1
           wait "$P_CHK" || RC=1
+          wait "$P_SHOTS" || RC=1
           wait "$P_TEST" || RC=1
           [ "$RC" -eq 0 ]
 
@@ -258,7 +270,7 @@ jobs:
           (
             set -euo pipefail
             OUT="$("$PIONC" test --json)"
-            printf '%s\n' "$OUT" | tail -c 2000
+            printf '%s' "$OUT" | grep -o '"ok":[a-z]*,"total":[0-9]*,"passed":[0-9]*,"failed":[0-9]*' || printf '%s\n' "$OUT" | tail -c 2000
             printf '%s' "$OUT" | grep -q '"ok":true'
             printf '%s' "$OUT" | grep -q '"failed":0'
           ) &

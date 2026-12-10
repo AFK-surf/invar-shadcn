@@ -111,6 +111,16 @@ fn fr(f : (Double, Double, Double, Double, Double)) -> String {
   "a\{f.0} x\{f.1} y\{f.2} w\{f.3} h\{f.4}"
 }
 
+/// Whether some frame of `a` is drawn part of the way in (or out): `0 < alpha < 1`.
+fn on_its_way(a : Array[(Double, Double, Double, Double, Double)]) -> Bool {
+  for f in a {
+    if f.0 > 0.0 && f.0 < 1.0 {
+      return true
+    }
+  }
+  false
+}
+
 fn frs(a : Array[(Double, Double, Double, Double, Double)]) -> String {
   let mut s = ""
   for f in a {
@@ -132,8 +142,10 @@ fn frames_of(t : ui::Tester, n : Int) -> Array[(Double, Double, Double, Double, 
   let out : Array[(Double, Double, Double, Double, Double)] = []
   for _i in 0..<n {
     t.frame(ms=16.0)
+    // Its opacity is a group's (`View::group_alpha`: no single node's `alpha` shows it): the group layer holding the
+    // panel, whole where none does; none while the panel is not drawn.
     match panel(t) {
-      Some(d) => out.push((d.alpha, d.x, d.y, d.w, d.h))
+      Some(d) => out.push((shadcn_parts::group_alpha_over(t, d), d.x, d.y, d.w, d.h))
       None => out.push((0.0, 0.0, 0.0, 0.0, 0.0))
     }
   }
@@ -148,6 +160,8 @@ test "dialog_motion_open_and_close_frame_by_frame" {
     let opening = frames_of(t, 12)
     let last = opening[opening.length() - 1]
     debug_assert(last.0 == 1.0 && last.3 == 384.0, "settles in within 12 frames (100 ms): \{frs(opening)}")
+    // `fade-in-0`: drawn part of the way in on some frame (reduced motion keeps the fade).
+    debug_assert(on_its_way(opening), "fades in, some frame part of the way: \{frs(opening)}")
     // zoom-in-95: it grows from 95 % (none where motion is reduced: a fade alone).
     debug_assert(if reduced { opening[0].3 == 384.0 } else { opening[0].3 < 384.0 && opening[0].3 >= 384.0 * 0.95 }, "zoom: \{frs(opening)}")
     // Fades in without a jump: each frame at most half of the way more opaque, never less.
@@ -164,6 +178,8 @@ test "dialog_motion_open_and_close_frame_by_frame" {
     t.key(ui::key_escape)
     let closing = frames_of(t, 12)
     debug_assert(closing[closing.length() - 1].0 == 0.0, "gone within 12 frames: \{frs(closing)}")
+    // `fade-out-0`: still drawn as it goes, part of the way out on some frame, gone only after.
+    debug_assert(closing[0].0 > 0.0 && on_its_way(closing), "fades out, drawn on its way: \{frs(closing)}")
     for i in 1..<closing.length() {
       let a = closing[i - 1]
       let b = closing[i]
@@ -178,7 +194,10 @@ test "dialog_motion_open_and_close_frame_by_frame" {
     t.key(ui::key_escape)
     t.frame(ms=16.0)
     let before = shadcn_parts::need(t, "Before")
+    debug_assert(panel(t).is_some(), "on its way out it is still drawn")
     debug_assert(t.press_lands_at(before.x + 4.0, before.y + 4.0) != "", "a closing dialog takes no press")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(panel(t).is_none(), "and is let go once out")
     t.dispose()
   }
 }
@@ -241,5 +260,27 @@ test "a_trigger_of_nothing_pressable_is_pressed_itself" {
   t.click(view::Role::Button, label="Open the card")
   shadcn_parts::run_ms(t, 200.0)
   debug_assert(panel(t).is_some(), "the trigger's own box is the button")
+  t.dispose()
+}
+
+test "a_dialog_close_with_children_runs_its_on_press_and_closes" {
+  let saved = ui::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Dialog default_open>
+        <DialogContent show_close_button={false}>
+          <DialogTitle text="Save" />
+          <DialogClose on_press=>{ saved.v = saved.v + 1 }>
+            <shadcn_actions::Button label="Save and close" />
+          </DialogClose>
+          <DialogClose label="Shorthand" on_press=>{ saved.v = saved.v + 10 } />
+        </DialogContent>
+      </Dialog>
+    </ui::Col>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 200.0)
+  t.click(view::Role::Button, label="Save and close")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(saved.v == 1 && panel(t).is_none(), "the child's press runs on_press once and closes: \{saved.v}")
   t.dispose()
 }

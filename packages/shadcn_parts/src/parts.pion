@@ -252,6 +252,23 @@ pub fn presence(v : view::View, ms : Double) -> () -> Double {
   fn() -> Double { clamp01(way.shown(v)) }
 }
 
+/// `open` as `parent` follows it, each change of it told as a transition there (`view::transition`): where a tree moves
+/// only for a cause said (`View::transitions_only`, as `ui::run` and the Tester set it), a `View::show` that follows it
+/// lets what it holds go its way out (`leave`) instead of at once.
+pub fn transitioned(parent : view::View, open : () -> Bool) -> () -> Bool {
+  let shown = signals::signal(signals::untracked(open))
+  parent.reacts(open, fn(on : Bool) -> Unit { view::transition(within=parent, fn() { shown.set(on) }) }, at_start=false)
+  fn() -> Bool { shown.get() }
+}
+
+/// An overlay in `parent` while `open` (a dialog's, a select's content, a popover's, a menu's ...): `make` makes it as
+/// it comes, given how far in it is (`presence`: 0 gone, 1 there, over `ms` each way on CSS's `ease`); as `open` turns
+/// false it goes its way out over `ms`, drawn and taking no press (`View::leaving`), and is let go once out. Every
+/// overlay comes and goes by this.
+pub fn overlay_show(parent : view::View, open : () -> Bool, ms : Double, make : (view::View, () -> Double) -> Unit) -> Unit {
+  parent.show(transitioned(parent, open), fn(host : view::View) -> Unit { make(host, presence(host, ms)) }, leave=ms)
+}
+
 /// A layer the window's root holds, over everything its page holds, made in `make`: it reads `owner`'s tokens, is let
 /// go with `owner`, and takes no pointer itself (what it holds does).
 pub fn float_layer(owner : view::View, make : (view::View) -> Unit) -> Unit {
@@ -288,4 +305,25 @@ pub fn hairline(parent : view::View, ink : () -> Int64, width : () -> Double) ->
   parent.box(fn(l : view::View) -> Unit {
     l.height(fn() -> Option[Double] { Some(width()) }).fills_across(true).shrink(0.0).ground(ink).points(false)
   })
+}
+
+/// `<Icon name="search" />`: a Lucide icon (any of `lucide_names()`, or Lucide's other names for them), `size` points
+/// across (16: `size-4`), in `ink` or the words' colour where it is (`currentColor`); `side`: it is the icon at that
+/// side of the words of the part it is in (`data-icon="inline-start"` / `"inline-end"`), which tightens that part's
+/// padding there.
+pub fn Icon(parent : view::View, name~ : String, size~ : Double = 16.0, ink? : Int64, ink_by? : () -> Int64, side? : IconSide, loc~ : String = "") -> view::View {
+  let paint = match ink_by {
+    Some(f) => Some(f)
+    None =>
+    match ink {
+      Some(k) => Some(fn() -> Int64 { k })
+      None => None
+    }
+  }
+  let v = lucide(parent, name, size, ink?=paint, loc=loc)
+  match side {
+    Some(s) => inline_icon(v, s)
+    None => ()
+  }
+  v
 }

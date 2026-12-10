@@ -101,8 +101,7 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
     // (the layer hangs off the window's root: its parts find this dialog through it)
     dialog_ctx.provide_is(layer, info)
     let ms = shadcn_tokens::tokens_now(layer).scale.overlays.dialog.ms
-    layer.show(info.open, fn(host : view::View) -> Unit {
-      let shown = shadcn_parts::presence(host, ms)
+    shadcn_parts::overlay_show(layer, info.open, ms, fn(host : view::View, shown : () -> Double) -> Unit {
       let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(host) }
       let d = fn() -> shadcn_tokens::DialogScale { t().scale.overlays.dialog }
       host.over(true).points(fn() -> Bool { !host.leaving() })
@@ -146,7 +145,7 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
             .radius(fn() -> Double { t().r(d().radius) })
             .ground(fn() -> Int64 { t().palette.popover })
             .ink(fn() -> Int64 { t().palette.popover_foreground })
-            .ring(fn() -> (Double, Double, Int64) { (t().scale.surfaces.card.ring, 0.0, shadcn_tokens::alpha(t().palette.foreground, d().ring_alpha)) })
+            .ring(fn() -> (Double, Double, Int64) { (d().ring, 0.0, shadcn_tokens::alpha(t().palette.foreground, d().ring_alpha)) })
             .group_alpha(shown)
             .scale(fn() -> Double { if reduced() { 1.0 } else { d().zoom + (1.0 - d().zoom) * shown() } })
             content(panel)
@@ -169,7 +168,7 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
           loc=loc,
         )
       })
-    }, leave=ms)
+    })
   })
 }
 
@@ -247,9 +246,18 @@ pub fn dialog_footer_node(parent : view::View, content : (view::View) -> Unit, l
 
 /// What closes the nearest dialog (`<DialogClose asChild>…</DialogClose>`): `content` made in a trigger slot whose
 /// claimant closes it.
-pub fn dialog_close_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+pub fn dialog_close_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, on_press~ : () -> Unit = fn() -> Unit { () }, loc~ : String = "") -> view::View {
   let info = dialog_ctx.untracked(parent)
-  shadcn_parts::trigger_node(parent, shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit { (info.set_open)(false) }), content, label=label, loc=loc)
+  shadcn_parts::trigger_node(
+    parent,
+    shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit {
+      on_press()
+      (info.set_open)(false)
+    }),
+    content,
+    label=label,
+    loc=loc,
+  )
 }
 
 fn kids(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {
@@ -342,9 +350,11 @@ pub fn DialogClose(
     Some(c) => c
     None =>
     fn(p : view::View) -> Unit {
-      shadcn_actions::button_node(p, name, on_press, variant=fn() -> shadcn_actions::ButtonVariant { variant })
+      shadcn_actions::button_node(p, name, fn() -> Unit { () }, variant=fn() -> shadcn_actions::ButtonVariant { variant })
       ()
     }
   }
-  dialog_close_node(parent, body, label=name, loc=loc)
+  // `on_press` is the slot's, run whatever claims it (the shorthand's Button, a child, the box itself), before the
+  // dialog closes.
+  dialog_close_node(parent, body, label=name, on_press=on_press, loc=loc)
 }

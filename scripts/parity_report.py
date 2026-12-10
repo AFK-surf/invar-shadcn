@@ -139,6 +139,32 @@ def overview(ref_root, cand_root, out_dir, wave, slug, theme):
     return path
 
 
+def strips(src, out_dir):
+    """shadcn_shots' motion frames (SHADCN_STRIPS: <what>-<open|close>-<k>.png) in rows, one picture a what and way,
+    <out>/strip-<what>-<way>.png, each frame captioned with its number and time."""
+    import glob
+    made = []
+    keys = sorted({os.path.basename(f).rsplit("-", 1)[0] for f in glob.glob(os.path.join(src, "*-*-*.png"))})
+    for key in keys:
+        frames = sorted(glob.glob(os.path.join(src, f"{key}-*.png")), key=lambda f: int(f.rsplit("-", 1)[1][:-4]))
+        imgs = [pc.Img.load(f) for f in frames]
+        gap, label = 12, 22
+        per_row = max(1, min(len(imgs), OVERVIEW_W // (imgs[0].w + gap)))
+        rows = (len(imgs) + per_row - 1) // per_row
+        w = per_row * (imgs[0].w + gap) - gap
+        h = rows * (imgs[0].h + label + gap)
+        img = pc.Img(w, h, fill=(128, 128, 128))
+        for i, im in enumerate(imgs):
+            x = (i % per_row) * (im.w + gap)
+            y = (i // per_row) * (im.h + label + gap)
+            text(img, x + 4, y + 4, f"{key.upper()} {i}  {i * 1000 // 60} MS", (255, 255, 255), 2)
+            img.blit(im, x, y + label)
+        path = os.path.join(out_dir, f"strip-{key}.png")
+        img.save(path)
+        made.append(path)
+    return made
+
+
 def waves():
     """Each wave's components, as the categories declare them: `export const WAVES = {...}` (JSON) in
     scripts/cases/<category>.mjs, a wave's components in the order the files and lists give them."""
@@ -161,7 +187,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     known = waves()
     ap.add_argument("--wave", default="w0", choices=sorted(known))
-    ap.add_argument("--cand", required=True, help="the shadcn_shots parity output directory")
+    ap.add_argument("--cand", default="", help="the shadcn_shots parity output directory")
     ap.add_argument("--ref", default=os.path.join(os.path.expanduser("~"), ".cache", "invar-shadcn-ref"))
     ap.add_argument("--slugs", help="only these components (comma-separated)")
     ap.add_argument("--out", default="shots/parity")
@@ -169,7 +195,13 @@ def main(argv=None):
     ap.add_argument("--themes", default="light,dark")
     ap.add_argument("--overview", action="store_true",
                     help="write the overview sheets only (<wave>-overview-<slug>-<theme>.png: reference above, Invar below)")
+    ap.add_argument("--strips", help="shadcn_shots' motion frames (SHADCN_STRIPS) to set in rows, one picture a way")
     a = ap.parse_args(argv)
+    if a.strips:
+        os.makedirs(a.out, exist_ok=True)
+        for path in strips(a.strips, a.out):
+            print(path)
+        return 0
     slugs = a.slugs.split(",") if a.slugs else known[a.wave]
     if a.overview:
         os.makedirs(a.out, exist_ok=True)

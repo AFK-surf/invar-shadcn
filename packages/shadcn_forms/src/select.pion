@@ -9,7 +9,9 @@
 // pick by their start; a press outside closes it.
 //
 // The items are said once, as children: they are read once as the select is made (so the trigger knows the chosen
-// item's words while the content is closed), and made again each time the content opens.
+// item's words while the content is closed), and made again each time the content opens. Items that come and go
+// later (made under `View::each` or `show` in the children) are not followed yet: the catalogue is the items there as
+// the select was made.
 
 import "headless"
 import "shadcn_parts"
@@ -240,72 +242,61 @@ pub fn select_content_node(parent : view::View, content : (view::View) -> Unit, 
   shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
     select_ctx.provide_is(layer, { ..info, pass: Popup })
     let ms = shadcn_tokens::tokens_now(layer).scale.forms.select.ms
-    layer.show(fn() -> Bool { s.is_open() }, fn(host : view::View) -> Unit {
-      let shown = shadcn_parts::presence(host, ms)
+    shadcn_parts::overlay_show(layer, fn() -> Bool { s.is_open() }, ms, fn(host : view::View, shown : () -> Double) -> Unit {
       let entering = fn() -> Bool { !host.leaving() }
       host.over(true).points(fn() -> Bool { !host.leaving() })
-      headless::overlay(
-        host,
-        fn(_how : headless::OverlayDismiss) -> Unit { s.set_open(false) },
-        fn(place : view::View, _o : headless::Overlay) -> Unit {
-          let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
-          let sc = fn() -> shadcn_tokens::SelectScale { t().scale.forms.select }
-          let reduced = fn() -> Bool { t().reduced_motion }
-          // Where it goes (beside the trigger), apart from how it is drawn coming and going (the surface inside).
-          match info.trigger.v {
-            Some(tr) => {
-              place.beside(tr.id(), side=view::Side::Bottom, along=view::Along::Middle, offset=signals::untracked(sc).content_offset, padding=8.0)
-              place.min_width(fn() -> Option[Double] {
-                let tw = match tr.laid_size_told() {
-                  Some((w, _)) => w
-                  None => 0.0
-                }
-                Some(shadcn_parts::dmax(sc().content_min_w, tw))
-              })
-              ()
-            }
-            None => ()
+      // The popup is the selector's own (`Selector::popup`): a layer of the tree's overlay stack, closed by a press
+      // outside it and the trigger, by Escape and back; its ground, padding and scroll bar are inside it.
+      host.box(loc=loc, fn(place : view::View) -> Unit {
+        let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
+        let sc = fn() -> shadcn_tokens::SelectScale { t().scale.forms.select }
+        let reduced = fn() -> Bool { t().reduced_motion }
+        // Where it goes (beside the trigger), apart from how it is drawn coming and going (the surface inside).
+        match info.trigger.v {
+          Some(tr) => {
+            place.beside(tr.id(), side=view::Side::Bottom, along=view::Along::Middle, offset=signals::untracked(sc).content_offset, padding=signals::untracked(sc).collision_pad)
+            place.min_width(fn() -> Option[Double] {
+              let tw = match tr.laid_size_told() {
+                Some((w, _)) => w
+                None => 0.0
+              }
+              Some(shadcn_parts::dmax(sc().content_min_w, tw))
+            })
+            ()
           }
-          let shadow = signals::untracked(sc).shadow
-          place.box(fn(panel : view::View) -> Unit {
-            panel
-            .fills_across(true)
-            .radius(fn() -> Double { t().r(sc().content_radius) })
-            .ground(fn() -> Int64 { t().palette.popover })
-            .ink(fn() -> Int64 { t().palette.popover_foreground })
-            .ring(fn() -> (Double, Double, Int64) { (t().scale.border, 0.0, shadcn_tokens::alpha(t().palette.foreground, sc().content_ring_alpha)) })
-            // `shadow-md`, its larger layer (Invar draws one shadow a node).
-            .shadow(fn() -> (Double, Double, Int64) {
-              let k = shadow[0]
-              (k.sigma, k.dy, shadcn_tokens::alpha(k.ink, shown()))
-            })
-            .shadow_outside(true)
-            .clips(true)
-            .group_alpha(shown)
-            .scale(fn() -> Double { if reduced() { 1.0 } else { sc().zoom + (1.0 - sc().zoom) * shown() } }, about=view::Pivot::At(0.5, 0.0))
-            .offset(fn() -> (Double, Double) {
-              // `slide-in-from-top-2` on the way in only.
-              if reduced() || !entering() { (0.0, 0.0) } else { (0.0, -sc().slide * (1.0 - shown())) }
-            })
-            s.listbox(panel, fn(list : view::View) -> Unit {
+          None => ()
+        }
+        let shadow = signals::untracked(sc).shadow
+        place.box(fn(panel : view::View) -> Unit {
+          panel
+          .fills_across(true)
+          .radius(fn() -> Double { t().r(sc().content_radius) })
+          .ground(fn() -> Int64 { t().palette.popover })
+          .ink(fn() -> Int64 { t().palette.popover_foreground })
+          .ring(fn() -> (Double, Double, Int64) { (t().scale.border, 0.0, shadcn_tokens::alpha(t().palette.foreground, sc().content_ring_alpha)) })
+          // `shadow-md`, its larger layer (Invar draws one shadow a node).
+          .shadow(fn() -> (Double, Double, Int64) {
+            let k = shadow[0]
+            (k.sigma, k.dy, shadcn_tokens::alpha(k.ink, shown()))
+          })
+          .shadow_outside(true)
+          .clips(true)
+          .group_alpha(shown)
+          .scale(fn() -> Double { if reduced() { 1.0 } else { sc().zoom + (1.0 - sc().zoom) * shown() } }, about=view::Pivot::At(0.5, 0.0))
+          .offset(fn() -> (Double, Double) {
+            // `slide-in-from-top-2` on the way in only.
+            if reduced() || !entering() { (0.0, 0.0) } else { (0.0, -sc().slide * (1.0 - shown())) }
+          })
+          s.popup(panel, in_node=true, fn(pop : view::View) -> Unit {
+            s.listbox(pop, fn(list : view::View) -> Unit {
               list.fills_across(true)
               content(list)
             })
           })
-        },
-        dismiss_on_escape=true,
-        dismiss_on_outside=true,
-        anchor?=info.trigger.v,
-        auto_focus=false,
-        keeps=fn() -> Array[view::View] {
-          match info.trigger.v {
-            Some(tr) => [tr]
-            None => []
-          }
-        },
-        loc=loc,
-      )
-    }, leave=ms)
+          ()
+        })
+      })
+    })
   })
 }
 

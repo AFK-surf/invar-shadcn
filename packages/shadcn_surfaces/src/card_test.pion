@@ -84,3 +84,33 @@ test "card_parts_measure_and_paint_light_and_dark" {
     t.dispose()
   }
 }
+
+test "a_card_action_among_the_headers_children_sits_at_its_top_right" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={432.0}>
+        <Card width={384.0}>
+          <CardHeader>
+            <CardTitle text="Meeting Notes" />
+            <CardDescription text="Transcript from the meeting with the client." />
+            <CardAction>
+              <shadcn_actions::Button label="Transcribe" variant={.Outline} size={.Sm} icon_start="captions" />
+            </CardAction>
+          </CardHeader>
+          <CardContent text="Notes." />
+        </Card>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let sp = shadcn_tokens::ShadcnScale::of(.Nova).surfaces.card.spacing
+  let button = shadcn_parts::need(t, "Transcribe")
+  let title = shadcn_parts::words_node(t, "Meeting Notes").unwrap_or(button)
+  let desc = shadcn_parts::words_node(t, "Transcript from the meeting with the client.").unwrap_or(button)
+  // `col-start-2 row-span-2 row-start-1 justify-self-end`: at the right, `--card-spacing` in from the card's edge, its
+  // top on the title's row; the title and the description to its left, the description under the title.
+  debug_assert((button.x + button.w - (24.0 + 384.0 - sp)).abs() < 0.01, "at the right: \{button.x + button.w}")
+  debug_assert((button.y - title.y).abs() < 4.0, "on the title's row: \{button.y} \{title.y}")
+  debug_assert(title.x + 1.0 < button.x && desc.x + desc.w <= button.x && desc.y > title.y, "the words to its left, stacked\n\{shadcn_parts::dump(t)}")
+  shadcn_parts::assert_craft(t, "card action")
+  t.dispose()
+}

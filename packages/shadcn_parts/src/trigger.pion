@@ -60,11 +60,17 @@ fn claim(v : view::View, slot : TriggerSlot) -> Unit {
   (slot.bind)(v)
 }
 
-/// What a pressable part's look reads of it: hovered, held, the keys' focus shown, disabled.
+/// What a pressable part's look reads of it: hovered, held, the keys' focus shown, and whether what it opens is open
+/// (`aria-expanded`: the trigger of an open popover, menu, dialog).
 pub struct Press {
   hovered_ : () -> Bool
   pressed_ : () -> Bool
   focus_shown_ : () -> Bool
+  expanded_ : () -> Bool
+}
+
+fn never() -> Bool {
+  false
 }
 
 /// Whether the pointer is over it.
@@ -80,6 +86,12 @@ pub fn Press::pressed(self : Press) -> Bool {
 /// Whether it has the keys' focus, shown.
 pub fn Press::focus_shown(self : Press) -> Bool {
   (self.focus_shown_)()
+}
+
+/// Whether what it opens is open (`aria-expanded="true"`): the slot's `expanded`, where it claims a trigger's slot that
+/// says one; never otherwise.
+pub fn Press::expanded(self : Press) -> Bool {
+  (self.expanded_)()
 }
 
 /// A pressable part in `parent` called `label`, `on_press` run as it is pressed, drawn by `look`: a `headless::button`,
@@ -111,7 +123,7 @@ pub fn pressable(
           press,
           fn(v : view::View, d : headless::Disclosure) -> Unit {
             claim(v, slot)
-            look(v, Press::{ hovered_: fn() -> Bool { d.hovered() }, pressed_: fn() -> Bool { d.pressed() }, focus_shown_: fn() -> Bool { d.focus_shown() } })
+            look(v, Press::{ hovered_: fn() -> Bool { d.hovered() }, pressed_: fn() -> Bool { d.pressed() }, focus_shown_: fn() -> Bool { d.focus_shown() }, expanded_: open })
           },
           disabled=disabled,
           loc=loc,
@@ -123,7 +135,7 @@ pub fn pressable(
           press,
           fn(v : view::View, b : headless::Button) -> Unit {
             claim(v, slot)
-            look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() } })
+            look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() }, expanded_: never })
           },
           disabled=disabled,
           loc=loc,
@@ -136,7 +148,7 @@ pub fn pressable(
       label,
       fn(_v : view::View) -> Unit { on_press() },
       fn(v : view::View, b : headless::Button) -> Unit {
-        look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() } })
+        look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() }, expanded_: never })
       },
       disabled=disabled,
       loc=loc,
@@ -146,7 +158,9 @@ pub fn pressable(
 
 /// A trigger in `parent` (`XxxTrigger` / `XxxClose`): `content` made in a box that provides `slot`. Where nothing in
 /// it claimed the slot, the box claims it itself, made pressable (a `headless::button` called `label`) where the slot
-/// has a press.
+/// has a press. Not yet read out as expanded or collapsed then, whatever the slot's `expanded` says:
+/// `headless::disclosure` has no `in_node` to make the box itself one (docs/invar-gaps.md); a trigger holding a
+/// pressable part (a Button) is read out through that part.
 pub fn trigger_node(parent : view::View, slot : TriggerSlot, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(b : view::View) -> Unit {
     b.shrink(0.0)

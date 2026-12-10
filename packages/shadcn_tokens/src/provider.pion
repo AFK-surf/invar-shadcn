@@ -80,30 +80,43 @@ pub fn provide_tokens(
     match tokens_by {
       Some(f) => f()
       None => {
-        let b = above()
-        let st = match style {
-          Some(f) => f()
-          None => b.style
+        // What is said here changes what it says, and only that: the rest is the provider's above as it is (its
+        // `tokens_by` palette and radius included). A mode or base colour said here takes that theme's palette; a
+        // style said here takes its own scale.
+        let mut t = above()
+        match base_color {
+          Some(f) => {
+            let bc = f()
+            if bc != t.base_color {
+              let fresh = ShadcnTokens::new(mode=t.mode, base_color=bc)
+              t = { ..t, base_color: bc, palette: fresh.palette, radius: fresh.radius }
+            }
+          }
+          None => ()
         }
-        let t = ShadcnTokens::new(
-          mode=match mode {
-            Some(f) => f()
-            None => b.mode
-          },
-          base_color=match base_color {
-            Some(f) => f()
-            None => b.base_color
-          },
-          style=st,
-          reduced_motion=match reduced_motion {
-            Some(f) => f()
-            None => b.reduced_motion
-          },
-        )
+        match mode {
+          Some(f) => {
+            let m = f()
+            if m != t.mode {
+              t = t.with_mode(m)
+            }
+          }
+          None => ()
+        }
+        match style {
+          Some(f) => {
+            let st = f()
+            t = { ..t, style: st, scale: ShadcnScale::of(st) }
+          }
+          None => ()
+        }
+        match reduced_motion {
+          Some(f) => t = t.with_reduced_motion(f())
+          None => ()
+        }
         match scale_by {
           Some(f) => t.with_scale(f())
-          // A style said here takes its own scale; none said keeps the scale above (an app's own included).
-          None => if style is Some(_) { t } else { t.with_scale(b.scale) }
+          None => t
         }
       }
     }

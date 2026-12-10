@@ -40,7 +40,9 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   wiring outside the slot.
 - **Two entry points.** A `*_node(parent, ...) -> view::View` builder taking getters (`() -> T`) and a PascalCase
   Pion-JSX tag whose props use `into x~ : view::Live[T]` + `x_by? : () -> T` and leading-dot enums. Run
-  `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag.
+  `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag, the package's types its signature names, and
+  what the package marks `// @facade` on the line before it (doc lines may come between): a function that makes a
+  prop's value (`text_piece(...)` for a `pieces` prop), a type an app names. An app imports `shadcn` alone.
 - **A style is data.** Every measure that changes with the style (heights, paddings, radius steps, type, gaps,
   shadows, durations, alphas of colour mixes) is a field of `shadcn_tokens::ShadcnScale`, read through
   `shadcn_tokens::tokens(v)` inside bindings or `tokens_now(v)` at creation; colours come from the theme's palette. A
@@ -51,20 +53,26 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   `shadcn_tokens/src/scale_<category>.pion` (a struct and a field of `<Category>Scale`), its parity cases in
   `scripts/cases/<category>.mjs` and their twins in `packages/shadcn_shots/src/parity_<category>.pion`, its section of
   its wave's `docs/parity/<wave>.md`; then it regenerates (`python3 scripts/gen_facade.py`: the facade and the README's
-  table). A category's first component adds its package to the workspace's members and to `gen_facade.py`'s list.
+  table). A category's first component adds its package to the workspace's members, to `gen_facade.py`'s list, and to the
+  `[dependencies]` of `packages/shadcn/pion.toml` and `packages/shadcn_shots/pion.toml` (`gen_facade.py` stops with
+  what the facade's `pion.toml` lacks).
 - **Corners are shadcn's.** The concentric-corner rule belongs to Apple-style UIs; it does not apply here.
 - **Room and focus.** Visuals keep shadcn's sizes; a press reaches a small control from round it (Invar's press reach).
   Keyboard focus draws the ring (`shadcn_parts::focus_ring`, `focus-visible` only: never on a pointer press, always on
   a text input that has the keys).
 - **Motion.** Overlays come and go as shadcn's `animate-in` / `animate-out` do (their duration, CSS's `ease`, fade and
   zoom from 95 %, the side's slide); reduced motion (`tokens.reduced_motion`) keeps the fade and drops the movement.
+  Every overlay is shown with `shadcn_parts::overlay_show` (its changes told as `view::transition`s: a tree that moves
+  only for a cause said, as `ui::run` and the Tester make it, lets a plain `View::show` go at once).
 
 ## 2. Gates (all must pass before a PR)
 
 - Unit tests with `ui::Tester` for every component: pointer, keyboard and state transitions, disabled paths, and
   `shadcn_parts::assert_craft(t, label)` in each state that settles, light and dark. It is the only craft entry point;
   never `Tester::audit` / `light_audit` / `assert_clean`. Anything that moves runs open and close frame by frame
-  (`t.frame(ms=16.0)`) and asserts no single-frame jump.
+  (`t.frame(ms=16.0)`) and asserts no single-frame jump, and that each way has frames part of the way (a fade read
+  with `shadcn_parts::group_alpha_over`: a node's own `alpha` does not show a group's). A test given as evidence says
+  whether it fails with the behaviour it pins taken out; take it out and run it once.
 - `pionc fmt --check`, `pionc check`, `pionc test` on the workspace; iterate on one package
   (`pionc test --package <pkg>`) and run the whole workspace once before pushing.
 - Generated files are current: `python3 scripts/gen_tokens.py --check`, `gen_lucide.py --check`,

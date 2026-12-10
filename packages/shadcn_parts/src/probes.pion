@@ -65,7 +65,7 @@ pub fn ring_on(t : ui::Tester, d : view::Drawn) -> Option[(Double, Int64)] {
 }
 
 /// The opacities of the group layers in the frame drawn (`View::group_alpha`: CSS's `opacity` on an element, applied
-/// once to it and all it holds), the outermost first; and the least opacity any single shape in it is drawn at. What
+/// once to it and all it holds), each as it closes: one inside another before it, the outermost last; and the least opacity any single shape in it is drawn at. What
 /// a test reads to tell `opacity-50` on a whole control from each of its parts faded on its own.
 pub fn group_layers(t : ui::Tester) -> (Array[Double], Double) {
   let sc = t.scene()
@@ -82,4 +82,36 @@ pub fn group_layers(t : ui::Tester) -> (Array[Double], Double) {
     }
   }
   (layers, least)
+}
+
+/// The opacity of the smallest group layer holding all of `d` (`View::group_alpha` set on it or on what holds it), 1
+/// where none does, 0 where nothing of it is drawn (a group at 0 draws nothing): what a test reads of one node's CSS
+/// `opacity` while others are faded too.
+pub fn group_alpha_over(t : ui::Tester, d : view::Drawn) -> Double {
+  let sc = t.scene()
+  let mut best = 1.0
+  let mut area = -1.0
+  let mut drawn = false
+  for i in 0..<sc.ninst {
+    let b = i * ui::inst_size
+    let kind = sc.inst[b + 5].to_double()
+    if (kind - 14.0).abs() >= 1.0e-5 && (kind - 15.0).abs() >= 1.0e-5 {
+      let x = sc.inst[b].to_double()
+      let y = sc.inst[b + 1].to_double()
+      if x >= d.x - 0.5 && y >= d.y - 0.5 && x <= d.x + d.w && y <= d.y + d.h {
+        drawn = true
+      }
+    }
+    if (kind - 15.0).abs() < 1.0e-5 {
+      let x = sc.inst[b].to_double()
+      let y = sc.inst[b + 1].to_double()
+      let w = sc.inst[b + 2].to_double()
+      let h = sc.inst[b + 3].to_double()
+      if x <= d.x + 0.5 && y <= d.y + 0.5 && x + w >= d.x + d.w - 0.5 && y + h >= d.y + d.h - 0.5 && (area < 0.0 || w * h < area) {
+        area = w * h
+        best = sc.inst[b + 11].to_double()
+      }
+    }
+  }
+  if drawn { best } else { 0.0 }
 }

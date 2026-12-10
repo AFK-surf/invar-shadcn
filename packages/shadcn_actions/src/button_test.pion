@@ -282,3 +282,39 @@ test "a_part_inside_a_button_that_says_it_is_the_start_icon_tightens_that_side_a
   shadcn_parts::assert_craft(t, "custom inline icon")
   t.dispose()
 }
+
+test "an_icon_sized_button_draws_its_children" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Row in={root} pad={24.0}>
+      <Button label="Loading" size={.Icon}>
+        <StartGlyph name="loader-circle" />
+      </Button>
+    </ui::Row>
+  })
+  let b = shadcn_parts::need(t, "Loading")
+  let mut glyph = false
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.w == 16.0 && (d.x - (b.x + 8.0)).abs() < 0.01 && (d.y - (b.y + 8.0)).abs() < 0.01 {
+      glyph = true
+    }
+  }
+  debug_assert(b.w == 32.0 && b.h == 32.0 && glyph, "the square holds the child's glyph, centred\n\{shadcn_parts::dump(t)}")
+  t.dispose()
+}
+
+test "a_button_drawn_with_measures_of_its_own" {
+  let nova = shadcn_tokens::ShadcnScale::of(.Nova).actions.button
+  // InputGroupButton's `h-6 px-1.5`, the small size's radius and type otherwise.
+  let own = { ..nova.sm, height: 24.0, pad_x: 6.0 }
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(r : view::View) -> Unit {
+      r.row(true).pad(24.0)
+      button_node(r, fn() -> String { "Copy" }, fn() -> Unit { () }, size=.Sm, measures=fn() -> shadcn_tokens::ButtonSize { own })
+      ()
+    })
+  })
+  let b = shadcn_parts::need(t, "Copy")
+  let words = shadcn_parts::text_w("Copy", own.text, weight=500)
+  debug_assert(b.h == 24.0 && (b.w - (2.0 + 6.0 + words + 6.0)).abs() < 0.6, "its own height and padding: \{b.w} x \{b.h}")
+  t.dispose()
+}

@@ -102,7 +102,9 @@ fn ref_place(slug : String, theme : String, id : String) -> Option[(Double, Doub
   match at {
     Some(a) =>
     match (json_number(json_field(a, "x")), json_number(json_field(a, "y"))) {
-      (Some(x), Some(y)) => Some((x, y))
+      // On whole device pixels, as Chrome lays the control out (a 4 pt bar at y 9.83 drawn there is half on, half
+      // between two pixel rows).
+      (Some(x), Some(y)) => Some(((x * shot_scale).round() / shot_scale, (y * shot_scale).round() / shot_scale))
       _ => None
     }
     None => None
@@ -178,13 +180,19 @@ pub fn use_reference_face() -> Bool {
   ok
 }
 
-/// Draws every parity cell into `<dir>/<slug>/<theme>/<id>.png`; the number of cells that failed.
-pub fn parity_main(dir : String) -> Int {
-  let only = ui::env("SHADCN_SHOTS_ONLY")
+/// Where the reference and its typeface are, read from the environment as the run starts (a tree being drawn reads an
+/// environment of its own).
+pub fn set_reference_dirs() -> Unit {
   let given = ui::env("SHADCN_REF_DIR")
   ref_dir.v = if given != "" { given } else { ui::env("HOME") + "/.cache/invar-shadcn-ref" }
   let fonts = ui::env("SHADCN_FONT_DIR")
   font_dir.v = if fonts != "" { fonts } else { ref_dir.v + "/fonts" }
+}
+
+/// Draws every parity cell into `<dir>/<slug>/<theme>/<id>.png`; the number of cells that failed.
+pub fn parity_main(dir : String) -> Int {
+  let only = ui::env("SHADCN_SHOTS_ONLY")
+  set_reference_dirs()
   // The reference's face or nothing: a cell drawn in another face measures that face, not the component.
   if !use_reference_face() {
     film::say("shadcn_shots parity: Geist-400/500/600.ttf not loaded from \{font_dir.v} (SHADCN_FONT_DIR): no cell drawn")

@@ -99,6 +99,12 @@ test "select_pointer_chooses_and_marks_the_choice" {
   shadcn_parts::run_ms(t, 200.0)
   debug_assert(value.v == "banana" && panel(t).is_none(), "a press chooses and closes: \{value.v}")
   debug_assert(shadcn_parts::words_node(t, "Banana").is_some(), "the trigger shows the choice")
+  // Chosen by the pointer, the keys go on from the trigger, its focus not shown (no ring on a pointer's act).
+  let focused = match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+  debug_assert(focused == "Fruit" && shadcn_parts::ring_on(t, trigger(t)).is_none(), "the focus back on the trigger, unshown: \{focused}")
   t.click(view::Role::Combobox, label="Fruit")
   shadcn_parts::run_ms(t, 200.0)
   let banana = row_of(t, "Banana")
@@ -112,11 +118,23 @@ test "select_pointer_chooses_and_marks_the_choice" {
   debug_assert(shadcn_parts::ground_in(t, banana, p.accent).is_some(), "it opens on the chosen item, highlighted")
   // A press on a disabled item does nothing and keeps it open.
   let grapes = row_of(t, "Grapes")
-  debug_assert(grapes.alpha == 0.5, "disabled at half")
+  // `data-disabled:opacity-50`: the item as a group at half (its words and check whole inside it), the only half layer.
+  let (layers, _) = shadcn_parts::group_layers(t)
+  debug_assert(grapes.alpha == 1.0 && layers.contains(0.5), "disabled at half, as a group: \{layers.length()} layers")
   t.press_at(grapes.x + 10.0, grapes.y + 10.0)
   t.release(grapes.x + 10.0, grapes.y + 10.0)
   t.frame()
-  debug_assert(value.v == "banana", "a disabled item takes nothing")
+  debug_assert(value.v == "banana" && panel(t).is_some(), "a disabled item takes nothing, and keeps it open")
+  // A press on its ground (its padding, a label) keeps it open; a press outside closes it, choosing nothing.
+  let fruits_label = shadcn_parts::words_node(t, "Fruits").unwrap_or(grapes)
+  t.press_at(fruits_label.x + 2.0, fruits_label.y + 2.0)
+  t.release(fruits_label.x + 2.0, fruits_label.y + 2.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_some(), "a press on its own label keeps it open")
+  t.press_at(600.0, 460.0)
+  t.release(600.0, 460.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_none() && value.v == "banana", "a press outside closes it, choosing nothing")
   t.dispose()
 }
 
@@ -145,10 +163,10 @@ test "select_keyboard_typeahead_outside_press_and_disabled" {
   // Home / End and Escape.
   t.key(ui::key_code_down)
   shadcn_parts::run_ms(t, 200.0)
-  debug_assert(t.key_named("end"), "End is a key")
+  t.key(ui::key_code_end)
   t.frame()
   debug_assert(shadcn_parts::ground_in(t, row_of(t, "Carrot"), p.accent).is_some(), "End: the last item")
-  debug_assert(t.key_named("home"), "Home is a key")
+  t.key(ui::key_code_home)
   t.frame()
   debug_assert(shadcn_parts::ground_in(t, row_of(t, "Apple"), p.accent).is_some(), "Home: the first item")
   t.key(ui::key_escape)
@@ -188,12 +206,24 @@ fn frames_of(t : ui::Tester, n : Int) -> Array[(Double, Double, Double, Double, 
   let out : Array[(Double, Double, Double, Double, Double)] = []
   for _i in 0..<n {
     t.frame(ms=16.0)
+    // Its opacity is a group's (`View::group_alpha`: no single node's `alpha` shows it): the group layer holding the
+    // panel, whole where none does; none while the panel is not drawn.
     match panel(t) {
-      Some(d) => out.push((d.alpha, d.x, d.y, d.w, d.h))
+      Some(d) => out.push((shadcn_parts::group_alpha_over(t, d), d.x, d.y, d.w, d.h))
       None => out.push((0.0, 0.0, 0.0, 0.0, 0.0))
     }
   }
   out
+}
+
+/// Whether some frame of `a` is drawn part of the way in (or out): `0 < alpha < 1`.
+fn on_its_way(a : Array[(Double, Double, Double, Double, Double)]) -> Bool {
+  for f in a {
+    if f.0 > 0.0 && f.0 < 1.0 {
+      return true
+    }
+  }
+  false
 }
 
 fn frs(a : Array[(Double, Double, Double, Double, Double)]) -> String {
@@ -213,6 +243,8 @@ test "select_motion_open_and_close_frame_by_frame" {
     let opening = frames_of(t, 12)
     let last = opening[opening.length() - 1]
     debug_assert(last.0 == 1.0, "in within 12 frames: \{frs(opening)}")
+    // `fade-in-0`: drawn part of the way in on some frame (reduced motion keeps the fade).
+    debug_assert(on_its_way(opening), "fades in, some frame part of the way: \{frs(opening)}")
     let first = opening[0]
     if reduced {
       debug_assert(first.3 == last.3 && first.2 == last.2, "reduced: a fade alone: \{frs(opening)}")
@@ -230,6 +262,8 @@ test "select_motion_open_and_close_frame_by_frame" {
     t.key(ui::key_escape)
     let closing = frames_of(t, 12)
     debug_assert(closing[closing.length() - 1].0 == 0.0, "gone within 12 frames: \{frs(closing)}")
+    // `fade-out-0`: still drawn as it goes, part of the way out on some frame, gone only after.
+    debug_assert(closing[0].0 > 0.0 && on_its_way(closing), "fades out, drawn on its way: \{frs(closing)}")
     for i in 1..<closing.length() {
       let a = closing[i - 1]
       let b = closing[i]
@@ -238,6 +272,19 @@ test "select_motion_open_and_close_frame_by_frame" {
         debug_assert((b.2 - a.2).abs() <= 4.0 && (b.3 - a.3).abs() <= 6.0, "no jump closing at \{i}: \{frs(closing)}")
       }
     }
+    // On its way out it is drawn yet takes no press: a press where an item was chooses nothing.
+    t.click(view::Role::Combobox, label="Fruit")
+    shadcn_parts::run_ms(t, 200.0)
+    let item = match t.drawn_by_name("Banana", role=view::Role::Option) {
+      Some(d) => d
+      None => t.drawn()[0]
+    }
+    t.key(ui::key_escape)
+    t.frame(ms=16.0)
+    debug_assert(panel(t).is_some(), "on its way out it is still drawn")
+    t.press_at(item.x + 10.0, item.y + item.h * 0.5)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(value.v == "" && panel(t).is_none(), "a leaving content chooses nothing, and is let go once out: \{value.v}")
     t.dispose()
   }
 }

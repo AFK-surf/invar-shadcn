@@ -89,3 +89,21 @@ fn Probe(parent : view::View, name~ : String, loc~ : String = "") -> view::View 
     })
   })
 }
+
+test "a_nested_provider_changes_only_what_it_says" {
+  let base = ShadcnTokens::new()
+  let own = { ..base, palette: { ..base.palette, primary: 0xff3366ccL }, radius: 4.0 }
+  let seen : Array[ShadcnTokens] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ShadcnProvider in={root} tokens={own}>
+      <ShadcnProvider reduced_motion children={fn(v : view::View) -> Unit { seen.push(tokens_now(v)) }} />
+      <ShadcnProvider style={.Nova} children={fn(v : view::View) -> Unit { seen.push(tokens_now(v)) }} />
+    </ShadcnProvider>
+  })
+  debug_assert(seen.length() == 2, "both read")
+  // reduced motion said: the app's palette and radius kept.
+  debug_assert(seen[0].reduced_motion && seen[0].palette.primary == 0xff3366ccL && seen[0].radius == 4.0, "reduced motion keeps the rest")
+  // a style said: its own scale, the palette and radius above kept.
+  debug_assert(seen[1].palette.primary == 0xff3366ccL && seen[1].radius == 4.0 && !seen[1].reduced_motion, "a style keeps the palette")
+  t.dispose()
+}
