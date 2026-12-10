@@ -256,20 +256,18 @@ pub fn CardAction(parent : view::View, children? : (view::View) -> Unit, loc~ : 
 
 /// `<CardContent text="…" />` or `<CardContent>…</CardContent>`: a paragraph (`text`, `text-sm`) and / or what the
 /// children make.
-pub fn CardContent(parent : view::View, text? : String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+pub fn CardContent(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let words = shadcn_parts::live_getter(text, text_by)
   card_content_node(parent, fn(b : view::View) -> Unit {
-    match text {
-      Some(s) => {
-        shadcn_parts::words(
-          b,
-          fn() -> String { s },
-          fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(b).surfaces.card.text },
-          fn() -> Int64 { shadcn_tokens::palette(b).card_foreground },
-        )
-        ()
-      }
-      None => ()
-    }
+    b.show(fn() -> Bool { words() != "" }, fn(w : view::View) -> Unit {
+      shadcn_parts::words(
+        w,
+        words,
+        fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(w).surfaces.card.text },
+        fn() -> Int64 { shadcn_tokens::palette(w).card_foreground },
+      )
+      ()
+    })
     (children_or_none(children))(b)
   }, loc=loc)
 }

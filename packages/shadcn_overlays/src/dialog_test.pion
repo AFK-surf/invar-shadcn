@@ -328,3 +328,28 @@ test "a_trigger_of_a_dialog_is_not_nudged_as_it_is_pressed" {
   debug_assert(nudged_by(t, "Opens") == 0.0, "a dialog's trigger is not: \{nudged_by(t, "Opens")}")
   t.dispose()
 }
+
+test "a_dialog_triggers_and_closes_variant_followed" {
+  let strong = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} gap={12.0}>
+      <Dialog>
+        <DialogTrigger label="Open" variant_by=>{ if strong.get() { .Default } else { .Outline } } />
+      </Dialog>
+      <Dialog default_open>
+        <DialogContent show_close_button={false}>
+          <DialogTitle text="Open" />
+          <DialogClose label="Done" variant_by=>{ if strong.get() { .Default } else { .Outline } } />
+        </DialogContent>
+      </Dialog>
+    </ui::Col>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 200.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let filled = fn(label : String) -> Bool { shadcn_parts::ground_in(t, shadcn_parts::need(t, label), p.primary).is_some() }
+  debug_assert(!filled("Open") && !filled("Done"), "outline: no primary ground")
+  strong.set(true)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(filled("Open") && filled("Done"), "default: the primary ground, followed")
+  t.dispose()
+}

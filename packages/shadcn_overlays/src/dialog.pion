@@ -288,21 +288,30 @@ pub fn DialogTrigger(
   into label~ : view::Live[String] = .Is(""),
   label_by? : () -> String,
   variant~ : shadcn_actions::ButtonVariant = .Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
   size~ : shadcn_actions::ButtonSize = .Default,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
   let name = shadcn_parts::live_getter(label, label_by)
-  dialog_trigger_node(parent, shorthand(children, name, variant, size), label=name, loc=loc)
+  dialog_trigger_node(parent, shorthand(children, name, variant_getter(variant, variant_by), size), label=name, loc=loc)
 }
 
 /// The children, or the shorthand's Button named `name`.
-fn shorthand(children : Option[(view::View) -> Unit], name : () -> String, variant : shadcn_actions::ButtonVariant, size : shadcn_actions::ButtonSize) -> (view::View) -> Unit {
+/// A Button variant said as a value or followed (`variant_by`).
+fn variant_getter(v : shadcn_actions::ButtonVariant, by : Option[() -> shadcn_actions::ButtonVariant]) -> () -> shadcn_actions::ButtonVariant {
+  match by {
+    Some(f) => f
+    None => fn() -> shadcn_actions::ButtonVariant { v }
+  }
+}
+
+fn shorthand(children : Option[(view::View) -> Unit], name : () -> String, variant : () -> shadcn_actions::ButtonVariant, size : shadcn_actions::ButtonSize) -> (view::View) -> Unit {
   match children {
     Some(c) => c
     None =>
     fn(p : view::View) -> Unit {
-      shadcn_actions::button_node(p, name, fn() -> Unit { () }, variant=fn() -> shadcn_actions::ButtonVariant { variant }, size=size)
+      shadcn_actions::button_node(p, name, fn() -> Unit { () }, variant=variant, size=size)
       ()
     }
   }
@@ -341,6 +350,7 @@ pub fn DialogClose(
   into label~ : view::Live[String] = .Is("Close"),
   label_by? : () -> String,
   variant~ : shadcn_actions::ButtonVariant = .Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
   on_press~ : () -> Unit = fn() -> Unit { () },
   children? : (view::View) -> Unit,
   loc~ : String = "",
@@ -350,7 +360,7 @@ pub fn DialogClose(
     Some(c) => c
     None =>
     fn(p : view::View) -> Unit {
-      shadcn_actions::button_node(p, name, fn() -> Unit { () }, variant=fn() -> shadcn_actions::ButtonVariant { variant })
+      shadcn_actions::button_node(p, name, fn() -> Unit { () }, variant=variant_getter(variant, variant_by))
       ()
     }
   }

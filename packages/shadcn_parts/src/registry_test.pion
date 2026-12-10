@@ -173,3 +173,48 @@ test "every_reader_of_many_entries_shares_one_ordering" {
   debug_assert(reg.sorts.v - before == 1, "worked out once for 299 readers: \{reg.sorts.v - before}")
   t.dispose()
 }
+
+test "an_entry_on_its_way_out_is_read_as_gone" {
+  // As an element taken away leaves CSS's `:last-child` at once: the middle of three leaving over 300 ms, the other two
+  // are at 0 and 1 from its way out's first frame.
+  let reg : Registry[String] = Registry::new()
+  let on = signals::signal(true)
+  let first : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let last : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(holder : view::View) -> Unit {
+      holder.box(fn(e : view::View) -> Unit {
+        e.height(4.0)
+        first.v = Some(e)
+        reg.add(e, "first")
+      })
+      holder.show(fn() -> Bool { on.get() }, fn(v : view::View) -> Unit { entry(v, reg, "middle") }, leave=300.0)
+      holder.box(fn(e : view::View) -> Unit {
+        e.height(4.0)
+        last.v = Some(e)
+        reg.add(e, "last")
+      })
+    })
+  })
+  t.frame()
+  let place = fn(r : signals::Ref[Option[view::View]]) -> Int {
+    match r.v {
+      Some(v) => reg.place_of(v)
+      None => -2
+    }
+  }
+  debug_assert(place(last) == 2 && reg.count() == 3, "three")
+  view::transition(fn() { on.set(false) })
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  debug_assert(place(first) == 0 && place(last) == 1, "on its way out: the others at 0 and 1: \{place(first)} \{place(last)}")
+  debug_assert(reg.count() == 2 && reg.in_order() == ["first", "last"] && reg.items() == ["first", "last"], "and counted gone")
+  shadcn_frames(t)
+  shadcn_parts_settle(t)
+  debug_assert(place(last) == 1 && reg.count() == 2, "gone")
+  t.dispose()
+}
+
+fn shadcn_parts_settle(t : ui::Tester) -> Unit {
+  run_ms(t, 400.0)
+}

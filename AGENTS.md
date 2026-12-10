@@ -64,10 +64,18 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   (deeper ones do not; one hidden, the next takes it); with none, the trigger's own box does. Keep a `label` shorthand
   beside the children. Never give a component its own press-to-open wiring outside the slot.
 - **Two entry points.** A `*_node(parent, ...) -> view::View` builder taking getters (`() -> T`) and a PascalCase
-  Pion-JSX tag whose props use `into x~ : view::Live[T]` + `x_by? : () -> T` and leading-dot enums. Run
-  `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag, the package's types its signature names, and
-  what the package marks `// @facade` on the line before it (doc lines and attributes may come between): a function that makes a
-  prop's value (`text_piece(...)` for a `pieces` prop), a type an app names. An app imports `shadcn` alone.
+  Pion-JSX tag with leading-dot enums. Run `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag, the
+  package's types its signature names, and what the package marks `// @facade` on the line before it (doc lines and
+  attributes may come between): a function that makes a prop's value (`text_piece(...)` for a `pieces` prop), a type
+  an app names. An app imports `shadcn` alone. A tag's props, held by `gen_facade.py --check` (functions, `children`,
+  `loc` and `parent` are no values and are held to nothing):
+  1. words and state are `into x~ : view::Live[T]` with `x_by? : () -> T`; a choice like `variant` may be a plain
+     value with its `variant_by`;
+  2. an `x_by` has its `x` (a plain value, an `into`, or an optional `x?`: given, the caller's, as `Dialog`'s `open`);
+  3. a `disabled` the `*_node` takes, the tag takes too;
+  4. a plain value with no `x_by` is fixed as the part is made, and only by a choice written down: its name in the
+     script's `FIXED_PROPS` (sizes, sides, icon names, layout switches, `default_*`) or the tag's own in
+     `FIXED_TAG_PROPS` (an item's identity, what decides a part's structure).
 - **A style is data.** Every measure that changes with the style (heights, paddings, radius steps, type, gaps,
   shadows, durations, alphas of colour mixes) is a field of `shadcn_tokens::ShadcnScale`, read through
   `shadcn_tokens::tokens(v)` inside bindings or `tokens_now(v)` at creation; colours come from the theme's palette. A

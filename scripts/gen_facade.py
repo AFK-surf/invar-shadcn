@@ -9,6 +9,7 @@ to one, so an app imports `shadcn` alone), and README.md's table of components (
 A tag is a `pub fn` whose name starts with a capital and that returns `view::View`. Its package-local types are
 qualified with the package's name.
 """
+import fnmatch
 import os
 import re
 import sys
@@ -160,6 +161,80 @@ def render():
     return head + "\n" + uses + "\n\n" + "\n".join(parts)
 
 
+# A tag's props as AGENTS.md §1 has them. Not values, so held to nothing: functions (callbacks, `content`), `children`,
+# `loc`, `parent`. Of the rest:
+#   1. an `into x` has its `x_by`;
+#   2. an `x_by` has its `x` (a plain value, an `into`, or an optional `x?`);
+#   3. a `disabled` its `*_node` takes, the tag takes too;
+#   4. a plain value with no `x_by` is one fixed as the part is made: by its name (FIXED_PROPS, `*` any run of letters)
+#      or as one tag's (FIXED_TAG_PROPS); any other is a fault, so a new fixed prop is a choice made here.
+PROP_EXEMPT = {"parent", "loc", "children"}
+FIXED_PROPS = [
+    "size", "orientation", "side", "align",
+    "icon", "icon_*", "*_icon",
+    "width", "height", "min_*", "max_*", "gap", "share", "aspect",
+    "full", "grow", "round", "border", "column", "decorative", "show_close_button",
+    "default_*", "type_", "field", "pieces", "max", "data_icon",
+]
+FIXED_TAG_PROPS = {
+    "Icon.name", "Icon.ink",
+    # an item's identity
+    "SelectItem.value",
+    # what the media is made of (a framed icon or the picture itself): its structure, not its look
+    "EmptyMedia.variant", "ItemMedia.variant",
+}
+
+
+def fixed_prop(tag, name):
+    return f"{tag}.{name}" in FIXED_TAG_PROPS or any(fnmatch.fnmatchcase(name, p) for p in FIXED_PROPS)
+
+
+def params_at(src, at):
+    """The parameter list that starts at `at` (just past its `(`), to its matching `)`."""
+    depth, i = 1, at
+    while depth:
+        depth += {"(": 1, ")": -1}.get(src[i], 0)
+        i += 1
+    return src[at:i - 1]
+
+
+def prop_faults():
+    """What the tags lack of the props' rule: an `into` prop with no `_by`; a `disabled` its `*_node` takes and the
+    tag does not."""
+    faults = []
+    for pkg in PACKAGES[1:]:
+        src_dir = os.path.join(ROOT, "packages", pkg, "src")
+        if not os.path.isdir(src_dir):
+            continue
+        srcs = [open(os.path.join(src_dir, f), encoding="utf-8").read()
+                for f in sorted(os.listdir(src_dir)) if f.endswith(".pion") and not f.endswith("_test.pion")]
+        nodes = {}
+        for s in srcs:
+            for m in re.finditer(r"\npub fn (\w+_node)\(", s):
+                nodes[m.group(1)] = {re.match(r"(?:into )?(\w+)", p).group(1) for p in split_params(params_at(s, m.end()))}
+        for s in srcs:
+            for m in re.finditer(r"\npub fn ([A-Z]\w*)\((.*?)\) -> view::View \{", s, re.S):
+                name = m.group(1)
+                params = [re.match(r"(into )?(\w+)([~?]?) : (.*?)(?: = (.*))?$", p, re.S).groups() for p in split_params(m.group(2))]
+                names = {p[1] for p in params}
+                for into, pn, _mark, ty, _dflt in params:
+                    if pn.endswith("_by"):
+                        if pn[:-3] not in names:
+                            faults.append(f"{pkg}::{name}: `{pn}` has no `{pn[:-3]}`")
+                        continue
+                    if pn in PROP_EXEMPT or "->" in ty:
+                        continue
+                    if into and pn + "_by" not in names:
+                        faults.append(f"{pkg}::{name}: `into {pn}` has no `{pn}_by`")
+                    elif not into and pn + "_by" not in names and not fixed_prop(name, pn):
+                        faults.append(f"{pkg}::{name}: `{pn}` is fixed as it is made: give it `{pn}_by`, or list it in FIXED_PROPS")
+                body = s[m.end():s.find("\n}\n", m.end())]
+                built = re.search(r"(\w+_node)\(", body)
+                if built and "disabled" in nodes.get(built.group(1), set()) and "disabled" not in names:
+                    faults.append(f"{pkg}::{name}: `{built.group(1)}` takes `disabled`, the tag does not")
+    return faults
+
+
 def facade_deps():
     """The packages the facade's pion.toml depends on."""
     text = open(os.path.join(ROOT, "packages", "shadcn", "pion.toml"), encoding="utf-8").read()
@@ -171,6 +246,11 @@ def main(argv):
     check_mark()
     outs = [(OUT, render()), (README, render_readme())]
     if "--check" in argv:
+        faults = prop_faults()
+        for f in faults:
+            print(f"props: {f}", file=sys.stderr)
+        if faults:
+            return 1
         stale = [p for p, text in outs if (open(p, encoding="utf-8").read() if os.path.exists(p) else "") != text]
         for p in stale:
             print(f"{os.path.relpath(p, ROOT)} is stale: run python3 scripts/gen_facade.py", file=sys.stderr)

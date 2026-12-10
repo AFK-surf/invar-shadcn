@@ -20,16 +20,16 @@ pub enum AlertVariant {
 
 /// What an alert's parts read of the alert they are in.
 struct AlertInfo {
-  variant : AlertVariant
+  variant : () -> AlertVariant
   parts : signals::Signal[Int]
 }
 
 fn no_alert() -> AlertInfo {
-  AlertInfo::{ variant: AlertVariant::Default, parts: signals::signal(0) }
+  AlertInfo::{ variant: fn() -> AlertVariant { AlertVariant::Default }, parts: signals::signal(0) }
 }
 
 fn same_alert(a : AlertInfo, b : AlertInfo) -> Bool {
-  physical_equal(a.parts, b.parts) && a.variant == b.variant
+  physical_equal(a.parts, b.parts)
 }
 
 let alert_ctx : ui::Context[AlertInfo] = ui::Context::new(no_alert, same=same_alert)
@@ -37,14 +37,14 @@ let alert_ctx : ui::Context[AlertInfo] = ui::Context::new(no_alert, same=same_al
 /// The ink of an alert's words (`text-card-foreground`, `text-destructive`).
 fn alert_ink(v : view::View) -> Int64 {
   let p = shadcn_tokens::palette(v)
-  match alert_ctx.get(v).variant {
+  match (alert_ctx.get(v).variant)() {
     Default => p.card_foreground
     Destructive => p.destructive
   }
 }
 
 /// An alert in `parent`, its parts made by `content`; `icon` a Lucide icon in a column before them.
-pub fn alert_node(parent : view::View, content : (view::View) -> Unit, variant~ : AlertVariant = AlertVariant::Default, icon? : String, loc~ : String = "") -> view::View {
+pub fn alert_node(parent : view::View, content : (view::View) -> Unit, variant~ : () -> AlertVariant = fn() -> AlertVariant { AlertVariant::Default }, icon? : String, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(a : view::View) -> Unit {
     let actions = shadcn_parts::holds(a, slot_alert_action)
     let parts = signals::signal(0)
@@ -124,7 +124,7 @@ pub fn alert_description_node(parent : view::View, text : () -> String, pieces? 
   parent.box(loc=loc, fn(d : view::View) -> Unit {
     let ink = fn() -> Int64 {
       let tk = shadcn_tokens::tokens(d)
-      match alert_ctx.get(d).variant {
+      match (alert_ctx.get(d).variant)() {
         Default => tk.palette.muted_foreground
         Destructive => shadcn_tokens::alpha(tk.palette.destructive, tk.scale.surfaces.alert.destructive_text)
       }
@@ -160,8 +160,17 @@ pub fn alert_action_node(parent : view::View, content : (view::View) -> Unit, lo
 }
 
 /// `<Alert icon="circle-alert">…</Alert>`, `<Alert variant={.Destructive}>…</Alert>`.
-pub fn Alert(parent : view::View, variant~ : AlertVariant = .Default, icon? : String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  alert_node(parent, children_of(children), variant=variant, icon?=icon, loc=loc)
+pub fn Alert(parent : view::View, variant~ : AlertVariant = .Default, variant_by? : () -> AlertVariant, icon? : String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  alert_node(
+    parent,
+    children_of(children),
+    variant=match variant_by {
+      Some(f) => f
+      None => fn() -> AlertVariant { variant }
+    },
+    icon?=icon,
+    loc=loc,
+  )
 }
 
 /// `<AlertTitle text="Heads up!" />`; with a link: `pieces={[shadcn_parts::text_piece("Read "), shadcn_parts::link_piece("the docs", href="…")]}`.

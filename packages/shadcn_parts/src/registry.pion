@@ -3,6 +3,10 @@
 // with it, and reading the entries follows both. So a part shown, hidden and shown again (`ui::Show`) is counted once,
 // and a part let go leaves nothing behind. Read in the tree's order (`in_order`, `place_of`) where the order matters:
 // a part hidden and shown again comes last to the registry but sits where it was.
+//
+// What it costs: each entry that comes or goes works the order out again, O(n) in the entries (their places in the
+// tree): n entries made one after another cost n such passes, right for tens to hundreds of parts in one container (a
+// table's page, a menu's items); a list of thousands is one to virtualize (registry_build_test prints what 1000 cost).
 
 import "collections"
 import "signals"
@@ -38,14 +42,35 @@ pub fn Registry::new[T]() -> Registry[T] {
   let order = signals::computed_ref(fn(_was : Option[Ordered[T]]) -> Ordered[T] {
     rev.get()
     sorts.v = sorts.v + 1
-    Ordered::{ list: in_tree_order(items), version: sorts.v }
+    Ordered::{ list: in_tree_order(staying(items)), version: sorts.v }
   })
   Registry::{ items, rev, next: signals::ref_new(0), order, places: collections::ordered_map_new(), telling: signals::ref_new(None), sorts }
 }
 
-/// Each owner told its place in the order now.
+/// The entries whose owners are not on their way out (`View::leaving`, followed): one leaving is gone from what is read
+/// as its way out begins, as an element taken away is from CSS's `:last-child`.
+fn staying[T](items : Array[(Int, T, view::View)]) -> Array[(Int, T, view::View)] {
+  let out : Array[(Int, T, view::View)] = []
+  for e in items {
+    if !e.2.leaving() {
+      out.push(e)
+    }
+  }
+  out
+}
+
+/// Each owner told its place in the order now (-1 one leaving).
 fn Registry::tell_places[T](self : Registry[T]) -> Unit {
   let list = signals::untracked(fn() -> Array[(T, view::View)] { self.order.get().list })
+  for e in self.items {
+    if signals::untracked(fn() -> Bool { e.2.leaving() }) {
+      let id = e.2.id()
+      match collections::ordered_map_get_mapkey(self.places, id.at) {
+        Some((gen, sig)) if gen == id.gen => sig.set(-1)
+        _ => ()
+      }
+    }
+  }
   for i in 0..<list.length() {
     let id = list[i].1.id()
     match collections::ordered_map_get_mapkey(self.places, id.at) {
@@ -103,21 +128,21 @@ pub fn Registry::add[T](self : Registry[T], owner : view::View, item : T) -> Uni
   })
 }
 
-/// What is kept now, in the order it came (followed). Where the order means anything, read `in_order`.
+/// What is kept now, in the order it came, none on its way out (followed). Where the order means anything, read `in_order`.
 pub fn Registry::items[T](self : Registry[T]) -> Array[T] {
   if self.rev.get() < 0 {
     return []
   }
   let out : Array[T] = []
-  for e in self.items {
+  for e in staying(self.items) {
     out.push(e.1)
   }
   out
 }
 
-/// How many are kept now (followed).
+/// How many are kept now, none on its way out (followed).
 pub fn Registry::count[T](self : Registry[T]) -> Int {
-  if self.rev.get() < 0 { 0 } else { self.items.length() }
+  if self.rev.get() < 0 { 0 } else { staying(self.items).length() }
 }
 
 /// Whether `f` holds for one kept now (followed).
@@ -125,7 +150,7 @@ pub fn Registry::any[T](self : Registry[T], f : (T) -> Bool) -> Bool {
   if self.rev.get() < 0 {
     return false
   }
-  view::array_any(self.items, fn(e : (Int, T, view::View)) -> Bool { f(e.1) })
+  view::array_any(staying(self.items), fn(e : (Int, T, view::View)) -> Bool { f(e.1) })
 }
 
 /// The entries' version, bumped each time one comes or goes (followed).

@@ -1,0 +1,97 @@
+// Props said as values that change (`x_by`): the look follows each change (gen_facade.py's props rule).
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn shapes_in(t : ui::Tester) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.shapes.length() > 0 {
+      out.push(d)
+    }
+  }
+  out
+}
+
+test "an_alerts_variant_followed_changes_its_ink" {
+  let bad = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <Alert variant_by=>{ if bad.get() { .Destructive } else { .Default } }>
+          <AlertTitle text="Heads up" />
+        </Alert>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  debug_assert(word(t, "Heads up").ink == p.card_foreground, "default: the card's foreground")
+  bad.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(word(t, "Heads up").ink == p.destructive, "destructive: \{word(t, "Heads up").ink}")
+  t.dispose()
+}
+
+test "a_badges_spinner_followed_comes_and_goes" {
+  let busy = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Row pad={24.0}>
+        <Badge text="Saving" spinner_by=>{ busy.get() } />
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let at_rest = word(t, "Saving").x
+  debug_assert(shapes_in(t).length() == 0, "no spinner")
+  busy.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(shapes_in(t).length() == 1 && word(t, "Saving").x > at_rest, "a spinner before the words")
+  busy.set(false)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(shapes_in(t).length() == 0 && word(t, "Saving").x == at_rest, "gone again")
+  t.dispose()
+}
+
+test "a_cards_content_text_followed_changes_its_words" {
+  let n = signals::signal(1)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <Card width={352.0}>
+          <CardContent text_by=>{ "\{n.get()} new" } />
+        </Card>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  debug_assert(shadcn_parts::words_node(t, "1 new").is_some(), "its words")
+  n.set(2)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(shadcn_parts::words_node(t, "2 new").is_some() && shadcn_parts::words_node(t, "1 new").is_none(), "followed")
+  t.dispose()
+}
+
+test "an_empty_ground_and_a_spinner_ink_said_as_values" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0} gap={12.0}>
+        <Empty ground={0xff336699L}>
+          <EmptyTitle text="Nothing" />
+        </Empty>
+        <Spinner ink={0xffaa0000L} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let mut ground = false
+  for d in t.drawn() {
+    if d.ground == 0xff336699L {
+      ground = true
+    }
+  }
+  debug_assert(ground, "the empty state on the ground said")
+  let s = shapes_in(t)
+  debug_assert(s.length() == 1 && s[0].tint == 0xffaa0000L, "the spinner in the ink said")
+  t.dispose()
+}
