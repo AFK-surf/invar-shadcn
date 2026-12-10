@@ -1,5 +1,5 @@
 // What review found the first tests let through: conditional mounting, children in a badge's words' place, the
-// link badge's underline and the invalid edge, a group's overlap, a separator's role, pieces that change.
+// link badge's underline and the invalid edge, a group's overlap, a separator's role (pieces that change: shadcn_parts's words_pieces_test).
 
 import "shadcn_actions"
 import "shadcn_parts"
@@ -186,35 +186,6 @@ test "separator_decorative_reads_out_nothing_and_spans_what_holds_it" {
   t.dispose()
 }
 
-test "pieces_that_change_are_drawn_again" {
-  let linked = signals::signal(false)
-  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
-    <ui::Col in={root} pad={24.0} width={400.0}>
-      <Item label="it">
-        <ItemContent>
-          <ItemTitle text="Notes" />
-          <ItemDescription pieces_by=>{
-            if linked.get() {
-              [text_piece("Read "), link_piece("the notes", href="/notes"), text_piece(".")]
-            } else {
-              [text_piece("Read the notes.")]
-            }
-          } />
-        </ItemContent>
-      </Item>
-    </ui::Col>
-  })
-  debug_assert(t.drawn_by_name("the notes", role=view::Role::Link) is None, "no link yet")
-  linked.set(true)
-  shadcn_parts::run_ms(t, 50.0)
-  debug_assert(t.drawn_by_name("the notes", role=view::Role::Link) is Some(_), "the link comes with its piece\n\{shadcn_parts::dump(t)}")
-  debug_assert(word(t, "Read the notes.").runs.length() == 3, "the words in three pieces")
-  linked.set(false)
-  shadcn_parts::run_ms(t, 50.0)
-  debug_assert(t.drawn_by_name("the notes", role=view::Role::Link) is None, "and goes with it")
-  t.dispose()
-}
-
 test "avatar_image_made_inside_a_show_from_the_first" {
   let on = signals::signal(true)
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
@@ -293,27 +264,6 @@ test "item_second_content_takes_what_it_needs" {
   let item = shadcn_parts::need(t, "file", role=view::Role::ListItem)
   debug_assert(pct.x + pct.w == item.x + item.w - 13.0, "the second content at the end, as wide as its words: \{item.x + item.w - pct.x - pct.w}")
   debug_assert(name.x == item.x + 13.0, "the first takes the rest")
-  t.dispose()
-}
-
-test "pieces_follow_a_new_press_alone" {
-  let second = signals::signal(false)
-  let ran = ui::ref_new("")
-  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
-    <ui::Col in={root} pad={24.0} width={400.0}>
-      <Alert>
-        <AlertDescription pieces_by=>{
-          let which = if second.get() { "second;" } else { "first;" }
-          [text_piece("See "), link_piece("the notes", href="/notes", on_press=fn() -> Unit { ran.v = ran.v + which })]
-        } />
-      </Alert>
-    </ui::Col>
-  })
-  t.click(view::Role::Link, label="the notes")
-  second.set(true)
-  shadcn_parts::run_ms(t, 50.0)
-  t.click(view::Role::Link, label="the notes")
-  debug_assert(ran.v == "first;second;", "the same words and href, a new press: it runs the new one: \{ran.v}")
   t.dispose()
 }
 

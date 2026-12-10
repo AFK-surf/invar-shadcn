@@ -284,3 +284,47 @@ test "a_dialog_close_with_children_runs_its_on_press_and_closes" {
   debug_assert(saved.v == 1 && panel(t).is_none(), "the child's press runs on_press once and closes: \{saved.v}")
   t.dispose()
 }
+
+/// How far `label`'s button moves down while a finger holds it.
+fn nudged_by(t : ui::Tester, label : String) -> Double {
+  let d = shadcn_parts::need(t, label)
+  t.touch(0, d.x + d.w * 0.5, d.y + d.h * 0.5)
+  shadcn_parts::run_ms(t, 100.0)
+  let held = shadcn_parts::need(t, label)
+  t.touch(3, d.x + d.w * 0.5, d.y + d.h * 0.5)
+  shadcn_parts::run_ms(t, 100.0)
+  held.y - d.y
+}
+
+test "a_trigger_of_a_dialog_is_not_nudged_as_it_is_pressed" {
+  // `active:not-aria-[haspopup]:translate-y-px`: Radix's DialogTrigger says `aria-haspopup="dialog"`; a close does not.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} gap={12.0}>
+      <shadcn_actions::Button label="Plain" />
+      <Dialog>
+        <DialogTrigger>
+          <shadcn_actions::Button label="Opens" variant={.Outline} />
+        </DialogTrigger>
+        <DialogContent show_close_button={false}>
+          <DialogTitle text="Opened" />
+        </DialogContent>
+      </Dialog>
+      <Dialog default_open>
+        <DialogContent show_close_button={false}>
+          <DialogTitle text="Open" />
+          <DialogClose>
+            <shadcn_actions::Button label="Closes" />
+          </DialogClose>
+        </DialogContent>
+      </Dialog>
+    </ui::Col>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 200.0)
+  let dy = shadcn_tokens::ShadcnTokens::new().scale.press_dy
+  debug_assert(nudged_by(t, "Closes") == dy, "a close is nudged: \{nudged_by(t, "Closes")}")
+  t.click(view::Role::Button, label="Closes")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(nudged_by(t, "Plain") == dy, "a button is nudged \{dy}")
+  debug_assert(nudged_by(t, "Opens") == 0.0, "a dialog's trigger is not: \{nudged_by(t, "Opens")}")
+  t.dispose()
+}

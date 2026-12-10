@@ -72,8 +72,9 @@ fn json_number(j : Option[codec::Json]) -> Option[Double] {
   }
 }
 
-/// Where the reference has the control of case `id` in its cell (`cell.controlAt`), where its metrics say.
-fn ref_place(slug : String, theme : String, id : String) -> Option[(Double, Double)] {
+/// The reference's metrics of case `id` of `slug` in `theme`, as its metrics.json says them (read once a component and
+/// theme).
+fn ref_case(slug : String, theme : String, id : String) -> Option[codec::Json] {
   let key = "\{slug}/\{theme}"
   let mut doc = codec::Json::Null
   let mut found = false
@@ -87,14 +88,52 @@ fn ref_place(slug : String, theme : String, id : String) -> Option[(Double, Doub
     doc = read_json("\{ref_dir.v}/\{key}/metrics.json")
     ref_metrics.push((key, doc))
   }
-  let at = match json_field(doc, "cases") {
-    Some(cases) =>
-    match json_field(cases, id) {
-      Some(c) =>
-      match json_field(c, "cell") {
-        Some(cell) => json_field(cell, "controlAt")
-        None => None
+  match json_field(doc, "cases") {
+    Some(cases) => json_field(cases, id)
+    None => None
+  }
+}
+
+/// The words of the `n`th piece of text (from 0, in reading order) of a case's metrics (`parts` of kind `text`), or
+/// `fallback` where it has no such piece.
+fn case_words(c : Option[codec::Json], n : Int, fallback : String) -> String {
+  let parts = match c {
+    Some(j) => json_field(j, "parts")
+    None => None
+  }
+  let mut k = 0
+  match parts {
+    Some(Array(ps)) => {
+      for p in ps {
+        match (json_field(p, "kind"), json_field(p, "text")) {
+          (Some(String("text")), Some(String(w))) => {
+            if k == n {
+              return w
+            }
+            k = k + 1
+          }
+          _ => ()
+        }
       }
+    }
+    _ => ()
+  }
+  fallback
+}
+
+/// The words a twin shows where the reference's are not to be written into the source (an address, a name, a real
+/// domain): the `n`th piece of text of case `id` of `slug` as the reference has it (in reading order, from 0), or
+/// `fallback` (an `example.com` one) where there is no reference.
+pub fn ref_words(slug : String, id : String, n : Int, fallback : String) -> String {
+  case_words(ref_case(slug, "light", id), n, fallback)
+}
+
+/// Where the reference has the control of case `id` in its cell (`cell.controlAt`), where its metrics say.
+fn ref_place(slug : String, theme : String, id : String) -> Option[(Double, Double)] {
+  let at = match ref_case(slug, theme, id) {
+    Some(c) =>
+    match json_field(c, "cell") {
+      Some(cell) => json_field(cell, "controlAt")
       None => None
     }
     None => None
@@ -102,8 +141,8 @@ fn ref_place(slug : String, theme : String, id : String) -> Option[(Double, Doub
   match at {
     Some(a) =>
     match (json_number(json_field(a, "x")), json_number(json_field(a, "y"))) {
-      // On whole device pixels, as Chrome lays the control out (a 4 pt bar at y 9.83 drawn there is half on, half
-      // between two pixel rows).
+      // Where Chrome drew it (its box rounded to whole CSS pixels, from a cell on whole device pixels), back on whole
+      // device pixels from the two decimals the metrics keep.
       (Some(x), Some(y)) => Some(((x * shot_scale).round() / shot_scale, (y * shot_scale).round() / shot_scale))
       _ => None
     }

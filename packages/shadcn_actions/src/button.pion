@@ -6,6 +6,7 @@
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "text"
 import "ui"
 import "view"
 
@@ -200,7 +201,8 @@ pub fn button_node(
           )
         }
       }
-      shadcn_parts::press_nudge(v, live)
+      // `active:not-aria-[haspopup]:translate-y-px`: a trigger of a popup is not nudged.
+      shadcn_parts::press_nudge(v, fn() -> Bool { live() && !hb.haspopup() })
       v
       .row(true)
       .center()
@@ -268,27 +270,15 @@ pub fn button_node(
           Some(name) => glyph(name)
           None => ()
         }
-        // The words, and the link's underline over them: a node of words holds nothing else.
-        v.box(fn(label_box : view::View) -> Unit {
-          label_box.shrink(0.0)
-          label_box.box(fn(text : view::View) -> Unit {
-            let step = signals::untracked(fn() -> shadcn_tokens::TextStep { m().text })
-            let weight = shadcn_parts::tokens_weight(text)
-            text.words(label, look=shadcn_parts::text_look(step, weight=weight)).ink(ink).shrink(0.0)
-          })
-          // The link's underline (`underline-offset-4`), under the words while hovered.
-          label_box.show(fn() -> Bool { paint().underline }, fn(line : view::View) -> Unit {
-            line
-            .over(true)
-            .points(false)
-            .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
-              let s = m().text
-              let b = shadcn_tokens::scale(line).actions.button
-              (Some(0.0), Some(s.line * 0.5 + s.size * b.underline_baseline + b.underline_offset - b.underline_thickness), Some(0.0), None)
-            })
-            .height(fn() -> Option[Double] { Some(shadcn_tokens::scale(line).actions.button.underline_thickness) })
-            .ground(ink)
-          })
+        // The words, underlined while the link is hovered (`hover:underline`): the words' own decoration. Where it sits
+        // is the text's (`underline-offset-4` cannot be said: docs/invar-gaps.md).
+        v.box(fn(text : view::View) -> Unit {
+          let step = signals::untracked(fn() -> shadcn_tokens::TextStep { m().text })
+          let weight = shadcn_parts::tokens_weight(text)
+          text
+          .words_runs(fn() -> Array[text::Run] { [text::span(label(), underline=paint().underline)] }, look=shadcn_parts::text_look(step, weight=weight))
+          .ink(ink)
+          .shrink(0.0)
         })
         match icon_end {
           Some(name) => glyph(name)

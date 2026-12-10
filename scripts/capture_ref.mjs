@@ -193,7 +193,9 @@ async function runCase(page, c) {
   const y = c.anchor === 'top' ? Math.round((rect[5] - (c.pad ?? 16)) * SCALE) / SCALE : Math.round((cy - ch / 2) * SCALE) / SCALE;
   // The clip is in the document's coordinates: the page's scroll added back.
   const png = await page.shot({ x: x + rect[8], y: y + rect[9], width: cw, height: ch }, !c.inViewport);
-  metrics.cell = { w: cw, h: ch, controlAt: { x: +(rect[0] - x).toFixed(2), y: +(rect[1] - y).toFixed(2) } };
+  // Where the control is drawn in the cell: Chrome paints a box at its layout position rounded to a whole CSS pixel
+  // (a progress bar laid out at y 255.5 is drawn from 256), so the twin goes there, not at the unrounded box.
+  metrics.cell = { w: cw, h: ch, controlAt: { x: +(Math.round(rect[0]) - x).toFixed(2), y: +(Math.round(rect[1]) - y).toFixed(2) } };
   const images = await imagesOf(page, target, !c.inViewport);
   metrics.images = images.map(({ png: _, ...meta }) => meta);
   return { png, metrics, images: images.map((i) => i.png) };

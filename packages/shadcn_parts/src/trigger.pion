@@ -17,13 +17,16 @@ pub struct TriggerSlot {
   bind : (view::View) -> Unit
   on_press : Option[() -> Unit]
   expanded : Option[() -> Bool]
+  haspopup : Bool
   claimed : signals::Ref[Option[view::View]]
 }
 
 /// A slot: `bind` is given the claimant once it is made; `on_press` runs when it is pressed (after its own press);
-/// `expanded`, where given, reads it out as a disclosure open or not.
-pub fn TriggerSlot::new(bind~ : (view::View) -> Unit = fn(_v : view::View) -> Unit { () }, on_press? : () -> Unit, expanded? : () -> Bool) -> TriggerSlot {
-  TriggerSlot::{ bind, on_press, expanded, claimed: signals::ref_new(None) }
+/// `expanded`, where given, reads it out as a disclosure open or not; `haspopup`: what it opens is a popup (a dialog, a
+/// menu, a popover: Radix's `aria-haspopup`), so the claimant is not nudged down as it is pressed
+/// (`active:not-aria-[haspopup]:translate-y-px`).
+pub fn TriggerSlot::new(bind~ : (view::View) -> Unit = fn(_v : view::View) -> Unit { () }, on_press? : () -> Unit, expanded? : () -> Bool, haspopup~ : Bool = false) -> TriggerSlot {
+  TriggerSlot::{ bind, on_press, expanded, haspopup, claimed: signals::ref_new(None) }
 }
 
 /// The node that claimed the slot, once one has.
@@ -67,6 +70,7 @@ pub struct Press {
   pressed_ : () -> Bool
   focus_shown_ : () -> Bool
   expanded_ : () -> Bool
+  haspopup_ : Bool
 }
 
 fn never() -> Bool {
@@ -92,6 +96,12 @@ pub fn Press::focus_shown(self : Press) -> Bool {
 /// says one; never otherwise.
 pub fn Press::expanded(self : Press) -> Bool {
   (self.expanded_)()
+}
+
+/// Whether what it opens is a popup (`aria-haspopup`): it claims a trigger's slot that says so. Such a part is not
+/// nudged as it is pressed.
+pub fn Press::haspopup(self : Press) -> Bool {
+  self.haspopup_
 }
 
 /// A pressable part in `parent` called `label`, `on_press` run as it is pressed, drawn by `look`: a `headless::button`,
@@ -123,7 +133,7 @@ pub fn pressable(
           press,
           fn(v : view::View, d : headless::Disclosure) -> Unit {
             claim(v, slot)
-            look(v, Press::{ hovered_: fn() -> Bool { d.hovered() }, pressed_: fn() -> Bool { d.pressed() }, focus_shown_: fn() -> Bool { d.focus_shown() }, expanded_: open })
+            look(v, Press::{ hovered_: fn() -> Bool { d.hovered() }, pressed_: fn() -> Bool { d.pressed() }, focus_shown_: fn() -> Bool { d.focus_shown() }, expanded_: open, haspopup_: slot.haspopup })
           },
           disabled=disabled,
           loc=loc,
@@ -135,7 +145,7 @@ pub fn pressable(
           press,
           fn(v : view::View, b : headless::Button) -> Unit {
             claim(v, slot)
-            look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() }, expanded_: never })
+            look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() }, expanded_: never, haspopup_: slot.haspopup })
           },
           disabled=disabled,
           loc=loc,
@@ -148,7 +158,7 @@ pub fn pressable(
       label,
       fn(_v : view::View) -> Unit { on_press() },
       fn(v : view::View, b : headless::Button) -> Unit {
-        look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() }, expanded_: never })
+        look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() }, expanded_: never, haspopup_: false })
       },
       disabled=disabled,
       loc=loc,

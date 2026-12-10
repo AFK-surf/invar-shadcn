@@ -13,8 +13,9 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   `apps/v4/registry/styles/style-<style>.css` (MIT) give every height, padding, radius, colour and duration; restate
   them, never guess. Note the source in `THIRD_PARTY_NOTICES.md`.
 - **Icons by their Lucide name.** `shadcn_parts::lucide(parent, "chevron-down", ...)` draws any icon shadcn's radix
-  components and examples name (`gen_lucide.py --scan` took them all in; an icon costs a binary its path text alone,
-  some 150 bytes); another goes in with `gen_lucide.py --add`.
+  components and examples name, as the `lucide-react` release ui.shadcn.com uses draws it (`LUCIDE_VERSION` in
+  `gen_lucide.py`, shadcn's `apps/v4/package.json`: Lucide redraws icons between releases). `gen_lucide.py --scan` took
+  them all in (an icon costs a binary its path text alone, some 150 bytes); another goes in with `gen_lucide.py --add`.
 - **`opacity-*` is a group.** CSS's `opacity` on an element (`disabled:opacity-50`, an overlay's `fade-in`) fades it
   and all it holds once, as one picture: `View::group_alpha`, never `View::alpha` (that fades each part on its own,
   so white words on a half-faded ground turn grey). Tests read it with `shadcn_parts::group_layers`.
@@ -42,9 +43,10 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   (`Tester::tree(text=...)`) and `begun=fn() { ui::set_web_lines(true) }` (`dialog_lines_test.pion`).
 - **Triggers take any child (`asChild`).** A component's `XxxTrigger` / `XxxClose` is `shadcn_parts::trigger_node`
   with a `TriggerSlot`: the owner binds its behaviour to the claimant (`bind`: anchor, opener, hover, context press),
-  and gives `on_press` / `expanded` where a press opens or closes it. Every part a person presses is made by
-  `shadcn_parts::pressable`, so the first such part inside a trigger claims it (deeper ones do not); with none, the
-  trigger's own box does. Keep a `label` shorthand beside the children. Never give a component its own press-to-open
+  and gives `on_press` / `expanded` where a press opens or closes it, and `haspopup=true` where what it opens is a
+  popup (Radix's `aria-haspopup`: a dialog, menu, popover; its claimant is then not nudged as it is pressed). Every
+  part a person presses is made by `shadcn_parts::pressable`, so the first such part inside a trigger claims it (deeper
+  ones do not); with none, the trigger's own box does. Keep a `label` shorthand beside the children. Never give a component its own press-to-open
   wiring outside the slot.
 - **Two entry points.** A `*_node(parent, ...) -> view::View` builder taking getters (`() -> T`) and a PascalCase
   Pion-JSX tag whose props use `into x~ : view::Live[T]` + `x_by? : () -> T` and leading-dot enums. Run

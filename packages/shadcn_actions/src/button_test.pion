@@ -197,6 +197,16 @@ test "button_holds_any_content_named_by_its_label" {
   t.dispose()
 }
 
+/// The link's words as drawn: its runs' node, and whether they are underlined.
+fn link_words(t : ui::Tester, w : String) -> Option[(view::Drawn, Bool)] {
+  for d in t.drawn() {
+    if d.runs.length() > 0 && d.runs[0].text == w {
+      return Some((d, d.runs[0].underline))
+    }
+  }
+  None
+}
+
 test "a_hovered_link_keeps_its_words_and_underlines_them" {
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     <ui::Col in={root} pad={24.0}>
@@ -204,20 +214,17 @@ test "a_hovered_link_keeps_its_words_and_underlines_them" {
     </ui::Col>
   })
   let d = shadcn_parts::need(t, "Link")
+  match link_words(t, "Link") {
+    Some((_, under)) => debug_assert(!under, "not underlined at rest")
+    None => debug_assert(false, "the link's words\n\{shadcn_parts::dump(t)}")
+  }
   t.move_to(d.x + d.w * 0.5, d.y + d.h * 0.5)
   shadcn_parts::run_ms(t, 300.0)
-  // The words stay laid out as they were with the underline over them (a node of words holding the underline lost
-  // its size: the hovered link drew nothing), the underline as wide as they are.
-  let words = shadcn_parts::words_node(t, "Link").unwrap_or(t.drawn()[0])
-  debug_assert(words.w > 20.0 && words.h > 10.0, "the words keep their size\n\{shadcn_parts::dump(t)}")
-  let p = shadcn_tokens::ShadcnTokens::new().palette
-  let mut line = false
-  for n in t.drawn() {
-    if n.ground == p.primary && n.h == 1.0 && (n.w - words.w).abs() < 0.01 && n.y > words.y + words.h * 0.5 {
-      line = true
-    }
+  // `hover:underline`: the words' own underline, the words keeping their size (a hovered link once drew nothing).
+  match link_words(t, "Link") {
+    Some((w, under)) => debug_assert(under && w.w > 20.0 && w.h > 10.0, "underlined, its size kept: \{w.w} x \{w.h}")
+    None => debug_assert(false, "the hovered link's words\n\{shadcn_parts::dump(t)}")
   }
-  debug_assert(line, "underline-offset-4 under the words\n\{shadcn_parts::dump(t)}")
   shadcn_parts::assert_craft(t, "link hovered")
   t.dispose()
 }
