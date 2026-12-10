@@ -49,11 +49,11 @@ pub struct TriggerSlot {
 /// where it takes it; `on_menu`: a context press on the leaf (a right click, a long press), never while it is
 /// disabled.
 ///
-/// `attach` is the one way to hang something on the leaf's node, and only for a `headless` function that asks for a
-/// node to watch (`TooltipGroup::trigger`, `HoverCard::trigger`): given the leaf as it is made, and whether the slots
-/// hold it (the one judgement a press, a key and `disabled` go by too: its `headless` function disabled by it), what it
-/// hangs goes with the leaf. It never sets what the leaf takes one of (a key handler, a context press): those are
-/// `on_key` / `on_menu`.
+/// `attach` is the one way to hang something on the leaf's node, and only for a `headless` function that asks for a node
+/// to watch (`TooltipGroup::trigger`, `HoverCard::trigger`): given the leaf once, as the slots first hold it (as it is
+/// made, or later where its chain was unclear then), and whether the slots hold it (the one judgement a press, a key and
+/// `disabled` go by too: its `headless` function disabled by it), what it hangs goes with the leaf. It never sets what
+/// the leaf takes one of (a key handler, a context press): those are `on_key` / `on_menu`.
 ///
 /// Unlike Radix's merged handlers, a slot's `on_press` cannot call off what an outer one does (no `preventDefault`).
 pub fn TriggerSlot::new(
@@ -69,8 +69,9 @@ pub fn TriggerSlot::new(
   TriggerSlot::{ on_press, expanded, controls, haspopup, disabled, on_key, on_menu, attach, layer: signals::ref_new(None) }
 }
 
-/// The slot's leaf now: the one pressable part its trigger holds there now (not on its way out), or its trigger's own
-/// control; None while there is none, or two (followed). What is placed beside it, where the focus goes back.
+/// The slot's leaf now, as its slots hold it (`Leaf::live`: there, not on its way out, its whole chain clear), or its
+/// trigger's own control; None while there is none, or a chain it is in is unclear (followed). What is placed beside
+/// it.
 pub fn TriggerSlot::node(self : TriggerSlot) -> Option[view::View] {
   match self.layer.v {
     Some(l) => l.leaf()
@@ -105,7 +106,7 @@ pub fn TriggerSlot::focus_shown(self : TriggerSlot) -> Bool {
 pub struct Layer {
   slot : TriggerSlot
   box : signals::Ref[Option[view::View]]
-  leaves : Array[view::View]
+  leaves : Array[Leaf]
   told : signals::Signal[Int]
 }
 
@@ -113,35 +114,37 @@ fn present(v : view::View) -> Bool {
   v.alive() && !v.leaving()
 }
 
-/// Its leaves there now (followed).
-fn Layer::present(self : Layer) -> Array[view::View] {
+/// How many of its leaves are there now (followed).
+fn Layer::count(self : Layer) -> Int {
   self.told.get()
-  let out : Array[view::View] = []
-  for v in self.leaves {
-    if present(v) {
-      out.push(v)
+  let mut n = 0
+  for lf in self.leaves {
+    match lf.node.v {
+      Some(v) => if present(v) { n = n + 1 }
+      None => ()
     }
   }
-  out
+  n
 }
 
-/// Its one leaf there now, if one.
+/// Its leaf the slots hold now (`Leaf::live`, the one judgement), if one.
 fn Layer::leaf(self : Layer) -> Option[view::View] {
-  let now = self.present()
-  if now.length() == 1 {
-    Some(now[0])
-  } else {
-    None
+  self.told.get()
+  for lf in self.leaves {
+    if lf.live() {
+      return lf.node.v
+    }
   }
+  None
 }
 
-/// `v` its leaf while `v` lives.
-fn Layer::hold(self : Layer, v : view::View) -> Unit {
-  self.leaves.push(v)
+/// `lf` (its node `v`) its leaf while `v` lives.
+fn Layer::hold(self : Layer, lf : Leaf, v : view::View) -> Unit {
+  self.leaves.push(lf)
   self.told.set(self.told.untracked() + 1)
   v.owns(fn() -> Unit {
     for k in 0..<self.leaves.length() {
-      if self.leaves[k].id() == v.id() {
+      if physical_equal(self.leaves[k].node, lf.node) {
         self.leaves.remove(k)
         self.told.set(self.told.untracked() + 1)
         return
@@ -169,38 +172,68 @@ let chain_ctx : ui::Context[Chain] = ui::Context::new(no_chain, same=same_chain)
 
 // ---- faults -----------------------------------------------------------------------------------------------------------
 
-let trigger_fault_list : Array[String] = []
+// (both per tree: what a test reads is its own tree's, `ui::view_tree`; each entry let go with its node)
+let trigger_fault_list : Array[(view::View, String)] = []
 
-/// The triggers said `as_child` there now, as their subtrees are looked over for what is no leaf.
+/// The triggers said `as_child` there now, as their subtrees are looked over for what is no leaf: each let go with
+/// its node.
 let delegating : Array[Layer] = []
 
-fn fault(said : String) -> Unit {
-  trigger_fault_list.push(said)
-}
-
-/// What can be pressed or take the focus under a trigger said `as_child` and is none of its leaves (nor in one): an
-/// Input, a Checkbox, a bare `headless` control. Read from the tree (what takes the focus, what says it can be
-/// done), not from a list of controls.
-fn look_over_delegating() -> Unit {
-  let live : Array[Layer] = []
-  for l in delegating {
-    match l.box.v {
-      Some(b) => if b.alive() { live.push(l) }
-      None => ()
+fn fault(at : view::View, said : String) -> Unit {
+  // (what was told of a node let go and never taken goes then)
+  let kept = trigger_fault_list.copy()
+  trigger_fault_list.clear()
+  for f in kept {
+    if f.0.alive() {
+      trigger_fault_list.push(f)
     }
   }
-  delegating.clear()
-  for l in live {
-    delegating.push(l)
+  trigger_fault_list.push((at, said))
+}
+
+/// `l` (its node `b`) looked over while `b` lives.
+fn delegate(l : Layer, b : view::View) -> Unit {
+  delegating.push(l)
+  b.owns(fn() -> Unit {
+    for k in 0..<delegating.length() {
+      if physical_equal(delegating[k], l) {
+        delegating.remove(k)
+        return
+      }
+    }
+  })
+}
+
+/// How many triggers said `as_child` are looked over now (each let go with its node).
+pub fn delegating_count() -> Int {
+  delegating.length()
+}
+
+fn of_tree(v : view::View, tree : Option[view::Tree]) -> Bool {
+  match tree {
+    Some(t) => v.alive() && v.tree_id() == t.phys_id()
+    None => v.alive()
   }
-  for l in live {
+}
+
+/// What can be pressed or take the focus under a trigger said `as_child` in `tree` and is none of its leaves (nor in
+/// one): an Input, a Checkbox, a bare `headless` control. Read from the tree (what takes the focus, what says it can be
+/// done), not from a list of controls.
+fn look_over_delegating(tree : Option[view::Tree]) -> Unit {
+  for l in delegating {
     let b = match l.box.v {
       Some(b) => b
       None => continue
     }
+    if !of_tree(b, tree) {
+      continue
+    }
     let leaves : Array[view::NodeId] = []
-    for v in l.leaves {
-      leaves.push(v.id())
+    for lf in l.leaves {
+      match lf.node.v {
+        Some(v) => leaves.push(v.id())
+        None => ()
+      }
     }
     // (every node under it but its leaves and what they hold)
     let under : Array[view::NodeId] = []
@@ -217,12 +250,11 @@ fn look_over_delegating() -> Unit {
     if under.is_empty() {
       continue
     }
-    let tree = b.tree
     let takes : Array[view::NodeId] = []
-    for f in tree.focus_order() {
+    for f in b.tree.focus_order() {
       takes.push(f.id)
     }
-    for s in tree.said_order() {
+    for s in b.tree.said_order() {
       match s.said {
         Some(said) => if !said.actions.is_empty() { takes.push(s.id) }
         None => ()
@@ -230,19 +262,32 @@ fn look_over_delegating() -> Unit {
     }
     for id in under {
       if takes.contains(id) {
-        fault("[TRIGGER] a part that can be pressed or take the focus in a trigger said as_child is no leaf of it (an Input, a Checkbox, a bare headless control): hold a Button or a Link there, or keep the part out of the trigger")
+        fault(b, "[TRIGGER] a part that can be pressed or take the focus in a trigger said as_child is no leaf of it (an Input, a Checkbox, a bare headless control): hold a Button or a Link there, or keep the part out of the trigger")
         break
       }
     }
   }
 }
 
-/// The trigger faults told since the last were taken (and what is no leaf under a trigger said `as_child` now),
-/// taken: what `assert_craft` reports; a test of a fault takes it.
+/// The trigger faults of the tree drawn now (`ui::view_tree`: a test's own) told since the last were taken, with what
+/// is no leaf under a trigger said `as_child` there now, taken: what `assert_craft` reports; a test of a fault takes
+/// it. Another tree's are left to it.
 pub fn take_trigger_faults() -> Array[String] {
-  look_over_delegating()
-  let out = trigger_fault_list.copy()
+  let tree = ui::view_tree()
+  look_over_delegating(tree)
+  let out : Array[String] = []
+  let kept : Array[(view::View, String)] = []
+  for f in trigger_fault_list {
+    if of_tree(f.0, tree) {
+      out.push(f.1)
+    } else if f.0.alive() {
+      kept.push(f)
+    }
+  }
   trigger_fault_list.clear()
+  for f in kept {
+    trigger_fault_list.push(f)
+  }
   out
 }
 
@@ -270,11 +315,11 @@ pub struct Leaf {
 pub fn leaf(parent : view::View, kind~ : LeafKind = LeafKind::Button) -> Leaf {
   let c = chain_ctx.untracked(parent)
   if c.own {
-    fault("[TRIGGER] a pressable part in a trigger that is its own control (a button in a button): say as_child on the trigger, or keep the part out of it")
+    fault(parent, "[TRIGGER] a pressable part in a trigger that is its own control (a button in a button): say as_child on the trigger, or keep the part out of it")
   }
   let lf = Leaf::{ layers: c.layers, kind, node: signals::ref_new(None) }
   if kind == LeafKind::Other && lf.open_layer() is Some(_) {
-    fault("[TRIGGER] a trigger saying expanded round a leaf that cannot say it (a link, a toggle): hold a Button there")
+    fault(parent, "[TRIGGER] a trigger saying expanded round a leaf that cannot say it (a link, a toggle): hold a Button there")
   }
   lf
 }
@@ -293,7 +338,7 @@ fn Leaf::open_layer(self : Leaf) -> Option[Layer] {
 /// is only itself: no slot's press, key, context press, disabled, expanded, `haspopup` or attached behaviour.
 fn Leaf::live(self : Leaf) -> Bool {
   match self.node.v {
-    Some(v) => present(v) && !view::array_any(self.layers, fn(l : Layer) -> Bool { l.present().length() > 1 })
+    Some(v) => present(v) && !view::array_any(self.layers, fn(l : Layer) -> Bool { l.count() > 1 })
     None => false
   }
 }
@@ -354,10 +399,10 @@ pub fn Leaf::made(self : Leaf, v : view::View) -> Unit {
   self.node.v = Some(v)
   chain_ctx.provide_is(v, no_chain())
   for l in self.layers {
-    l.hold(v)
+    l.hold(self, v)
   }
   if !self.layers.is_empty() && !signals::untracked(fn() -> Bool { self.live() }) {
-    fault("[TRIGGER] two pressable parts in one trigger said as_child: it hands its behaviour to one; keep one there (Radix's asChild takes one child)")
+    fault(v, "[TRIGGER] two pressable parts in one trigger said as_child: it hands its behaviour to one; keep one there (Radix's asChild takes one child)")
   }
 }
 
@@ -396,11 +441,30 @@ pub fn Leaf::wire(self : Leaf, v : view::View) -> Unit {
       }
     })
   }
-  for l in self.layers {
-    match l.slot.attach {
-      Some(f) => f(v, fn() -> Bool { self.live() })
-      None => ()
+  // (what is attached, attached once, as the slots first hold it: at once, or, a leaf made while its chain is unclear,
+  // as that clears; given the judgement to be disabled by after)
+  let held = fn() -> Bool { self.live() }
+  let attach = fn() -> Unit {
+    for l in self.layers {
+      match l.slot.attach {
+        Some(f) => f(v, held)
+        None => ()
+      }
     }
+  }
+  if !view::array_any(self.layers, fn(l : Layer) -> Bool { l.slot.attach is Some(_) }) {
+    return
+  }
+  if signals::untracked(held) {
+    attach()
+  } else {
+    let done = signals::ref_new(false)
+    v.reacts(held, fn(now : Bool) -> Unit {
+      if now && !done.v {
+        done.v = true
+        attach()
+      }
+    }, at_start=false)
   }
 }
 
@@ -550,13 +614,13 @@ pub fn trigger_node(
     return parent.box(loc=loc, fn(b : view::View) -> Unit {
       b.shrink(0.0)
       layer.box.v = Some(b)
-      delegating.push(layer)
+      delegate(layer, b)
       chain_ctx.provide_is(b, Chain::{ layers: chain, own: round.own })
       content(b)
     })
   }
   if round.own {
-    fault("[TRIGGER] a trigger that is its own control in another (a button in a button): say as_child on the inner one, round a Button")
+    fault(parent, "[TRIGGER] a trigger that is its own control in another (a button in a button): say as_child on the inner one, round a Button")
   }
   let lf = Leaf::{ layers: chain, kind: LeafKind::Button, node: signals::ref_new(None) }
   parent.box(loc=loc, fn(b : view::View) -> Unit {
@@ -569,15 +633,29 @@ pub fn trigger_node(
 }
 
 /// Who opened what a trigger opens (where the focus goes back as it closes): the leaf pressed, kept only where that
-/// press opened it (closed before, open after); a press turned down (a caller keeping it closed) leaves nothing, and
-/// what is opened otherwise (by its caller, by a key of its own) has none. Every component whose trigger gives the
-/// focus back keeps its opener so.
+/// press opened it (closed before, open after) and only for that opening (what was not taken as it closes is let go);
+/// a press turned down leaves nothing, and what is opened otherwise (by its caller, by a key of its own) has none.
+///
+/// A stopgap, waiting for the framework's own rule for where an overlay gives the focus back (what had it as it opened,
+/// else the target of the press or key being handled as it is made: a pointer's press gives a button no focus,
+/// docs/invar-gaps.md). Once that is in, this goes whole and the Dialog's kind give no `return_focus`; the tests of
+/// where the focus goes back stay.
 pub struct Opener {
   node : signals::Ref[Option[view::View]]
 }
 
 pub fn Opener::new() -> Opener {
   Opener::{ node: signals::ref_new(None) }
+}
+
+/// Followed on `owner` (what opens, as long as it lives): as what `is_open` reads closes, the opener of that opening
+/// let go, taken or not.
+pub fn Opener::follow(self : Opener, owner : view::View, is_open : () -> Bool) -> Unit {
+  owner.reacts(is_open, fn(open : Bool) -> Unit {
+    if !open {
+      self.node.v = None
+    }
+  }, at_start=false)
 }
 
 /// `open` run for a press of `slot`'s leaf: that leaf kept where what `is_open` reads went from closed to open by it.

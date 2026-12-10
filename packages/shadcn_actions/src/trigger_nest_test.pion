@@ -679,3 +679,128 @@ test "a_leaf_on_its_way_out_shows_no_tooltip" {
   shadcn_parts::run_ms(t, 800.0)
   t.dispose()
 }
+
+test "triggers_said_as_child_made_and_let_go_leave_nothing_held" {
+  // What is kept of a trigger said `as_child` (to look it over for what is no leaf) goes with its node, faults never
+  // taken with theirs: a hundred made and let go keep nothing.
+  let shown = signals::signal(true)
+  let ran = ui::ref_new("")
+  let before = shadcn_parts::delegating_count()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+      for _i in 0..<100 {
+        Layer(s, name="tip", ran~, children=fn(o : view::View) -> Unit { button_node(o, fn() -> String { "Leaf" }, fn() { () }) })
+      }
+    }, at_once=true)
+  })
+  t.frame()
+  debug_assert(shadcn_parts::delegating_count() == before + 100, "a hundred kept while there")
+  shown.set(false)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(shadcn_parts::delegating_count() == before, "none kept once let go: \{shadcn_parts::delegating_count()}")
+  t.dispose()
+}
+
+test "a_tree_is_told_its_own_trigger_faults_alone" {
+  // One Tester at a time (the framework holds to it): faults a tree left untaken are not told to the next.
+  let ran = ui::ref_new("")
+  let bad = ui::Tester::tree(fn(root : view::View) -> Unit {
+    Layer(root, name="slot", ran~, children=fn(o : view::View) -> Unit {
+      button_node(o, fn() -> String { "One" }, fn() { () })
+      button_node(o, fn() -> String { "Two" }, fn() { () })
+    })
+  })
+  bad.frame()
+  bad.dispose()
+  let good = ui::Tester::tree(fn(root : view::View) -> Unit { button_node(root, fn() -> String { "Fine" }, fn() { () }) })
+  good.frame()
+  debug_assert(shadcn_parts::take_trigger_faults().is_empty(), "the tree drawn now has none of the other's")
+  shadcn_parts::assert_craft(good, "a tree after one with faults")
+  good.dispose()
+}
+
+test "a_slot_gives_no_node_while_an_outer_trigger_of_its_leaf_is_unclear" {
+  // The inner trigger holds one leaf, the outer two: the chain is unclear, so the inner slot's node is none, as what
+  // it attaches is let go.
+  let attached = signals::signal(false)
+  let inside = shadcn_parts::TriggerSlot::new(attach=fn(v : view::View, held : () -> Bool) -> Unit {
+    v.reacts(held, fn(h : Bool) -> Unit { attached.set(h) })
+  })
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn_parts::trigger_node(root, shadcn_parts::TriggerSlot::new(), fn(o : view::View) -> Unit {
+      shadcn_parts::trigger_node(o, inside, fn(i : view::View) -> Unit {
+        button_node(i, fn() -> String { "Menu" }, fn() { () })
+      }, as_child=true)
+      button_node(o, fn() -> String { "Sibling" }, fn() { () })
+    }, as_child=true)
+  })
+  t.frame()
+  debug_assert(told("keep one there"), "told")
+  debug_assert(!attached.get(), "what it attached let go")
+  debug_assert(signals::untracked(fn() -> Bool { inside.node() is None }), "and no node")
+  t.dispose()
+}
+
+test "what_is_attached_goes_to_the_leaf_the_slots_hold_once_whichever_stays" {
+  // A hover card's trigger attached (it keeps one opener). A first leaf, then a second while it is there: the second
+  // is not attached (unclear); it gone, the first still opens the card. Then the first gone, the second staying: the
+  // second is attached as the chain clears, and opens the card.
+  for first_goes in [false, true] {
+    let card_open = signals::signal(false)
+    let card = headless::HoverCard::new(fn() -> Bool { card_open.get() }, fn(o : Bool) -> Unit { card_open.set(o) }, open_delay_ms=50.0, close_delay_ms=50.0)
+    let first = signals::signal(true)
+    let second = signals::signal(false)
+    let attached : signals::Ref[Array[String]] = signals::ref_new([])
+    let ran = ui::ref_new("")
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      root.box(fn(col : view::View) -> Unit {
+        col.padding((24.0, 24.0, 24.0, 24.0))
+        Layer(col, name="card", ran~, attach=fn(v : view::View, held : () -> Bool) -> Unit {
+          attached.v.push(v.id().at.to_string())
+          card.trigger(v, disabled=fn() -> Bool { !held() })
+        }, children=fn(o : view::View) -> Unit {
+          o.row(true).gap(8.0)
+          o.box(fn(a : view::View) -> Unit {
+            a.width(96.0).height(36.0)
+            a.show(fn() -> Bool { first.get() }, fn(s : view::View) -> Unit {
+              button_node(s, fn() -> String { "First" }, fn() { () })
+            }, at_once=true)
+          })
+          o.box(fn(b : view::View) -> Unit {
+            b.width(96.0).height(36.0)
+            b.show(fn() -> Bool { second.get() }, fn(s : view::View) -> Unit {
+              button_node(s, fn() -> String { "Second" }, fn() { () })
+            }, at_once=true)
+          })
+        })
+      })
+    })
+    t.frame()
+    let at_first = shadcn_parts::need(t, "First")
+    second.set(true)
+    shadcn_parts::run_ms(t, 50.0)
+    debug_assert(told("keep one there"), "two leaves: told")
+    debug_assert(attached.v.length() == 1, "the second, unclear, not attached: \{attached.v.length()}")
+    let hover = fn(x : Double, y : Double) -> Bool {
+      t.move_to(x, y)
+      shadcn_parts::run_ms(t, 200.0)
+      let o = card_open.get()
+      t.move_to(1.0, 1.0)
+      shadcn_parts::run_ms(t, 300.0)
+      o
+    }
+    if first_goes {
+      let at_second = shadcn_parts::need(t, "Second")
+      first.set(false)
+      shadcn_parts::run_ms(t, 50.0)
+      debug_assert(attached.v.length() == 2, "the second attached as the first goes: \{attached.v.length()}")
+      debug_assert(hover(at_second.x + 8.0, at_second.y + 8.0), "and it opens the card")
+    } else {
+      second.set(false)
+      shadcn_parts::run_ms(t, 50.0)
+      debug_assert(attached.v.length() == 1, "attached once")
+      debug_assert(hover(at_first.x + 8.0, at_first.y + 8.0), "the first still opens the card")
+    }
+    t.dispose()
+  }
+}

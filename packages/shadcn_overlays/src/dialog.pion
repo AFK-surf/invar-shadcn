@@ -21,8 +21,8 @@ struct DialogInfo {
   set_open : (Bool) -> Unit
   title : signals::Signal[String]
   description : signals::Signal[String]
-  opener : shadcn_parts::Opener
   panel : signals::Signal[Option[view::NodeId]]
+  opener : shadcn_parts::Opener
 }
 
 fn no_dialog() -> DialogInfo {
@@ -31,8 +31,8 @@ fn no_dialog() -> DialogInfo {
     set_open: fn(_o : Bool) -> Unit { () },
     title: signals::signal(""),
     description: signals::signal(""),
-    opener: shadcn_parts::Opener::new(),
     panel: signals::signal(None),
+    opener: shadcn_parts::Opener::new(),
   }
 }
 
@@ -67,13 +67,16 @@ pub fn dialog_node(
         on_open_change(o)
       }
     }
+    // (who opened it, for that opening alone)
+    let opener = shadcn_parts::Opener::new()
+    opener.follow(root, open)
     dialog_ctx.provide_is(root, DialogInfo::{
       open,
       set_open,
       title: signals::signal(""),
       description: signals::signal(""),
-      opener: shadcn_parts::Opener::new(),
       panel: signals::signal(None),
+      opener,
     })
     // Laid out as what it holds is (a trigger in a row stays in the row).
     root.shrink(0.0)
@@ -82,8 +85,10 @@ pub fn dialog_node(
 }
 
 /// What opens the nearest dialog (`<DialogTrigger as_child>…</DialogTrigger>`): a trigger (`shadcn_parts::trigger_node`)
-/// whose leaf (what `content` makes, `as_child`; else the trigger itself) opens the dialog; the focus goes back to the
-/// leaf that opened it as it closes, while that is there.
+/// whose leaf (what `content` makes, `as_child`; else the trigger itself) opens the dialog. As it closes, the focus goes
+/// back to the leaf whose press opened it (`shadcn_parts::Opener`, a stopgap), or where it was as it opened (the
+/// framework's rule, `headless::dialog`). Unlike Radix (the focus always to the trigger), one opened by its caller gives
+/// it back to what had it then.
 pub fn dialog_trigger_node(parent : view::View, content : (view::View) -> Unit, as_child~ : Bool = false, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
   let info = dialog_ctx.untracked(parent)
   let made : signals::Ref[Option[shadcn_parts::TriggerSlot]] = signals::ref_new(None)
@@ -182,7 +187,7 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
             }
           },
           description=fn() -> String { info.description.get() },
-          // (the leaf that opened it, taken: one opened otherwise has none, the framework's own)
+          // (the leaf whose press opened it, taken; none where it was opened otherwise: the framework's own)
           return_focus?=info.opener.take(),
           loc=loc,
         )

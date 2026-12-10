@@ -607,3 +607,81 @@ test "an_opener_is_kept_for_its_one_opening" {
   debug_assert(focused_label(t) == "B", "opened by its caller: back on B, never A: \{focused_label(t)}")
   t.dispose()
 }
+
+test "the_focus_goes_back_to_what_had_it_as_the_dialog_opened" {
+  // The framework's rule, nothing of ours: pressed by the pointer or by the keys, the trigger has the focus as the
+  // dialog opens, and gets it back as it closes.
+  for keys in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <ui::Col in={root} pad={24.0} gap={12.0}>
+        <shadcn_actions::Button label="Before" />
+        <Dialog>
+          <DialogTrigger as_child>
+            <shadcn_actions::Button label="A" />
+          </DialogTrigger>
+          <DialogContent>
+            <DialogTitle text="Edit" />
+          </DialogContent>
+        </Dialog>
+      </ui::Col>
+    }, w=1024.0, h=768.0)
+    if keys {
+      t.tab()
+      t.frame()
+      t.tab()
+      t.frame()
+      t.key(ui::key_enter)
+    } else {
+      t.click(view::Role::Button, label="A")
+    }
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(panel(t).is_some(), "opened (keys \{keys})")
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(focused_label(t) == "A", "back on A (keys \{keys}): \{focused_label(t)}")
+    t.dispose()
+  }
+}
+
+test "a_dialog_opened_with_nothing_to_show_leaves_no_opener" {
+  // A opens it while its content is not there; closed by its caller; the content there, its caller opens it with the
+  // keys on B: closed, back on B.
+  let show_panel = signals::signal(false)
+  let opened = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} gap={12.0}>
+      <Dialog open_by={fn() -> Bool { opened.get() }} on_open_change={fn(want : Bool) -> Unit { opened.set(want) }}>
+        <DialogTrigger as_child>
+          <shadcn_actions::Button label="A" />
+        </DialogTrigger>
+        <DialogTrigger as_child>
+          <shadcn_actions::Button label="B" />
+        </DialogTrigger>
+        <ui::Show when={fn() -> Bool { show_panel.get() }} at_once>
+          <DialogContent>
+            <DialogTitle text="Edit" />
+          </DialogContent>
+        </ui::Show>
+      </Dialog>
+    </ui::Col>
+  }, w=1024.0, h=768.0)
+  t.click(view::Role::Button, label="A")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(opened.get() && panel(t).is_none(), "opened, nothing shown")
+  opened.set(false)
+  show_panel.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  for _i in 0..<3 {
+    if focused_label(t) != "B" {
+      t.tab()
+      t.frame()
+    }
+  }
+  debug_assert(focused_label(t) == "B", "the keys on B")
+  opened.set(true)
+  shadcn_parts::run_ms(t, 200.0)
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(focused_label(t) == "B", "back on B: \{focused_label(t)}")
+  t.dispose()
+}

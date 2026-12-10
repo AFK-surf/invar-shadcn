@@ -1,0 +1,31 @@
+// What a slot attaches to its leaf is told the leaf is no longer held from the first frame it is on its way out (an
+// input the framework refuses then; `held()` is read, not an input).
+
+import "signals"
+import "ui"
+import "view"
+
+test "what_is_attached_to_a_leaf_lets_go_of_it_from_its_first_frame_on_the_way_out" {
+  let shown = signals::signal(true)
+  let active = signals::signal(false)
+  let leaf_node : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    trigger_node(root, TriggerSlot::new(attach=fn(v : view::View, held : () -> Bool) -> Unit {
+      leaf_node.v = Some(v)
+      v.reacts(held, fn(yes : Bool) -> Unit { active.set(yes) })
+    }), fn(host : view::View) -> Unit {
+      host.show(fn() -> Bool { shown.get() }, fn(inner : view::View) -> Unit {
+        pressable(inner, fn() -> String { "Leaf" }, fn() { () }, fn(v : view::View, _s : Press) -> Unit { v.width(90.0).height(36.0).words("Leaf") })
+      }, leave=300.0)
+    }, as_child=true)
+  })
+  t.frame()
+  debug_assert(active.get(), "attachment was active on the mounted leaf")
+  view::transition(fn() { shown.set(false) })
+  t.frame(ms=16.0)
+  let leaving_alive = match leaf_node.v { Some(v) => v.alive() && v.leaving(), None => false }
+  debug_assert(leaving_alive, "precondition: the original leaf is alive and leaving")
+  debug_assert(!active.get(), "first leaving frame: attachment still active on the living, leaving leaf")
+  run_ms(t, 400.0)
+  t.dispose()
+}
