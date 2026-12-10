@@ -1,0 +1,268 @@
+// ToggleGroup: shadcn/ui's `<ToggleGroup type variant size spacing orientation>` and its `<ToggleGroupItem>`. A row
+// (or a column, `orientation={.Vertical}`, its items as wide as it) of toggles `spacing` steps apart (`gap-[--spacing
+// (var(--gap))]`, 2 by default), each drawn as a Toggle of the group's variant and size (an item's own where the group
+// says none). With no spacing its items sit in a seam (seam.pion): `px-2`, square inside, the group's ends rounded,
+// outline items sharing their edges. Behaviour is `headless::toggle_group` (`type`: at most one on, or each its own;
+// Tab stops on one item, the arrow keys along it move between them, Home and End to its ends).
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's toggle group `orientation`.
+#derive(Eq)
+pub enum ToggleGroupOrientation {
+  Horizontal
+  Vertical
+}
+
+/// shadcn's toggle group `type`.
+#derive(Eq)
+pub enum ToggleGroupType {
+  Single
+  Multiple
+}
+
+/// What a group's items read of it.
+struct ToggleGroupInfo {
+  real : Bool
+  group : Option[headless::ToggleGroup[String]]
+  variant : Option[() -> ToggleVariant]
+  size : Option[() -> ToggleSize]
+  seam : Bool
+  /// Each item's leaf by its value: a press of an item turns it, then runs the slots of the triggers round it.
+  leaves : shadcn_parts::Registry[(String, shadcn_parts::Leaf)]
+}
+
+fn no_toggle_group() -> ToggleGroupInfo {
+  ToggleGroupInfo::{ real: false, group: None, variant: None, size: None, seam: false, leaves: shadcn_parts::Registry::new() }
+}
+
+fn same_toggle_group(a : ToggleGroupInfo, b : ToggleGroupInfo) -> Bool {
+  match (a.group, b.group) {
+    (Some(x), Some(y)) => physical_equal(x, y)
+    (None, None) => a.real == b.real
+    _ => false
+  }
+}
+
+let toggle_group_ctx : ui::Context[ToggleGroupInfo] = ui::Context::new(no_toggle_group, same=same_toggle_group)
+
+/// A toggle group in `parent` called `label`, its items made by `content`; which are on is `value` (their values),
+/// `turn_to` told what it is to be. `variant` / `size`: its items' where given (an item's own else); `spacing` steps
+/// apart (0: a seam); down a column where `vertical`.
+pub fn toggle_group_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  value : () -> Array[String],
+  turn_to : (Array[String]) -> Unit,
+  label~ : () -> String = fn() -> String { "" },
+  type_~ : ToggleGroupType = ToggleGroupType::Multiple,
+  variant? : () -> ToggleVariant,
+  size? : () -> ToggleSize,
+  spacing~ : Double = 2.0,
+  vertical~ : Bool = false,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  let is_on = fn(k : String) -> Bool { view::array_any(value(), fn(x : String) -> Bool { x == k }) }
+  let leaves : shadcn_parts::Registry[(String, shadcn_parts::Leaf)] = shadcn_parts::Registry::new()
+  let own_turn = fn(k : String, on : Bool) -> Unit {
+    let now = signals::untracked(value)
+    let next : Array[String] = []
+    match type_ {
+      Single => if on { next.push(k) }
+      Multiple => {
+        for x in now {
+          if x != k {
+            next.push(x)
+          }
+        }
+        if on {
+          next.push(k)
+        }
+      }
+    }
+    turn_to(next)
+  }
+  // (an item's own turn first, then the slots round its leaf, as a leaf's press is)
+  let turn = fn(k : String, on : Bool) -> Unit {
+    let mut found : Option[shadcn_parts::Leaf] = None
+    for e in leaves.items() {
+      if e.0 == k {
+        found = Some(e.1)
+      }
+    }
+    match found {
+      Some(lf) => lf.press(fn() -> Unit { own_turn(k, on) })()
+      None => own_turn(k, on)
+    }
+  }
+  headless::toggle_group(
+    parent,
+    label,
+    is_on,
+    turn,
+    fn(v : view::View, g : headless::ToggleGroup[String]) -> Unit {
+      let joined = spacing == 0.0
+      toggle_group_ctx.provide_is(v, ToggleGroupInfo::{ real: true, group: Some(g), variant, size, seam: joined, leaves })
+      let seam = if joined { Some(seam_group(v, vertical=fn() -> Bool { vertical })) } else { None }
+      if !joined {
+        no_seam_in(v)
+      }
+      v
+      .row(!vertical)
+      .lines_up(if vertical { None } else { Some(view::Along::Middle) })
+      .shrink(0.0)
+      .gap(fn() -> Double { spacing * shadcn_tokens::scale(v).actions.toggle.spacing_step })
+      content(v)
+      match seam {
+        Some(s) => seam_rings(v, s)
+        None => ()
+      }
+    },
+    kind=match type_ {
+      Single => headless::ToggleGroupKind::Single
+      Multiple => headless::ToggleGroupKind::Multiple
+    },
+    axis=if vertical { headless::GroupAxis::Vertical } else { headless::GroupAxis::Horizontal },
+    disabled~,
+    loc~,
+  )
+}
+
+/// An item of the toggle group it is made in, of `value`, called `label` (its words where empty), showing `shows`;
+/// `variant` / `size` its own where the group says none. Nothing outside a group.
+pub fn toggle_group_item_node(
+  parent : view::View,
+  value : String,
+  shows : ToggleShows,
+  label~ : () -> String = fn() -> String { "" },
+  variant~ : () -> ToggleVariant = fn() -> ToggleVariant { ToggleVariant::Default },
+  size~ : () -> ToggleSize = fn() -> ToggleSize { ToggleSize::Default },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  invalid~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  let info = toggle_group_ctx.untracked(parent)
+  guard info.group is Some(g) else { return parent }
+  let named = fn() -> String {
+    let l = label()
+    if l != "" { l } else { (shows.text)() }
+  }
+  let kind = match info.variant {
+    Some(f) => f
+    None => variant
+  }
+  let sized = match info.size {
+    Some(f) => f
+    None => size
+  }
+  // A leaf, as a Toggle is (toggle.pion).
+  let lf = shadcn_parts::leaf(parent, kind=shadcn_parts::LeafKind::Other)
+  let node = g.item(
+    parent,
+    value,
+    named,
+    fn(v : view::View, tg : headless::Toggle) -> Unit {
+      lf.made(v)
+      info.leaves.add(v, (value, lf))
+      toggle_look(v, tg, kind, sized, shows, invalid=invalid, seat_in?=if info.seam { Some(parent) } else { None }, group_item=info.seam)
+    },
+    disabled=lf.disabled(disabled),
+    loc=loc,
+  )
+  lf.wire(node)
+  node
+}
+
+/// `<ToggleGroup type_={.Single} variant={.Outline} default_value={["all"]}>…</ToggleGroup>`; controlled by `value` /
+/// `value_by` with `on_value_change`.
+pub fn ToggleGroup(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  type_~ : ToggleGroupType = .Multiple,
+  value? : Array[String],
+  value_by? : () -> Array[String],
+  default_value~ : Array[String] = [],
+  on_value_change~ : (Array[String]) -> Unit = fn(_v : Array[String]) -> Unit { () },
+  variant? : ToggleVariant,
+  variant_by? : () -> ToggleVariant,
+  size? : ToggleSize,
+  spacing~ : Double = 2.0,
+  orientation~ : ToggleGroupOrientation = .Horizontal,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let own = signals::signal(default_value)
+  let now = match shadcn_parts::opt_getter(value, value_by) {
+    Some(f) => f
+    None => fn() -> Array[String] { own.get() }
+  }
+  let make = match children {
+    Some(f) => f
+    None => fn(_v : view::View) -> Unit { () }
+  }
+  toggle_group_node(
+    parent,
+    make,
+    now,
+    fn(next : Array[String]) -> Unit {
+      own.set(next)
+      on_value_change(next)
+    },
+    label=shadcn_parts::live_getter(label, label_by),
+    type_~,
+    variant?=shadcn_parts::opt_getter(variant, variant_by),
+    size?=match size {
+      Some(s) => Some(fn() -> ToggleSize { s })
+      None => None
+    },
+    spacing~,
+    vertical=orientation == ToggleGroupOrientation::Vertical,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    loc~,
+  )
+}
+
+/// `<ToggleGroupItem value="bold" label="Toggle bold" icon="bold" />`; words: `text`; anything as children.
+pub fn ToggleGroupItem(
+  parent : view::View,
+  value~ : String,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  icon? : String,
+  icon_start~ : Bool = false,
+  variant~ : ToggleVariant = .Default,
+  variant_by? : () -> ToggleVariant,
+  size~ : ToggleSize = .Default,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  into invalid~ : view::Live[Bool] = .Is(false),
+  invalid_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  toggle_group_item_node(
+    parent,
+    value,
+    toggle_shows(icon?=icon, icon_start~, text=shadcn_parts::live_getter(text, text_by), content?=children),
+    label=shadcn_parts::live_getter(label, label_by),
+    variant=match variant_by {
+      Some(f) => f
+      None => fn() -> ToggleVariant { variant }
+    },
+    size=fn() -> ToggleSize { size },
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    loc~,
+  )
+}

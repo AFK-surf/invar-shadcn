@@ -4,6 +4,7 @@
 // out through `headless::TextField`.
 
 import "headless"
+import "shadcn_actions"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
@@ -45,6 +46,8 @@ pub fn input_node(
     let s = fn() -> shadcn_tokens::InputScale { t().scale.forms.input }
     let border = fn() -> Double { t().scale.border }
     let focused = fn() -> Bool { tf.focused() }
+    // Its seat in a button group, if any (`input_frame`).
+    let seated : signals::Ref[Option[shadcn_actions::Seat]] = signals::ref_new(None)
     // (`w-full min-w-0`: along a row it takes the room there, `flex-1` in a group; down a column it keeps its height,
     // as wide as the column stretches it)
     frame
@@ -56,6 +59,10 @@ pub fn input_node(
     // In a group 32 high, as tall as its row (the group's inside: `h-8` centred in it, its words where they would be);
     // round a block addon, `h-8` itself.
     .height(fn() -> Option[Double] {
+      let lead = match seated.v {
+        Some(st) => st.lead(border()).1
+        None => 0.0
+      }
       match group {
         Some(g) if !g.tall() => None
         Some(g) => {
@@ -64,7 +71,7 @@ pub fn input_node(
           (if g.has(BlockStart) { ig.control_block } else { ig.control_pad_y })
           Some(shadcn_parts::dmax(s().height, ys + ig.control_line_least))
         }
-        None => Some(s().height)
+        None => Some(s().height - lead)
       }
     })
     if group is Some(_) {
@@ -88,7 +95,7 @@ pub fn input_node(
         })
         ()
       }
-      None => input_frame(frame, s, t, border, focused, invalid, disabled)
+      None => seated.v = input_frame(parent, frame, s, t, border, focused, invalid, disabled)
     }
     frame.box(fn(wrap : view::View) -> Unit {
       input_text(wrap, field, s, t, label, placeholder, type_, on_submit, on_value_change, disabled, tf)
@@ -96,8 +103,10 @@ pub fn input_node(
   })
 }
 
-/// An input's own edge, ground, ring and disabled look (outside an input group).
+/// An input's own edge, ground, ring and disabled look (outside an input group); in a button group (`[&>input]:flex-1`)
+/// it takes its seat in the group's seam, drawn as its other parts are, its ring drawn by the group (the seat, if any).
 fn input_frame(
+  parent : view::View,
   frame : view::View,
   s : () -> shadcn_tokens::InputScale,
   t : () -> shadcn_tokens::ShadcnTokens,
@@ -105,25 +114,9 @@ fn input_frame(
   focused : () -> Bool,
   invalid : () -> Bool,
   disabled : () -> Bool,
-) -> Unit {
-  frame
-  .padding(fn() -> (Double, Double, Double, Double) {
-    let k = border() + s().pad_x
-    (k, 0.0, k, 0.0)
-  })
-  .radius(fn() -> Double { t().r(s().radius) })
-  .ground(fn() -> Int64 {
-    let tk = t()
-    let p = tk.palette
-    if disabled() {
-      shadcn_tokens::alpha(p.input, tk.pick(s().disabled_ground))
-    } else if tk.dark() {
-      shadcn_tokens::alpha(p.input, s().dark_ground)
-    } else {
-      0L
-    }
-  })
-  .edge(fn() -> (Double, Int64) {
+) -> Option[shadcn_actions::Seat] {
+  let radius = fn() -> Double { t().r(s().radius) }
+  let edge = fn() -> (Double, Int64) {
     let tk = t()
     let p = tk.palette
     let c = if invalid() {
@@ -134,9 +127,58 @@ fn input_frame(
       p.input
     }
     (border(), c)
+  }
+  let sring = shadcn_actions::seam_ring(
+    shown=fn() -> Bool { focused() || invalid() },
+    radius~,
+    edge~,
+    ring=fn() -> (Double, Int64) { shadcn_actions::ring_values(t(), invalid()) },
+    height=fn() -> Double { s().height },
+  )
+  let seated = shadcn_actions::seat(parent, frame, ring=sring)
+  let lead = fn() -> (Double, Double) { shadcn_actions::seated_lead(seated, border()) }
+  frame
+  .padding(fn() -> (Double, Double, Double, Double) {
+    let k = border() + s().pad_x
+    (k - lead().0, 0.0, k, 0.0)
   })
   .group_alpha(fn() -> Double { if disabled() { t().scale.disabled_alpha } else { 1.0 } })
-  shadcn_parts::focus_ring(frame, focused, invalid=invalid)
+  let corners_of = fn(box : view::View) -> Unit {
+    if seated is Some(_) {
+      box.corners(fn() -> Option[(Double, Double, Double, Double)] { Some(shadcn_actions::seated_corners(seated, radius())) })
+    } else {
+      box.radius(radius)
+    }
+  }
+  // Its ground under its edge (no `bg-clip-padding`).
+  let draw = fn(box : view::View) -> Unit {
+    corners_of(box)
+    box
+    .ground(fn() -> Int64 {
+      let tk = t()
+      let p = tk.palette
+      if disabled() {
+        shadcn_tokens::alpha(p.input, tk.pick(s().disabled_ground))
+      } else if tk.dark() {
+        shadcn_tokens::alpha(p.input, s().dark_ground)
+      } else {
+        0L
+      }
+    })
+    .edge(fn() -> (Double, Int64) { if shadcn_actions::seated_by_group(seated) { (border(), t().palette.input) } else { edge() } })
+  }
+  let ring = fn(box : view::View) -> Unit {
+    corners_of(box)
+    shadcn_parts::focus_ring(box, focused, invalid=invalid)
+  }
+  match seated {
+    Some(st) => shadcn_actions::seated_frame(frame, st, border, draw, ring, ring_of=sring)
+    None => {
+      draw(frame)
+      ring(frame)
+    }
+  }
+  seated
 }
 
 /// The words of an input in `wrap`: a field of `ui`'s, one line, the placeholder in the muted ink.
