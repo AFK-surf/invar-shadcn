@@ -1,0 +1,221 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn faq(root : view::View, dark : Bool, open : signals::Signal[Array[String]], off : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0}>
+      <ui::Col width={400.0}>
+        <Accordion type_={.Single} collapsible value_by=>{ open.get() } on_value_change={fn(v : Array[String]) -> Unit { open.set(v) }} disabled_by=>{ off.get() }>
+          <AccordionItem value="a">
+            <AccordionTrigger label="Is it accessible?" />
+            <AccordionContent text="Yes. It adheres to the WAI-ARIA design pattern." />
+          </AccordionItem>
+          <AccordionItem value="b" disabled>
+            <AccordionTrigger label="Is it styled?" />
+            <AccordionContent text="Yes. It comes with default styles." />
+          </AccordionItem>
+          <AccordionItem value="c">
+            <AccordionTrigger label="Is it animated?" />
+            <AccordionContent text="Yes. It's animated by default." />
+          </AccordionItem>
+        </Accordion>
+      </ui::Col>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn head(t : ui::Tester, name : String) -> view::Drawn {
+  shadcn_parts::need(t, name)
+}
+
+/// Whether the chevron at the end of header `name` points down (`chevron-down`: its middle point below its ends).
+fn chevron_down(t : ui::Tester, name : String) -> Bool {
+  let h = head(t, name)
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.w == 16.0 && d.x + d.w <= h.x + h.w + 0.01 && d.x > h.x + h.w - 24.0 && d.y >= h.y && d.y + d.h <= h.y + h.h {
+      let (pts, _) = d.shapes[0].outlines[0]
+      return pts.length() >= 6 && pts[3] > pts[1]
+    }
+  }
+  panic("no chevron on \{name}\n\{shadcn_parts::dump(t)}")
+}
+
+test "accordion_measures_paints_and_pointer_light_and_dark" {
+  for dark in [false, true] {
+    let open : signals::Signal[Array[String]] = signals::signal_by([], same=fn(a : Array[String], b : Array[String]) -> Bool { a == b })
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { faq(root, dark, open, off) })
+    shadcn_parts::run_ms(t, 300.0)
+    shadcn_parts::assert_craft(t, "accordion closed dark=\{dark}")
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    // A header: `py-2.5` round a 20 point line and its 1 point edge (42), the whole width, `rounded-lg`.
+    let a = head(t, "Is it accessible?")
+    let b = head(t, "Is it styled?")
+    debug_assert(a.h == 42.0 && a.w == 400.0 && a.radius == 10.0, "header \{a.w}x\{a.h} r\{a.radius}")
+    // A hairline between each two (`not-last:border-b`): the second header a point below the first.
+    debug_assert(b.y == a.y + 43.0, "hairline between items: \{b.y - a.y}")
+    let mut line = false
+    for d in t.drawn() {
+      if d.ground == p.border && d.h == 1.0 && d.w == 400.0 && d.y == a.y + 42.0 {
+        line = true
+      }
+    }
+    debug_assert(line, "the border between the first two items\n\{shadcn_parts::dump(t)}")
+    // Read out a disclosure, closed; the disabled one at half.
+    debug_assert(t.get(view::Role::Button, label="Is it accessible?").expanded == Some(false), "closed")
+    debug_assert(chevron_down(t, "Is it accessible?"), "closed: chevron-down")
+    debug_assert(shadcn_parts::group_alpha_over(t, b) == 0.5, "disabled header at half")
+    // A press opens it: its content in, the header read out expanded; the disabled one takes none.
+    t.click(view::Role::Button, label="Is it accessible?")
+    shadcn_parts::run_ms(t, 400.0)
+    debug_assert(open.get() == ["a"], "a press opens")
+    debug_assert(t.get(view::Role::Button, label="Is it accessible?").expanded == Some(true), "expanded")
+    debug_assert(!chevron_down(t, "Is it accessible?") && chevron_down(t, "Is it animated?"), "open: chevron-up, the closed one's down")
+    debug_assert(shadcn_parts::words_node(t, "Yes. It adheres to the WAI-ARIA design pattern.") is Some(_), "content shown")
+    // The content: `pb-2.5` under its words (20 + 10), the next header that much lower.
+    let c = head(t, "Is it animated?")
+    debug_assert(c.y == a.y + 42.0 + 30.0 + 1.0 + 42.0 + 1.0, "content height 30: \{c.y - a.y}")
+    shadcn_parts::assert_craft(t, "accordion open dark=\{dark}")
+    t.click(view::Role::Button, label="Is it styled?")
+    debug_assert(open.get() == ["a"], "a disabled header takes no press")
+    // Collapsible: its own header closes it.
+    t.click(view::Role::Button, label="Is it accessible?")
+    shadcn_parts::run_ms(t, 400.0)
+    debug_assert(open.get() == [], "collapsible closes")
+    debug_assert(shadcn_parts::words_node(t, "Yes. It adheres to the WAI-ARIA design pattern.") is None, "content gone once closed")
+    t.dispose()
+  }
+}
+
+test "accordion_keyboard_focus_ring_and_disabled_whole" {
+  let open : signals::Signal[Array[String]] = signals::signal_by([], same=fn(a : Array[String], b : Array[String]) -> Bool { a == b })
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { faq(root, false, open, off) })
+  t.tab()
+  shadcn_parts::run_ms(t, 200.0)
+  let ring_c = shadcn_tokens::alpha(shadcn_tokens::ShadcnTokens::new().palette.ring, 0.5)
+  debug_assert(shadcn_parts::ring_on(t, head(t, "Is it accessible?")) == Some((3.0, ring_c)), "ring-3 ring/50 on the keyboard's focus")
+  debug_assert(head(t, "Is it accessible?").edge.1 == 0L, "the edge stays clear (border-transparent wins over the style's border-ring)")
+  shadcn_parts::assert_craft(t, "focused")
+  t.key(ui::key_code_down)
+  match t.focused() {
+    Some(f) => debug_assert(f.label == "Is it animated?", "↓ passes the disabled header: \{f.label}")
+    None => debug_assert(false, "focus")
+  }
+  t.key(ui::key_enter)
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(open.get() == ["c"], "Enter opens")
+  t.key(ui::key_code_home)
+  t.key(ui::key_space)
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(open.get() == ["a"], "Space opens the first, single closes the other")
+  off.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  t.click(view::Role::Button, label="Is it animated?")
+  t.key(ui::key_enter)
+  debug_assert(open.get() == ["a"], "a disabled accordion takes nothing")
+  t.dispose()
+}
+
+test "accordion_multiple_and_height_opens_and_closes_frame_by_frame" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0}>
+        <ui::Col width={400.0}>
+          <Accordion type_={.Multiple}>
+            <AccordionItem value="a">
+              <AccordionTrigger label="First" />
+              <AccordionContent text="First words." />
+            </AccordionItem>
+            <AccordionItem value="b">
+              <AccordionTrigger label="Second" />
+              <AccordionContent text="Second words." />
+            </AccordionItem>
+          </Accordion>
+        </ui::Col>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::run_ms(t, 100.0)
+  let second_y = fn() -> Double { head(t, "Second").y }
+  let y0 = second_y()
+  // Opening: the next header goes down by the content's height over 200 ms, never a frame's jump of more than its
+  // share, never back.
+  t.click(view::Role::Button, label="First")
+  let mut last = second_y()
+  let mut frames = 0
+  let mut between = 0
+  let mut done_at = -1
+  while frames < 20 {
+    t.frame(ms=16.0)
+    let y = second_y()
+    debug_assert(y >= last && y - last <= 10.0, "opening steps: \{y - last}")
+    if y > y0 && y < y0 + 30.0 {
+      between = between + 1
+    }
+    if done_at < 0 && y == y0 + 30.0 {
+      done_at = frames + 1
+    }
+    last = y
+    frames = frames + 1
+  }
+  debug_assert(last == y0 + 30.0, "open by the content's 30 points: \{last - y0}")
+  // Over the style's 200 ms (`animate-accordion-down`): frames between, done on the 13th of 16 ms (208 ms).
+  debug_assert(between >= 8 && done_at >= 12 && done_at <= 14, "opening over 200 ms: \{between} between, done at frame \{done_at}")
+  t.click(view::Role::Button, label="Second")
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(t.get(view::Role::Button, label="First").expanded == Some(true) && t.get(view::Role::Button, label="Second").expanded == Some(true), "multiple: both open")
+  shadcn_parts::assert_craft(t, "both open")
+  // Closing the first: back up the same way.
+  t.click(view::Role::Button, label="First")
+  last = second_y()
+  frames = 0
+  between = 0
+  let top = last
+  while frames < 20 {
+    t.frame(ms=16.0)
+    let y = second_y()
+    debug_assert(y <= last && last - y <= 10.0, "closing steps: \{last - y}")
+    if y < top && y > top - 30.0 {
+      between = between + 1
+    }
+    last = y
+    frames = frames + 1
+  }
+  debug_assert(last == y0, "closed back: \{last - y0}")
+  debug_assert(between >= 8, "closing over 200 ms: \{between} frames between")
+  t.dispose()
+}
+
+test "accordion_single_not_collapsible_keeps_its_open_item" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0}>
+        <ui::Col width={400.0}>
+          <Accordion type_={.Single} default_value={["a"]}>
+            <AccordionItem value="a">
+              <AccordionTrigger label="First" />
+              <AccordionContent text="First words." />
+            </AccordionItem>
+            <AccordionItem value="b">
+              <AccordionTrigger label="Second" />
+              <AccordionContent text="Second words." />
+            </AccordionItem>
+          </Accordion>
+        </ui::Col>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::run_ms(t, 100.0)
+  // Not `collapsible`: the open one's header does not close it; another's opens that one and closes it.
+  t.click(view::Role::Button, label="First")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(t.get(view::Role::Button, label="First").expanded == Some(true), "its own header keeps it open")
+  t.click(view::Role::Button, label="Second")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(t.get(view::Role::Button, label="First").expanded == Some(false) && t.get(view::Role::Button, label="Second").expanded == Some(true), "one at a time")
+  t.dispose()
+}

@@ -1,0 +1,347 @@
+// Resizable: shadcn/ui's `<ResizablePanelGroup>` and its parts (`ResizablePanel`, `ResizableHandle`). Panels side by
+// side (`horizontal`) or one over another (`vertical`), each its share of the group's length, a hairline handle between
+// each two that a drag moves (the two panels beside it trading length), with a small grip where `with_handle`.
+// Behaviour is `headless::split`: the handle a separator read out with its value, dragged, stepped by the arrow keys
+// along it and by Home and End, a screen reader's Increment and Decrement; the keyboard's focus a 1 point ring.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's `orientation` of `<ResizablePanelGroup>`.
+#derive(Eq)
+pub enum ResizableOrientation {
+  Horizontal
+  Vertical
+}
+
+/// A part of a group as the group keeps it while the part lives: a panel (its node, the share it says at first, -1 for
+/// none, and its least share, in percent) or a handle.
+enum GroupPart {
+  Panel(view::NodeId, Double, Double)
+  Handle
+}
+
+/// What a group's parts read of it: its parts (each kept while it lives, read in the order they stand), the shares
+/// handles have moved panels to (by the panel's key), and its own node.
+struct GroupInfo {
+  orientation : ResizableOrientation
+  parts : shadcn_parts::Registry[GroupPart]
+  moved : signals::Signal[Array[(view::NodeId, Double)]]
+  node : Option[view::View]
+}
+
+fn no_group() -> GroupInfo {
+  GroupInfo::{
+    orientation: ResizableOrientation::Horizontal,
+    parts: shadcn_parts::Registry::new(),
+    moved: signals::signal_by([], same=fn(a : Array[(view::NodeId, Double)], b : Array[(view::NodeId, Double)]) -> Bool { a == b }),
+    node: None,
+  }
+}
+
+fn same_group(a : GroupInfo, b : GroupInfo) -> Bool {
+  physical_equal(a.parts, b.parts)
+}
+
+let group_ctx : ui::Context[GroupInfo] = ui::Context::new(no_group, same=same_group)
+
+/// The living panels in the order they stand, each `(key, share, least)` in percent: the share a handle moved it to,
+/// else the one it said, else an equal part of what the others leave; all of them made to add up to the whole group
+/// (a panel gone, the rest grow into its room, as they keep their proportions) (followed).
+fn GroupInfo::shares(self : GroupInfo) -> Array[(view::NodeId, Double, Double)] {
+  let moved = self.moved.get()
+  let panels : Array[(view::NodeId, Double, Double)] = []
+  for part in self.parts.in_order() {
+    match part {
+      Panel(key, said, least) => {
+        let mut size = said
+        for m in moved {
+          if m.0 == key {
+            size = m.1
+          }
+        }
+        panels.push((key, size, least))
+      }
+      Handle => ()
+    }
+  }
+  let mut said = 0.0
+  let mut unsaid = 0
+  for p in panels {
+    if p.1 < 0.0 {
+      unsaid = unsaid + 1
+    } else {
+      said = said + p.1
+    }
+  }
+  // (one that says none and comes among others that fill the group, as a panel shown again does: an equal part of
+  // the group, the others giving it room as they keep their proportions)
+  let fair = if panels.length() > 0 { 100.0 / panels.length().to_double() } else { 0.0 }
+  let each = if unsaid > 0 { shadcn_parts::dmax(fair, shadcn_parts::dmax(0.0, 100.0 - said) / unsaid.to_double()) } else { 0.0 }
+  let mut total = 0.0
+  for p in panels {
+    total = total + (if p.1 < 0.0 { each } else { p.1 })
+  }
+  let out : Array[(view::NodeId, Double, Double)] = []
+  for p in panels {
+    let size = if p.1 < 0.0 { each } else { p.1 }
+    out.push((p.0, if total > 0.0 { size * 100.0 / total } else { 0.0 }, p.2))
+  }
+  out
+}
+
+/// The panels standing just before and just after the handle `h`, by their keys (followed).
+fn GroupInfo::beside(self : GroupInfo, h : view::View) -> Option[(view::NodeId, view::NodeId)] {
+  let at = self.parts.place_of(h)
+  if at < 0 {
+    return None
+  }
+  let parts = self.parts.in_order()
+  let mut before : Option[view::NodeId] = None
+  let mut i = at - 1
+  while i >= 0 && before is None {
+    if parts[i] is Panel(key, _, _) {
+      before = Some(key)
+    }
+    i = i - 1
+  }
+  let mut after : Option[view::NodeId] = None
+  let mut j = at + 1
+  while j < parts.length() && after is None {
+    if parts[j] is Panel(key, _, _) {
+      after = Some(key)
+    }
+    j = j + 1
+  }
+  match (before, after) {
+    (Some(a), Some(b)) => Some((a, b))
+    _ => None
+  }
+}
+
+/// A group of resizable panels in `parent`, as long as what holds it lets it be (`h-full w-full`); its panels and
+/// handles made by `content`; `on_layout` told each panel's share (in percent, in the order they stand) as a handle
+/// moves them.
+pub fn resizable_panel_group_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  orientation~ : ResizableOrientation = ResizableOrientation::Horizontal,
+  on_layout~ : (Array[Double]) -> Unit = fn(_s : Array[Double]) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(g : view::View) -> Unit {
+    let info = GroupInfo::{
+      orientation,
+      parts: shadcn_parts::Registry::new(),
+      moved: signals::signal_by([], same=fn(a : Array[(view::NodeId, Double)], b : Array[(view::NodeId, Double)]) -> Bool { a == b }),
+      node: Some(g),
+    }
+    g.reacts(fn() -> Array[Double] {
+      let out : Array[Double] = []
+      for p in info.shares() {
+        out.push(p.1)
+      }
+      out
+    }, on_layout, at_start=false)
+    group_ctx.provide_is(g, info)
+    g.row(orientation == ResizableOrientation::Horizontal).fills_across(true).grow(1.0).shrink(1.0).min_width(Some(0.0)).min_height(Some(0.0))
+    content(g)
+  })
+}
+
+/// A panel of the group in `parent`, `default_size` percent of it at first (shared out equally among those that say
+/// none), `min_size` percent at least as a handle moves; what it holds made by `content`, filling it.
+pub fn resizable_panel_node(parent : view::View, content : (view::View) -> Unit, default_size? : Double, min_size~ : Double = 0.0, loc~ : String = "") -> view::View {
+  let g = group_ctx.untracked(parent)
+  parent.box(loc=loc, fn(p : view::View) -> Unit {
+    // (a panel is its node: shown again, it is another, at the share it says at first)
+    let key = p.id()
+    g.parts.add(p, Panel(key, default_size.unwrap_or(-1.0), min_size))
+    let share = fn() -> Double {
+      let mut mine = 0.0
+      for s in g.shares() {
+        if s.0 == key {
+          mine = s.1
+        }
+      }
+      mine
+    }
+    p
+    .basis(Some(0.0))
+    .grow(share)
+    .shrink(1.0)
+    .min_width(Some(0.0))
+    .min_height(Some(0.0))
+    .clips(true)
+    // (made in a node of its own in the group, as `ui::Show` makes one, the panel's share is that node's: it lays out
+    // in the group's line as the panel would)
+    match g.node {
+      Some(gn) if parent.id() != gn.id() => {
+        parent.row(g.orientation == ResizableOrientation::Horizontal).basis(Some(0.0)).grow(share).shrink(1.0).min_width(Some(0.0)).min_height(Some(0.0)).fills_across(true)
+        p.fills_across(true).grow(1.0)
+        ()
+      }
+      _ => ()
+    }
+    content(p)
+  })
+}
+
+/// The handle in `parent` between the panel before it and the one after: a hairline (`w-px bg-border`, `h-px` across a
+/// vertical group), reached from round it (Invar's press reach, past `after:w-1`'s 4 points), a grip in its middle
+/// where `with_handle` (`h-6 w-1 rounded-lg bg-border`, turned across a vertical group); dragged or stepped, the two
+/// panels beside it trade length.
+pub fn resizable_handle_node(parent : view::View, with_handle~ : Bool = false, label~ : () -> String = fn() -> String { "Resize" }, disabled~ : () -> Bool = fn() -> Bool { false }, loc~ : String = "") -> view::View {
+  let g = group_ctx.untracked(parent)
+  let across = g.orientation == ResizableOrientation::Horizontal
+  // (made in a node of its own in the group, as `ui::Show` makes one: that node as long across as the group)
+  match g.node {
+    Some(gn) if parent.id() != gn.id() => {
+      parent.row(across).shrink(0.0).fills_across(true)
+      ()
+    }
+    _ => ()
+  }
+  // (its node, known once `headless::split` has made it: what it stands between is read by where it stands)
+  let me : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let pair = fn() -> Option[((view::NodeId, Double, Double), (view::NodeId, Double, Double))] {
+    match me.v {
+      Some(h) =>
+      match g.beside(h) {
+        Some((a, b)) => {
+          let mut pa = None
+          let mut pb = None
+          for s in g.shares() {
+            if s.0 == a {
+              pa = Some(s)
+            }
+            if s.0 == b {
+              pb = Some(s)
+            }
+          }
+          match (pa, pb) {
+            (Some(x), Some(y)) => Some((x, y))
+            _ => None
+          }
+        }
+        None => None
+      }
+      None => None
+    }
+  }
+  let value = fn() -> Double {
+    match pair() {
+      Some((a, _)) => a.1
+      None => 0.0
+    }
+  }
+  let change = fn(x : Double) -> Unit {
+    match signals::untracked(pair) {
+      Some((a, b)) => {
+        let total = a.1 + b.1
+        let lo = a.2
+        let hi = total - b.2
+        let v = if x < lo { lo } else if x > hi { hi } else { x }
+        // (every panel's share as it stands now kept, these two traded)
+        let next : Array[(view::NodeId, Double)] = []
+        for s in signals::untracked(fn() { g.shares() }) {
+          next.push((s.0, if s.0 == a.0 { v } else if s.0 == b.0 { total - v } else { s.1 }))
+        }
+        g.moved.set(next)
+      }
+      None => ()
+    }
+  }
+  let group_len = fn() -> Double {
+    match g.node {
+      Some(n) => {
+        let (w, h) = n.laid_size()
+        if across { w } else { h }
+      }
+      None => 0.0
+    }
+  }
+  headless::split(
+    parent,
+    label,
+    value,
+    min=0.0,
+    max=100.0,
+    // (0: a drag moves it freely; the keys step a twentieth of the group: `headless::split` snaps a drag to its key
+    // step, so the two cannot differ: listed as an `invar` gap)
+    step=0.0,
+    change,
+    fn(h : view::View, sp : headless::Split) -> Unit {
+      me.v = Some(h)
+      g.parts.add(h, Handle)
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(h) }
+      let s = fn() -> shadcn_tokens::ResizableScale { t().scale.navigation.resizable }
+      h
+      .shrink(0.0)
+      .center()
+      .width(fn() -> Option[Double] { if across { Some(s().line) } else { None } })
+      .height(fn() -> Option[Double] { if across { None } else { Some(s().line) } })
+      .fills_across(true)
+      .ground(fn() -> Int64 { t().palette.border })
+      // `focus-visible:ring-1 ring-ring`: a box-shadow, under what the handle holds (the grip drawn over it), so on a
+      // box of the handle's own size made before the grip.
+      h.box(fn(r : view::View) -> Unit {
+        r
+        .over(true)
+        .points(false)
+        .ring(fn() -> (Double, Double, Int64) { if sp.focus_shown() { (s().focus_ring, 0.0, t().palette.ring) } else { (0.0, 0.0, 0L) } })
+      })
+      if with_handle {
+        h.box(fn(grip : view::View) -> Unit {
+          // In the hairline's flow, centred both ways (`flex items-center justify-center`), spilling past its point.
+          grip
+          .shrink(0.0)
+          .points(false)
+          .width(fn() -> Option[Double] { Some(if across { s().grip_w } else { s().grip_h }) })
+          .height(fn() -> Option[Double] { Some(if across { s().grip_h } else { s().grip_w }) })
+          .radius(fn() -> Double { t().r(s().grip_radius) })
+          .ground(fn() -> Int64 { t().palette.border })
+          .stacked(1)
+        })
+        ()
+      }
+    },
+    axis=if across { headless::SplitAxis::Horizontal } else { headless::SplitAxis::Vertical },
+    span=group_len,
+    disabled=disabled,
+    loc=loc,
+  )
+}
+
+/// `<ResizablePanelGroup orientation={.Horizontal}>…</ResizablePanelGroup>`
+pub fn ResizablePanelGroup(
+  parent : view::View,
+  orientation~ : ResizableOrientation = .Horizontal,
+  on_layout~ : (Array[Double]) -> Unit = fn(_s : Array[Double]) -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  resizable_panel_group_node(parent, children_or_none(children), orientation=orientation, on_layout=on_layout, loc=loc)
+}
+
+/// `<ResizablePanel default_size={25.0}>…</ResizablePanel>` (percent of the group).
+pub fn ResizablePanel(parent : view::View, default_size? : Double, min_size~ : Double = 0.0, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  resizable_panel_node(parent, children_or_none(children), default_size?=default_size, min_size=min_size, loc=loc)
+}
+
+/// `<ResizableHandle with_handle />` (`label`: what it is read out as; `disabled`: it takes no drag, key or focus).
+pub fn ResizableHandle(
+  parent : view::View,
+  with_handle~ : Bool = false,
+  into label~ : view::Live[String] = .Is("Resize"),
+  label_by? : () -> String,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  loc~ : String = "",
+) -> view::View {
+  resizable_handle_node(parent, with_handle=with_handle, label=shadcn_parts::live_getter(label, label_by), disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
+}

@@ -1,0 +1,152 @@
+// Breadcrumb: shadcn/ui's `<Breadcrumb>` and its parts (`BreadcrumbList`, `BreadcrumbItem`, `BreadcrumbLink`,
+// `BreadcrumbPage`, `BreadcrumbSeparator`, `BreadcrumbEllipsis`). A row of links to the pages above this one, in the
+// muted foreground (each the foreground under the pointer), a small chevron between each two, the page itself last in
+// the foreground; an ellipsis where some are left out. Behaviour is `headless`'s: the trail a navigation landmark
+// (`headless::breadcrumbs`), each link a `headless::link` (a press or Enter follows it; Space does not), the page a
+// link that is the current page, taking no press and no focus.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "view"
+
+/// The breadcrumb trail in `parent` (a navigation landmark called `label`), its list made by `content`.
+pub fn breadcrumb_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "breadcrumb" }, loc~ : String = "") -> view::View {
+  headless::breadcrumbs(parent, fn() -> Int { 0 }, fn(v : view::View, _b : headless::Breadcrumbs) -> Unit {
+    v.shrink(0.0)
+    content(v)
+  }, label=label, loc=loc)
+}
+
+/// The trail's list in `parent`: its items in a row that wraps, `gap-1.5` apart, `text-sm text-muted-foreground`.
+pub fn breadcrumb_list_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(l : view::View) -> Unit {
+    let s = fn() -> shadcn_tokens::BreadcrumbScale { shadcn_tokens::scale(l).navigation.breadcrumb }
+    l
+    .row(true)
+    .wraps(fn() -> Option[Double] { Some(s().list_gap) })
+    .shrink(0.0)
+    .lines_up(Some(view::Along::Middle))
+    .gap(fn() -> Double { s().list_gap })
+    content(l)
+  })
+}
+
+/// An item of the list in `parent`: what `content` makes in a row, `gap-1` apart.
+pub fn breadcrumb_item_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(i : view::View) -> Unit {
+    i
+    .row(true)
+    .shrink(0.0)
+    .lines_up(Some(view::Along::Middle))
+    .gap(fn() -> Double { shadcn_tokens::scale(i).navigation.breadcrumb.item_gap })
+    content(i)
+  })
+}
+
+/// A link of the trail in `parent`, its words `label`, `on_press` run as it is followed: the muted foreground, the
+/// foreground under the pointer (`hover:text-foreground transition-colors`).
+pub fn breadcrumb_link_node(parent : view::View, label : () -> String, on_press : () -> Unit, href~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  headless::link(parent, label, fn(_v : view::View) -> Unit { on_press() }, fn(v : view::View, l : headless::Link) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+    let ink = shadcn_parts::eases_colour(v, fn() -> Int64 {
+      if l.hovered() { t().palette.foreground } else { t().palette.muted_foreground }
+    }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
+    let step = signals::untracked(fn() -> shadcn_tokens::TextStep { t().scale.navigation.breadcrumb.text })
+    v.shrink(0.0).words(label, look=shadcn_parts::text_look(step)).ink(ink)
+    // The keyboard's focus (`focus-visible`: the base's `outline-ring/50`) drawn as the library's focus ring.
+    shadcn_parts::focus_ring(v, fn() -> Bool { l.focus_shown() })
+  }, href=href, loc=loc)
+}
+
+/// The page itself in `parent`, its words `label`: the foreground, read out a link that is the current page, taking
+/// no press and no focus (`aria-disabled`, `aria-current="page"`).
+pub fn breadcrumb_page_node(parent : view::View, label : () -> String, loc~ : String = "") -> view::View {
+  headless::link(parent, label, fn(_v : view::View) -> Unit { () }, fn(v : view::View, _l : headless::Link) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+    let step = signals::untracked(fn() -> shadcn_tokens::TextStep { t().scale.navigation.breadcrumb.text })
+    v.shrink(0.0).words(label, look=shadcn_parts::text_look(step, weight=shadcn_tokens::tokens_now(v).scale.weight_normal)).ink(fn() -> Int64 { t().palette.foreground })
+  }, disabled=fn() -> Bool { true }, focusable=false, current=fn() -> Bool { true }, loc=loc)
+}
+
+/// The separator in `parent` between two items: a chevron (`size-3.5`) in the list's muted ink, or what `content`
+/// makes in its place; read out as nothing.
+pub fn breadcrumb_separator_node(parent : view::View, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(sep : view::View) -> Unit {
+    sep.shrink(0.0).row(true).lines_up(Some(view::Along::Middle)).points(false)
+    match content {
+      Some(make) => make(sep)
+      None => {
+        let size = signals::untracked(fn() -> Double { shadcn_tokens::scale(sep).navigation.breadcrumb.separator_icon })
+        shadcn_parts::lucide(sep, "chevron-right", size, ink=fn() -> Int64 { shadcn_tokens::palette(sep).muted_foreground })
+        ()
+      }
+    }
+  })
+}
+
+/// The ellipsis in `parent` where items are left out: a `size-5` box, an ellipsis (`size-4`) in its middle, read out
+/// as nothing.
+pub fn breadcrumb_ellipsis_node(parent : view::View, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(e : view::View) -> Unit {
+    let s = fn() -> shadcn_tokens::BreadcrumbScale { shadcn_tokens::scale(e).navigation.breadcrumb }
+    e
+    .shrink(0.0)
+    .center()
+    .width(fn() -> Option[Double] { Some(s().ellipsis_box) })
+    .height(fn() -> Option[Double] { Some(s().ellipsis_box) })
+    .points(false)
+    shadcn_parts::lucide(e, "ellipsis", signals::untracked(s).ellipsis_icon, ink=fn() -> Int64 { shadcn_tokens::palette(e).muted_foreground })
+    ()
+  })
+}
+
+/// `<Breadcrumb>…</Breadcrumb>` (`label`: the landmark's name, "breadcrumb" where none).
+pub fn Breadcrumb(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is("breadcrumb"),
+  label_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  breadcrumb_node(parent, children_or_none(children), label=shadcn_parts::live_getter(label, label_by), loc=loc)
+}
+
+/// `<BreadcrumbList>…</BreadcrumbList>`
+pub fn BreadcrumbList(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  breadcrumb_list_node(parent, children_or_none(children), loc=loc)
+}
+
+/// `<BreadcrumbItem>…</BreadcrumbItem>`
+pub fn BreadcrumbItem(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  breadcrumb_item_node(parent, children_or_none(children), loc=loc)
+}
+
+/// `<BreadcrumbLink label="Home" href="/" on_press=>{ go_home() } />`
+pub fn BreadcrumbLink(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  into href~ : view::Live[String] = .Is(""),
+  href_by? : () -> String,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  breadcrumb_link_node(parent, shadcn_parts::live_getter(label, label_by), on_press, href=shadcn_parts::live_getter(href, href_by), loc=loc)
+}
+
+/// `<BreadcrumbPage label="Breadcrumb" />`
+pub fn BreadcrumbPage(parent : view::View, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, loc~ : String = "") -> view::View {
+  breadcrumb_page_node(parent, shadcn_parts::live_getter(label, label_by), loc=loc)
+}
+
+/// `<BreadcrumbSeparator />` (a chevron) or `<BreadcrumbSeparator>…</BreadcrumbSeparator>`.
+pub fn BreadcrumbSeparator(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  breadcrumb_separator_node(parent, content?=children, loc=loc)
+}
+
+/// `<BreadcrumbEllipsis />`
+pub fn BreadcrumbEllipsis(parent : view::View, loc~ : String = "") -> view::View {
+  breadcrumb_ellipsis_node(parent, loc=loc)
+}

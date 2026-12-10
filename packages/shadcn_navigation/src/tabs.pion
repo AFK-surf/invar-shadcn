@@ -1,0 +1,487 @@
+// Tabs: shadcn/ui's `<Tabs>` and its parts (`TabsList`, `TabsTrigger`, `TabsContent`). A list of triggers, one chosen
+// at a time, and the content of the chosen one. The list is the `default` variant (a muted pill the chosen trigger
+// stands on, raised by a small shadow) or the `line` variant (no ground: a 2 point mark under the chosen trigger),
+// laid across (`horizontal`, the content under it) or down (`vertical`, the content beside it). Behaviour is
+// `headless::Tabs`: a radio group of tabs (one Tab stop, the arrow keys along the list choosing as they go, Home and
+// End), each content a tab panel shown while its trigger is chosen.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's `orientation` of `<Tabs>`.
+#derive(Eq)
+pub enum TabsOrientation {
+  Horizontal
+  Vertical
+}
+
+/// shadcn's `variant` of `<TabsList>`.
+#derive(Eq)
+pub enum TabsListVariant {
+  Default
+  Line
+}
+
+/// What a tabs' parts read of the tabs they are in.
+struct TabsInfo {
+  tabs : Option[headless::Tabs[String]]
+  orientation : TabsOrientation
+}
+
+fn no_tabs() -> TabsInfo {
+  TabsInfo::{ tabs: None, orientation: Horizontal }
+}
+
+fn same_tabs(a : TabsInfo, b : TabsInfo) -> Bool {
+  a.orientation == b.orientation &&
+  (match (a.tabs, b.tabs) {
+    (Some(x), Some(y)) => physical_equal(x, y)
+    (None, None) => true
+    _ => false
+  })
+}
+
+let tabs_ctx : ui::Context[TabsInfo] = ui::Context::new(no_tabs, same=same_tabs)
+
+/// What a list's triggers read of the list they are in.
+struct ListInfo {
+  group : Option[headless::RadioGroup[String]]
+  variant : () -> TabsListVariant
+}
+
+fn no_list() -> ListInfo {
+  ListInfo::{ group: None, variant: fn() -> TabsListVariant { Default } }
+}
+
+fn same_list(a : ListInfo, b : ListInfo) -> Bool {
+  physical_equal(a.variant, b.variant) &&
+  (match (a.group, b.group) {
+    (Some(x), Some(y)) => physical_equal(x, y)
+    (None, None) => true
+    _ => false
+  })
+}
+
+let list_ctx : ui::Context[ListInfo] = ui::Context::new(no_list, same=same_list)
+
+/// Tabs in `parent`: `value` the chosen trigger's value, `on_change` told the value chosen by a press or a key; the
+/// list and the contents made by `content`. `disabled`: no trigger takes a press, a key or the focus.
+pub fn tabs_node(
+  parent : view::View,
+  value : () -> String,
+  on_change : (String) -> Unit,
+  content : (view::View) -> Unit,
+  orientation~ : TabsOrientation = Horizontal,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(v : view::View) -> Unit {
+    let tabs = headless::Tabs::new(
+      value,
+      on_change,
+      axis=if orientation == Vertical { headless::GroupAxis::Vertical } else { headless::GroupAxis::Horizontal },
+      disabled=disabled,
+    )
+    tabs_ctx.provide_is(v, TabsInfo::{ tabs: Some(tabs), orientation })
+    v
+    .row(orientation == Vertical)
+    .shrink(0.0)
+    .gap(fn() -> Double { shadcn_tokens::scale(v).navigation.tabs.gap })
+    // The list keeps its own size (`w-fit`, `h-fit`); a content fills across (`flex-1`, stretched).
+    .lines_up(Some(view::Along::Start))
+    content(v)
+  })
+}
+
+/// The tabs' list in `parent`, called `label`, its triggers made by `content`: a muted pill (`Default`) or a bare row
+/// (`Line`), as wide as its triggers (`w-fit`).
+pub fn tabs_list_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  variant~ : () -> TabsListVariant = fn() -> TabsListVariant { TabsListVariant::Default },
+  label~ : () -> String = fn() -> String { "" },
+  loc~ : String = "",
+) -> view::View {
+  let info = tabs_ctx.untracked(parent)
+  match info.tabs {
+    Some(tabs) =>
+    tabs.list(parent, label, fn(l : view::View, g : headless::RadioGroup[String]) -> Unit {
+      list_ctx.provide_is(l, ListInfo::{ group: Some(g), variant })
+      list_look(l, info.orientation, variant)
+      content(l)
+    }, loc=loc)
+    None =>
+    parent.box(loc=loc, fn(l : view::View) -> Unit {
+      list_look(l, info.orientation, variant)
+      content(l)
+    })
+  }
+}
+
+fn list_look(l : view::View, orientation : TabsOrientation, variant : () -> TabsListVariant) -> Unit {
+  let s = fn() -> shadcn_tokens::TabsScale { shadcn_tokens::scale(l).navigation.tabs }
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(l) }
+  let across = orientation == Horizontal
+  l
+  .row(across)
+  .shrink(0.0)
+  // `items-center justify-center`: the triggers' row in the middle of the list (vertical: each `w-full`).
+  .lines_up(if across { Some(view::Along::Middle) } else { None })
+  .lies_along(view::Lies::Middle)
+  .padding(fn() -> (Double, Double, Double, Double) {
+    let p = s().list_pad
+    (p, p, p, p)
+  })
+  .height(fn() -> Option[Double] { if across { Some(s().list_h) } else { None } })
+  .gap(fn() -> Double { if variant() == Line { s().line_gap } else { 0.0 } })
+  .radius(fn() -> Double { if variant() == Line { 0.0 } else { t().r(s().list_radius) } })
+  .ground(fn() -> Int64 { if variant() == Line { 0L } else { t().palette.muted } })
+  .ink(fn() -> Int64 { t().palette.muted_foreground })
+}
+
+/// What a trigger's look reads of the trigger.
+struct TriggerState {
+  chosen : () -> Bool
+  hovered : () -> Bool
+  focus_shown : () -> Bool
+  disabled : () -> Bool
+}
+
+/// A trigger in `parent` (a tabs list) for the content of `value`, called `label` (drawn unless `content` draws
+/// something else in its place, or `icon` alone is drawn); `icon_start` / `icon_end`: Lucide icons beside the words
+/// (`data-icon="inline-start"` / `"inline-end"`, the tighter side then); `disabled`: it alone takes no press.
+pub fn tabs_trigger_node(
+  parent : view::View,
+  value : String,
+  label : () -> String,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  icon_start? : String,
+  icon_end? : String,
+  icon? : String,
+  content? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let info = tabs_ctx.untracked(parent)
+  let list = list_ctx.untracked(parent)
+  let look = fn(v : view::View, st : TriggerState) -> Unit {
+    trigger_look(v, st, info.orientation, list.variant, label, icon_start, icon_end, icon, content)
+  }
+  match list.group {
+    Some(g) =>
+    g.item(parent, fn() -> String { value }, label, fn(v : view::View, it : headless::RadioItem) -> Unit {
+      look(v, TriggerState::{
+        chosen: fn() -> Bool { it.chosen() },
+        hovered: fn() -> Bool { it.hovered() },
+        focus_shown: fn() -> Bool { it.focus_shown() },
+        disabled: fn() -> Bool { it.disabled() },
+      })
+    }, disabled=disabled, loc=loc)
+    None =>
+    parent.box(loc=loc, fn(v : view::View) -> Unit {
+      look(v, TriggerState::{
+        chosen: fn() -> Bool { false },
+        hovered: fn() -> Bool { false },
+        focus_shown: fn() -> Bool { false },
+        disabled,
+      })
+    })
+  }
+}
+
+fn trigger_look(
+  v : view::View,
+  st : TriggerState,
+  orientation : TabsOrientation,
+  variant : () -> TabsListVariant,
+  label : () -> String,
+  icon_start : Option[String],
+  icon_end : Option[String],
+  icon : Option[String],
+  content : Option[(view::View) -> Unit],
+) -> Unit {
+  let s = fn() -> shadcn_tokens::TabsScale { shadcn_tokens::scale(v).navigation.tabs }
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+  let across = orientation == Horizontal
+  let line = fn() -> Bool { variant() == Line }
+  let border = fn() -> Double { t().scale.border }
+  let chosen = st.chosen
+  // `text-foreground/60` (`dark:text-muted-foreground`), `hover:text-foreground`, `data-active:text-foreground`.
+  let ink = shadcn_parts::eases_colour(v, fn() -> Int64 {
+    let tk = t()
+    if chosen() || (st.hovered() && !st.disabled()) {
+      tk.palette.foreground
+    } else if tk.dark() {
+      tk.palette.muted_foreground
+    } else {
+      shadcn_tokens::alpha(tk.palette.foreground, s().idle_ink_alpha)
+    }
+  }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
+  // `data-active:bg-background` (`dark:bg-input/30`); the line variant's chosen trigger has no ground.
+  let ground = shadcn_parts::eases_colour(v, fn() -> Int64 {
+    let tk = t()
+    if !chosen() || line() {
+      0L
+    } else if tk.dark() {
+      shadcn_tokens::alpha(tk.palette.input, s().active_dark_ground)
+    } else {
+      tk.palette.background
+    }
+  }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
+  // `border-transparent`; `focus-visible:border-ring`; `dark:data-active:border-input` (not on the line variant).
+  let edge = fn() -> Int64 {
+    let tk = t()
+    if st.focus_shown() {
+      tk.palette.ring
+    } else if chosen() && tk.dark() && !line() {
+      tk.palette.input
+    } else {
+      0L
+    }
+  }
+  // The icons beside its words, its own shorthand's or any part made in it that says so (`shadcn_parts::inline_icon`:
+  // `has-data-[icon=inline-start]:pl-1`).
+  let icons = shadcn_parts::inline_icons(v)
+  let pad = fn() -> (Double, Double) {
+    let sc = s()
+    (
+      if icon_start is Some(_) || icons.start() { sc.trigger_pad_icon } else { sc.trigger_pad_x },
+      if icon_end is Some(_) || icons.end() { sc.trigger_pad_icon } else { sc.trigger_pad_x },
+    )
+  }
+  let radius = fn() -> Double { t().r(s().trigger_radius) }
+  let shadow = signals::untracked(s).active_shadow
+  v
+  .row(true)
+  .shrink(0.0)
+  .lines_up(Some(view::Along::Middle))
+  .lies_along(if across { view::Lies::Middle } else { view::Lies::Start })
+  .padding(fn() -> (Double, Double, Double, Double) {
+    let (l, r) = pad()
+    let y = s().trigger_pad_y
+    let b = border()
+    (b + l, b + y, b + r, b + y)
+  })
+  // `h-[calc(100%-1px)]` across a list `h-8`: the list's inside less a point; down a list, its own height.
+  .height(fn() -> Option[Double] {
+    if across {
+      let sc = s()
+      Some(sc.list_h - 2.0 * sc.list_pad - sc.trigger_short)
+    } else {
+      None
+    }
+  })
+  .gap(fn() -> Double { s().trigger_gap })
+  .radius(radius)
+  .ground(ground)
+  .edge(fn() -> (Double, Int64) { (border(), edge()) })
+  .shadow(fn() -> (Double, Double, Int64) {
+    if chosen() && !line() {
+      let k = shadow[0]
+      (k.sigma, k.dy, k.ink)
+    } else {
+      (0.0, 0.0, 0L)
+    }
+  })
+  .shadow_outside(true)
+  .group_alpha(fn() -> Double { if st.disabled() { t().scale.disabled_alpha } else { 1.0 } })
+  // `focus-visible:ring-[3px] ring-ring/50` and `outline-1 outline-ring`: the outline a point of the ring's own colour
+  // just outside the edge, the ring's half strength beyond it.
+  shadcn_parts::focus_ring(v, st.focus_shown)
+  v.show(st.focus_shown, fn(o : view::View) -> Unit {
+    o
+    .over(true)
+    .points(false)
+    .margin(fn() -> (Double, Double, Double, Double) {
+      let k = -border()
+      (k, k, k, k)
+    })
+    .radius(fn() -> Double { radius() + border() })
+    .edge(fn() -> (Double, Int64) { (border(), t().palette.ring) })
+  })
+  // The line variant's mark: `after:inset-x-0 h-0.5 bottom-[-5px]` under it (`after:w-0.5 -right-1` beside it, vertical), the
+  // foreground's, its opacity eased in as it is chosen.
+  v.show(line, fn(holder : view::View) -> Unit {
+    let shown = shadcn_parts::eases(holder, fn() -> Double { if chosen() { 1.0 } else { 0.0 } }, ms=shadcn_tokens::tokens_now(holder).scale.control_ms)
+    holder
+    .over(true)
+    .points(false)
+    .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+      // An absolute box's insets count from its holder's padding edge: one border in from this box's own.
+      let sc = s()
+      let b = border()
+      if across {
+        (Some(b), None, Some(b), Some(b - sc.line_mark_out))
+      } else {
+        (None, Some(b), Some(b - sc.line_mark_out_vertical), Some(b))
+      }
+    })
+    .height(fn() -> Option[Double] { if across { Some(s().line_mark) } else { None } })
+    .width(fn() -> Option[Double] { if across { None } else { Some(s().line_mark) } })
+    .ground(fn() -> Int64 { t().palette.foreground })
+    .alpha(shown)
+  }, at_once=true)
+  // `currentColor`: an icon or a child made in it takes the words' colour.
+  shadcn_parts::provide_text_ink(v, ink)
+  let glyph = fn(name : String) -> Unit {
+    shadcn_parts::lucide(v, name, signals::untracked(fn() -> Double { s().icon }))
+    ()
+  }
+  match icon {
+    Some(name) => glyph(name)
+    None => {
+      match icon_start {
+        Some(name) => glyph(name)
+        None => ()
+      }
+      match content {
+        Some(make) => make(v)
+        None =>
+        v.box(fn(text : view::View) -> Unit {
+          let step = signals::untracked(fn() -> shadcn_tokens::TextStep { s().text })
+          text.words(label, look=shadcn_parts::text_look(step, weight=shadcn_parts::tokens_weight(text))).ink(ink).shrink(0.0)
+          ()
+        })
+      }
+      match icon_end {
+        Some(name) => glyph(name)
+        None => ()
+      }
+    }
+  }
+}
+
+/// The content of `value` in `parent` (`text-sm`), made by `content` while its trigger is chosen; read out a tab panel
+/// called `label`.
+pub fn tabs_content_node(
+  parent : view::View,
+  value : String,
+  content : (view::View) -> Unit,
+  label~ : () -> String = fn() -> String { "" },
+  loc~ : String = "",
+) -> view::View {
+  let info = tabs_ctx.untracked(parent)
+  let look = fn(p : view::View) -> Unit {
+    p.grow(1.0).shrink(1.0).min_width(Some(0.0)).fills_across(true)
+  }
+  match info.tabs {
+    Some(tabs) =>
+    tabs.panel(parent, value, label, fn(p : view::View, _ : headless::TabPanel) -> Unit { look(p) }, content, loc=loc)
+    None =>
+    parent.box(loc=loc, fn(p : view::View) -> Unit {
+      look(p)
+      content(p)
+    })
+  }
+}
+
+fn children_or_none(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {
+  match children {
+    Some(c) => c
+    None => fn(_v : view::View) -> Unit { () }
+  }
+}
+
+/// `<Tabs default_value="account">…</Tabs>`; controlled: `value="account"` or `value_by=>{ tab.get() }`, with
+/// `on_value_change={fn(v : String) -> Unit { tab.set(v) }}`; `orientation={.Vertical}`.
+pub fn Tabs(
+  parent : view::View,
+  value? : String,
+  value_by? : () -> String,
+  default_value~ : String = "",
+  on_value_change~ : (String) -> Unit = fn(_v : String) -> Unit { () },
+  orientation~ : TabsOrientation = .Horizontal,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let (now, change) = match shadcn_parts::opt_getter(value, value_by) {
+    Some(f) => (f, on_value_change)
+    None => {
+      let own = signals::signal(default_value)
+      (
+        fn() -> String { own.get() },
+        fn(v : String) -> Unit {
+          own.set(v)
+          on_value_change(v)
+        },
+      )
+    }
+  }
+  tabs_node(parent, now, change, children_or_none(children), orientation=orientation, disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
+}
+
+/// `<TabsList variant={.Line}>…</TabsList>`
+pub fn TabsList(
+  parent : view::View,
+  variant~ : TabsListVariant = .Default,
+  variant_by? : () -> TabsListVariant,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  tabs_list_node(parent, children_or_none(children), variant=match variant_by {
+    Some(f) => f
+    None => fn() -> TabsListVariant { variant }
+  }, label=shadcn_parts::live_getter(label, label_by), loc=loc)
+}
+
+/// `<TabsTrigger value="account" label="Account" />`; with icons: `icon_start="app-window"`; icon-only:
+/// `icon="house" label="Home"` (the label read out); any content: `<TabsTrigger value="x" label="X">…</TabsTrigger>`.
+pub fn TabsTrigger(
+  parent : view::View,
+  value~ : String,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  icon_start? : String,
+  icon_end? : String,
+  icon? : String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  tabs_trigger_node(
+    parent,
+    value,
+    shadcn_parts::live_getter(label, label_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    icon_start?=icon_start,
+    icon_end?=icon_end,
+    icon?=icon,
+    content?=children,
+    loc=loc,
+  )
+}
+
+/// `<TabsContent value="account" text="Manage your account." />` or `<TabsContent value="account">…</TabsContent>`
+/// (`label`: what it is read out as, its value where none).
+pub fn TabsContent(
+  parent : view::View,
+  value~ : String,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let words = shadcn_parts::live_getter(text, text_by)
+  let name = shadcn_parts::live_getter(label, label_by)
+  tabs_content_node(parent, value, fn(b : view::View) -> Unit {
+    b.show(fn() -> Bool { words() != "" }, fn(w : view::View) -> Unit {
+      w.fills_across(true).shrink(0.0)
+      shadcn_parts::words(w, words, fn() -> shadcn_tokens::TextStep { shadcn_tokens::tokens(w).scale.text_sm }, fn() -> Int64 { shadcn_tokens::palette(w).foreground })
+      ()
+    }, at_once=true)
+    (children_or_none(children))(b)
+  }, label=fn() -> String {
+    let n = name()
+    if n == "" { value } else { n }
+  }, loc=loc)
+}

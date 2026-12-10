@@ -1,0 +1,104 @@
+// ScrollArea: shadcn/ui's `<ScrollArea>` and its `<ScrollBar>`. What it holds scrolled in its room (down, or across
+// where its orientation says), a thin round thumb on the border colour along its edge (`w-2.5 p-px`, `rounded-full
+// bg-border`) shown while the pointer is over the area (Radix's `type="hover"`) and while it scrolls. The scrolling is
+// Invar's (`View::scrolls`: the wheel, a finger, the keys, the thumb dragged), its bar drawn as the style says.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+/// shadcn's `orientation` of a scroll area's bar.
+#derive(Eq)
+pub enum ScrollOrientation {
+  Vertical
+  Horizontal
+}
+
+/// What a scroll area's bars read of it: its bars, each kept while it lives (`ScrollBar`, by its orientation).
+struct AreaInfo {
+  bars : shadcn_parts::Registry[ScrollOrientation]
+}
+
+fn no_area() -> AreaInfo {
+  AreaInfo::{ bars: shadcn_parts::Registry::new() }
+}
+
+fn same_area(a : AreaInfo, b : AreaInfo) -> Bool {
+  physical_equal(a.bars, b.bars)
+}
+
+let area_ctx : ui::Context[AreaInfo] = ui::Context::new(no_area, same=same_area)
+
+/// A scroll area in `parent`, `width` by `height` where given (else as what holds it lays it out), what it holds made
+/// by `content`, scrolled down (`orientation` `Vertical`) or across (`Horizontal`, or while a horizontal bar,
+/// `ScrollBar orientation={.Horizontal}`, lives in it); `scroll`: the caller's own (to read or put where it is; it
+/// scrolls the way the area is made to).
+pub fn scroll_area_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  orientation~ : ScrollOrientation = ScrollOrientation::Vertical,
+  width? : Double,
+  height? : Double,
+  scroll? : view::Scroll,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(area : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(area) }
+    let sc = shadcn_tokens::tokens_now(area).scale.navigation.scroll_area
+    let info = AreaInfo::{ bars: shadcn_parts::Registry::new() }
+    // (across while said so or while a horizontal bar lives in it: made again as that changes, its bars with it, so
+    // what it reads stands as it was by the time the change is told)
+    let across = fn() -> Bool {
+      orientation == ScrollOrientation::Horizontal || info.bars.any(fn(o : ScrollOrientation) -> Bool { o == ScrollOrientation::Horizontal })
+    }
+    area_ctx.provide_is(area, info)
+    area.width(view::Live::Is(width)).height(view::Live::Is(height)).shrink(0.0).clips(true)
+    // The bar: `w-2.5` less its `p-px` and its transparent `border-l`; round; on the border colour; out while the
+    // pointer is anywhere over the area (its `near` the whole area) and as it scrolls.
+    let bar : view::ScrollBar = {
+      ..ui::tree_scroll_bar(),
+      ink: fn() -> Int64 { t().palette.border },
+      ink_held: fn() -> Int64 { t().palette.border },
+      size: sc.bar - sc.bar_pad * 2.0 - sc.bar_edge,
+      inset: sc.bar_pad,
+      least: sc.thumb_least,
+      near: sc.near,
+    }
+    area.pick(across, fn(vp : view::View, across : Bool) -> Unit {
+      let s = match scroll {
+        Some(x) => x
+        None => if across { view::Scroll::across() } else { view::Scroll::new() }
+      }
+      vp.fills_across(true).grow(1.0).shrink(1.0).min_height(Some(0.0)).min_width(Some(0.0))
+      vp.scrolls(s, content, slop=ui::touch_slop(), bar=bar, fill=false)
+      // Cut sharply at its edges, as a browser's overflow is (Invar fades a box that scrolls towards an edge it goes
+      // on past).
+      vp.fades((0.0, 0.0, 0.0, 0.0))
+      ()
+    }, at_once=true)
+  })
+}
+
+/// `<ScrollArea width={192.0} height={288.0}>…</ScrollArea>`; across: `<ScrollBar orientation={.Horizontal} />` in it.
+pub fn ScrollArea(
+  parent : view::View,
+  width? : Double,
+  height? : Double,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  scroll_area_node(parent, children_or_none(children), width?=width, height?=height, loc=loc)
+}
+
+/// `<ScrollBar orientation={.Horizontal} />`: shadcn's bar part, said in the area it bars. Its area draws its bar along
+/// the way it scrolls, down by default (as shadcn's area holds a vertical bar of its own); a horizontal one makes the
+/// area scroll across, its bar along its foot. It takes no room of its own.
+pub fn ScrollBar(parent : view::View, orientation~ : ScrollOrientation = .Vertical, loc~ : String = "") -> view::View {
+  let info = area_ctx.untracked(parent)
+  parent.box(loc=loc, fn(b : view::View) -> Unit {
+    b.laid_nowhere(true).points(false)
+    // (kept while it lives: hidden, the area scrolls down again)
+    info.bars.add(b, orientation)
+  })
+}

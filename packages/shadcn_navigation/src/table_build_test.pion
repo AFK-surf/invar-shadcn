@@ -1,0 +1,82 @@
+// What building a table of 50 rows by 6 columns costs (each row keeping its cells, the table its rows: a registry each
+// as many as one row's cells, and one as many as the rows). No bound asserted: the time is printed for the record,
+// `pionc test --package shadcn_navigation --filter table_build`.
+
+import "bench"
+import "halt"
+import "shadcn_parts"
+import "ui"
+import "view"
+
+test "table_build_50_rows_by_6_columns" {
+  let rows = 50
+  let cols = 6
+  let t0 = bench::now_ms()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    table_node(root, fn(body : view::View) -> Unit {
+      table_body_node(body, fn(b : view::View) -> Unit {
+        for r in 0..<rows {
+          table_row_node(b, fn(row : view::View) -> Unit {
+            for c in 0..<cols {
+              table_cell_node(row, text=fn() -> String { "R\{r}C\{c}" })
+              ()
+            }
+          })
+          ()
+        }
+      })
+      ()
+    })
+    ()
+  }, w=800.0, h=3000.0)
+  t.frame()
+  let built = bench::now_ms() - t0
+  let c = shadcn_parts::need(t, "R49C5", role=view::Role::Cell)
+  debug_assert(c.w > 0.0, "the last cell laid out")
+  t.dispose()
+  // For scale, on the same machine at the same moment: as many plain boxes of words.
+  let b0 = bench::now_ms()
+  let p = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(b : view::View) -> Unit {
+      for r in 0..<rows {
+        b.box(fn(row : view::View) -> Unit {
+          row.row(true)
+          for c in 0..<cols {
+            row.box(fn(cell : view::View) -> Unit { cell.padding((8.0, 8.0, 8.0, 8.0)).words("R\{r}C\{c}") })
+          }
+        })
+      }
+    })
+  }, w=800.0, h=3000.0)
+  p.frame()
+  let plain = bench::now_ms() - b0
+  p.dispose()
+  halt::println("table: \{rows} rows x \{cols} columns built and drawn in \{built} ms (as many plain boxes of words: \{plain} ms)")
+}
+
+test "table_of_100_rows_tells_each_column_on_to_every_row" {
+  // A column's width is told on to every row of the table at once (a broadcast, said so): a hundred rows, more than
+  // the Tester's fan-out bound for an unsaid one, lay out without a fault.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    table_node(root, fn(body : view::View) -> Unit {
+      table_body_node(body, fn(b : view::View) -> Unit {
+        for r in 0..<100 {
+          table_row_node(b, fn(row : view::View) -> Unit {
+            table_cell_node(row, text=fn() -> String { "Row \{r}" })
+            table_cell_node(row, text=fn() -> String { if r == 99 { "The longest words of all" } else { "x" } })
+            ()
+          })
+          ()
+        }
+      })
+      ()
+    })
+    ()
+  }, w=800.0, h=4000.0)
+  t.frame()
+  let first = shadcn_parts::need(t, "x", role=view::Role::Cell)
+  let last = shadcn_parts::need(t, "The longest words of all", role=view::Role::Cell)
+  debug_assert(first.x == last.x && first.w == last.w, "one column, the last row's words setting its width for all")
+  shadcn_parts::assert_craft(t, "a table of 100 rows")
+  t.dispose()
+}

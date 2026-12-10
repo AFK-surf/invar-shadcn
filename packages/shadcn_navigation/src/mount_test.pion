@@ -1,0 +1,147 @@
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+// Every part of this category mounted inside a `ui::Show`, used (pressed, hovered, keyed), taken away while it eases
+// and mounted again: what a part reads as it is made or as a press comes (`tokens_now`, untracked) never panics as a
+// tracked read would ([STRICT_READ_UNTRACKED]), and nothing is found by counting parents.
+test "navigation_parts_mount_used_and_unmount_inside_show" {
+  let shown = signals::signal(true)
+  let chosen = signals::signal("a")
+  let open : signals::Signal[Array[String]] = signals::signal_by([], same=fn(a : Array[String], b : Array[String]) -> Bool { a == b })
+  let page = signals::signal(1)
+  let went : Array[String] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} mode={.Light} ground>
+      <ui::Col pad={24.0} gap={16.0} width={520.0} height={800.0}>
+        <ui::Show when=>{ shown.get() }>
+          <ui::Col gap={16.0}>
+            <Tabs value_by=>{ chosen.get() } on_value_change={fn(v : String) -> Unit { chosen.set(v) }}>
+              <TabsList variant={.Line} label="Sections">
+                <TabsTrigger value="a" label="Alpha" />
+                <TabsTrigger value="b" label="Beta" icon_start="settings" />
+              </TabsList>
+              <TabsContent value="a" text="Alpha words." />
+              <TabsContent value="b" text="Beta words." />
+            </Tabs>
+            <Accordion type_={.Single} collapsible value_by=>{ open.get() } on_value_change={fn(v : Array[String]) -> Unit { open.set(v) }}>
+              <AccordionItem value="q">
+                <AccordionTrigger label="Question" />
+                <AccordionContent text="Answer." />
+              </AccordionItem>
+            </Accordion>
+            <Collapsible default_open>
+              <CollapsibleTrigger>
+                <shadcn_actions::Button label="More" variant={.Ghost} />
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <ui::Text text="More words" />
+              </CollapsibleContent>
+            </Collapsible>
+            <Breadcrumb>
+              <BreadcrumbList>
+                <BreadcrumbItem>
+                  <BreadcrumbLink label="Home" on_press=>{ went.push("home") } />
+                </BreadcrumbItem>
+                <BreadcrumbSeparator />
+                <BreadcrumbItem>
+                  <BreadcrumbEllipsis />
+                </BreadcrumbItem>
+                <BreadcrumbSeparator />
+                <BreadcrumbItem>
+                  <BreadcrumbPage label="Here" />
+                </BreadcrumbItem>
+              </BreadcrumbList>
+            </Breadcrumb>
+            <Pagination total={3} page_by=>{ page.get() } on_page_change={fn(p : Int) -> Unit { page.set(p) }}>
+              <PaginationContent>
+                <PaginationItem>
+                  <PaginationPrevious />
+                </PaginationItem>
+                <PaginationItem>
+                  <PaginationLink page={1} />
+                </PaginationItem>
+                <PaginationItem>
+                  <PaginationLink page={2} />
+                </PaginationItem>
+                <PaginationItem>
+                  <PaginationEllipsis />
+                </PaginationItem>
+                <PaginationItem>
+                  <PaginationNext />
+                </PaginationItem>
+              </PaginationContent>
+            </Pagination>
+            <ScrollArea width={192.0} height={80.0}>
+              <ui::Col pad={16.0} gap={8.0}>
+                <ui::Text text="Tag 1" />
+                <ui::Text text="Tag 2" />
+                <ui::Text text="Tag 3" />
+                <ui::Text text="Tag 4" />
+              </ui::Col>
+            </ScrollArea>
+            <ui::Row width={400.0} height={80.0}>
+              <ResizablePanelGroup>
+                <ResizablePanel default_size={25.0}>
+                  <ui::Text text="Side" />
+                </ResizablePanel>
+                <ResizableHandle with_handle label="Side width" />
+                <ResizablePanel default_size={75.0}>
+                  <ui::Text text="Main" />
+                </ResizablePanel>
+              </ResizablePanelGroup>
+            </ui::Row>
+            <Table>
+              <TableCaption text="Invoices." />
+              <TableHeader>
+                <TableRow>
+                  <TableHead text="Invoice" />
+                  <TableHead text="Amount" align={.End} />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow>
+                  <TableCell text="INV001" medium />
+                  <TableCell text="$250.00" align={.End} />
+                </TableRow>
+              </TableBody>
+              <TableFooter>
+                <TableRow>
+                  <TableCell text="Total" />
+                  <TableCell text="$250.00" align={.End} />
+                </TableRow>
+              </TableFooter>
+            </Table>
+          </ui::Col>
+        </ui::Show>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let use_all = fn(round : Int) -> Unit {
+    shadcn_parts::run_ms(t, 200.0)
+    t.click(view::Role::Tab, label="Beta")
+    t.key(ui::key_code_left)
+    t.click(view::Role::Button, label="Question")
+    t.click(view::Role::Button, label="More")
+    t.click(view::Role::Link, label="Home")
+    t.click(view::Role::Button, label="Go to next page")
+    debug_assert(t.query(view::Role::Table) is Some(_), "round \{round}: the table there")
+    let h = shadcn_parts::need(t, "Side width", role=view::Role::Separator)
+    t.drag(h.x + 0.5, h.y + 20.0, h.x + 20.5, h.y + 20.0)
+    shadcn_parts::run_ms(t, 60.0)
+    debug_assert(went.length() == round, "round \{round}: the link followed")
+  }
+  use_all(1)
+  // Taken away while the accordion and the tab's colours still ease, then mounted again and used again.
+  shown.set(false)
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(shadcn_parts::words_node(t, "Alpha words.") is None && t.query(view::Role::Table) is None, "unmounted")
+  shown.set(true)
+  use_all(2)
+  shown.set(false)
+  shadcn_parts::run_ms(t, 400.0)
+  t.dispose()
+}

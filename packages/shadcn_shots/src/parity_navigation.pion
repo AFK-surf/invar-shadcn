@@ -1,6 +1,478 @@
-// The navigation components' parity twins: none yet (scripts/cases/navigation.mjs).
+// The navigation components' parity twins (Tabs, ...): every case of scripts/cases/navigation.mjs drawn as the
+// reference draws it.
+
+import "shadcn"
+import "shadcn_tokens"
+import "view"
+
+/// The example pages' frame round a tabs' content (`border rounded-lg p-4`, Nova): the page's, not the component's.
+fn ExampleFrame(parent : view::View, children? : (view::View) -> Unit) -> view::View {
+  parent.box(fn(f : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(f) }
+    f
+    .fills_across(true)
+    .grow(1.0)
+    .shrink(1.0)
+    .min_width(Some(0.0))
+    .edge(fn() -> (Double, Int64) { (t().scale.border, t().palette.border) })
+    .radius(fn() -> Double { t().radius })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let p = 16.0 + t().scale.border
+      (p, p, p, p)
+    })
+    match children {
+      Some(c) => c(f)
+      None => ()
+    }
+  })
+}
+
+/// A trigger for each of `labels` (`off` the disabled one).
+fn Triggers(parent : view::View, labels~ : Array[String], off~ : String = "") -> view::View {
+  for l in labels {
+    shadcn::TabsTrigger(parent, value=l, label=l, disabled=l == off)
+  }
+  parent
+}
+
+fn tabs_list(p : view::View, labels : Array[String], line~ : Bool = false, off~ : String = "") -> Unit {
+  <shadcn::Tabs in={p} default_value={labels[0]}>
+    <shadcn::TabsList variant={if line { .Line } else { .Default }}>
+      <Triggers labels={labels} off={off} />
+    </shadcn::TabsList>
+  </shadcn::Tabs>
+}
+
+fn tabs_with_content(p : view::View, line~ : Bool = false, vertical~ : Bool = false) -> Unit {
+  p.box(fn(b : view::View) -> Unit {
+    b.width(Some(352.0)).shrink(0.0)
+    <shadcn::Tabs in={b} default_value="account" orientation={if vertical { .Vertical } else { .Horizontal }}>
+      <shadcn::TabsList variant={if line { .Line } else { .Default }}>
+        <shadcn::TabsTrigger value="account" label="Account" />
+        <shadcn::TabsTrigger value="password" label="Password" />
+        <shadcn::TabsTrigger value="notifications" label="Notifications" />
+      </shadcn::TabsList>
+      <ExampleFrame>
+        <shadcn::TabsContent value="account" text="Manage your account preferences and profile information." />
+        <shadcn::TabsContent value="password" text="Update your password to keep your account secure." />
+        <shadcn::TabsContent value="notifications" text="Configure how you receive notifications and alerts." />
+      </ExampleFrame>
+    </shadcn::Tabs>
+  })
+}
+
+/// A box `w` points wide (the example's column) holding what `body` makes.
+fn Column(parent : view::View, w~ : Double, children? : (view::View) -> Unit) -> view::View {
+  parent.box(fn(b : view::View) -> Unit {
+    b.width(Some(w)).shrink(0.0)
+    match children {
+      Some(c) => c(b)
+      None => ()
+    }
+  })
+}
+
+/// An example's bordered frame (`rounded-lg border`, or `rounded-md` where `md`), `w` by `h` where given.
+fn Framed(parent : view::View, w? : Double, h? : Double, md~ : Bool = false, children? : (view::View) -> Unit) -> view::View {
+  parent.box(fn(f : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(f) }
+    f
+    .shrink(0.0)
+    .width(view::Live::Is(w))
+    .height(view::Live::Is(h))
+    .edge(fn() -> (Double, Int64) { (t().scale.border, t().palette.border) })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let b = t().scale.border
+      (b, b, b, b)
+    })
+    .radius(fn() -> Double { if md { t().radius * 0.8 } else { t().radius } })
+    .clips(true)
+    match children {
+      Some(c) => c(f)
+      None => ()
+    }
+  })
+}
+
+/// A panel's words in its middle (`flex h-full items-center justify-center p-6`, `font-semibold`).
+fn PanelWords(parent : view::View, text~ : String) -> view::View {
+  parent.box(fn(b : view::View) -> Unit {
+    // `flex h-full items-center justify-center p-6`: a row exactly the panel's size (`fill`: no content floor), its
+    // words centred and spilling evenly past the padding where the panel is smaller. A `font-semibold` span overflows
+    // its box at its own width; Invar's words on one line are measured no wider than they are offered (and cut), so
+    // the span is given its own width.
+    b.fill().fills_across(true).row(true).center().padding((24.0, 24.0, 24.0, 24.0))
+    b.box(fn(w : view::View) -> Unit {
+      w.shrink(0.0).width(Some(ui::measure_text_width(text, 16.0, weight=600))).words(text, look=view::WordsLook::of(16.0, weight=600, line=24.0, wrap=false, tabular=Some(false))).ink(fn() -> Int64 { shadcn_tokens::palette(w).foreground })
+      ()
+    })
+  })
+}
+
+fn faq_items(acc : view::View, items : Array[(String, String, String)], off~ : String = "") -> Unit {
+  for it in items {
+    let (v, q, a) = it
+    shadcn::AccordionItem(acc, value=v, disabled=v == off, children=fn(i : view::View) -> Unit {
+      shadcn::AccordionTrigger(i, label=q)
+      shadcn::AccordionContent(i, text=a)
+      ()
+    })
+  }
+}
+
+fn basic_faq() -> Array[(String, String, String)] {
+  [
+    ("item-1", "Is it accessible?", "Yes. It adheres to the WAI-ARIA design pattern."),
+    ("item-2", "Is it styled?", "Yes. It comes with default styles that matches the other components' aesthetic."),
+    ("item-3", "Is it animated?", "Yes. It's animated by default, but you can disable it if you prefer."),
+  ]
+}
+
+fn long_faq() -> Array[(String, String, String)] {
+  [
+    (
+      "item-1",
+      "What are the key considerations when implementing a comprehensive enterprise-level authentication system?",
+      "Implementing a robust enterprise authentication system requires careful consideration of multiple factors. This includes secure password hashing and storage, multi-factor authentication (MFA) implementation, session management, OAuth2 and SSO integration, regular security audits, rate limiting to prevent brute force attacks, and maintaining detailed audit logs. Additionally, you'll need to consider scalability, performance impact, and compliance with relevant data protection regulations such as GDPR or HIPAA.",
+    ),
+    (
+      "item-2",
+      "How does modern distributed system architecture handle eventual consistency and data synchronization across multiple regions?",
+      "Modern distributed systems employ various strategies to maintain data consistency across regions. This often involves using techniques like CRDT (Conflict-Free Replicated Data Types), vector clocks, and gossip protocols. Systems might implement event sourcing patterns, utilize message queues for asynchronous updates, and employ sophisticated conflict resolution strategies. Popular solutions like Amazon's DynamoDB and Google's Spanner demonstrate different approaches to solving these challenges, balancing between consistency, availability, and partition tolerance as described in the CAP theorem.",
+    ),
+  ]
+}
+
+fn faq(p : view::View, open~ : Array[String] = [], off~ : String = "", multiple~ : Bool = false) -> Unit {
+  Column(p, w=512.0, children=fn(c : view::View) -> Unit {
+    shadcn::Accordion(c, type_=if multiple { .Multiple } else { .Single }, collapsible=true, default_value=open, children=fn(acc : view::View) -> Unit {
+      faq_items(acc, if multiple { long_faq() } else { basic_faq() }, off=off)
+    })
+    ()
+  })
+  ()
+}
+
+fn settings_card(p : view::View, open : Bool) -> Unit {
+  shadcn::Card(p, size=.Sm, width=320.0, children=fn(card : view::View) -> Unit {
+    shadcn::CardHeader(card, children=fn(h : view::View) -> Unit {
+      shadcn::CardTitle(h, text="Radius")
+      shadcn::CardDescription(h, text="Set the corner radius of the element.")
+      ()
+    })
+    shadcn::CardContent(card, children=fn(c : view::View) -> Unit {
+      shadcn::Collapsible(c, default_open=open, children=fn(col : view::View) -> Unit {
+        col.row(true).lines_up(Some(view::Along::Start)).gap(8.0)
+        col.box(fn(grid : view::View) -> Unit {
+          grid.grow(1.0).shrink(1.0).basis(Some(0.0)).gap(8.0)
+          let pair = fn(row_p : view::View) -> Unit {
+            row_p.box(fn(r : view::View) -> Unit {
+              r.row(true).gap(8.0)
+              for _ in 0..<2 {
+                r.box(fn(cell : view::View) -> Unit {
+                  cell.grow(1.0).shrink(1.0).basis(Some(0.0))
+                  shadcn::Input(cell, placeholder="0", default_value="0")
+                  ()
+                })
+              }
+            })
+            ()
+          }
+          pair(grid)
+          shadcn::CollapsibleContent(grid, children=fn(more : view::View) -> Unit { pair(more) })
+          ()
+        })
+        shadcn::CollapsibleTrigger(col, children=fn(tr : view::View) -> Unit {
+          shadcn::Button(tr, label="Toggle", variant=.Outline, size=.Icon, icon=if open { "minimize" } else { "maximize" })
+          ()
+        })
+        ()
+      })
+      ()
+    })
+    ()
+  })
+  ()
+}
+
+fn crumbs(p : view::View, ellipsis~ : Bool = false) -> Unit {
+  shadcn::Breadcrumb(p, children=fn(b : view::View) -> Unit {
+    shadcn::BreadcrumbList(b, children=fn(l : view::View) -> Unit {
+      shadcn::BreadcrumbItem(l, children=fn(i : view::View) -> Unit {
+        shadcn::BreadcrumbLink(i, label="Home")
+        ()
+      })
+      shadcn::BreadcrumbSeparator(l)
+      if ellipsis {
+        shadcn::BreadcrumbItem(l, children=fn(i : view::View) -> Unit {
+          shadcn::BreadcrumbEllipsis(i)
+          ()
+        })
+        shadcn::BreadcrumbSeparator(l)
+        ()
+      }
+      shadcn::BreadcrumbItem(l, children=fn(i : view::View) -> Unit {
+        shadcn::BreadcrumbLink(i, label="Components")
+        ()
+      })
+      shadcn::BreadcrumbSeparator(l)
+      shadcn::BreadcrumbItem(l, children=fn(i : view::View) -> Unit {
+        shadcn::BreadcrumbPage(i, label="Breadcrumb")
+        ()
+      })
+      ()
+    })
+    ()
+  })
+  ()
+}
+
+fn pages(p : view::View, simple~ : Bool = false) -> Unit {
+  shadcn::Pagination(p, total=if simple { 5 } else { 10 }, default_page=2, children=fn(pg : view::View) -> Unit {
+    shadcn::PaginationContent(pg, children=fn(c : view::View) -> Unit {
+      let item = fn(make : (view::View) -> Unit) -> Unit {
+        shadcn::PaginationItem(c, children=make)
+        ()
+      }
+      if !simple {
+        item(fn(i : view::View) -> Unit {
+          shadcn::PaginationPrevious(i)
+          ()
+        })
+      }
+      for n in 1..=(if simple { 5 } else { 3 }) {
+        item(fn(i : view::View) -> Unit {
+          shadcn::PaginationLink(i, page=n)
+          ()
+        })
+      }
+      if !simple {
+        item(fn(i : view::View) -> Unit {
+          shadcn::PaginationEllipsis(i)
+          ()
+        })
+        item(fn(i : view::View) -> Unit {
+          shadcn::PaginationNext(i)
+          ()
+        })
+      }
+    })
+    ()
+  })
+  ()
+}
+
+fn tags(p : view::View) -> Unit {
+  Framed(p, w=192.0, h=288.0, md=true, children=fn(f : view::View) -> Unit {
+    shadcn::ScrollArea(f, width=190.0, height=286.0, children=fn(a : view::View) -> Unit {
+      a.box(fn(col : view::View) -> Unit {
+        let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(col) }
+        col.padding((16.0, 16.0, 16.0, 16.0)).fills_across(true)
+        // `mb-4 text-sm leading-none font-medium`.
+        col.box(fn(h : view::View) -> Unit {
+          h.padding((0.0, 0.0, 0.0, 16.0)).words("Tags", look=view::WordsLook::of(14.0, weight=500, line=14.0, tabular=Some(false))).ink(fn() -> Int64 { t().palette.foreground })
+          ()
+        })
+        for i in 0..<50 {
+          col.box(fn(w : view::View) -> Unit {
+            w.words("v1.2.0-beta.\{50 - i}", look=view::WordsLook::of(14.0, line=20.0, tabular=Some(false))).ink(fn() -> Int64 { t().palette.foreground })
+            ()
+          })
+          // `Separator className="my-2"`.
+          col.box(fn(sep : view::View) -> Unit {
+            sep.margin((0.0, 8.0, 0.0, 8.0)).height(Some(1.0)).fills_across(true).ground(fn() -> Int64 { t().palette.border })
+            ()
+          })
+        }
+      })
+      ()
+    })
+    ()
+  })
+  ()
+}
+
+fn panels(p : view::View, vertical~ : Bool = false, grip~ : Bool = false) -> Unit {
+  Framed(p, w=352.0, h=if grip { 202.0 } else { 200.0 }, children=fn(f : view::View) -> Unit {
+    shadcn::ResizablePanelGroup(f, orientation=if vertical { .Vertical } else { .Horizontal }, children=fn(g : view::View) -> Unit {
+      shadcn::ResizablePanel(g, default_size=25.0, children=fn(pn : view::View) -> Unit {
+        PanelWords(pn, text=if vertical { "Header" } else { "Sidebar" })
+        ()
+      })
+      shadcn::ResizableHandle(g, with_handle=grip)
+      shadcn::ResizablePanel(g, default_size=75.0, children=fn(pn : view::View) -> Unit {
+        PanelWords(pn, text="Content")
+        ()
+      })
+      ()
+    })
+    ()
+  })
+  ()
+}
+
+fn invoices() -> Array[(String, String, String, String)] {
+  [
+    ("INV001", "Paid", "Credit Card", "$250.00"),
+    ("INV002", "Pending", "PayPal", "$150.00"),
+    ("INV003", "Unpaid", "Bank Transfer", "$350.00"),
+    ("INV004", "Paid", "Credit Card", "$450.00"),
+    ("INV005", "Paid", "PayPal", "$550.00"),
+    ("INV006", "Pending", "Bank Transfer", "$200.00"),
+    ("INV007", "Unpaid", "Credit Card", "$300.00"),
+  ]
+}
+
+fn invoice_table(p : view::View, footer~ : Bool = false) -> Unit {
+  Column(p, w=352.0, children=fn(c : view::View) -> Unit {
+    shadcn::Table(c, children=fn(tb : view::View) -> Unit {
+      shadcn::TableCaption(tb, text="A list of your recent invoices.")
+      shadcn::TableHeader(tb, children=fn(h : view::View) -> Unit {
+        shadcn::TableRow(h, children=fn(r : view::View) -> Unit {
+          shadcn::TableHead(r, text="Invoice", width=100.0)
+          shadcn::TableHead(r, text="Status")
+          shadcn::TableHead(r, text="Method")
+          shadcn::TableHead(r, text="Amount", align=.End)
+          ()
+        })
+        ()
+      })
+      shadcn::TableBody(tb, children=fn(b : view::View) -> Unit {
+        let all = invoices()
+        for k in 0..<3 {
+          let (id, st, m, amt) = all[k]
+          shadcn::TableRow(b, children=fn(r : view::View) -> Unit {
+            shadcn::TableCell(r, text=id, medium=true)
+            shadcn::TableCell(r, text=st)
+            shadcn::TableCell(r, text=m)
+            shadcn::TableCell(r, text=amt, align=.End)
+            ()
+          })
+        }
+      })
+      if footer {
+        shadcn::TableFooter(tb, children=fn(ft : view::View) -> Unit {
+          shadcn::TableRow(ft, children=fn(r : view::View) -> Unit {
+            shadcn::TableCell(r, text="Total", span=3)
+            shadcn::TableCell(r, text="$2,500.00", align=.End)
+            ()
+          })
+          ()
+        })
+        ()
+      }
+    })
+    ()
+  })
+  ()
+}
+
+fn people_table(p : view::View) -> Unit {
+  Column(p, w=352.0, children=fn(c : view::View) -> Unit {
+    shadcn::Table(c, children=fn(tb : view::View) -> Unit {
+      shadcn::TableHeader(tb, children=fn(h : view::View) -> Unit {
+        shadcn::TableRow(h, children=fn(r : view::View) -> Unit {
+          shadcn::TableHead(r, text="Name")
+          shadcn::TableHead(r, text="Email")
+          shadcn::TableHead(r, text="Role", align=.End)
+          ()
+        })
+        ()
+      })
+      shadcn::TableBody(tb, children=fn(b : view::View) -> Unit {
+        // The example's addresses are at a real company's domain, which this repository's sources keep out
+        // (scripts/check_hygiene.py: sample data at `example.com`): the twin takes them from the reference's own
+        // words (its metrics' `parts`, in reading order), `example.com` ones where there is no reference.
+        let mail = fn(n : Int, user : String) -> String { ref_words("table", "simple", n, "\{user}@example.com") }
+        for who in [("Sarah Chen", mail(4, "sarah.chen"), "Admin"), ("Marc Rodriguez", mail(7, "marcus.rodriguez"), "User"), ("Emily Watson", mail(10, "emily.watson"), "User")] {
+          let (n, e, r0) = who
+          shadcn::TableRow(b, children=fn(r : view::View) -> Unit {
+            shadcn::TableCell(r, text=n, medium=true)
+            shadcn::TableCell(r, text=e)
+            shadcn::TableCell(r, text=r0, align=.End)
+            ()
+          })
+        }
+      })
+      ()
+    })
+    ()
+  })
+  ()
+}
 
 /// The navigation components' cases.
 fn navigation_cases() -> Array[ParityCase] {
-  []
+  let w = 360.0
+  let h = 64.0
+  let multiple = ["Overview", "Analytics", "Reports", "Settings"]
+  [
+    case_of("tabs", "basic", w, h, fn(p : view::View) -> Unit { tabs_list(p, ["Home", "Settings"]) }),
+    case_of("tabs", "line", w, h, fn(p : view::View) -> Unit { tabs_list(p, ["Overview", "Analytics", "Reports"], line=true) }),
+    case_of("tabs", "disabled", w, h, fn(p : view::View) -> Unit { tabs_list(p, ["Home", "Disabled"], off="Disabled") }),
+    case_of("tabs", "icons", w, h, fn(p : view::View) -> Unit {
+      <shadcn::Tabs in={p} default_value="preview">
+        <shadcn::TabsList>
+          <shadcn::TabsTrigger value="preview" label="Preview" icon_start="app-window" />
+          <shadcn::TabsTrigger value="code" label="Code" icon_start="code" />
+        </shadcn::TabsList>
+      </shadcn::Tabs>
+    }),
+    case_of("tabs", "icon-only", w, h, fn(p : view::View) -> Unit {
+      <shadcn::Tabs in={p} default_value="home">
+        <shadcn::TabsList>
+          <shadcn::TabsTrigger value="home" label="Home" icon="house" />
+          <shadcn::TabsTrigger value="search" label="Search" icon="search" />
+          <shadcn::TabsTrigger value="settings" label="Settings" icon="settings" />
+        </shadcn::TabsList>
+      </shadcn::Tabs>
+    }),
+    case_of("tabs", "multiple", w, h, fn(p : view::View) -> Unit { tabs_list(p, multiple) }),
+    case_of("tabs", "line-disabled", w, h, fn(p : view::View) -> Unit { tabs_list(p, ["Overview", "Analytics", "Reports"], line=true, off="Reports") }),
+    // The pointer on "Analytics" (the reference's list at (35, 16), the trigger 78.31..152.81 across it).
+    case_of("tabs", "hover", w, h, fn(p : view::View) -> Unit { tabs_list(p, multiple) }, script="move 150.56 32"),
+    case_of("tabs", "focus", w, h, fn(p : view::View) -> Unit { tabs_list(p, multiple) }, script="key tab"),
+    case_of("tabs", "line-focus", w, h, fn(p : view::View) -> Unit { tabs_list(p, ["Overview", "Analytics", "Reports"], line=true) }, script="key tab"),
+    case_of("tabs", "chosen", w, h, fn(p : view::View) -> Unit { tabs_list(p, multiple) }, script="tap Reports\nmove 1 1"),
+    case_of("tabs", "content", 440.0, 160.0, fn(p : view::View) -> Unit { tabs_with_content(p) }),
+    case_of("tabs", "line-content", 440.0, 160.0, fn(p : view::View) -> Unit { tabs_with_content(p, line=true) }),
+    case_of("tabs", "vertical", 440.0, 160.0, fn(p : view::View) -> Unit { tabs_with_content(p, vertical=true) }),
+    case_of("accordion", "basic", 560.0, 200.0, fn(p : view::View) -> Unit { faq(p) }),
+    case_of("accordion", "basic-open", 560.0, 240.0, fn(p : view::View) -> Unit { faq(p, open=["item-1"]) }),
+    // The pointer on the second header (the reference's accordion at (24, 36), the header 43..85 down it).
+    case_of("accordion", "hover", 560.0, 200.0, fn(p : view::View) -> Unit { faq(p) }, script="move 124 100"),
+    case_of("accordion", "focus", 560.0, 200.0, fn(p : view::View) -> Unit { faq(p) }, script="key tab"),
+    case_of("accordion", "disabled", 560.0, 200.0, fn(p : view::View) -> Unit { faq(p, off="item-2") }),
+    case_of("accordion", "multiple-open", 560.0, 560.0, fn(p : view::View) -> Unit { faq(p, open=["item-1", "item-2"], multiple=true) }),
+    case_of("collapsible", "settings", 400.0, 260.0, fn(p : view::View) -> Unit { settings_card(p, false) }),
+    case_of("collapsible", "settings-open", 400.0, 300.0, fn(p : view::View) -> Unit { settings_card(p, true) }),
+    case_of("breadcrumb", "basic", 360.0, 64.0, fn(p : view::View) -> Unit { crumbs(p) }),
+    case_of("breadcrumb", "ellipsis", 360.0, 64.0, fn(p : view::View) -> Unit { crumbs(p, ellipsis=true) }),
+    // The pointer on "Components" (the trail at (54.92, 22), the link 63.7..145.18 along it).
+    case_of("breadcrumb", "hover", 360.0, 64.0, fn(p : view::View) -> Unit { crumbs(p) }, script="move 159.36 32"),
+    case_of("pagination", "basic", 440.0, 72.0, fn(p : view::View) -> Unit { pages(p) }),
+    case_of("pagination", "simple", 440.0, 72.0, fn(p : view::View) -> Unit { pages(p, simple=true) }),
+    // The pointer on "3" (the content at (67.16, 20), the link 166.56..198.56 along it).
+    case_of("pagination", "hover", 440.0, 72.0, fn(p : view::View) -> Unit { pages(p) }, script="move 249.72 36"),
+    // The keys on "1": Tab comes to the current page (2), ← to 1.
+    case_of("pagination", "focus", 440.0, 72.0, fn(p : view::View) -> Unit { pages(p) }, script="key tab\nkey left"),
+    case_of("scroll-area", "vertical", 240.0, 320.0, fn(p : view::View) -> Unit { tags(p) }),
+    case_of("scroll-area", "vertical-hover", 240.0, 320.0, fn(p : view::View) -> Unit { tags(p) }, script="move 120 160"),
+    case_of("scroll-area", "vertical-scrolled", 240.0, 320.0, fn(p : view::View) -> Unit { tags(p) }, script="wheel 200\nmove 120 160"),
+    case_of("resizable", "horizontal", 400.0, 240.0, fn(p : view::View) -> Unit { panels(p) }),
+    case_of("resizable", "vertical", 400.0, 240.0, fn(p : view::View) -> Unit { panels(p, vertical=true) }),
+    case_of("resizable", "with-handle", 400.0, 240.0, fn(p : view::View) -> Unit { panels(p, grip=true) }),
+    case_of("resizable", "focus", 400.0, 240.0, fn(p : view::View) -> Unit { panels(p, grip=true) }, script="key tab"),
+    case_of("table", "basic", 420.0, 400.0, fn(p : view::View) -> Unit { invoice_table(p) }),
+    case_of("table", "footer", 420.0, 440.0, fn(p : view::View) -> Unit { invoice_table(p, footer=true) }),
+    // `simple` and `hover` placed by hand, down: Chrome lays this table at 24.83 pt in the cell (half a point off a
+    // whole one on the page) and draws all of it, rules and words, at 24.33 (that rounded down to the whole point: the
+    // `overflow-x-auto` box round it is thought to be why, not checked in Chrome's source), not at the drawn place the
+    // cell's metrics give (`controlAt`, 25.33: rounded up, as a plain box is). The first rule under the head is on device
+    // rows 193-195 in the reference, 196-198 placed by `controlAt`, 193-195 at 24.33; the rows' words likewise (ink
+    // centred on device row 134.93, 137.92, 134.92). Across it is placed as every case is (`laidAt` 34).
+    case_of("table", "simple", 420.0, 200.0, fn(p : view::View) -> Unit { people_table(p) }, place=(34.0, 73.0 / 3.0)),
+    // The pointer on "Marc Rodriguez" (its row 77..114 down the table).
+    case_of("table", "hover", 420.0, 200.0, fn(p : view::View) -> Unit { people_table(p) }, script="move 94 120", place=(34.0, 73.0 / 3.0)),
+  ]
 }

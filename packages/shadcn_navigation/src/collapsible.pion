@@ -1,0 +1,126 @@
+// Collapsible: shadcn/ui's `<Collapsible>` and its parts (`CollapsibleTrigger`, `CollapsibleContent`). Unstyled, as
+// shadcn's: a trigger that opens and closes a content, the content there only while open. The trigger is a
+// `shadcn_parts::trigger_node` (any child: the first pressable part in it, a Button, is the trigger, read out a
+// disclosure expanded or not, as `headless::disclosure`); the content is made while open and let go as it closes.
+
+import "shadcn_actions"
+import "shadcn_parts"
+import "signals"
+import "ui"
+import "view"
+
+/// What a collapsible's parts read of it.
+struct CollapsibleInfo {
+  open : () -> Bool
+  toggle : () -> Unit
+  disabled : () -> Bool
+  id : signals::Ref[Int]
+}
+
+fn no_collapsible() -> CollapsibleInfo {
+  CollapsibleInfo::{ open: fn() -> Bool { false }, toggle: fn() -> Unit { () }, disabled: fn() -> Bool { false }, id: signals::ref_new(0) }
+}
+
+fn same_collapsible(a : CollapsibleInfo, b : CollapsibleInfo) -> Bool {
+  physical_equal(a.id, b.id)
+}
+
+let collapsible_ctx : ui::Context[CollapsibleInfo] = ui::Context::new(no_collapsible, same=same_collapsible)
+
+/// A collapsible in `parent`, open while `open` says so, `on_open_change` told what it is to be as its trigger is
+/// pressed (never while `disabled`); its trigger and content made by `content`.
+pub fn collapsible_node(
+  parent : view::View,
+  open : () -> Bool,
+  on_open_change : (Bool) -> Unit,
+  content : (view::View) -> Unit,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(v : view::View) -> Unit {
+    // (a disabled one's trigger takes no press: its slot disables the part that claims it)
+    let toggle = fn() -> Unit { on_open_change(!signals::untracked(open)) }
+    collapsible_ctx.provide_is(v, CollapsibleInfo::{ open, toggle, disabled, id: signals::ref_new(0) })
+    v.shrink(0.0)
+    content(v)
+  })
+}
+
+/// The trigger of the collapsible in `parent`: what `content` makes, the first pressable part of it (or, none, the
+/// box itself) opening and closing it, read out expanded while it is open.
+pub fn collapsible_trigger_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  let info = collapsible_ctx.untracked(parent)
+  shadcn_parts::trigger_node(parent, shadcn_parts::TriggerSlot::new(on_press=info.toggle, expanded=info.open, disabled=info.disabled), content, label=label, loc=loc)
+}
+
+/// The content of the collapsible in `parent`, made by `content` while it is open.
+pub fn collapsible_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let info = collapsible_ctx.untracked(parent)
+  parent.box(loc=loc, fn(c : view::View) -> Unit {
+    c.shrink(0.0).laid_nowhere(fn() -> Bool { !(info.open)() })
+    c.show(info.open, content, at_once=true)
+  })
+}
+
+/// `<Collapsible>…</Collapsible>`; controlled: `open={true}` or `open_by=>{ open.get() }`, with
+/// `on_open_change={fn(o : Bool) -> Unit { open.set(o) }}`; `default_open`.
+pub fn Collapsible(
+  parent : view::View,
+  open? : Bool,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let (now, change) = match shadcn_parts::opt_getter(open, open_by) {
+    Some(f) => (f, on_open_change)
+    None => {
+      let own = signals::signal(default_open)
+      (
+        fn() -> Bool { own.get() },
+        fn(o : Bool) -> Unit {
+          own.set(o)
+          on_open_change(o)
+        },
+      )
+    }
+  }
+  collapsible_node(parent, now, change, children_or_none(children), disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
+}
+
+/// `<CollapsibleTrigger><Button label="Toggle" variant={.Ghost} /></CollapsibleTrigger>` (anything inside: the first
+/// pressable part opens and closes it, or the whole of it), or the shorthand `<CollapsibleTrigger label="Toggle" />`
+/// (a Button, `variant` and `size` as said: ghost by default).
+pub fn CollapsibleTrigger(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = .Ghost,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = .Default,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let name = shadcn_parts::live_getter(label, label_by)
+  let look = match variant_by {
+    Some(f) => f
+    None => fn() -> shadcn_actions::ButtonVariant { variant }
+  }
+  let content = match children {
+    Some(c) => c
+    None =>
+    fn(p : view::View) -> Unit {
+      shadcn_actions::button_node(p, name, fn() -> Unit { () }, variant=look, size=size)
+      ()
+    }
+  }
+  collapsible_trigger_node(parent, content, label=name, loc=loc)
+}
+
+/// `<CollapsibleContent>…</CollapsibleContent>`
+pub fn CollapsibleContent(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  collapsible_content_node(parent, children_or_none(children), loc=loc)
+}
