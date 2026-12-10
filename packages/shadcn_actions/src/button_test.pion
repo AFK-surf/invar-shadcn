@@ -318,3 +318,36 @@ test "a_button_drawn_with_measures_of_its_own" {
   debug_assert(b.h == 24.0 && (b.w - (2.0 + 6.0 + words + 6.0)).abs() < 0.6, "its own height and padding: \{b.w} x \{b.h}")
   t.dispose()
 }
+
+test "outline_and_ghost_take_the_words_colour_round_them_but_hovered" {
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let held = signals::signal(-1)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(r : view::View) -> Unit {
+      r.row(true).pad(24.0).gap(8.0)
+      // A part whose words are muted (an input group's addon): what its outline and ghost buttons are drawn in.
+      shadcn_parts::provide_text_ink(r, fn() -> Int64 { p.muted_foreground })
+      let buttons = shadcn_parts::holds(r, shadcn_parts::slot_button)
+      r.reacts(fn() -> Int64 { buttons.count().to_int64() }, fn(n : Int64) -> Unit { held.set(n.to_int()) })
+      button_node(r, fn() -> String { "Ghost" }, fn() -> Unit { () }, variant=fn() -> ButtonVariant { .Ghost })
+      button_node(r, fn() -> String { "Outline" }, fn() -> Unit { () }, variant=fn() -> ButtonVariant { .Outline })
+      button_node(r, fn() -> String { "Solid" }, fn() -> Unit { () })
+      ()
+    })
+  })
+  let ink_of = fn(name : String) -> Int64 {
+    match shadcn_parts::words_node(t, name) {
+      Some(w) => w.ink
+      None => 0L
+    }
+  }
+  debug_assert(held.get() == 3, "each button is data-slot=button to what holds it: \{held.get()}")
+  debug_assert(ink_of("Ghost") == p.muted_foreground && ink_of("Outline") == p.muted_foreground, "currentColor round them")
+  debug_assert(ink_of("Solid") == p.primary_foreground, "the default variant sets its own")
+  let g = shadcn_parts::need(t, "Ghost")
+  t.move_to(g.x + g.w * 0.5, g.y + g.h * 0.5)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(ink_of("Ghost") == p.foreground, "hover:text-foreground")
+  shadcn_parts::assert_craft(t, "inherited ink")
+  t.dispose()
+}

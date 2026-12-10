@@ -66,13 +66,28 @@ pub struct ButtonPaint {
 /// The paint of `variant` on `t`, hovered and/or focused by the keyboard (the edge turns to the ring) and/or invalid
 /// (the edge turns destructive) and/or `expanded` (the trigger of something open: `aria-expanded:bg-muted` on outline
 /// and ghost, `aria-expanded:bg-secondary` on secondary, under the dark theme's own grounds and hovers, which win in
-/// the style's order). Disabled is drawn by the opacity of the whole, never here.
-pub fn button_paint(t : shadcn_tokens::ShadcnTokens, variant : ButtonVariant, hovered : Bool, focused : Bool, invalid : Bool, expanded~ : Bool = false) -> ButtonPaint {
+/// the style's order). Disabled is drawn by the opacity of the whole, never here. `inherited`: the words' colour round
+/// it (`currentColor`), what outline and ghost set none of their own over but hovered or expanded (`hover:text-foreground`;
+/// the foreground where none is given).
+pub fn button_paint(
+  t : shadcn_tokens::ShadcnTokens,
+  variant : ButtonVariant,
+  hovered : Bool,
+  focused : Bool,
+  invalid : Bool,
+  expanded~ : Bool = false,
+  inherited? : Int64,
+) -> ButtonPaint {
   let p = t.palette
   let b = t.scale.actions.button
   let dark = t.dark()
   let a = shadcn_tokens::alpha
   let plain = ButtonPaint::{ ground: 0L, edge: 0L, ink: p.foreground, underline: false }
+  // Outline and ghost take the words' colour round them but where hovered or expanded.
+  let round = match inherited {
+    Some(c) if !hovered && !expanded => c
+    _ => p.foreground
+  }
   let base = match variant {
     Default => { ..plain, ground: if hovered { a(p.primary, b.primary_hover) } else { p.primary }, ink: p.primary_foreground }
     Destructive => {
@@ -82,9 +97,9 @@ pub fn button_paint(t : shadcn_tokens::ShadcnTokens, variant : ButtonVariant, ho
     }
     Outline =>
     if dark {
-      { ..plain, ground: a(p.input, if hovered { b.outline_dark_hover } else { b.outline_dark_ground }), edge: p.input }
+      { ..plain, ground: a(p.input, if hovered { b.outline_dark_hover } else { b.outline_dark_ground }), edge: p.input, ink: round }
     } else {
-      { ..plain, ground: if hovered || expanded { p.muted } else { p.background }, edge: p.border }
+      { ..plain, ground: if hovered || expanded { p.muted } else { p.background }, edge: p.border, ink: round }
     }
     Secondary => {
       ..plain,
@@ -94,6 +109,7 @@ pub fn button_paint(t : shadcn_tokens::ShadcnTokens, variant : ButtonVariant, ho
     Ghost => {
       ..plain,
       ground: if hovered && dark { a(p.muted, b.ghost_dark_hover) } else if hovered || expanded { p.muted } else { 0L },
+      ink: round,
     }
     Link => { ..plain, ink: p.primary, underline: hovered }
   }
@@ -151,8 +167,20 @@ pub fn button_node(
       let radius = fn() -> Double { shadcn_tokens::tokens(v).r(m().radius) }
       let border = fn() -> Double { shadcn_tokens::scale(v).border }
       let live = fn() -> Bool { !disabled() }
+      // `data-slot="button"`, for what counts the buttons it holds (`has-[>button]`).
+      shadcn_parts::mark(v, shadcn_parts::slot_button)
+      // The words' colour round it, before it gives its own (`currentColor`: what outline and ghost keep).
+      let round = shadcn_parts::text_ink(v)
       let paint = fn() -> ButtonPaint {
-        button_paint(shadcn_tokens::tokens(v), variant(), hb.hovered() && live(), hb.focus_shown(), invalid(), expanded=hb.expanded())
+        button_paint(
+          shadcn_tokens::tokens(v),
+          variant(),
+          hb.hovered() && live(),
+          hb.focus_shown(),
+          invalid(),
+          expanded=hb.expanded(),
+          inherited=round(),
+        )
       }
       let ground = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().ground }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
       let ink = fn() -> Int64 { paint().ink }
