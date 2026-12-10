@@ -1,0 +1,247 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn groups(root : view::View, dark : Bool, f : ui::Field, copied : signals::Ref[Int], off : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={16.0} width={400.0}>
+      <InputGroup>
+        <InputGroupInput field={f} placeholder="Search" disabled_by=>{ off.get() } />
+        <InputGroupAddon><shadcn_parts::Icon name="search" /></InputGroupAddon>
+      </InputGroup>
+      <InputGroup>
+        <InputGroupInput placeholder="Link" />
+        <InputGroupAddon align={.InlineEnd}>
+          <InputGroupButton label="Ghost" />
+          <InputGroupButton label="Copy" size={.IconXs} icon="check" on_press={fn() -> Unit { copied.v = copied.v + 1 }} />
+        </InputGroupAddon>
+      </InputGroup>
+      <InputGroup>
+        <InputGroupInput placeholder="Error" invalid />
+      </InputGroup>
+      <InputGroup>
+        <InputGroupInput placeholder="Name" />
+        <InputGroupAddon align={.BlockStart}>
+          <InputGroupText text="First Name" />
+          <InputGroupText push><shadcn_parts::Icon name="info" /></InputGroupText>
+        </InputGroupAddon>
+      </InputGroup>
+      <InputGroup>
+        <InputGroupTextarea placeholder="Ask anything" />
+        <InputGroupAddon align={.BlockEnd}>
+          <InputGroupText text="0/280" />
+          <InputGroupButton label="Post" size={.Sm} variant={.Default} push />
+        </InputGroupAddon>
+      </InputGroup>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+/// The group boxes drawn (top to bottom): the 10 pt corners with an edge, at the column's width.
+fn group_n(t : ui::Tester, i : Int) -> view::Drawn {
+  let all : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.edge.0 == 1.0 && d.radius == 10.0 && d.w == 352.0 {
+      all.push(d)
+    }
+  }
+  debug_assert(i < all.length(), "no group \{i}\n\{shadcn_parts::dump(t)}")
+  all[i]
+}
+
+test "input_group_measures_paint_and_pass_craft" {
+  for dark in [false, true] {
+    let f = ui::Field::new()
+    let copied = ui::ref_new(0)
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { groups(root, dark, f, copied, off) }, h=700.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let g = group_n(t, 0)
+    debug_assert(g.h == 32.0 && g.edge == (1.0, p.input), "h-8 rounded-lg border-input: \{g.h}")
+    debug_assert(g.ground == (if dark { shadcn_tokens::alpha(p.input, 0.3) } else { 0L }), "dark:bg-input/30")
+    // The search icon pl-2 in, the input's words pl-1.5 after it.
+    let mut icon_ok = false
+    for d in t.drawn() {
+      if d.shapes.length() > 0 && d.w == 16.0 && d.x == g.x + 1.0 + 8.0 && d.y == g.y + 8.0 {
+        icon_ok = true
+      }
+    }
+    debug_assert(icon_ok, "the inline-start icon: size-4, pl-2\n\{shadcn_parts::dump(t)}")
+    let mut words_ok = false
+    for d in t.drawn() {
+      if d.h == 20.0 && d.x == g.x + 1.0 + 8.0 + 16.0 + 6.0 && d.y == g.y + 6.0 {
+        words_ok = true
+      }
+    }
+    debug_assert(words_ok, "the input pl-1.5 beside it, its line centred\n\{shadcn_parts::dump(t)}")
+    // The icon button: size-6, its radius 3 less than the theme's, pr-2 less the pull round a button.
+    let copy = shadcn_parts::need(t, "Copy")
+    let g1 = group_n(t, 1)
+    debug_assert(copy.w == 24.0 && copy.h == 24.0 && copy.radius == 7.0, "icon-xs: size-6 rounded-[calc(radius-3px)]: \{copy.w} \{copy.radius}")
+    debug_assert(copy.x + copy.w == g1.x + g1.w - 1.0 - 8.0 + 4.8, "pr-2, -mr-[0.3rem]: \{g1.x + g1.w - copy.x - copy.w}")
+    // Centred on the group (`items-center`): its addon (`py-1.5`, 36 high) stands out of the 30 point inside evenly.
+    debug_assert(copy.y + copy.h / 2.0 == g1.y + g1.h / 2.0, "the button centred in the group: \{copy.y - g1.y}")
+    let bad = group_n(t, 2)
+    debug_assert(bad.edge.1 == p.destructive, "an invalid control: border-destructive (dark too)")
+    debug_assert(shadcn_parts::ring_on(t, bad) == Some((3.0, shadcn_tokens::alpha(p.destructive, if dark { 0.4 } else { 0.2 }))), "and ring-3")
+    // A block-start addon: the group as tall as it holds, the words px-2.5 pt-2, the icon at the far end.
+    let g3 = group_n(t, 3)
+    debug_assert(g3.h == 70.0, "h-auto: the addon (pt-2, py-1.5) over the input, grown past h-8 to hold pb-3: \{g3.h}")
+    match shadcn_parts::words_node(t, "First Name") {
+      Some(w) => debug_assert(w.x == g3.x + 11.0 && w.y == g3.y + 9.0 && w.ink == p.muted_foreground, "block-start: px-2.5 pt-2, muted: \{w.x - g3.x},\{w.y - g3.y}")
+      None => debug_assert(false, "no addon words")
+    }
+    // A ghost button in an addon: the addon's muted ink, `hover:text-foreground` only.
+    match shadcn_parts::words_node(t, "Ghost") {
+      Some(w) => debug_assert(w.ink == p.muted_foreground, "ghost words muted: \{w.ink}")
+      None => debug_assert(false, "no ghost words")
+    }
+    let post = shadcn_parts::need(t, "Post")
+    let g4 = group_n(t, 4)
+    debug_assert(post.h == 32.0 && post.x + post.w == g4.x + g4.w - 11.0, "sm: h-8, pushed to the end inside px-2.5: \{g4.x + g4.w - post.x - post.w}")
+    debug_assert(post.ground == p.primary || shadcn_parts::ground_in(t, post, p.primary).is_some(), "variant default: bg-primary")
+    shadcn_parts::assert_craft(t, "input groups dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "input_group_focus_addon_press_button_and_disabled" {
+  let f = ui::Field::new()
+  let copied = ui::ref_new(0)
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { groups(root, false, f, copied, off) }, h=700.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  // A press on the addon gives the input the keys; the group rings.
+  let g = group_n(t, 0)
+  debug_assert(t.press_lands_at(g.x + 12.0, g.y + 16.0) == "pressed", "the addon takes a press")
+  t.press_at(g.x + 12.0, g.y + 16.0)
+  t.release(g.x + 12.0, g.y + 16.0)
+  t.frame()
+  debug_assert(f.focused(), "a press on the addon focuses the input")
+  let gf = group_n(t, 0)
+  debug_assert(gf.edge.1 == p.ring && shadcn_parts::ring_on(t, gf) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))), "the group: border-ring ring-3")
+  shadcn_parts::assert_craft(t, "input group focused")
+  t.type_text("abc")
+  t.frame()
+  debug_assert(f.text() == "abc", "typing edits the input")
+  f.let_go()
+  t.frame()
+  t.click(view::Role::Button, label="Copy")
+  t.frame()
+  let c = shadcn_parts::need(t, "Copy")
+  t.press_at(c.x + 12.0, c.y + 12.0)
+  t.release(c.x + 12.0, c.y + 12.0)
+  t.frame()
+  debug_assert(copied.v >= 1, "its button presses: \{copied.v}\n\{shadcn_parts::dump(t)}")
+  // Disabled: the group on the input's wash at half opacity, no focus.
+  off.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  let gd = group_n(t, 0)
+  debug_assert(t.press_lands_at(gd.x + 12.0, gd.y + 16.0) == "", "its control disabled: the addon takes no press")
+  debug_assert(gd.ground == shadcn_tokens::alpha(p.input, 0.5) && shadcn_parts::group_alpha_over(t, gd) == 0.5, "has-disabled: bg-input/50 opacity-50")
+  t.press_at(gd.x + 12.0, gd.y + 16.0)
+  t.release(gd.x + 12.0, gd.y + 16.0)
+  t.frame()
+  debug_assert(!f.focused(), "a disabled input takes no focus from its addon")
+  shadcn_parts::assert_craft(t, "input group disabled")
+  t.dispose()
+}
+
+test "input_group_button_follows_its_variant" {
+  let solid = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <InputGroup>
+          <InputGroupInput placeholder="Link" />
+          <InputGroupAddon align={.InlineEnd}>
+            <InputGroupButton label="Go" variant_by=>{ if solid.get() { .Default } else { .Ghost } } />
+          </InputGroupAddon>
+        </InputGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  // The button's ground: the boxes round its words, the innermost's (inside its 1 pt edge).
+  let ground = fn() -> Int64 {
+    let mut g = -1L
+    match shadcn_parts::words_node(t, "Go") {
+      Some(w) => {
+        for d in t.drawn() {
+          if d.radius > 0.0 && d.h <= 24.0 && d.x <= w.x && d.x + d.w >= w.x + w.w {
+            g = d.ground
+          }
+        }
+      }
+      None => ()
+    }
+    g
+  }
+  debug_assert(ground() == 0L, "ghost: no ground: \{ground()}")
+  solid.set(true)
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(ground() == p.primary, "variant_by: default, on the primary: \{ground()}")
+  shadcn_parts::assert_craft(t, "input group button default")
+  t.dispose()
+}
+
+/// The group's box: the input's edge round 32 points.
+fn group_drawn(t : ui::Tester) -> view::Drawn {
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  for d in t.drawn() {
+    if d.edge.1 == tk.palette.input && d.edge.0 == 1.0 && d.h == 32.0 {
+      return d
+    }
+  }
+  debug_assert(false, "no group\n\{shadcn_parts::dump(t)}")
+  t.drawn()[0]
+}
+
+fn one_group(root : view::View, holder : (view::View, (view::View) -> Unit) -> Unit) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} ground>
+    <ui::Col pad={24.0}>
+      <Held holder={holder} />
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn Held(parent : view::View, holder~ : (view::View, (view::View) -> Unit) -> Unit) -> view::View {
+  holder(parent, fn(p : view::View) -> Unit {
+    <InputGroup in={p}>
+      <InputGroupInput placeholder="Select a framework" />
+      <InputGroupAddon align={.InlineEnd}>
+        <InputGroupButton label="Open" size={.IconXs} icon="chevron-down" />
+      </InputGroupAddon>
+    </InputGroup>
+    ()
+  })
+  parent
+}
+
+test "input_group_is_as_wide_as_its_input_where_nothing_gives_it_a_width" {
+  // Nothing stretches it (a row): its input's own width (`size` 20 of Geist's average 0.607 em at 14: 170) with its
+  // padding (10 and 6 beside the addon), the addon (`pr-2`, its icon-xs button pulled 4.8 in) and its edge: 215.2, as
+  // ui.shadcn.com's combobox input. A column that stretches it: its width. A narrower one: it shrinks.
+  let hug = ui::Tester::tree(fn(root : view::View) -> Unit {
+    one_group(root, fn(p, make) { p.box(fn(row : view::View) -> Unit { row.row(true); make(row) }) |> ignore })
+  }, w=1024.0, h=400.0)
+  hug.frame()
+  let g = group_drawn(hug)
+  debug_assert((g.w - 215.2).abs() < 0.01, "hugging its input: \{g.w}")
+  hug.dispose()
+  let wide = ui::Tester::tree(fn(root : view::View) -> Unit {
+    one_group(root, fn(p, make) { p.box(fn(col : view::View) -> Unit { col.width(Some(352.0)); make(col) }) |> ignore })
+  }, w=1024.0, h=400.0)
+  wide.frame()
+  debug_assert(group_drawn(wide).w == 352.0, "stretched: \{group_drawn(wide).w}")
+  wide.dispose()
+  let narrow = ui::Tester::tree(fn(root : view::View) -> Unit {
+    one_group(root, fn(p, make) { p.box(fn(col : view::View) -> Unit { col.width(Some(120.0)); make(col) }) |> ignore })
+  }, w=1024.0, h=400.0)
+  narrow.frame()
+  debug_assert(group_drawn(narrow).w == 120.0, "shrunk to a narrow column: \{group_drawn(narrow).w}")
+  shadcn_parts::assert_craft(narrow, "input group narrow")
+  narrow.dispose()
+}

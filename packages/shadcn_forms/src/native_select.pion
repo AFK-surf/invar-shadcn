@@ -1,0 +1,194 @@
+// NativeSelect: shadcn/ui's `<NativeSelect size>` and its `<NativeSelectOption>` / `<NativeSelectOptGroup>`. Drawn as
+// shadcn draws its `<select>`: a bordered box as wide as its widest option (`w-fit`), the chosen option's words in the
+// foreground (the first option's while nothing else is chosen, as a browser shows a `<select>`), a muted chevron 10
+// points in from the right; the ring's edge and ring with the keys, `aria-invalid`'s destructive edge and ring, half
+// opacity disabled, `dark:hover:bg-input/50`. There is no system `<select>` to open: it opens as this library's
+// `Select` does (`headless::selector`: Enter, Space, ↓ and ↑ open it, a letter picks by its start, a press outside
+// closes it), its options in a `SelectContent` under it.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's native select `size`.
+#derive(Eq)
+pub enum NativeSelectSize {
+  Default
+  Sm
+}
+
+/// How wide a menu list's words are laid as Chrome lays a `<select>`'s: its widest option rounded up to a whole point.
+pub fn menu_list_width(widest : Double) -> Double {
+  widest.ceil()
+}
+
+/// The box: the chosen option's words and the chevron, as wide as the widest option.
+fn native_trigger_node(parent : view::View, size : NativeSelectSize, id : Option[ControlId], loc : String) -> Unit {
+  let info = select_ctx.untracked(parent)
+  if info.pass != Live {
+    return
+  }
+  guard selector_of(parent) is Some(s) else { return }
+  let node = s.trigger(parent, fn(v : view::View, sl : headless::Selector[String]) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+    let sc = fn() -> shadcn_tokens::NativeSelectScale { t().scale.forms.native_select }
+    let border = fn() -> Double { t().scale.border }
+    let off = fn() -> Bool { sl.disabled() }
+    let sm = size == NativeSelectSize::Sm
+    let ringed = fn() -> Bool { v.focus_shown() && !sl.is_open() }
+    // A press on its label gives it the keys, as a `<label>` does a `<select>`.
+    bind_control(v, id, fn() -> Unit { v.ask_focus(visible=true) }, off)
+    // What it shows: the chosen option, else the first (a `<select>` always shows one).
+    let shown = fn() -> String {
+      let ks = sl.selected_keys()
+      if ks.length() > 0 {
+        label_of(info, ks[0])
+      } else {
+        let es = info.cat.in_order()
+        if es.length() > 0 { (es[0].label)() } else { "" }
+      }
+    }
+    // `w-fit`: as wide as its widest option, as a browser sizes a `<select>` (its words' width rounded up to a whole
+    // point, as Chrome's menu list does).
+    let widest = fn() -> Double {
+      let step = sc().text
+      let mut w = 0.0
+      for e in info.cat.in_order() {
+        w = shadcn_parts::dmax(w, shadcn_parts::text_w((e.label)(), step))
+      }
+      menu_list_width(w)
+    }
+    v
+    .row(true)
+    .lines_up(Some(view::Along::Middle))
+    .shrink(0.0)
+    .width(fn() -> Option[Double] { Some(widest() + sc().pad_l + sc().pad_r + 2.0 * border()) })
+    .height(fn() -> Option[Double] { Some(if sm { sc().height_sm } else { sc().height }) })
+    .padding(fn() -> (Double, Double, Double, Double) { (border() + sc().pad_l, 0.0, border() + sc().pad_r, 0.0) })
+    .radius(fn() -> Double { t().r(if sm { sc().radius_sm } else { sc().radius }) })
+    .ground(fn() -> Int64 {
+      let tk = t()
+      if tk.dark() {
+        shadcn_tokens::alpha(tk.palette.input, if v.pointed() && !off() { sc().dark_hover } else { sc().dark_ground })
+      } else {
+        0L
+      }
+    })
+    .edge(fn() -> (Double, Int64) {
+      let tk = t()
+      let p = tk.palette
+      let c = if (info.invalid)() {
+        if tk.dark() { shadcn_tokens::alpha(p.destructive, tk.scale.invalid_edge_dark) } else { p.destructive }
+      } else if ringed() {
+        p.ring
+      } else {
+        p.input
+      }
+      (border(), c)
+    })
+    .group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
+    shadcn_parts::focus_ring(v, ringed, invalid=info.invalid)
+    shadcn_parts::words(v, shown, fn() -> shadcn_tokens::TextStep { sc().text }, fn() -> Int64 { shadcn_tokens::palette(v).foreground }, wrap=false)
+    v.box(fn(mark : view::View) -> Unit {
+      mark
+      .over(true, edges=(None, Some(0.0), Some(0.0), Some(0.0)))
+      .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+        (None, Some(0.0), Some(sc().icon_right), Some(0.0))
+      })
+      .center()
+      .points(false)
+      shadcn_parts::lucide(mark, "chevron-down", signals::untracked(sc).icon, ink=fn() -> Int64 { shadcn_tokens::palette(mark).muted_foreground })
+    })
+  }, loc=loc)
+  info.trigger.v = Some(node)
+}
+
+/// A native select in `parent` called `label`, its options made by `content` (`NativeSelectOption`s, optionally in
+/// `NativeSelectOptGroup`s). Its value is the caller's while `value_by` is given, else its own from `default_value`.
+pub fn native_select_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  label~ : () -> String = fn() -> String { "" },
+  value_by? : () -> String,
+  default_value~ : String = "",
+  on_value_change~ : (String) -> Unit = fn(_v : String) -> Unit { () },
+  size~ : NativeSelectSize = NativeSelectSize::Default,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  invalid~ : () -> Bool = fn() -> Bool { false },
+  id? : ControlId,
+  loc~ : String = "",
+) -> view::View {
+  select_node(
+    parent,
+    fn(v : view::View) -> Unit {
+      native_trigger_node(v, size, id, loc)
+      select_content_node(v, content)
+    },
+    label~,
+    value_by?=value_by,
+    default_value~,
+    on_value_change~,
+    disabled=fn() -> Bool { disabled() || headless::form_disabled_inherited(parent) },
+    invalid~,
+  )
+}
+
+fn native_kids(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {
+  match children {
+    Some(c) => c
+    None => fn(_v : view::View) -> Unit { () }
+  }
+}
+
+/// `<NativeSelect label="Fruit"><NativeSelectOption value="" text="Select a fruit" />…</NativeSelect>`
+pub fn NativeSelect(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  value? : String,
+  value_by? : () -> String,
+  default_value~ : String = "",
+  on_value_change~ : (String) -> Unit = fn(_v : String) -> Unit { () },
+  size~ : NativeSelectSize = .Default,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  into invalid~ : view::Live[Bool] = .Is(false),
+  invalid_by? : () -> Bool,
+  id? : ControlId,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  native_select_node(
+    parent,
+    native_kids(children),
+    label=shadcn_parts::live_getter(label, label_by),
+    value_by?=shadcn_parts::opt_getter(value, value_by),
+    default_value=default_value,
+    on_value_change=on_value_change,
+    size=size,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    id?=id,
+    loc=loc,
+  )
+}
+
+/// `<NativeSelectOption value="apple" text="Apple" disabled />`
+pub fn NativeSelectOption(parent : view::View, value~ : String, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, into disabled~ : view::Live[Bool] = .Is(false), disabled_by? : () -> Bool, loc~ : String = "") -> view::View {
+  select_item_node(parent, value, shadcn_parts::live_getter(text, text_by), disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
+  parent
+}
+
+/// `<NativeSelectOptGroup label="Fruits">…</NativeSelectOptGroup>`
+pub fn NativeSelectOptGroup(parent : view::View, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let make = native_kids(children)
+  let named = shadcn_parts::live_getter(label, label_by)
+  select_group_node(parent, fn(g : view::View) -> Unit {
+    select_label_node(g, named)
+    make(g)
+  }, loc=loc)
+  parent
+}

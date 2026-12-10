@@ -1,0 +1,235 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn codes(root : view::View, dark : Bool, value : signals::Signal[String], done : signals::Ref[String], off : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={24.0} width={400.0}>
+      <InputOTP max_length={6} label="Code" on_change={fn(s : String) -> Unit { value.set(s) }} on_complete={fn(s : String) -> Unit { done.v = s }} disabled_by=>{ off.get() }>
+        <InputOTPGroup>
+          <InputOTPSlot index={0} />
+          <InputOTPSlot index={1} />
+          <InputOTPSlot index={2} />
+        </InputOTPGroup>
+        <InputOTPSeparator />
+        <InputOTPGroup>
+          <InputOTPSlot index={3} />
+          <InputOTPSlot index={4} />
+          <InputOTPSlot index={5} />
+        </InputOTPGroup>
+      </InputOTP>
+      <InputOTP max_length={4} label="Bad" default_value="0000">
+        <InputOTPGroup>
+          <InputOTPSlot index={0} invalid />
+          <InputOTPSlot index={1} invalid />
+          <InputOTPSlot index={2} invalid />
+          <InputOTPSlot index={3} invalid />
+        </InputOTPGroup>
+      </InputOTP>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+/// The slots drawn, left to right in a row (32 high, with corners: what is drawn of each).
+fn slots(t : ui::Tester, y : Double) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.h == 32.0 && d.w <= 33.0 && d.corners is Some(_) && (d.y - y).abs() < 0.5 {
+      out.push(d)
+    }
+  }
+  out
+}
+
+/// The groups drawn in a row (32 high, wider than a slot, an edge).
+fn otp_groups(t : ui::Tester, y : Double) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.h == 32.0 && d.w > 33.0 && d.edge.0 == 1.0 && (d.y - y).abs() < 0.5 {
+      out.push(d)
+    }
+  }
+  out
+}
+
+/// The lines between slots in a row (a point wide, 32 high).
+fn dividers(t : ui::Tester, y : Double) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.h == 32.0 && d.w == 1.0 && (d.y - y).abs() < 0.5 {
+      out.push(d)
+    }
+  }
+  out
+}
+
+test "input_otp_slots_measure_paint_and_pass_craft" {
+  for dark in [false, true] {
+    let value = signals::signal("")
+    let done = ui::ref_new("")
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { codes(root, dark, value, done, off) })
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let s = slots(t, 24.0)
+    debug_assert(s.length() == 6, "six slots: \{s.length()}\n\{shadcn_parts::dump(t)}")
+    debug_assert(s[0].w == 32.0 && s[1].w == 33.0 && s[1].x == s[0].x + 31.0, "size-8, the edges shared: \{s[1].x - s[0].x} \{s[1].w}")
+    debug_assert(s[0].corners == Some((10.0, 0.0, 0.0, 10.0)) && s[2].corners == Some((0.0, 10.0, 10.0, 0.0)), "rounded-l-lg first, rounded-r-lg last")
+    // The slots' ground and outer edge are the group's, drawn once, so an edge reads the same over the ground all
+    // round (a browser paints `bg-input/30` under the border); between slots, the left one's `border-r` over it.
+    let g = otp_groups(t, 24.0)
+    debug_assert(g.length() == 2 && g[0].x == s[0].x && g[0].w == 32.0 * 3.0 && g[0].radius == 10.0, "the groups round their slots: \{g.length()}")
+    debug_assert(g[0].edge.1 == p.input, "border-input")
+    debug_assert(view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.x == g[0].x && d.w == g[0].w && d.h == 32.0 && d.ground == (if dark { shadcn_tokens::alpha(p.input, 0.3) } else { 0L }) }), "dark:bg-input/30 under the edge")
+    debug_assert(s[0].edge.0 == 0.0 && s[0].ground == 0L, "a slot draws no second edge or ground over the group's")
+    let d = dividers(t, 24.0)
+    debug_assert(d.length() == 4 && d[0].x == s[0].x + s[0].w - 1.0 && d[0].ground == p.input, "border-r between slots: \{d.length()}")
+    debug_assert(s[3].x == s[2].x + s[2].w + 8.0 + 16.0 + 8.0, "gap-2, a size-4 separator: \{s[3].x - s[2].x - s[2].w}")
+    let bad = slots(t, 24.0 + 32.0 + 24.0)
+    debug_assert(bad[0].edge.1 == p.destructive, "aria-invalid:border-destructive")
+    let bg = otp_groups(t, bad[0].y)
+    debug_assert(shadcn_parts::ring_on(t, bg[0]) == Some((3.0, shadcn_tokens::alpha(p.destructive, if dark { 0.4 } else { 0.2 }))), "a group holding an invalid slot: ring-destructive/20 (dark /40)")
+    debug_assert(shadcn_parts::ring_on(t, otp_groups(t, 24.0)[0]) is None, "a group of valid slots: no ring")
+    // The group's edge is drawn before (under) a slot's own.
+    let all = t.drawn()
+    let mut frame_at = -1
+    let mut slot_at = -1
+    for i, d in all {
+      if frame_at < 0 && d.h == 32.0 && d.w > 33.0 && d.edge.0 == 1.0 && (d.y - bad[0].y).abs() < 0.5 {
+        frame_at = i
+      }
+      if slot_at < 0 && d.x == bad[0].x && d.y == bad[0].y && d.w == bad[0].w && d.edge.1 == p.destructive {
+        slot_at = i
+      }
+    }
+    debug_assert(frame_at >= 0 && frame_at < slot_at, "the slot's edge over the group's: \{frame_at} \{slot_at}")
+    match shadcn_parts::words_node(t, "0") {
+      Some(w) => debug_assert(w.words_look.size == 14.0 && w.ink == p.foreground, "text-sm in the foreground")
+      None => debug_assert(false, "no character")
+    }
+    shadcn_parts::assert_craft(t, "otp dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "input_otp_typing_filters_completes_and_backspaces" {
+  let value = signals::signal("")
+  let done = ui::ref_new("")
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { codes(root, false, value, done, off) })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  // Disabled first, empty: no keys, no characters, half opacity as a whole.
+  off.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  t.tab()
+  t.frame()
+  t.type_text("4")
+  t.frame()
+  debug_assert(value.get() == "" && shadcn_parts::words_node(t, "4").is_none(), "disabled takes nothing: \{value.get()}")
+  debug_assert(shadcn_parts::group_alpha_over(t, slots(t, 24.0)[0]) == 0.5, "has-disabled:opacity-50: \{shadcn_parts::group_alpha_over(t, slots(t, 24.0)[0])}")
+  shadcn_parts::assert_craft(t, "otp disabled")
+  off.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  t.tab()
+  t.frame()
+  let s0 = slots(t, 24.0)
+  debug_assert(s0[0].edge.1 == p.ring && shadcn_parts::ring_on(t, s0[0]) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))), "focused: the first slot is active, ringed\n\{shadcn_parts::dump(t)}")
+  shadcn_parts::assert_craft(t, "otp focused")
+  t.type_text("1a2")
+  t.frame()
+  debug_assert(value.get() == "12", "digits only: \{value.get()}")
+  let s1 = slots(t, 24.0)
+  debug_assert(s1[2].edge.1 == p.ring && s1[0].edge.0 == 0.0, "the next slot active")
+  debug_assert(shadcn_parts::words_node(t, "1").is_some() && shadcn_parts::words_node(t, "2").is_some(), "the slots show what is typed")
+  t.key(ui::key_code_backspace)
+  t.frame()
+  debug_assert(value.get() == "1", "Backspace takes the last: \{value.get()}")
+  t.type_text("23456")
+  t.frame()
+  debug_assert(value.get() == "123456" && done.v == "123456", "complete: \{value.get()} \{done.v}")
+  t.dispose()
+}
+
+test "input_otp_press_on_a_slot_focuses_it" {
+  let value = signals::signal("")
+  let done = ui::ref_new("")
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { codes(root, false, value, done, off) })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let s = slots(t, 24.0)
+  t.press_at(s[0].x + 16.0, s[0].y + 16.0)
+  t.release(s[0].x + 16.0, s[0].y + 16.0)
+  t.frame()
+  debug_assert(slots(t, 24.0)[0].edge.1 == p.ring, "a press gives it the keys, the first slot active")
+  t.type_text("7")
+  t.frame()
+  debug_assert(value.get() == "7", "typing after a press: \{value.get()}")
+  t.dispose()
+}
+
+test "input_otp_controlled_shows_what_its_caller_says" {
+  let held = signals::signal("12")
+  let told : Array[String] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <InputOTP max_length={4} label="Pin" value_by=>{ held.get() } on_change={fn(s : String) -> Unit { told.push(s) }}>
+          <InputOTPGroup>
+            <InputOTPSlot index={0} />
+            <InputOTPSlot index={1} />
+            <InputOTPSlot index={2} />
+            <InputOTPSlot index={3} />
+          </InputOTPGroup>
+        </InputOTP>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.tab()
+  t.frame()
+  t.type_text("3")
+  t.frame()
+  // The caller kept its value: told "123", still showing "12".
+  debug_assert(told == ["123"], "the change told: \{told.length()}")
+  debug_assert(shadcn_parts::words_node(t, "3").is_none() && shadcn_parts::words_node(t, "2").is_some(), "what the caller says shows, not what was typed")
+  // The caller's own change shows, told to no one.
+  held.set("9")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(shadcn_parts::words_node(t, "9").is_some() && shadcn_parts::words_node(t, "1").is_none(), "the caller's value shows")
+  debug_assert(told.length() == 1, "a change the caller made is not told back: \{told.length()}")
+  t.dispose()
+}
+
+test "input_otp_controlled_completes_only_when_the_callers_value_is_whole" {
+  let held = signals::signal("123")
+  let take = signals::signal(false)
+  let done : Array[String] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <InputOTP max_length={4} label="Pin" value_by=>{ held.get() } on_change={fn(s : String) -> Unit { if take.get() { held.set(s) } }} on_complete={fn(s : String) -> Unit { done.push(s) }}>
+          <InputOTPGroup>
+            <InputOTPSlot index={0} />
+            <InputOTPSlot index={1} />
+            <InputOTPSlot index={2} />
+            <InputOTPSlot index={3} />
+          </InputOTPGroup>
+        </InputOTP>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.tab()
+  t.frame()
+  t.key(ui::key_code_end)
+  t.frame()
+  // The caller refuses the last character: no code is complete, nothing told.
+  t.type_text("4")
+  t.frame()
+  debug_assert(done.length() == 0 && held.get() == "123", "refused: no on_complete: \{done.length()}")
+  // It takes it: complete, told once.
+  take.set(true)
+  t.type_text("4")
+  t.frame()
+  debug_assert(held.get() == "1234" && done == ["1234"], "taken: complete once: \{held.get()} \{done.length()}")
+  t.dispose()
+}

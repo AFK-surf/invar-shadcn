@@ -1,4 +1,5 @@
-// The forms' parity cases (Input, Select): see scripts/shadcn_cases.mjs for what a case says. Their Invar twins are in
+// The forms' parity cases (Input, Select, Label, Textarea, Checkbox, Switch, RadioGroup, Slider, Field, InputGroup,
+// InputOTP, NativeSelect): see scripts/shadcn_cases.mjs for what a case says. Their Invar twins are in
 // packages/shadcn_shots/src/parity_forms.pion.
 
 // Sets an input's value as typing would, without a caret in the picture (React reads the native setter).
@@ -47,11 +48,155 @@ const selectCases = [
   },
 ];
 
+const field = (example, nth = 0) => ({ example, sel: '[data-slot=field]', nth });
+const labelCases = [
+  { id: 'with-input', cell: [400, 96], find: field('With Input') },
+  { id: 'disabled', cell: [400, 96], find: field('Disabled') },
+  { id: 'with-checkbox', cell: [400, 64], find: field('With Checkbox') },
+  { id: 'with-textarea', cell: [400, 128], find: field('With Textarea') },
+];
+
+// Sets a textarea's value as typing would, without a caret in the picture.
+const SET_AREA = (v) => SET_VALUE(v).replace('HTMLInputElement', 'HTMLTextAreaElement');
+const area = (example) => ({ example, sel: 'textarea[data-slot=textarea]' });
+const textareaCases = [
+  { id: 'placeholder', cell: [400, 112], find: area('Basic') },
+  { id: 'invalid', cell: [400, 112], find: area('Invalid') },
+  { id: 'with-label', cell: [400, 200], find: field('With Label') },
+  { id: 'with-description', cell: [400, 240], find: field('With Description') },
+  { id: 'disabled', cell: [400, 128], find: field('Disabled') },
+  { id: 'focus', cell: [400, 112], find: area('Basic'), steps: [{ focus: true }, { eval: "document.documentElement.style.caretColor = 'transparent'" }] },
+  {
+    id: 'filled', cell: [400, 112], find: area('Basic'),
+    steps: [{ focus: true }, { eval: SET_AREA('Hello there.\nA second line, and a third\nthat wraps.') }], forced: 'value set by script',
+  },
+];
+
+const box = (example, nth = 0) => ({ example, sel: 'button[data-slot=checkbox]', nth });
+const checkboxCases = [
+  { id: 'basic', cell: [400, 64], find: field('Basic') },
+  { id: 'with-description', cell: [400, 96], find: field('With Description') },
+  { id: 'invalid', cell: [400, 64], find: field('Invalid') },
+  { id: 'disabled', cell: [400, 64], find: field('Disabled') },
+  { id: 'focus', cell: [64, 64], find: box('Basic'), steps: [{ focus: true }] },
+  { id: 'checked-focus', cell: [64, 64], find: box('With Description'), steps: [{ focus: true }] },
+  {
+    // Radix's `checked="indeterminate"`: the checked box's root told so (its indicator stays, as Radix keeps it then).
+    id: 'indeterminate', cell: [64, 64], find: box('With Description'), steps: [{ attr: ['data-state', 'indeterminate'] }],
+    forced: 'data-state set by script',
+  },
+  { id: 'with-title', cell: [400, 112], find: { example: 'With Title', sel: 'label[data-slot=field-label]', nth: 0 } },
+  { id: 'with-title-disabled', cell: [400, 112], find: { example: 'With Title', sel: 'label[data-slot=field-label]', nth: 1 } },
+  { id: 'group', cell: [400, 180], find: field('Group') },
+];
+
+const sw = (example, nth = 0) => ({ example, sel: 'button[data-slot=switch]', nth });
+const switchCases = [
+  { id: 'basic', cell: [400, 64], find: field('Basic') },
+  { id: 'checked', cell: [64, 48], find: sw('With Label') },
+  { id: 'sm', cell: [64, 48], find: sw('Sizes', 0) },
+  { id: 'default', cell: [64, 48], find: sw('Sizes', 1) },
+  { id: 'disabled', cell: [64, 48], find: sw('Disabled', 0) },
+  { id: 'disabled-checked', cell: [64, 48], find: sw('Disabled', 1) },
+  { id: 'focus', cell: [64, 48], find: sw('Basic'), steps: [{ focus: true }] },
+  { id: 'checked-focus', cell: [64, 48], find: sw('With Label'), steps: [{ focus: true }] },
+  { id: 'invalid', cell: [64, 48], find: sw('Basic'), steps: [{ attr: ['aria-invalid', 'true'] }], forced: 'aria-invalid set by script' },
+  { id: 'with-description', cell: [400, 112], find: { example: 'With Description', sel: 'label[data-slot=field-label]' } },
+];
+
+const group = (example) => ({ example, sel: '[data-slot=radio-group]' });
+const radioCases = [
+  { id: 'basic', cell: [400, 112], find: group('Basic') },
+  { id: 'with-descriptions', cell: [400, 240], find: group('With Descriptions') },
+  { id: 'fieldset', cell: [400, 200], find: { example: 'With FieldSet', sel: '[data-slot=field-set]' } },
+  { id: 'disabled', cell: [400, 112], find: group('Disabled') },
+  { id: 'invalid', cell: [400, 200], find: { example: 'Invalid', sel: '[data-slot=field-set]' } },
+  { id: 'focus', cell: [64, 64], find: { example: 'Basic', sel: 'button[data-slot=radio-group-item]', nth: 1 }, steps: [{ focus: true }] },
+];
+
+const sl = (example, nth = 0) => ({ example, sel: '[data-slot=slider]', nth });
+const sliderCases = [
+  { id: 'basic', cell: [400, 48], find: sl('Basic') },
+  { id: 'range', cell: [400, 48], find: sl('Range') },
+  { id: 'vertical', cell: [64, 200], find: sl('Vertical', 0) },
+  { id: 'disabled', cell: [400, 48], find: sl('Disabled') },
+  { id: 'focus', cell: [400, 48], find: sl('Basic'), steps: [{ focus: { example: 'Basic', sel: '[data-slot=slider-thumb]' } }] },
+  { id: 'hover', cell: [400, 48], find: sl('Basic'), steps: [{ hover: { example: 'Basic', sel: '[data-slot=slider-thumb]' } }] },
+];
+
+const fieldCases = [
+  { id: 'input', cell: [400, 96], find: field('Input Fields', 0) },
+  { id: 'description', cell: [400, 128], find: field('Input Fields', 1) },
+  { id: 'description-first', cell: [400, 128], find: field('Input Fields', 2) },
+  { id: 'invalid', cell: [400, 128], find: field('Input Fields', 6) },
+  { id: 'checkbox-right', cell: [400, 64], find: field('Checkbox Fields', 1) },
+  { id: 'legend-label', cell: [400, 200], find: { example: 'Checkbox Fields', sel: '[data-slot=field-set]' } },
+  { id: 'horizontal-switch', cell: [400, 96], find: field('Horizontal Fields', 2) },
+];
+
+const ig = (example, nth = 0) => ({ example, sel: '[data-slot=input-group]', nth });
+const inputGroupCases = [
+  { id: 'basic', cell: [400, 64], find: ig('Basic', 0) },
+  { id: 'disabled', cell: [400, 64], find: ig('Basic', 1) },
+  { id: 'invalid', cell: [400, 64], find: ig('Basic', 2) },
+  { id: 'focus', cell: [400, 64], find: ig('Basic', 0), steps: [{ focus: { example: 'Basic', sel: '[data-slot=input-group-control]', nth: 0 } }, { eval: "document.documentElement.style.caretColor = 'transparent'" }] },
+  { id: 'inline-start', cell: [400, 64], find: ig('With Addons', 0) },
+  { id: 'inline-end', cell: [400, 64], find: ig('With Addons', 1) },
+  { id: 'block-start', cell: [400, 96], find: ig('With Addons', 3) },
+  { id: 'block-end', cell: [400, 96], find: ig('With Addons', 4) },
+  { id: 'text-end', cell: [400, 64], find: ig('With Addons', 8) },
+  { id: 'button', cell: [400, 64], find: ig('With Buttons', 0) },
+  { id: 'button-outline', cell: [400, 64], find: ig('With Buttons', 1) },
+  { id: 'button-end', cell: [400, 64], find: ig('With Buttons', 3) },
+  { id: 'button-icon', cell: [400, 64], find: ig('With Buttons', 4) },
+  { id: 'button-icon-secondary', cell: [400, 64], find: ig('With Buttons', 5) },
+  { id: 'textarea', cell: [400, 112], find: ig('Textarea', 0) },
+  { id: 'textarea-invalid', cell: [400, 112], find: ig('Textarea', 1) },
+  { id: 'textarea-block-start', cell: [400, 128], find: ig('Textarea', 3) },
+  { id: 'textarea-block-end', cell: [400, 128], find: ig('Textarea', 4) },
+];
+
+const otp = (example) => ({ example, sel: 'div:has(> [data-slot=input-otp-group])' });
+const otpCases = [
+  { id: 'simple', cell: [400, 64], find: otp('Simple') },
+  { id: 'separators', cell: [400, 64], find: otp('With Separator') },
+  { id: 'disabled', cell: [400, 64], find: otp('Disabled') },
+  { id: 'four', cell: [400, 64], find: otp('4 Digits') },
+  { id: 'invalid', cell: [400, 64], find: otp('Invalid State') },
+  {
+    // The keys in it: the first slot active; its caret blinks, so the picture is taken while it shows (forced).
+    id: 'focus', cell: [400, 64], find: otp('Simple'),
+    steps: [{ focus: { example: 'Simple', sel: 'input[data-slot=input-otp]' } }, { eval: "document.querySelectorAll('[data-slot=input-otp-slot] .cn-input-otp-caret-line').forEach((e) => { e.style.animation = 'none'; })" }],
+    forced: 'caret held visible',
+  },
+  { id: 'typed', cell: [400, 64], find: otp('Simple'), steps: [{ focus: { example: 'Simple', sel: 'input[data-slot=input-otp]' } }, { type: '12' }] },
+];
+
+const ns = (example, nth = 0) => ({ example, sel: '[data-slot=native-select-wrapper]', nth });
+const nativeCases = [
+  { id: 'basic', cell: [240, 64], find: ns('Basic') },
+  { id: 'groups', cell: [240, 64], find: ns('With Groups') },
+  { id: 'sm', cell: [240, 64], find: ns('Sizes', 0) },
+  { id: 'disabled', cell: [240, 64], find: ns('Disabled') },
+  { id: 'invalid', cell: [240, 64], find: ns('Invalid') },
+  { id: 'focus', cell: [240, 64], find: ns('Basic'), steps: [{ focus: { example: 'Basic', sel: 'select[data-slot=native-select]' } }] },
+];
+
 export const CASES = {
   input: { example: 'input-example', cases: inputCases },
   select: { example: 'select-example', cases: selectCases },
+  label: { example: 'label-example', cases: labelCases },
+  textarea: { example: 'textarea-example', cases: textareaCases },
+  checkbox: { example: 'checkbox-example', cases: checkboxCases },
+  switch: { example: 'switch-example', cases: switchCases },
+  'radio-group': { example: 'radio-group-example', cases: radioCases },
+  slider: { example: 'slider-example', cases: sliderCases },
+  field: { example: 'field-example', cases: fieldCases },
+  'input-group': { example: 'input-group-example', cases: inputGroupCases },
+  'input-otp': { example: 'input-otp-example', cases: otpCases },
+  'native-select': { example: 'native-select-example', cases: nativeCases },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its
 // docs/parity/<wave>.md take them in.
-export const WAVES = {"w0": ["input", "select"]};
+export const WAVES = {"w0": ["input", "select"], "forms": ["label", "textarea", "checkbox", "switch", "radio-group", "slider", "field", "input-group", "input-otp", "native-select"]};

@@ -1,0 +1,227 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn boxes(root : view::View, dark : Bool, terms : signals::Signal[Bool], off : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={20.0} width={400.0}>
+      <Field orientation={.Horizontal}>
+        <Checkbox label="Terms" checked_by=>{ terms.get() } on_checked_change={fn(b : Bool) -> Unit { terms.set(b) }} disabled_by=>{ off.get() } />
+        <FieldLabel text="Accept terms and conditions" />
+      </Field>
+      <Field orientation={.Horizontal}>
+        <Checkbox label="Checked" default_checked />
+        <FieldLabel text="Checked" />
+      </Field>
+      <Field orientation={.Horizontal}>
+        <Checkbox label="Mixed" indeterminate />
+        <FieldLabel text="Mixed" />
+      </Field>
+      <Field orientation={.Horizontal} invalid>
+        <Checkbox label="Invalid" invalid />
+        <FieldLabel text="Invalid" />
+      </Field>
+      <Field orientation={.Horizontal}>
+        <Checkbox label="Off" disabled />
+        <FieldLabel text="Off" />
+      </Field>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn box_of(t : ui::Tester, name : String) -> view::Drawn {
+  shadcn_parts::need(t, name, role=view::Role::Checkbox)
+}
+
+fn has_check(t : ui::Tester, b : view::Drawn) -> Bool {
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.w == 14.0 && d.x == b.x + 1.0 && d.y == b.y + 1.0 {
+      return true
+    }
+  }
+  false
+}
+
+test "checkbox_states_measure_paint_and_pass_craft" {
+  for dark in [false, true] {
+    let terms = signals::signal(false)
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { boxes(root, dark, terms, off) })
+    shadcn_parts::run_ms(t, 200.0)
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    let rest = box_of(t, "Terms")
+    debug_assert(rest.w == 16.0 && rest.h == 16.0 && rest.radius == 4.0, "size-4 rounded-[4px]: \{rest.w} \{rest.radius}")
+    debug_assert(rest.edge == (1.0, p.input), "border-input")
+    debug_assert(rest.ground == (if dark { shadcn_tokens::alpha(p.input, 0.3) } else { 0L }), "dark:bg-input/30")
+    debug_assert(!has_check(t, rest), "no check unchecked")
+    let on = box_of(t, "Checked")
+    debug_assert(on.ground == p.primary && on.edge.1 == p.primary, "checked: bg-primary border-primary")
+    debug_assert(has_check(t, on), "checked: the check, size-3.5 centred\n\{shadcn_parts::dump(t)}")
+    let mixed = box_of(t, "Mixed")
+    debug_assert(mixed.edge.1 == p.input && has_check(t, mixed), "indeterminate: the unchecked box, the indicator's check")
+    let bad = box_of(t, "Invalid")
+    debug_assert(bad.edge.1 == (if dark { shadcn_tokens::alpha(p.destructive, 0.5) } else { p.destructive }), "aria-invalid:border-destructive")
+    debug_assert(shadcn_parts::ring_on(t, bad) == Some((3.0, shadcn_tokens::alpha(p.destructive, if dark { 0.4 } else { 0.2 }))), "aria-invalid:ring-3")
+    match shadcn_parts::words_node(t, "Invalid") {
+      Some(w) => debug_assert(w.ink == p.destructive, "an invalid field's label: text-destructive")
+      None => debug_assert(false, "no label")
+    }
+    debug_assert(shadcn_parts::group_alpha_over(t, box_of(t, "Off")) == 0.5, "disabled: opacity-50")
+    match shadcn_parts::words_node(t, "Off") {
+      Some(w) => debug_assert(shadcn_parts::group_alpha_over(t, w) == 0.5, "peer-disabled: its label at half: \{shadcn_parts::group_alpha_over(t, w)}")
+      None => debug_assert(false, "no label")
+    }
+    // The label 8 to the right, its 14 pt line centred on the 16 pt box.
+    match shadcn_parts::words_node(t, "Accept terms and conditions") {
+      Some(w) => debug_assert(w.x == rest.x + 24.0 && w.y == rest.y + 1.0, "gap-2, centred: \{w.x - rest.x},\{w.y - rest.y}")
+      None => debug_assert(false, "no label")
+    }
+    shadcn_parts::assert_craft(t, "checkboxes dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "checkbox_pointer_keys_label_and_disabled" {
+  let terms = signals::signal(false)
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { boxes(root, false, terms, off) })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  t.click(view::Role::Checkbox, label="Terms")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(terms.get(), "a press turns it on")
+  debug_assert(box_of(t, "Terms").ground == p.primary, "drawn checked")
+  debug_assert(shadcn_parts::ring_on(t, box_of(t, "Terms")).is_none(), "no ring after a pointer press")
+  // Its label turns it too (`<label htmlFor>`).
+  match shadcn_parts::words_node(t, "Accept terms and conditions") {
+    Some(w) => {
+      t.press_at(w.x + 20.0, w.y + 6.0)
+      t.release(w.x + 20.0, w.y + 6.0)
+    }
+    None => debug_assert(false, "no label")
+  }
+  t.frame()
+  debug_assert(!terms.get(), "a press on its label turns it off")
+  // The keys: Tab to it, the ring, Space turns it, Enter does not (WAI-ARIA's checkbox).
+  t.tab()
+  shadcn_parts::run_ms(t, 200.0)
+  let focused = box_of(t, "Terms")
+  debug_assert(shadcn_parts::ring_on(t, focused) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))), "focus-visible:ring-3 ring/50")
+  debug_assert(focused.edge.1 == p.ring, "focus-visible:border-ring")
+  shadcn_parts::assert_craft(t, "checkbox focused")
+  t.key(ui::key_enter)
+  t.frame()
+  debug_assert(!terms.get(), "Enter does not turn a checkbox")
+  t.key(ui::key_space)
+  t.frame()
+  debug_assert(terms.get(), "Space turns it")
+  // Disabled: neither a press, its label nor a key turns it.
+  off.set(true)
+  shadcn_parts::run_ms(t, 200.0)
+  t.press_at(box_of(t, "Terms").x + 8.0, box_of(t, "Terms").y + 8.0)
+  t.release(box_of(t, "Terms").x + 8.0, box_of(t, "Terms").y + 8.0)
+  t.key(ui::key_space)
+  t.frame()
+  debug_assert(terms.get(), "disabled: nothing turns it")
+  debug_assert(shadcn_parts::group_alpha_over(t, box_of(t, "Terms")) == 0.5, "disabled at half")
+  shadcn_parts::assert_craft(t, "checkbox disabled")
+  t.dispose()
+}
+
+test "checkbox_indeterminate_press_turns_it_on" {
+  let seen = ui::ref_new(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0}>
+        <Checkbox label="All" indeterminate on_checked_change={fn(b : Bool) -> Unit { seen.v = b }} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  t.click(view::Role::Checkbox, label="All")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(seen.v && box_of(t, "All").ground == p.primary, "an indeterminate box turns on, drawn checked")
+  t.dispose()
+}
+
+test "checkbox_choice_card_washes_and_rings_round_it" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} width={420.0}>
+          <FieldGroup>
+            <FieldLabel>
+              <Field orientation={.Horizontal}>
+                <Checkbox label="Notify" default_checked />
+                <FieldContent>
+                  <FieldTitle text="Enable notifications" />
+                  <FieldDescription text="You can enable or disable notifications at any time." />
+                </FieldContent>
+              </Field>
+            </FieldLabel>
+          </FieldGroup>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    shadcn_parts::run_ms(t, 200.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let cb = box_of(t, "Notify")
+    let mut card : Option[view::Drawn] = None
+    for d in t.drawn() {
+      if d.radius == 10.0 && d.edge.0 == 1.0 && d.x < cb.x && d.y < cb.y {
+        card = Some(d)
+      }
+    }
+    match card {
+      Some(c) => {
+        debug_assert(c.ground == shadcn_tokens::alpha(p.primary, if dark { 0.1 } else { 0.05 }), "checked: bg-primary/5 (dark /10)")
+        debug_assert(c.edge.1 == shadcn_tokens::alpha(p.primary, if dark { 0.2 } else { 0.3 }), "checked: border-primary/30 (dark /20)")
+        debug_assert(cb.x == c.x + 11.0 && cb.y == c.y + 12.0, "p-2.5 inside the 1 pt border, mt-px: \{cb.x - c.x},\{cb.y - c.y}")
+      }
+      None => debug_assert(false, "no card\n\{shadcn_parts::dump(t)}")
+    }
+    shadcn_parts::assert_craft(t, "choice card dark=\{dark}")
+    // The keys' focus: the card rings, the box does not.
+    t.tab()
+    t.frame()
+    let cb2 = box_of(t, "Notify")
+    debug_assert(shadcn_parts::ring_on(t, cb2).is_none(), "group-has-[:focus-visible]/field-label:ring-0")
+    let mut card_ring = false
+    for d in t.drawn() {
+      if d.radius == 10.0 && d.edge == (1.0, p.ring) && shadcn_parts::ring_on(t, d) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))) {
+        card_ring = true
+      }
+    }
+    debug_assert(card_ring, "the card: border-ring ring-3 ring/50 while its control has the keys\n\{shadcn_parts::dump(t)}")
+    shadcn_parts::assert_craft(t, "choice card focused dark=\{dark}")
+    t.dispose()
+  }
+}
+test "checkbox_in_a_choice_card_turns_by_itself_or_the_card" {
+  let on = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <FieldLabel>
+          <Field orientation={.Horizontal}>
+            <Checkbox label="N" checked_by=>{ on.get() } on_checked_change={fn(b : Bool) -> Unit { on.set(b) }} />
+            <FieldContent>
+              <FieldTitle text="Title" />
+            </FieldContent>
+          </Field>
+        </FieldLabel>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.click(view::Role::Checkbox, label="N")
+  t.frame()
+  debug_assert(on.get(), "click on the checkbox in a card")
+  let b = shadcn_parts::need(t, "N", role=view::Role::Checkbox)
+  t.press_at(b.x + 200.0, b.y + 8.0)
+  t.release(b.x + 200.0, b.y + 8.0)
+  t.frame()
+  debug_assert(!on.get(), "click on the card turns it back")
+  t.dispose()
+}

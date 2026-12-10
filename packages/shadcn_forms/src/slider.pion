@@ -1,0 +1,252 @@
+// Slider: shadcn/ui's `<Slider>`. A 4 point muted track as long as it is let be (vertical: 4 points wide, 160 tall at
+// least), the primary over the part chosen, and a 12 point white thumb in the ring's edge for each value, kept inside
+// the track's ends as Radix keeps it; the thumb rings (`ring-3 ring-ring/50`) while hovered, held or focused. One value
+// is `headless::slider`, two `headless::range_slider` (a range): a press or a drag along it moves the nearest thumb,
+// the arrows a step, Page Up / Down ten, Home and End to the ends. Disabled at half opacity.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's slider `orientation`.
+#derive(Eq)
+pub enum SliderOrientation {
+  Horizontal
+  Vertical
+}
+
+/// Where a thumb's centre is along a track `len` long for `part` (0 to 1) of its range, as Radix puts it: kept inside
+/// the track's ends (`getThumbInBoundsOffset`).
+pub fn slider_thumb_at(len : Double, part : Double, thumb : Double) -> Double {
+  thumb / 2.0 + part * (len - thumb)
+}
+
+/// The track and the chosen part of it, `from` to `to` (parts of the range), in `v` (`vertical`: up from its foot).
+fn track(v : view::View, from : () -> Double, to : () -> Double, vertical : Bool) -> Unit {
+  let s = fn() -> shadcn_tokens::SliderScale { shadcn_tokens::scale(v).forms.slider }
+  v.box(fn(tr : view::View) -> Unit {
+    tr
+    .points(false)
+    .grow(1.0)
+    .basis(Some(0.0))
+    .radius(fn() -> Double { s().track / 2.0 })
+    .ground(fn() -> Int64 { shadcn_tokens::palette(tr).muted })
+    .clips(true)
+    if vertical {
+      tr.width(fn() -> Option[Double] { Some(s().track) }).fills_across(false)
+    } else {
+      tr.height(fn() -> Option[Double] { Some(s().track) })
+    }
+    tr.box(fn(range : view::View) -> Unit {
+      range
+      .over(true)
+      .points(false)
+      .ground(fn() -> Int64 { shadcn_tokens::palette(range).primary })
+      .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+        let (len, _) = match tr.laid_size_told() {
+          Some((w, h)) => if vertical { (h, w) } else { (w, h) }
+          None => (0.0, 0.0)
+        }
+        let a = from() * len
+        let b = (1.0 - to()) * len
+        if vertical {
+          (Some(0.0), Some(b), Some(0.0), Some(a))
+        } else {
+          (Some(a), Some(0.0), Some(b), Some(0.0))
+        }
+      })
+    })
+  })
+}
+
+/// A thumb in `v` (a node of its own made by `make`), at `part` of the track, ringed while `ringed`.
+fn thumb_look(t : view::View, part : () -> Double, ringed : () -> Bool, root : view::View, vertical : Bool) -> Unit {
+  let s = fn() -> shadcn_tokens::SliderScale { shadcn_tokens::scale(t).forms.slider }
+  t
+  .over(true)
+  .width(fn() -> Option[Double] { Some(s().thumb) })
+  .height(fn() -> Option[Double] { Some(s().thumb) })
+  .radius(fn() -> Double { s().thumb / 2.0 })
+  .ground(fn() -> Int64 { s().thumb_ground })
+  .edge(fn() -> (Double, Int64) { (shadcn_tokens::scale(t).border, shadcn_tokens::palette(t).ring) })
+  .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+    let (w, h) = match root.laid_size_told() {
+      Some(size) => size
+      None => (0.0, 0.0)
+    }
+    let k = s().thumb
+    if vertical {
+      // From the foot up; across, centred on the track.
+      let c = slider_thumb_at(h, part(), k)
+      (Some((w - k) / 2.0), Some(h - c - k / 2.0), None, None)
+    } else {
+      let c = slider_thumb_at(w, part(), k)
+      (Some(c - k / 2.0), Some((h - k) / 2.0), None, None)
+    }
+  })
+  t.ring(fn() -> (Double, Double, Int64) {
+    if ringed() {
+      let tk = shadcn_tokens::tokens(t)
+      (tk.scale.ring, 0.0, shadcn_tokens::alpha(tk.palette.ring, tk.scale.ring_alpha))
+    } else {
+      (0.0, 0.0, 0L)
+    }
+  })
+}
+
+/// The root's measures: a row as wide as what holds it, as tall as its track (`items-center`); vertical, a column 160
+/// points tall at least.
+fn root_look(v : view::View, vertical : Bool, off : () -> Bool) -> Unit {
+  let s = fn() -> shadcn_tokens::SliderScale { shadcn_tokens::scale(v).forms.slider }
+  v
+  .row(!vertical)
+  .lines_up(Some(view::Along::Middle))
+  .shrink(0.0)
+  .group_alpha(fn() -> Double { if off() { shadcn_tokens::scale(v).disabled_alpha } else { 1.0 } })
+  if vertical {
+    v.min_height(fn() -> Option[Double] { Some(s().vertical_min) }).width(fn() -> Option[Double] { Some(s().track) })
+  } else {
+    v.fills_across(true).grow(1.0).height(fn() -> Option[Double] { Some(s().track) })
+  }
+}
+
+/// A slider in `parent` called `label`, its values (one, or two for a range) `values()` along `min` … `max` in steps of
+/// `step`; `on_value_change` told the new values as they move. `id` ties it to a label elsewhere (else the label or
+/// field it is in): a press on the label gives it (its first thumb) the keys. Vertical takes one value: a vertical range
+/// is not offered (`headless::range_slider` runs along a width alone); its first value is shown. Made again as the number
+/// of values changes between one and two.
+pub fn slider_node(
+  parent : view::View,
+  values : () -> Array[Double],
+  on_value_change : (Array[Double]) -> Unit,
+  label~ : () -> String = fn() -> String { "" },
+  min~ : Double = 0.0,
+  max~ : Double = 100.0,
+  step~ : Double = 1.0,
+  orientation~ : SliderOrientation = SliderOrientation::Horizontal,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  id? : ControlId,
+  loc~ : String = "",
+) -> view::View {
+  let off = fn() -> Bool { disabled() || headless::form_disabled_inherited(parent) }
+  let vertical = orientation == SliderOrientation::Vertical
+  let ranged = fn() -> Bool { !vertical && values().length() >= 2 }
+  let first = fn() -> Double {
+    let vs = values()
+    if vs.length() > 0 { vs[0] } else { min }
+  }
+  parent.show(ranged, fn(host : view::View) -> Unit {
+    let low : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    headless::range_slider(
+      host,
+      label,
+      fn() -> (Double, Double) {
+        let vs = values()
+        if vs.length() >= 2 { (vs[0], vs[1]) } else { (first(), max) }
+      },
+      min=min,
+      max=max,
+      step=step,
+      fn(a : Double, b : Double) -> Unit { on_value_change([a, b]) },
+      fn(v : view::View, rs : headless::RangeSlider) -> Unit {
+        root_look(v, vertical, off)
+        bind_control(v, id, fn() -> Unit {
+          match low.v {
+            Some(t) => t.ask_focus(visible=true)
+            None => false
+          }
+          ()
+        }, off)
+        track(v, fn() -> Double { rs.low_part() }, fn() -> Double { rs.high_part() }, vertical)
+        for which in [headless::RangeThumb::Low, headless::RangeThumb::High] {
+          rs.thumb(v, which, label, fn(t : view::View, st : headless::RangeThumbState) -> Unit {
+            if which == headless::RangeThumb::Low {
+              low.v = Some(t)
+            }
+            thumb_look(t, fn() -> Double { st.part() }, fn() -> Bool { !st.disabled() && (st.hovered() || st.pressed() || st.focus_shown()) }, v, vertical)
+          })
+        }
+      },
+      disabled=off,
+      loc=loc,
+    )
+    ()
+  })
+  parent.show(fn() -> Bool { !ranged() }, fn(host : view::View) -> Unit {
+    headless::slider(
+      host,
+      label,
+      first,
+      min=min,
+      max=max,
+      step=step,
+      fn(x : Double) -> Unit {
+        // (a vertical slider given more values moves the first and keeps the rest)
+        let vs = signals::untracked(values)
+        let next : Array[Double] = [x]
+        for i in 1..<vs.length() {
+          next.push(vs[i])
+        }
+        on_value_change(next)
+      },
+      fn(v : view::View, sl : headless::Slider) -> Unit {
+        root_look(v, vertical, off)
+        bind_control(v, id, fn() -> Unit { v.ask_focus(visible=true) }, off)
+        track(v, fn() -> Double { 0.0 }, fn() -> Double { sl.part() }, vertical)
+        v.box(fn(t : view::View) -> Unit {
+          thumb_look(t, fn() -> Double { sl.part() }, fn() -> Bool { !sl.disabled() && (t.pointed() || sl.pressed() || sl.focus_shown()) }, v, vertical)
+        })
+      },
+      disabled=off,
+      vertical=vertical,
+      loc=loc,
+    )
+    ()
+  })
+  parent
+}
+
+/// `<Slider default_value={[50.0]} max={100.0} step={1.0} />`, a range with two values (`[25.0, 50.0]`), or controlled
+/// by `value_by`.
+pub fn Slider(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  value? : Array[Double],
+  value_by? : () -> Array[Double],
+  default_value~ : Array[Double] = [],
+  on_value_change~ : (Array[Double]) -> Unit = fn(_v : Array[Double]) -> Unit { () },
+  min~ : Double = 0.0,
+  max~ : Double = 100.0,
+  step~ : Double = 1.0,
+  orientation~ : SliderOrientation = .Horizontal,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  id? : ControlId,
+  loc~ : String = "",
+) -> view::View {
+  // Radix's default: one thumb per value given, else two at the ends.
+  let own = signals::signal(if default_value.length() > 0 { default_value } else { [min, max] })
+  slider_node(
+    parent,
+    match shadcn_parts::opt_getter(value, value_by) {
+      Some(f) => f
+      None => fn() -> Array[Double] { own.get() }
+    },
+    fn(v : Array[Double]) -> Unit {
+      own.set(v)
+      on_value_change(v)
+    },
+    label=shadcn_parts::live_getter(label, label_by),
+    min=min,
+    max=max,
+    step=step,
+    orientation=orientation,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    id?=id,
+    loc=loc,
+  )
+}

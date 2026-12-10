@@ -1,0 +1,148 @@
+// Textarea: shadcn/ui's `<Textarea>`. Lines of words in a bordered box as wide as it is let be and as tall as its words
+// (`field-sizing-content`), 64 points at least: the placeholder in the muted ink, the edge turning to the ring and the
+// ring showing round it while it has the keys, `aria-invalid`'s destructive edge and ring, disabled on the input's own
+// wash at half opacity. Behaviour is `headless::TextField` round a field of `ui`'s, as the input's.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// A textarea in `parent` called `label`; `field` holds its words (the caller's). As tall as its words, 64 points at
+/// least: `field-sizing-content` takes over a `rows` (as a browser does), so there is none.
+pub fn textarea_node(
+  parent : view::View,
+  field : ui::Field,
+  label~ : () -> String = fn() -> String { "" },
+  placeholder~ : () -> String = fn() -> String { "" },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  invalid~ : () -> Bool = fn() -> Bool { false },
+  description~ : () -> String = fn() -> String { "" },
+  on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  id? : ControlId,
+  loc~ : String = "",
+) -> view::View {
+  // In an input group, edgeless (`InputGroupTextarea`): the group draws the edge, ground and ring round it.
+  let group = input_group_of(parent)
+  let bare = group is Some(_)
+  let off = fn() -> Bool { disabled() || headless::form_disabled_inherited(parent) }
+  let tf = headless::TextField::new(label, description=description, invalid=invalid, disabled=off)
+  parent.box(loc=loc, fn(frame : view::View) -> Unit {
+    bind_control(frame, id, fn() -> Unit { tf.focus() }, off)
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(frame) }
+    let s = fn() -> shadcn_tokens::TextareaScale { t().scale.forms.textarea }
+    let border = fn() -> Double { if bare { 0.0 } else { t().scale.border } }
+    let focused = fn() -> Bool { tf.focused() }
+    frame
+    .fills_across(true)
+    .grow(1.0)
+    .min_width(Some(0.0))
+    .min_height(fn() -> Option[Double] { Some(s().min_height) })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let x = border() + s().pad_x
+      let y = border() + s().pad_y
+      (x, y, x, y)
+    })
+    match group {
+      Some(g) => {
+        g.add_control(frame, label, focused, invalid, off, fn() -> Unit { tf.focus() }, textarea=true)
+        // (its own `disabled:opacity-50` still, under the group's)
+        frame.group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
+        ()
+      }
+      None => ()
+    }
+    if !bare {
+      frame
+      .radius(fn() -> Double { t().r(s().radius) })
+      .ground(fn() -> Int64 {
+        let tk = t()
+        let p = tk.palette
+        if off() {
+          shadcn_tokens::alpha(p.input, tk.pick(s().disabled_ground))
+        } else if tk.dark() {
+          shadcn_tokens::alpha(p.input, s().dark_ground)
+        } else {
+          0L
+        }
+      })
+      .edge(fn() -> (Double, Int64) {
+        let tk = t()
+        let p = tk.palette
+        let c = if invalid() {
+          if tk.dark() { shadcn_tokens::alpha(p.destructive, tk.scale.invalid_edge_dark) } else { p.destructive }
+        } else if focused() {
+          p.ring
+        } else {
+          p.input
+        }
+        (border(), c)
+      })
+      .group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
+      shadcn_parts::focus_ring(frame, focused, invalid=invalid)
+    }
+    let step = fn() -> shadcn_tokens::TextStep { s().text }
+    let typed = ui::field(
+      frame,
+      field,
+      placeholder_by=placeholder,
+      min_lines=1,
+      max_lines=100000,
+      enter_sends=false,
+      label=signals::untracked(label),
+      size_by=fn() -> Double { step().size },
+      line_by=fn() -> Double { step().line },
+      edited=on_value_change,
+      colors_by=fn() -> (Int64, Int64, Int64) {
+        let p = t().palette
+        (p.foreground, p.muted_foreground, p.foreground)
+      },
+    )
+    typed
+    .fills_across(true)
+    .presses(fn() -> Bool { !off() })
+    .focusable(fn() -> Bool { !off() }, keys=0)
+    tf.control_node(typed)
+  })
+}
+
+/// `<Textarea placeholder="Type your message here." />`; `field` defaults to one of its own.
+pub fn Textarea(
+  parent : view::View,
+  field? : ui::Field,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  into placeholder~ : view::Live[String] = .Is(""),
+  placeholder_by? : () -> String,
+  default_value~ : String = "",
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  into invalid~ : view::Live[Bool] = .Is(false),
+  invalid_by? : () -> Bool,
+  on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  id? : ControlId,
+  loc~ : String = "",
+) -> view::View {
+  let f = match field {
+    Some(given) => given
+    None => ui::Field::new(text=default_value)
+  }
+  let ph = shadcn_parts::live_getter(placeholder, placeholder_by)
+  let named = shadcn_parts::live_getter(label, label_by)
+  textarea_node(
+    parent,
+    f,
+    label=fn() -> String {
+      let n = named()
+      if n != "" { n } else { ph() }
+    },
+    placeholder=ph,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    on_value_change=on_value_change,
+    id?=id,
+    loc=loc,
+  )
+}

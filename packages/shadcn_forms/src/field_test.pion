@@ -1,0 +1,310 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn y_of(t : ui::Tester, w : String) -> Double {
+  match shadcn_parts::words_node(t, w) {
+    Some(d) => d.y
+    None => {
+      debug_assert(false, "no \{w}\n\{shadcn_parts::dump(t)}")
+      0.0
+    }
+  }
+}
+
+fn x_of(t : ui::Tester, w : String) -> Double {
+  match shadcn_parts::words_node(t, w) {
+    Some(d) => d.x
+    None => -1.0
+  }
+}
+
+test "field_parts_lay_out_as_shadcn_spaces_them" {
+  for dark in [false, true] {
+    let off = signals::signal(false)
+    let gift = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} width={420.0}>
+          <FieldSet label="Address" disabled_by=>{ off.get() }>
+            <FieldLegend text="Address" />
+            <FieldDescription text="Where we send it." />
+            <FieldGroup>
+              <Field>
+                <FieldLabel text="Street" />
+                <Input placeholder="123 Main St" />
+                <FieldDescription text="Your street." />
+              </Field>
+              <FieldSeparator text="Or" />
+              <Field orientation={.Horizontal}>
+                <Switch label="Gift" checked_by=>{ gift.get() } on_checked_change={fn(b : Bool) -> Unit { gift.set(b) }} />
+                <FieldLabel text="Gift wrap" />
+              </Field>
+              <Field invalid>
+                <FieldLabel text="Code" />
+                <Input placeholder="Code" invalid />
+                <FieldError text="Enter a code." />
+              </Field>
+              <Field>
+                <FieldTitle text="Title" />
+                <FieldError errors_by=>{ ["Too short.", "Too short.", "No digits."] } />
+                <FieldError errors_by=>{ ["Same.", "Same."] } />
+              </Field>
+            </FieldGroup>
+          </FieldSet>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, h=700.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    // The legend (`text-base font-medium mb-1.5`), its description pulled 6 up (`-mt-1.5`), the group 16 under (gap-4).
+    let legend = y_of(t, "Address")
+    match shadcn_parts::words_node(t, "Address") {
+      Some(d) => debug_assert(d.words_look.size == 16.0 && d.words_look.weight == 500 && d.h == 24.0, "text-base font-medium")
+      None => ()
+    }
+    debug_assert(y_of(t, "Where we send it.") == legend + 24.0 + 6.0 - 4.0, "legend mb-1.5 (a rendered legend: no gap after it), second to last: -mt-1 (over -mt-1.5): \{y_of(t, "Where we send it.") - legend}")
+    match shadcn_parts::words_node(t, "Where we send it.") {
+      Some(d) => debug_assert(d.ink == p.muted_foreground && d.h == 21.0, "description: muted, leading-normal")
+      None => ()
+    }
+    // A vertical field: label, input 8 under, its last description 8 under that (last:mt-0).
+    let street = y_of(t, "Street")
+    debug_assert(y_of(t, "Your street.") == street + 14.0 + 8.0 + 32.0 + 8.0, "gap-2 apart: \{y_of(t, "Your street.") - street}")
+    // The separator: 20 high, 8 taken back each side, its words over the line on the background.
+    debug_assert(y_of(t, "Or") == street + 14.0 + 8.0 + 32.0 + 8.0 + 21.0 + 20.0 - 8.0, "gap-5, -my-2: \{y_of(t, "Or") - street}")
+    match shadcn_parts::words_node(t, "Or") {
+      Some(d) => debug_assert(d.ink == p.muted_foreground, "separator words: muted")
+      None => ()
+    }
+    // A horizontal field: the switch and its label in a row, 8 apart.
+    let sw = shadcn_parts::need(t, "Gift", role=view::Role::Switch)
+    debug_assert(x_of(t, "Gift wrap") == sw.x + 32.0 + 8.0, "a row, gap-2")
+    // Invalid: the label destructive, the error text-sm destructive.
+    match shadcn_parts::words_node(t, "Code") {
+      Some(d) => debug_assert(d.ink == p.destructive, "data-invalid: text-destructive")
+      None => ()
+    }
+    match shadcn_parts::words_node(t, "Enter a code.") {
+      Some(d) => debug_assert(d.ink == p.destructive && d.words_look.size == 14.0, "the error: text-destructive text-sm")
+      None => debug_assert(false, "no error")
+    }
+    // Errors: the same words once, a list of two.
+    debug_assert(shadcn_parts::words_node(t, "No digits.").is_some(), "the second error")
+    let mut said = 0
+    for d in t.drawn() {
+      if d.words == "Too short." {
+        said = said + 1
+      }
+    }
+    debug_assert(said == 1, "the same error once: \{said}")
+    // The same error twice is one error: said as it is, no list (no disc).
+    let mut discs = 0
+    for d in t.drawn() {
+      if d.words == "\u{2022}" {
+        discs = discs + 1
+      }
+    }
+    debug_assert(discs == 2 && shadcn_parts::words_node(t, "Same.").is_some(), "a list of two (two discs) and one error alone: \{discs}")
+    shadcn_parts::assert_craft(t, "fields dark=\{dark}")
+    // A disabled set disables what it holds (`<fieldset disabled>`).
+    off.set(true)
+    shadcn_parts::run_ms(t, 200.0)
+    let g = shadcn_parts::need(t, "Gift", role=view::Role::Switch)
+    t.press_at(g.x + 8.0, g.y + 8.0)
+    t.release(g.x + 8.0, g.y + 8.0)
+    t.frame()
+    debug_assert(!gift.get(), "a disabled set's switch takes no press")
+    debug_assert(shadcn_parts::group_alpha_over(t, g) == 0.5, "the set's switch disabled")
+    shadcn_parts::assert_craft(t, "fields disabled dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "field_responsive_lies_in_a_row_from_28rem" {
+  for case_ in [(400.0, false), (520.0, true)] {
+    let (w, across) = case_
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} ground>
+        <ui::Col pad={24.0} width={w}>
+          <FieldGroup>
+            <Field orientation={.Responsive}>
+              <FieldLabel text="Name" />
+              <Input placeholder="Evil Rabbit" />
+            </Field>
+          </FieldGroup>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=w + 48.0)
+    let label_y = y_of(t, "Name")
+    let mut input_y = -1.0
+    for d in t.drawn() {
+      if d.edge.0 > 0.0 && d.h == 32.0 && input_y < 0.0 {
+        input_y = d.y
+      }
+    }
+    if across {
+      debug_assert(input_y < label_y, "from 28rem: a row, the label centred on the input: \{label_y} \{input_y}")
+    } else {
+      debug_assert(input_y == label_y + 14.0 + 8.0, "under 28rem: a column: \{input_y - label_y}")
+    }
+    shadcn_parts::assert_craft(t, "responsive \{w}")
+    t.dispose()
+  }
+}
+
+test "a_set_holding_a_checkbox_or_radio_group_tightens_to_gap_3" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={40.0} width={420.0}>
+        <FieldSet label="Radios">
+          <RadioGroup label="Plan" default_value="a">
+            <RadioGroupItem value="a" label="Only" />
+          </RadioGroup>
+          <FieldDescription text="After radios." />
+        </FieldSet>
+        <FieldSet label="Boxes">
+          <FieldGroup checkbox_group>
+            <Checkbox label="Box" />
+          </FieldGroup>
+          <FieldDescription text="After boxes." />
+        </FieldSet>
+        <FieldSet label="Plain">
+          <FieldGroup>
+            <Checkbox label="Plain box" />
+          </FieldGroup>
+          <FieldDescription text="After plain." />
+        </FieldSet>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let fs = shadcn_tokens::ShadcnTokens::new().scale.forms.field
+  let below = fn(name : String, role : view::Role, words : String) -> Double {
+    let c = shadcn_parts::need(t, name, role=role)
+    y_of(t, words) - (c.y + c.h)
+  }
+  let radios = below("Only", view::Role::Radio, "After radios.")
+  let boxes = below("Box", view::Role::Checkbox, "After boxes.")
+  let plain = below("Plain box", view::Role::Checkbox, "After plain.")
+  debug_assert(radios == fs.set_gap_choices, "has-[>[data-slot=radio-group]]:gap-3: \{radios}")
+  debug_assert(boxes == fs.set_gap_choices, "has-[>[data-slot=checkbox-group]]:gap-3: \{boxes}")
+  debug_assert(plain == fs.set_gap && fs.set_gap != fs.set_gap_choices, "gap-4 else: \{plain}")
+  shadcn_parts::assert_craft(t, "sets")
+  t.dispose()
+}
+
+test "a_description_reads_its_place_among_the_parts_shown_not_the_boxes_made" {
+  let none : Array[String] = []
+  let errs = signals::signal(none)
+  let mid = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={40.0} width={420.0}>
+        <Field>
+          <FieldLabel text="Name" />
+          <Input placeholder="Ada" />
+          <FieldDescription text="Your full name." />
+          <FieldError errors_by=>{ errs.get() } />
+        </Field>
+        <FieldSet>
+          <FieldLegend text="Plan" />
+          <ui::Show when=>{ mid.get() }>
+            <FieldDescription text="Shown between." />
+          </ui::Show>
+          <FieldDescription text="After the legend." />
+          <FieldGroup>
+            <Field><Input placeholder="One" /></Field>
+          </FieldGroup>
+          <Field><Input placeholder="Two" /></Field>
+        </FieldSet>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  // No error shown: the description is the field's last part (no `nth-last-2:-mt-1`), 8 under the input.
+  let input_bottom = fn() -> Double {
+    let mut b = -1.0
+    for d in t.drawn() {
+      if d.h == 32.0 && d.w == 372.0 && d.edge.0 == 1.0 && b < 0.0 {
+        b = d.y + d.h
+      }
+    }
+    b
+  }
+  let free = y_of(t, "Your full name.") - input_bottom()
+  debug_assert(free == 8.0, "an empty FieldError is no part: no pull: \{free}")
+  for round in 0..<2 {
+    errs.set(["Required."])
+    shadcn_parts::run_ms(t, 100.0)
+    let pulled = y_of(t, "Your full name.") - input_bottom()
+    debug_assert(pulled == 4.0, "round \{round}: an error after it: second to last, -mt-1: \{pulled}")
+    errs.set(none)
+    shadcn_parts::run_ms(t, 100.0)
+    debug_assert(y_of(t, "Your full name.") - input_bottom() == 8.0, "round \{round}: the error gone: no pull again")
+  }
+  // A description hidden between the legend and another: the other is right after the legend (-mt-1.5).
+  let gap_after_legend = fn() -> Double { y_of(t, "After the legend.") - y_of(t, "Plan") }
+  let after = gap_after_legend()
+  mid.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  let between = y_of(t, "Shown between.") - y_of(t, "Plan")
+  debug_assert(between == after, "the one shown takes the place after the legend, and its pull: \{between} \{after}")
+  mid.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(gap_after_legend() == after, "hidden again: the other right after the legend, pulled: \{gap_after_legend()} \{after}")
+  t.dispose()
+}
+
+test "a_field_group_takes_its_own_gap_in_spacing_steps" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={40.0} width={420.0}>
+        <FieldGroup gap={3.0}>
+          <Field><FieldLabel text="Tight one" /></Field>
+          <Field><FieldLabel text="Tight two" /></Field>
+        </FieldGroup>
+        <FieldGroup>
+          <Field><FieldLabel text="Wide one" /></Field>
+          <Field><FieldLabel text="Wide two" /></Field>
+        </FieldGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let tight = y_of(t, "Tight two") - y_of(t, "Tight one")
+  let wide = y_of(t, "Wide two") - y_of(t, "Wide one")
+  debug_assert(wide - tight == 20.0 - 12.0, "gap-3: 12 between fields, against the group's 20: \{tight} \{wide}")
+  t.dispose()
+}
+
+test "only_a_legend_of_the_legend_variant_pulls_the_description_after_it" {
+  let small = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={420.0}>
+        <FieldSet>
+          <FieldLegend text="Kind" variant_by=>{ if small.get() { .Label } else { .Legend } } />
+          <FieldDescription text="After the legend." />
+          <Field><Input placeholder="One" /></Field>
+          <Field><Input placeholder="Two" /></Field>
+        </FieldSet>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let gap = fn() -> Double {
+    match (shadcn_parts::words_node(t, "Kind"), shadcn_parts::words_node(t, "After the legend.")) {
+      (Some(l), Some(d)) => d.y - (l.y + l.h)
+      _ => -100.0
+    }
+  }
+  let legend = gap()
+  for round in 0..<2 {
+    small.set(true)
+    shadcn_parts::run_ms(t, 100.0)
+    // `[[data-variant=legend]+&]:-mt-1.5` reads `variant="legend"` alone: after a label-variant legend, no pull.
+    debug_assert(gap() == legend + 6.0, "round \{round}: variant label: the legend's mb-1.5, no -mt-1.5: \{gap()} against \{legend}")
+    small.set(false)
+    shadcn_parts::run_ms(t, 100.0)
+    debug_assert(gap() == legend, "round \{round}: variant legend again: pulled")
+  }
+  t.dispose()
+}

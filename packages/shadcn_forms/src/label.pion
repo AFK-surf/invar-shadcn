@@ -1,0 +1,355 @@
+// Label: shadcn/ui's `<Label>`. Words in `text-sm leading-none font-medium`, a row 8 points apart from what it holds,
+// at half opacity while what it labels (or the field it is in) is disabled. A press on it does what a press on a
+// browser's `<label>` does: it gives the keys to the text control it labels, or turns the checkbox, switch or radio.
+//
+// What a label labels is said as HTML says it: a `ControlId` handed to both (`htmlFor` and `id`), or, without one, the
+// control the label holds, or the one of the `Field` it is in.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// What ties a label to its control (HTML's `htmlFor` / `id`): made once, handed to both. Every control made with it,
+/// and every label standing for it, is kept while it lives; the label's control is the first control in the tree's
+/// order now (a control swapped for another in a `ui::Show`, or one made before the last let go, leaves the label tied
+/// to the one there).
+pub struct ControlId {
+  priv tied : shadcn_parts::Registry[Tied]
+  priv key : signals::Ref[Int]
+}
+
+/// What a control said as it took an id: what a press on its label does, whether it is disabled, whether it is a peer.
+struct BoundControl {
+  press : () -> Unit
+  off : () -> Bool
+  peer : Bool
+}
+
+/// A control or a label kept by an id.
+enum Tied {
+  Control(BoundControl)
+  Label
+}
+
+/// An id no control has taken yet.
+pub fn ControlId::new() -> ControlId {
+  ControlId::{ tied: shadcn_parts::Registry::new(), key: signals::ref_new(0) }
+}
+
+/// The control its labels stand for now: the first in the tree's order of those that took it (followed).
+fn ControlId::current(self : ControlId) -> Option[BoundControl] {
+  for e in self.tied.in_order() {
+    match e {
+      Control(c) => return Some(c)
+      Label => ()
+    }
+  }
+  None
+}
+
+/// Whether a control has taken it (followed).
+pub fn ControlId::bound(self : ControlId) -> Bool {
+  self.current() is Some(_)
+}
+
+/// `owner` takes it: `press` is what a press on its label does, `disabled` whether it is disabled; `peer`: a checkbox,
+/// switch or radio (shadcn's `peer`), whose labels after it are drawn at half opacity while it is disabled
+/// (`peer-disabled:opacity-50`). Kept while `owner` lives.
+pub fn ControlId::bind(self : ControlId, owner : view::View, press : () -> Unit, disabled : () -> Bool, peer~ : Bool = false) -> Unit {
+  self.tied.add(owner, Tied::Control(BoundControl::{ press, off: disabled, peer }))
+}
+
+/// The label `l` stands for it (kept while `l` lives): where it is, against its control, says whether it is the
+/// control's peer's (`peer-disabled:` reads a sibling before it).
+fn ControlId::add_label(self : ControlId, l : view::View) -> Unit {
+  self.tied.add(l, Tied::Label)
+}
+
+/// Whether its control is disabled now (followed).
+pub fn ControlId::disabled(self : ControlId) -> Bool {
+  match self.current() {
+    Some(c) => (c.off)()
+    None => false
+  }
+}
+
+/// Whether the label `l` follows a disabled peer of it (a checkbox, switch or radio before it in the tree): drawn at
+/// half opacity (followed).
+pub fn ControlId::peer_disabled(self : ControlId, l : view::View) -> Bool {
+  let at = self.tied.place_of(l)
+  let all = self.tied.in_order()
+  for i in 0..<all.length() {
+    match all[i] {
+      Control(c) => return c.peer && (at < 0 || i < at) && (c.off)()
+      Label => ()
+    }
+  }
+  false
+}
+
+/// A press on its label: its control's, while it is not disabled. Called from a handler.
+pub fn ControlId::press(self : ControlId) -> Unit {
+  match signals::untracked(fn() -> Option[BoundControl] { self.current() }) {
+    Some(c) => if !signals::untracked(c.off) { (c.press)() }
+    None => ()
+  }
+}
+
+fn no_control() -> Option[ControlId] {
+  None
+}
+
+fn same_control(a : Option[ControlId], b : Option[ControlId]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.key, y.key)
+    (None, None) => true
+    _ => false
+  }
+}
+
+/// The id controls made under a node take where they are given none: the label's that holds them, or the field's.
+let control_ctx : ui::Context[Option[ControlId]] = ui::Context::new(no_control, same=same_control)
+
+/// The id a control made in `v` takes: `given`, or the one of the label or field it is in.
+pub fn control_id_of(v : view::View, given : Option[ControlId]) -> Option[ControlId] {
+  match given {
+    Some(id) => Some(id)
+    None => control_ctx.untracked(v)
+  }
+}
+
+/// The id a label or field made in `v` stands for: `given`, else the one it is in where `inherit`, else a new one; it
+/// is provided to what `v` holds.
+fn provide_control(v : view::View, given : Option[ControlId], inherit~ : Bool) -> ControlId {
+  let id = match given {
+    Some(g) => g
+    None =>
+    match control_ctx.untracked(v) {
+      Some(up) if inherit => up
+      _ => ControlId::new()
+    }
+  }
+  control_ctx.provide_is(v, Some(id))
+  id
+}
+
+/// A control in `v` takes `given` or the id it is in: a press on its label runs `press` (`peer`: see `ControlId::bind`).
+pub fn bind_control(v : view::View, given : Option[ControlId], press : () -> Unit, disabled : () -> Bool, peer~ : Bool = false) -> Unit {
+  note_field_part(v, v)
+  match control_id_of(v, given) {
+    Some(id) => id.bind(v, press, disabled, peer=peer)
+    None => ()
+  }
+}
+
+/// What a label holding controls reads of them (`has-data-checked`, `has-[:focus-visible]`), and whether it holds a field
+/// (a choice card: `has-[>[data-slot=field]]`). Each is kept while the part that said it lives.
+pub struct LabelBox {
+  priv controls : shadcn_parts::Registry[(() -> Bool, () -> Bool)]
+  priv fields : Option[shadcn_parts::Holds]
+}
+
+/// The box of the label `l`: a field label (`field`) counts the fields made in it (`slot_field`).
+fn LabelBox::new(l : view::View, field : Bool) -> LabelBox {
+  LabelBox::{ controls: shadcn_parts::Registry::new(), fields: if field { Some(shadcn_parts::holds(l, slot_field)) } else { None } }
+}
+
+/// A control in the label, made at `owner`: `checked` and `focus_shown` read by it while `owner` lives.
+pub fn LabelBox::add_control(self : LabelBox, owner : view::View, checked : () -> Bool, focus_shown : () -> Bool) -> Unit {
+  self.controls.add(owner, (checked, focus_shown))
+}
+
+/// Whether a control it holds is checked (followed).
+pub fn LabelBox::checked(self : LabelBox) -> Bool {
+  self.controls.any(fn(c : (() -> Bool, () -> Bool)) -> Bool { (c.0)() })
+}
+
+/// Whether a control it holds shows the keys' focus (followed).
+pub fn LabelBox::focus_shown(self : LabelBox) -> Bool {
+  self.controls.any(fn(c : (() -> Bool, () -> Bool)) -> Bool { (c.1)() })
+}
+
+/// Whether it holds a field: drawn as a card round it (followed).
+pub fn LabelBox::card(self : LabelBox) -> Bool {
+  match self.fields {
+    Some(h) => h.any()
+    None => false
+  }
+}
+
+fn no_box() -> Option[LabelBox] {
+  None
+}
+
+fn same_box(a : Option[LabelBox], b : Option[LabelBox]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.controls, y.controls)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let label_box_ctx : ui::Context[Option[LabelBox]] = ui::Context::new(no_box, same=same_box)
+
+/// The field label `v` is in, if any.
+pub fn label_box_of(v : view::View) -> Option[LabelBox] {
+  label_box_ctx.untracked(v)
+}
+
+/// Whether `v` is in a field label that shows a held control's keys' focus round itself
+/// (`group-has-[:focus-visible]/field-label:ring-0`: the control draws no ring of its own then).
+pub fn ring_held_by_label(v : view::View) -> Bool {
+  match label_box_ctx.untracked(v) {
+    Some(_) => true
+    None => false
+  }
+}
+
+/// A label in `parent` saying `text` (or holding what `content` makes, after its words), for `for_` (else what it
+/// holds, else its field's control). `disabled`: drawn so whatever its control says (a field's `data-disabled`).
+/// `font_normal`: its words at the style's normal weight (`className="font-normal"`), else its medium.
+pub fn label_node(
+  parent : view::View,
+  text : () -> String,
+  for_? : ControlId,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  font_normal~ : () -> Bool = fn() -> Bool { false },
+  content? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  label_core(parent, text, for_, disabled, font_normal, content, false, loc)
+}
+
+/// A label, or a field's (`field`: `FieldLabel`, a card round a field it holds).
+fn label_core(
+  parent : view::View,
+  text : () -> String,
+  for_ : Option[ControlId],
+  disabled : () -> Bool,
+  font_normal : () -> Bool,
+  content : Option[(view::View) -> Unit],
+  field_label : Bool,
+  loc : String,
+) -> view::View {
+  parent.box(loc=loc, fn(l : view::View) -> Unit {
+    note_field_part(parent, l)
+    let field = field_of(l)
+    // Whether what it labels lies beside it (named, or its field's) rather than inside it: only then does it read the
+    // control's disabled state (`peer-disabled:` reads a sibling before it, never what the label holds).
+    let beside = for_ is Some(_) || control_ctx.untracked(l) is Some(_)
+    let id = match for_ {
+      Some(f) => f
+      None =>
+      match control_ctx.untracked(l) {
+        Some(up) => up
+        None => ControlId::new()
+      }
+    }
+    control_ctx.provide_is(l, Some(id))
+    if beside {
+      id.add_label(l)
+    }
+    let lb = LabelBox::new(l, field_label)
+    if field_label {
+      label_box_ctx.provide_is(l, Some(lb))
+    }
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(l) }
+    let s = fn() -> shadcn_tokens::LabelScale { t().scale.forms.label }
+    let fs = fn() -> shadcn_tokens::FieldScale { t().scale.forms.field }
+    // `peer-disabled:opacity-50` (a disabled checkbox, switch or radio before it); a field label's also
+    // `group-data-[disabled=true]/field:opacity-50` (its field's `data-disabled`).
+    let off = fn() -> Bool { disabled() || (field_label && (field.disabled)()) || (beside && id.peer_disabled(l)) }
+    let card = fn() -> Bool { lb.card() }
+    l
+    .row(fn() -> Bool { !card() })
+    .lines_up(fn() -> Option[view::Along] { if card() { None } else { Some(view::Along::Middle) } })
+    .shrink(0.0)
+    .gap(fn() -> Double { s().gap })
+    .group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
+    .presses(fn() -> Bool { id.bound() && !id.disabled() })
+    .says(fn() -> Option[view::Said] { Some(view::said(view::Role::Text, label=text())) })
+    .on_press(fn() -> Unit { id.press() })
+    if field_label {
+      if field.real && field.orientation != FieldOrientation::Vertical {
+        l.grow(1.0)
+      }
+      l
+      .fills_across(card)
+      // The card's border takes its room (`border`, box-sizing as CSS's).
+      .padding(fn() -> (Double, Double, Double, Double) {
+        let b = if card() { t().scale.border } else { 0.0 }
+        (b, b, b, b)
+      })
+      .radius(fn() -> Double { if card() { t().r(fs().card_radius) } else { 0.0 } })
+      .ground(fn() -> Int64 {
+        let tk = t()
+        let p = tk.palette
+        if !card() {
+          0L
+        } else if lb.checked() {
+          shadcn_tokens::alpha(p.primary, tk.pick(fs().card_checked_ground))
+        } else if l.pointed() && !off() && !id.disabled() {
+          shadcn_tokens::alpha(p.muted, fs().card_hover)
+        } else {
+          0L
+        }
+      })
+      .edge(fn() -> (Double, Int64) {
+        let tk = t()
+        let p = tk.palette
+        if !card() {
+          (0.0, 0L)
+        } else if lb.focus_shown() {
+          (tk.scale.border, p.ring)
+        } else if lb.checked() {
+          (tk.scale.border, shadcn_tokens::alpha(p.primary, tk.pick(fs().card_checked_edge)))
+        } else {
+          (tk.scale.border, p.border)
+        }
+      })
+      shadcn_parts::focus_ring(l, fn() -> Bool { card() && lb.focus_shown() })
+    }
+    // Its words, while it says some (no empty node beside what it holds: no gap for it), made again at the other
+    // weight as `font_normal` changes.
+    let says = fn() -> Bool { content is None || text() != "" }
+    for normal in [false, true] {
+      l.show(fn() -> Bool { says() && font_normal() == normal }, fn(host : view::View) -> Unit {
+        let w = if normal { shadcn_tokens::tokens_now(l).scale.weight_normal } else { shadcn_parts::tokens_weight(l) }
+        shadcn_parts::words(host, text, fn() -> shadcn_tokens::TextStep { s().text }, fn() -> Int64 { field_ink(l) }, weight=w, wrap=false)
+      })
+    }
+    match content {
+      Some(make) => make(l)
+      None => ()
+    }
+  })
+}
+
+/// `<Label text="Email" for_={email} />`, or round what it labels: `<Label text="Accept"><Checkbox /></Label>`.
+pub fn Label(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  for_? : ControlId,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  font_normal~ : Bool = false,
+  font_normal_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  label_node(
+    parent,
+    shadcn_parts::live_getter(text, text_by),
+    for_?=for_,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    font_normal=match font_normal_by {
+      Some(f) => f
+      None => fn() -> Bool { font_normal }
+    },
+    content?=children,
+    loc=loc,
+  )
+}

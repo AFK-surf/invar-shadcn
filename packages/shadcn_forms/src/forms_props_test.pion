@@ -1,0 +1,694 @@
+// Every prop of every tag reaches what it says: each given as a value and as a getter (`x_by`), the getter changed and
+// read again. A prop taken out of its tag (not passed on, its value or its getter ignored) turns one of these red.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// How many nodes of `role` are named `label`, in the state given.
+fn p_said(t : ui::Tester, role : view::Role, label : String, disabled? : Bool, checked? : view::Check) -> Int {
+  t.all(role, label=label, disabled?=disabled, checked?=checked).length()
+}
+
+fn p_one(t : ui::Tester, role : view::Role, label : String, what : String, disabled? : Bool, checked? : view::Check) -> Unit {
+  let n = p_said(t, role, label, disabled?=disabled, checked?=checked)
+  debug_assert(n == 1, "\{what}: \{n} of \{label}\n\{t.semantics_dump()}")
+}
+
+fn p_drawn(t : ui::Tester, w : String) -> Bool {
+  shadcn_parts::words_node(t, w) is Some(_) || t.find(w) is Some(_)
+}
+
+fn alpha_of(t : ui::Tester, w : String) -> Double {
+  match shadcn_parts::words_node(t, w) {
+    Some(d) => shadcn_parts::group_alpha_over(t, d)
+    None => -1.0
+  }
+}
+
+/// Whether a box with the destructive edge is drawn round the words `w` (or the control named so).
+fn edged(t : ui::Tester, x : Double, y : Double, c : Int64) -> Bool {
+  view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool {
+    d.edge.0 >= 1.0 && d.edge.1 == c && d.x <= x && d.x + d.w >= x && d.y <= y && d.y + d.h >= y
+  })
+}
+
+fn press_words(t : ui::Tester, w : String) -> Unit {
+  match shadcn_parts::words_node(t, w) {
+    Some(d) => {
+      t.press_at(d.x + 2.0, d.y + d.h / 2.0)
+      t.release(d.x + 2.0, d.y + d.h / 2.0)
+    }
+    None => debug_assert(false, "no words \{w}")
+  }
+  t.frame()
+}
+
+fn sem_rect(t : ui::Tester, role : view::Role, label : String) -> (Double, Double, Double, Double) {
+  match t.try_get(role, label=label) {
+    Ok(n) => n.rect
+    Err(e) => {
+      debug_assert(false, e)
+      (0.0, 0.0, 0.0, 0.0)
+    }
+  }
+}
+
+test "label_props" {
+  let off = signals::signal(false)
+  let name = signals::signal("By one")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={400.0}>
+        <Label text="Given off" disabled />
+        <Label text_by=>{ name.get() } disabled_by=>{ off.get() } />
+        <Label text="Normal" font_normal />
+        <Label text="Holder"><Checkbox label="Held" /></Label>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  debug_assert(alpha_of(t, "Given off") == 0.5, "disabled: half")
+  debug_assert(alpha_of(t, "By one") == 1.0, "disabled_by false: whole")
+  match shadcn_parts::words_node(t, "Normal") {
+    Some(d) => debug_assert(d.words_look.weight == 400, "font_normal: 400: \{d.words_look.weight}")
+    None => debug_assert(false, "no Normal")
+  }
+  match shadcn_parts::words_node(t, "Holder") {
+    Some(d) => debug_assert(d.words_look.weight == 500, "font-medium: 500")
+    None => debug_assert(false, "no Holder")
+  }
+  p_one(t, view::Role::Checkbox, "Held", "children made in it")
+  off.set(true)
+  name.set("By two")
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(p_drawn(t, "By two") && !p_drawn(t, "By one"), "text_by followed")
+  debug_assert(alpha_of(t, "By two") == 0.5, "disabled_by followed")
+  t.dispose()
+}
+
+test "checkbox_and_switch_props" {
+  let mixed = signals::signal(false)
+  let name = signals::signal("Box one")
+  let bad = signals::signal(false)
+  let on = signals::signal(false)
+  let sname = signals::signal("Switch one")
+  let sbad = signals::signal(false)
+  let id = ControlId::new()
+  let sid = ControlId::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={400.0}>
+        <Checkbox label_by=>{ name.get() } indeterminate_by=>{ mixed.get() } invalid_by=>{ bad.get() } checked_by=>{ on.get() } on_checked_change={fn(v : Bool) -> Unit { on.set(v) }} />
+        <Checkbox label="Box given" indeterminate invalid />
+        <Label text="Tied box" for_={id} />
+        <Checkbox label="Tied" id={id} />
+        <Switch label_by=>{ sname.get() } invalid_by=>{ sbad.get() } />
+        <Label text="Tied switch" for_={sid} />
+        <Switch label="Tied S" id={sid} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  p_one(t, view::Role::Checkbox, "Box given", "indeterminate given", checked=view::Check::Mixed)
+  p_one(t, view::Role::Checkbox, "Box one", "checked_by false", checked=view::Check::Off)
+  let (bx, by, _, _) = sem_rect(t, view::Role::Checkbox, "Box given")
+  debug_assert(edged(t, bx + 1.0, by + 8.0, p.destructive), "invalid given: border-destructive")
+  let (cx, cy, _, _) = sem_rect(t, view::Role::Checkbox, "Box one")
+  debug_assert(!edged(t, cx + 1.0, cy + 8.0, p.destructive), "invalid_by false: no destructive edge")
+  name.set("Box two")
+  on.set(true)
+  shadcn_parts::run_ms(t, 400.0)
+  p_one(t, view::Role::Checkbox, "Box two", "label_by and checked_by followed", checked=view::Check::On)
+  mixed.set(true)
+  bad.set(true)
+  shadcn_parts::run_ms(t, 400.0)
+  p_one(t, view::Role::Checkbox, "Box two", "indeterminate_by followed", checked=view::Check::Mixed)
+  let (cx2, cy2, _, _) = sem_rect(t, view::Role::Checkbox, "Box two")
+  debug_assert(edged(t, cx2 + 1.0, cy2 + 8.0, p.destructive), "invalid_by followed")
+  // `id`: its label, elsewhere, turns it.
+  press_words(t, "Tied box")
+  p_one(t, view::Role::Checkbox, "Tied", "id: the label turns it", checked=view::Check::On)
+  press_words(t, "Tied switch")
+  p_one(t, view::Role::Switch, "Tied S", "id: the label turns the switch", checked=view::Check::On)
+  p_one(t, view::Role::Switch, "Switch one", "switch label_by")
+  let (sx, sy, _, _) = sem_rect(t, view::Role::Switch, "Switch one")
+  debug_assert(!edged(t, sx + 2.0, sy + 9.0, p.destructive), "switch invalid_by false")
+  sname.set("Switch two")
+  sbad.set(true)
+  shadcn_parts::run_ms(t, 400.0)
+  p_one(t, view::Role::Switch, "Switch two", "switch label_by followed")
+  debug_assert(edged(t, sx + 2.0, sy + 9.0, p.destructive), "switch invalid_by followed")
+  t.dispose()
+}
+
+test "radio_props" {
+  let gname = signals::signal("Group one")
+  let iname = signals::signal("Item one")
+  let ioff = signals::signal(false)
+  let ibad = signals::signal(false)
+  let id = ControlId::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={400.0}>
+        <RadioGroup label="Given group" disabled>
+          <RadioGroupItem value="a" label="In off group" />
+        </RadioGroup>
+        <RadioGroup label_by=>{ gname.get() }>
+          <RadioGroupItem value="b" label_by=>{ iname.get() } disabled_by=>{ ioff.get() } invalid_by=>{ ibad.get() } />
+          <RadioGroupItem value="c" label="Given item" disabled invalid />
+          <RadioGroupItem value="d" label="Tied item" id={id} />
+        </RadioGroup>
+        <Label text="Tied radio" for_={id} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  p_one(t, view::Role::RadioGroup, "Given group", "group label")
+  p_one(t, view::Role::Radio, "In off group", "group disabled given", disabled=true)
+  p_one(t, view::Role::RadioGroup, "Group one", "group label_by")
+  p_one(t, view::Role::Radio, "Given item", "item disabled given", disabled=true)
+  p_one(t, view::Role::Radio, "Item one", "item disabled_by false", disabled=false)
+  let (gx, gy, _, _) = sem_rect(t, view::Role::Radio, "Given item")
+  debug_assert(edged(t, gx + 1.0, gy + 8.0, p.destructive), "item invalid given")
+  let (ix, iy, _, _) = sem_rect(t, view::Role::Radio, "Item one")
+  debug_assert(!edged(t, ix + 1.0, iy + 8.0, p.destructive), "item invalid_by false")
+  press_words(t, "Tied radio")
+  p_one(t, view::Role::Radio, "Tied item", "id: its label chooses it", checked=view::Check::On)
+  gname.set("Group two")
+  iname.set("Item two")
+  ioff.set(true)
+  ibad.set(true)
+  shadcn_parts::run_ms(t, 400.0)
+  p_one(t, view::Role::RadioGroup, "Group two", "group label_by followed")
+  p_one(t, view::Role::Radio, "Item two", "item label_by and disabled_by followed", disabled=true)
+  debug_assert(edged(t, ix + 1.0, iy + 8.0, p.destructive), "item invalid_by followed")
+  t.dispose()
+}
+
+test "slider_props" {
+  let name = signals::signal("Slide one")
+  let id = ControlId::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={24.0} width={400.0}>
+        <Slider label_by=>{ name.get() } default_value={[30.0]} min={10.0} max={50.0} step={5.0} />
+        <Slider label="Given off" default_value={[30.0]} disabled />
+        <Label text="Tied slider" for_={id} />
+        <Slider label="Tied" default_value={[30.0]} id={id} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  match t.try_get(view::Role::Slider, label="Slide one") {
+    Ok(n) =>
+    match n.range {
+      Some(r) => debug_assert(r.0 == 10.0 && r.2 == 50.0, "min and max: \{r.0} \{r.2}")
+      None => debug_assert(false, "no range")
+    }
+    Err(e) => debug_assert(false, e)
+  }
+  p_one(t, view::Role::Slider, "Given off", "disabled given", disabled=true)
+  press_words(t, "Tied slider")
+  match t.try_get(view::Role::Slider, label="Tied") {
+    Ok(n) => debug_assert(n.focused, "id: its label gives it the keys")
+    Err(e) => debug_assert(false, e)
+  }
+  name.set("Slide two")
+  shadcn_parts::run_ms(t, 400.0)
+  p_one(t, view::Role::Slider, "Slide two", "label_by followed")
+  t.dispose()
+}
+
+test "textarea_props" {
+  let ph = signals::signal("Hint one")
+  let name = signals::signal("Area one")
+  let bad = signals::signal(false)
+  let got : Array[String] = []
+  let id = ControlId::new()
+  let f = ui::Field::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={400.0}>
+        <Textarea field={f} label_by=>{ name.get() } placeholder_by=>{ ph.get() } invalid_by=>{ bad.get() } on_value_change={fn(s : String) -> Unit { got.push(s) }} />
+        <Textarea label="Area given" placeholder="Hint given" />
+        <Label text="Tied area" for_={id} />
+        <Textarea label="Tied" id={id} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  p_one(t, view::Role::TextField, "Area given", "label given")
+  p_one(t, view::Role::TextField, "Area one", "label_by")
+  debug_assert(p_drawn(t, "Hint given") && p_drawn(t, "Hint one"), "placeholder and placeholder_by drawn")
+  let (ax, ay, _, _) = sem_rect(t, view::Role::TextField, "Area one")
+  debug_assert(!edged(t, ax + 1.0, ay + 8.0, p.destructive), "invalid_by false")
+  f.focus()
+  t.frame()
+  t.type_text("hey")
+  t.frame()
+  debug_assert(got.length() > 0 && got[got.length() - 1] == "hey", "on_value_change told: \{got.length()}")
+  press_words(t, "Tied area")
+  match t.try_get(view::Role::TextField, label="Tied") {
+    Ok(n) => debug_assert(n.focused, "id: its label gives it the keys")
+    Err(e) => debug_assert(false, e)
+  }
+  name.set("Area two")
+  ph.set("Hint two")
+  bad.set(true)
+  f.set("")
+  shadcn_parts::run_ms(t, 400.0)
+  // (its name as made: Invar's `ui::field` takes `label` once, docs/invar-gaps.md)
+  p_one(t, view::Role::TextField, "Area one", "label_by as made")
+  debug_assert(p_drawn(t, "Hint two"), "placeholder_by followed")
+  debug_assert(edged(t, ax + 1.0, ay + 8.0, p.destructive), "invalid_by followed")
+  t.dispose()
+}
+
+test "field_props" {
+  let set_name = signals::signal("Set one")
+  let legend = signals::signal("Legend one")
+  let off = signals::signal(false)
+  let bad = signals::signal(false)
+  let label = signals::signal("Label one")
+  let title = signals::signal("Title one")
+  let desc = signals::signal("Desc one")
+  let id = ControlId::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={400.0}>
+        <FieldSet label="Set given" disabled>
+          <FieldLegend text="Small legend" variant={.Label} />
+          <Checkbox label="In off set" />
+        </FieldSet>
+        <FieldSet label_by=>{ set_name.get() }>
+          <FieldLegend text_by=>{ legend.get() } />
+          <Field disabled_by=>{ off.get() } invalid_by=>{ bad.get() }>
+            <FieldLabel text_by=>{ label.get() } />
+            <FieldTitle text_by=>{ title.get() } />
+            <FieldDescription text_by=>{ desc.get() } />
+          </Field>
+          <Field disabled invalid>
+            <FieldLabel text="Off label" />
+          </Field>
+          <Field for_={id}>
+            <FieldLabel text="For label" />
+          </Field>
+          <Checkbox label="Tied" id={id} />
+        </FieldSet>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  p_one(t, view::Role::Group, "Set given", "set label")
+  p_one(t, view::Role::Checkbox, "In off set", "set disabled given", disabled=true)
+  p_one(t, view::Role::Group, "Set one", "set label_by")
+  match (shadcn_parts::words_node(t, "Small legend"), shadcn_parts::words_node(t, "Legend one")) {
+    (Some(a), Some(b)) => debug_assert(a.words_look.size == 14.0 && b.words_look.size == 16.0, "variant label: text-sm; legend: text-base")
+    _ => debug_assert(false, "no legends")
+  }
+  debug_assert(alpha_of(t, "Off label") == 0.5, "field disabled given: its label at half")
+  match shadcn_parts::words_node(t, "Off label") {
+    Some(d) => debug_assert(d.ink == p.destructive, "field invalid given: destructive words")
+    None => ()
+  }
+  debug_assert(alpha_of(t, "Label one") == 1.0, "disabled_by false")
+  press_words(t, "For label")
+  p_one(t, view::Role::Checkbox, "Tied", "for_: the field's label turns the control given", checked=view::Check::On)
+  set_name.set("Set two")
+  legend.set("Legend two")
+  off.set(true)
+  bad.set(true)
+  label.set("Label two")
+  title.set("Title two")
+  desc.set("Desc two")
+  shadcn_parts::run_ms(t, 400.0)
+  p_one(t, view::Role::Group, "Set two", "set label_by followed")
+  debug_assert(p_drawn(t, "Legend two") && p_drawn(t, "Label two") && p_drawn(t, "Title two") && p_drawn(t, "Desc two"), "text_by followed: legend, label, title, description")
+  debug_assert(alpha_of(t, "Label two") == 0.5, "disabled_by followed")
+  match shadcn_parts::words_node(t, "Label two") {
+    Some(d) => debug_assert(d.ink == p.destructive, "invalid_by followed")
+    None => ()
+  }
+  t.dispose()
+}
+
+test "input_group_part_props" {
+  let bname = signals::signal("Btn one")
+  let boff = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={400.0}>
+        <InputGroup>
+          <InputGroupInput placeholder="Plain" />
+          <InputGroupAddon align={.InlineEnd}>
+            <InputGroupText>
+              <shadcn_parts::Icon name="info" />
+            </InputGroupText>
+            <InputGroupButton label_by=>{ bname.get() } disabled_by=>{ boff.get() } />
+            <InputGroupButton label="Off btn" disabled />
+            <InputGroupButton label="Round" icon="x" size={.IconXs} round />
+            <InputGroupButton label="Held">
+              <shadcn_parts::Icon name="search" />
+            </InputGroupButton>
+          </InputGroupAddon>
+        </InputGroup>
+        <InputGroup>
+          <InputGroupInput placeholder="Pushed" />
+          <InputGroupAddon align={.BlockEnd}>
+            <InputGroupText text="Left" />
+            <InputGroupText text="Right" push />
+          </InputGroupAddon>
+        </InputGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, h=400.0)
+  let icons = fn() -> Int {
+    let mut n = 0
+    for d in t.drawn() {
+      if d.shapes.length() > 0 {
+        n = n + 1
+      }
+    }
+    n
+  }
+  // The info icon in the text, the x of the round button, the search icon held: three.
+  debug_assert(icons() == 3, "children of InputGroupText and InputGroupButton, and icon: \{icons()}")
+  p_one(t, view::Role::Button, "Btn one", "button label_by", disabled=false)
+  p_one(t, view::Role::Button, "Off btn", "button disabled given", disabled=true)
+  let (rx, ry, rw, rh) = sem_rect(t, view::Role::Button, "Round")
+  debug_assert(view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.radius * 2.0 >= rh && (d.x - rx).abs() < 1.0 && (d.w - rw).abs() < 1.0 && (d.y - ry).abs() < 1.0 }), "round: rounded-full")
+  match (shadcn_parts::words_node(t, "Left"), shadcn_parts::words_node(t, "Right")) {
+    (Some(l), Some(r)) => debug_assert(r.x + r.w >= 24.0 + 352.0 - 1.0 - 12.0 - 0.5 && r.x > l.x + l.w + 100.0, "push: ml-auto, to the far end: \{r.x}")
+    _ => debug_assert(false, "no texts")
+  }
+  bname.set("Btn two")
+  boff.set(true)
+  shadcn_parts::run_ms(t, 400.0)
+  p_one(t, view::Role::Button, "Btn two", "button label_by and disabled_by followed", disabled=true)
+  t.dispose()
+}
+
+test "input_group_control_props" {
+  let iname = signals::signal("In one")
+  let iph = signals::signal("In hint one")
+  let ioff = signals::signal(false)
+  let ibad = signals::signal(false)
+  let aname = signals::signal("Ar one")
+  let aph = signals::signal("Ar hint one")
+  let aoff = signals::signal(false)
+  let abad = signals::signal(false)
+  let typed : Array[String] = []
+  let sent : Array[String] = []
+  let atyped : Array[String] = []
+  let fi = ui::Field::new()
+  let fa = ui::Field::new()
+  let iid = ControlId::new()
+  let aid = ControlId::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={400.0}>
+        <InputGroup>
+          <InputGroupInput field={fi} label_by=>{ iname.get() } placeholder_by=>{ iph.get() } disabled_by=>{ ioff.get() } invalid_by=>{ ibad.get() } on_value_change={fn(s : String) -> Unit { typed.push(s) }} on_submit={fn(s : String) -> Unit { sent.push(s) }} />
+        </InputGroup>
+        <InputGroup>
+          <InputGroupInput label="In given" default_value="seed in" type_={.Password} disabled invalid />
+        </InputGroup>
+        <InputGroup>
+          <InputGroupInput label="In seeded" default_value="seed two" />
+        </InputGroup>
+        <Label text="Tied input" for_={iid} />
+        <InputGroup>
+          <InputGroupInput label="Tied in" id={iid} />
+        </InputGroup>
+        <InputGroup>
+          <InputGroupTextarea field={fa} label_by=>{ aname.get() } placeholder_by=>{ aph.get() } disabled_by=>{ aoff.get() } invalid_by=>{ abad.get() } on_value_change={fn(s : String) -> Unit { atyped.push(s) }} />
+        </InputGroup>
+        <InputGroup>
+          <InputGroupTextarea label="Ar given" default_value="seed area" disabled invalid />
+        </InputGroup>
+        <Label text="Tied area" for_={aid} />
+        <InputGroup>
+          <InputGroupTextarea label="Tied ar" id={aid} />
+        </InputGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, h=700.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let group_edge = fn(role : view::Role, name : String) -> Int64 {
+    let (x, y, _, _) = sem_rect(t, role, name)
+    let mut e = -1L
+    for d in t.drawn() {
+      if d.radius == 10.0 && d.edge.0 == 1.0 && d.w == 352.0 && d.y <= y + 1.0 && d.y + d.h >= y && d.x <= x {
+        e = d.edge.1
+      }
+    }
+    e
+  }
+  p_one(t, view::Role::TextField, "In one", "input label_by", disabled=false)
+  p_one(t, view::Role::TextField, "In given", "input label and disabled given", disabled=true)
+  p_one(t, view::Role::TextField, "Ar one", "textarea label_by", disabled=false)
+  p_one(t, view::Role::TextField, "Ar given", "textarea label and disabled given", disabled=true)
+  debug_assert(p_drawn(t, "In hint one") && p_drawn(t, "Ar hint one"), "placeholder_by drawn")
+  let value_of = fn(name : String) -> String {
+    match t.try_get(view::Role::TextField, label=name) {
+      Ok(n) => n.value
+      Err(e) => e
+    }
+  }
+  debug_assert(value_of("Ar given") == "seed area", "default_value: \{value_of("Ar given")}")
+  debug_assert(value_of("In seeded") == "seed two", "input default_value: \{value_of("In seeded")}")
+  debug_assert(value_of("In given") == "", "type password: its words not said: \{value_of("In given")}")
+  debug_assert(group_edge(view::Role::TextField, "In given") == p.destructive && group_edge(view::Role::TextField, "Ar given") == p.destructive, "invalid given: the group's edge")
+  debug_assert(group_edge(view::Role::TextField, "In one") == p.input && group_edge(view::Role::TextField, "Ar one") == p.input, "invalid_by false")
+  fi.focus()
+  t.frame()
+  t.type_text("abc")
+  t.key(ui::key_code_enter)
+  t.frame()
+  debug_assert(typed.length() > 0 && typed[typed.length() - 1] == "abc" && sent == ["abc"], "on_value_change and on_submit: \{typed.length()} \{sent.length()}")
+  fi.let_go()
+  fa.focus()
+  t.frame()
+  t.type_text("xyz")
+  t.frame()
+  debug_assert(atyped.length() > 0 && atyped[atyped.length() - 1] == "xyz", "textarea on_value_change")
+  fa.let_go()
+  t.frame()
+  press_words(t, "Tied input")
+  match t.try_get(view::Role::TextField, label="Tied in") {
+    Ok(n) => debug_assert(n.focused, "input id: its label")
+    Err(e) => debug_assert(false, e)
+  }
+  press_words(t, "Tied area")
+  match t.try_get(view::Role::TextField, label="Tied ar") {
+    Ok(n) => debug_assert(n.focused, "textarea id: its label")
+    Err(e) => debug_assert(false, e)
+  }
+  iname.set("In two")
+  iph.set("In hint two")
+  ioff.set(true)
+  ibad.set(true)
+  aname.set("Ar two")
+  aph.set("Ar hint two")
+  aoff.set(true)
+  abad.set(true)
+  fi.set("")
+  fa.set("")
+  shadcn_parts::run_ms(t, 400.0)
+  // (their names as made: Invar's `ui::field` takes `label` once, docs/invar-gaps.md)
+  p_one(t, view::Role::TextField, "In one", "input disabled_by followed", disabled=true)
+  p_one(t, view::Role::TextField, "Ar one", "textarea disabled_by followed", disabled=true)
+  debug_assert(p_drawn(t, "In hint two") && p_drawn(t, "Ar hint two"), "placeholder_by followed")
+  debug_assert(group_edge(view::Role::TextField, "In one") == p.destructive && group_edge(view::Role::TextField, "Ar one") == p.destructive, "invalid_by followed")
+  t.dispose()
+}
+
+test "otp_and_native_select_props" {
+  let oname = signals::signal("Code one")
+  let sbad = signals::signal(false)
+  let nname = signals::signal("Pick one")
+  let nbad = signals::signal(false)
+  let picked = signals::signal("b")
+  let oid = ControlId::new()
+  let nid = ControlId::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={400.0}>
+        <InputOTP max_length={2} label_by=>{ oname.get() } pattern={.DigitsAndChars}>
+          <InputOTPGroup>
+            <InputOTPSlot index={0} invalid_by=>{ sbad.get() } />
+            <InputOTPSlot index={1} />
+          </InputOTPGroup>
+        </InputOTP>
+        <InputOTP max_length={2} label="Code given" disabled>
+          <InputOTPGroup><InputOTPSlot index={0} /><InputOTPSlot index={1} /></InputOTPGroup>
+        </InputOTP>
+        <Label text="Tied code" for_={oid} />
+        <InputOTP max_length={2} label="Tied otp" id={oid}>
+          <InputOTPGroup><InputOTPSlot index={0} /><InputOTPSlot index={1} /></InputOTPGroup>
+        </InputOTP>
+        <NativeSelect label_by=>{ nname.get() } invalid_by=>{ nbad.get() } value_by=>{ picked.get() }>
+          <NativeSelectOption value="a" text="Apple" />
+          <NativeSelectOption value="b" text="Banana" />
+          <NativeSelectOption value="c" text="Cherry" disabled />
+        </NativeSelect>
+        <NativeSelect label="Pick given" default_value="c" disabled invalid>
+          <NativeSelectOption value="a" text="Ant" />
+          <NativeSelectOption value="c" text="Cat" />
+        </NativeSelect>
+        <Label text="Tied pick" for_={nid} />
+        <NativeSelect label="Tied select" id={nid}>
+          <NativeSelectOption value="a" text="Axe" />
+        </NativeSelect>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, h=700.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  p_one(t, view::Role::TextField, "Code one", "otp label_by")
+  p_one(t, view::Role::TextField, "Code given", "otp disabled given", disabled=true)
+  // pattern: letters taken.
+  t.click(view::Role::TextField, label="Code one")
+  t.frame()
+  t.type_text("a")
+  t.frame()
+  debug_assert(shadcn_parts::words_node(t, "a") is Some(_), "pattern DigitsAndChars: a letter taken")
+  press_words(t, "Tied code")
+  match t.try_get(view::Role::TextField, label="Tied otp") {
+    Ok(n) => debug_assert(n.focused, "otp id: its label")
+    Err(e) => debug_assert(false, e)
+  }
+  let slot_edge_bad = fn() -> Bool { view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.h == 32.0 && d.w <= 33.0 && d.edge.1 == p.destructive }) }
+  debug_assert(!slot_edge_bad(), "slot invalid_by false")
+  p_one(t, view::Role::Combobox, "Pick one", "select label_by")
+  p_one(t, view::Role::Combobox, "Pick given", "select disabled given", disabled=true)
+  debug_assert(p_drawn(t, "Banana") && p_drawn(t, "Cat"), "value_by and default_value shown")
+  let sel_edge = fn(name : String) -> Int64 {
+    let (x, y, w, _) = sem_rect(t, view::Role::Combobox, name)
+    let mut e = -1L
+    for d in t.drawn() {
+      if d.edge.0 == 1.0 && (d.x - x).abs() < 1.0 && (d.y - y).abs() < 1.0 && (d.w - w).abs() < 1.0 {
+        e = d.edge.1
+      }
+    }
+    e
+  }
+  debug_assert(sel_edge("Pick given") == p.destructive && sel_edge("Pick one") == p.input, "invalid given; invalid_by false")
+  press_words(t, "Tied pick")
+  match t.try_get(view::Role::Combobox, label="Tied select") {
+    Ok(n) => debug_assert(n.focused, "select id: its label")
+    Err(e) => debug_assert(false, e)
+  }
+  // The disabled option is not offered to the keys: from Banana, ↓ skips Cherry.
+  t.click(view::Role::Combobox, label="Pick one")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(t.all(view::Role::Option, label="Cherry", disabled=true).length() == 1, "option disabled\n\{t.semantics_dump()}")
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 300.0)
+  oname.set("Code two")
+  sbad.set(true)
+  nname.set("Pick two")
+  nbad.set(true)
+  picked.set("a")
+  shadcn_parts::run_ms(t, 300.0)
+  // (its name as made: Invar's `ui::field` takes `label` once, docs/invar-gaps.md)
+  p_one(t, view::Role::TextField, "Code one", "otp label_by as made")
+  debug_assert(slot_edge_bad(), "slot invalid_by followed")
+  p_one(t, view::Role::Combobox, "Pick two", "select label_by followed")
+  debug_assert(sel_edge("Pick two") == p.destructive, "select invalid_by followed")
+  debug_assert(p_drawn(t, "Apple"), "value_by followed")
+  t.dispose()
+}
+
+test "props_given_by_getters_made_again_and_controlled_values" {
+  let normal = signals::signal(false)
+  let small = signals::signal(false)
+  let group = signals::signal("Fruits")
+  let opt = signals::signal("Apple")
+  let opt_off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={400.0}>
+        <Label text="Weight" font_normal_by=>{ normal.get() } />
+        <FieldSet>
+          <FieldLegend text="Kind" variant_by=>{ if small.get() { .Label } else { .Legend } } />
+          <FieldLabel text="Card weight" font_normal_by=>{ normal.get() } />
+        </FieldSet>
+        <Checkbox label="Held on" checked />
+        <Switch label="Held off" checked={false} />
+        <RadioGroup label="Held radio" value="b">
+          <RadioGroupItem value="a" label="RA" />
+          <RadioGroupItem value="b" label="RB" />
+        </RadioGroup>
+        <Slider label="Held slide" value={[70.0]} />
+        <FieldError errors={["First wrong.", "First wrong.", "Second wrong."]} />
+        <NativeSelect label="Fruit" value="x">
+          <NativeSelectOptGroup label_by=>{ group.get() }>
+            <NativeSelectOption value="x" text_by=>{ opt.get() } disabled_by=>{ opt_off.get() } />
+            <NativeSelectOption value="y" text="Pear" />
+          </NativeSelectOptGroup>
+          <NativeSelectOptGroup label="Berries">
+            <NativeSelectOption value="z" text="Fig" />
+          </NativeSelectOptGroup>
+        </NativeSelect>
+        <InputOTP max_length={2} label="Held code" value="7">
+          <InputOTPGroup><InputOTPSlot index={0} /><InputOTPSlot index={1} /></InputOTPGroup>
+        </InputOTP>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, h=800.0)
+  let weight = fn(w : String) -> Int {
+    match shadcn_parts::words_node(t, w) {
+      Some(d) => d.words_look.weight
+      None => -1
+    }
+  }
+  let size = fn(w : String) -> Double {
+    match shadcn_parts::words_node(t, w) {
+      Some(d) => d.words_look.size
+      None => -1.0
+    }
+  }
+  debug_assert(weight("Weight") == 500 && weight("Card weight") == 500 && size("Kind") == 16.0, "medium, legend text-base")
+  normal.set(true)
+  small.set(true)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(weight("Weight") == 400 && weight("Card weight") == 400, "font_normal_by: 400: \{weight("Weight")} \{weight("Card weight")}")
+  debug_assert(size("Kind") == 14.0, "variant_by label: text-sm: \{size("Kind")}")
+  // Controlled by plain values: what the caller says holds against a press.
+  t.click(view::Role::Checkbox, label="Held on")
+  t.click(view::Role::Switch, label="Held off")
+  t.click(view::Role::Radio, label="RA")
+  shadcn_parts::run_ms(t, 200.0)
+  p_one(t, view::Role::Checkbox, "Held on", "checked given: on, kept", checked=view::Check::On)
+  p_one(t, view::Role::Switch, "Held off", "checked given false: off, kept", checked=view::Check::Off)
+  p_one(t, view::Role::Radio, "RB", "value given: b, kept", checked=view::Check::On)
+  match t.try_get(view::Role::Slider, label="Held slide") {
+    Ok(n) =>
+    match n.range {
+      Some(r) => debug_assert(r.1 == 70.0, "value given: 70: \{r.1}")
+      None => debug_assert(false, "no range")
+    }
+    Err(e) => debug_assert(false, e)
+  }
+  debug_assert(p_drawn(t, "First wrong.") && p_drawn(t, "Second wrong."), "errors given: a list of both, once each")
+  debug_assert(p_drawn(t, "Apple"), "value given shows its option's words")
+  opt.set("Apricot")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(p_drawn(t, "Apricot"), "option text_by followed")
+  t.click(view::Role::Combobox, label="Fruit")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(p_drawn(t, "Fruits") && shadcn_parts::words_node(t, "Berries") is Some(_), "group label_by and label drawn in the menu")
+  group.set("Fruit kinds")
+  opt_off.set(true)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(p_drawn(t, "Fruit kinds"), "group label_by followed")
+  debug_assert(t.all(view::Role::Option, label="Apricot", disabled=true).length() == 1, "option disabled_by followed\n\{t.semantics_dump()}")
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 300.0)
+  match t.try_get(view::Role::TextField, label="Held code") {
+    Ok(n) => debug_assert(n.value == "7", "otp value given: \{n.value}")
+    Err(e) => debug_assert(false, e)
+  }
+  t.dispose()
+}

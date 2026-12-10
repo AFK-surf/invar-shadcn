@@ -1,0 +1,126 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn natives(root : view::View, dark : Bool, value : signals::Signal[String], off : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Row pad={24.0} gap={16.0}>
+      <NativeSelect label="Fruit" value_by=>{ value.get() } on_value_change={fn(v : String) -> Unit { value.set(v) }} disabled_by=>{ off.get() }>
+        <NativeSelectOption value="" text="Select a fruit" />
+        <NativeSelectOption value="apple" text="Apple" />
+        <NativeSelectOption value="banana" text="Banana" />
+        <NativeSelectOption value="grapes" text="Grapes" disabled />
+      </NativeSelect>
+      <NativeSelect label="Small" size={.Sm}>
+        <NativeSelectOption value="" text="Select a fruit" />
+      </NativeSelect>
+      <NativeSelect label="Bad" invalid>
+        <NativeSelectOption value="" text="Error state" />
+      </NativeSelect>
+      <NativeSelect label="Food">
+        <NativeSelectOption value="" text="Select a food" />
+        <NativeSelectOptGroup label="Fruits">
+          <NativeSelectOption value="apple" text="Apple" />
+        </NativeSelectOptGroup>
+        <NativeSelectOptGroup label="Vegetables">
+          <NativeSelectOption value="carrot" text="Carrot" />
+        </NativeSelectOptGroup>
+      </NativeSelect>
+    </ui::Row>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn box_named(t : ui::Tester, name : String) -> view::Drawn {
+  shadcn_parts::need(t, name, role=view::Role::Combobox)
+}
+
+test "native_select_measures_paint_and_pass_craft" {
+  for dark in [false, true] {
+    let value = signals::signal("")
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { natives(root, dark, value, off) }, w=480.0, h=480.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let b = box_named(t, "Fruit")
+    debug_assert(b.h == 32.0 && b.radius == 10.0 && b.edge == (1.0, p.input), "h-8 rounded-lg border-input")
+    let widest = shadcn_parts::text_w("Select a fruit", shadcn_tokens::ShadcnTokens::new().scale.text_sm)
+    debug_assert(menu_list_width(82.3) == 83.0 && menu_list_width(83.0) == 83.0, "a menu list's words rounded up to a whole point")
+    debug_assert(b.w == widest.ceil() + 10.0 + 32.0 + 2.0, "w-fit: the widest option, pl-2.5 pr-8: \{b.w}")
+    match shadcn_parts::words_node(t, "Select a fruit") {
+      Some(w) => debug_assert(w.ink == p.foreground && w.x == b.x + 11.0, "the first option shown, in the foreground")
+      None => debug_assert(false, "no words")
+    }
+    let mut chev = false
+    for d in t.drawn() {
+      if d.shapes.length() > 0 && d.w == 16.0 && d.x + d.w == b.x + b.w - 10.0 && d.y == b.y + 8.0 {
+        chev = true
+      }
+    }
+    debug_assert(chev, "the chevron size-4 at right-2.5, centred\n\{shadcn_parts::dump(t)}")
+    let sm = box_named(t, "Small")
+    debug_assert(sm.h == 28.0 && sm.radius == 8.0, "sm: h-7 rounded-[min(radius-md,10px)]: \{sm.h} \{sm.radius}")
+    let bad = box_named(t, "Bad")
+    debug_assert(shadcn_parts::ring_on(t, bad) == Some((3.0, shadcn_tokens::alpha(p.destructive, if dark { 0.4 } else { 0.2 }))), "aria-invalid:ring-3")
+    shadcn_parts::assert_craft(t, "native selects dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "native_select_opens_chooses_and_disabled" {
+  let value = signals::signal("")
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { natives(root, false, value, off) }, w=480.0, h=480.0)
+  t.tab()
+  t.frame()
+  shadcn_parts::assert_craft(t, "native select focused")
+  t.key(ui::key_code_down)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::words_node(t, "Banana").is_some(), "↓ opens its options")
+  // Open on the option shown (the first), ↓ to Apple, Enter.
+  t.key(ui::key_code_down)
+  t.frame()
+  t.key(ui::key_enter)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(value.get() == "apple", "↓ Enter chooses Apple: \{value.get()}")
+  match shadcn_parts::words_node(t, "Apple") {
+    Some(w) => debug_assert(w.x == box_named(t, "Fruit").x + 11.0, "the box shows the choice")
+    None => debug_assert(false, "no choice shown")
+  }
+  off.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  t.key(ui::key_code_down)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::words_node(t, "Banana").is_none(), "disabled opens nothing")
+  debug_assert(shadcn_parts::group_alpha_over(t, box_named(t, "Fruit")) == 0.5, "has-[select:disabled]:opacity-50")
+  shadcn_parts::assert_craft(t, "native select disabled")
+  t.dispose()
+}
+
+test "native_select_shows_its_first_option_whatever_its_value_and_takes_its_label" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={400.0}>
+        <Field>
+          <FieldLabel text="Country" />
+          <NativeSelect label="Country">
+            <NativeSelectOption value="us" text="United States" />
+            <NativeSelectOption value="uk" text="United Kingdom" />
+          </NativeSelect>
+        </Field>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  debug_assert(shadcn_parts::words_node(t, "United States").is_some(), "no empty first option: the first is shown\n\{shadcn_parts::dump(t)}")
+  match shadcn_parts::words_node(t, "Country") {
+    Some(w) => {
+      t.press_at(w.x + 4.0, w.y + 4.0)
+      t.release(w.x + 4.0, w.y + 4.0)
+    }
+    None => debug_assert(false, "no label")
+  }
+  t.frame()
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  debug_assert(shadcn_parts::ring_on(t, box_named(t, "Country")) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))), "a press on its label gives it the keys")
+  t.dispose()
+}

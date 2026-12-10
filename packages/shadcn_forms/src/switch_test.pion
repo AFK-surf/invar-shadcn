@@ -1,0 +1,140 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn switches(root : view::View, dark : Bool, reduced : Bool, on : signals::Signal[Bool], off : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} reduced_motion={reduced} ground>
+    <ui::Col pad={24.0} gap={20.0} width={400.0}>
+      <Field orientation={.Horizontal}>
+        <Switch label="Airplane" checked_by=>{ on.get() } on_checked_change={fn(b : Bool) -> Unit { on.set(b) }} disabled_by=>{ off.get() } />
+        <FieldLabel text="Airplane Mode" />
+      </Field>
+      <Switch label="Bluetooth" default_checked />
+      <Switch label="Small" size={.Sm} />
+      <Switch label="Small on" size={.Sm} default_checked />
+      <Switch label="Invalid" invalid />
+      <Switch label="Off" disabled />
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn sw(t : ui::Tester, name : String) -> view::Drawn {
+  shadcn_parts::need(t, name, role=view::Role::Switch)
+}
+
+/// The thumb inside `s`: the round node of its height less two points.
+fn thumb(t : ui::Tester, s : view::Drawn) -> view::Drawn {
+  for d in t.drawn() {
+    if d.ground != 0L && d.w < s.w && d.w == d.h && d.radius == d.w / 2.0 && d.y > s.y && d.y < s.y + s.h {
+      return d
+    }
+  }
+  debug_assert(false, "no thumb\n\{shadcn_parts::dump(t)}")
+  s
+}
+
+test "switch_sizes_paint_and_pass_craft" {
+  for dark in [false, true] {
+    let on = signals::signal(false)
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { switches(root, dark, false, on, off) })
+    shadcn_parts::run_ms(t, 200.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let a = sw(t, "Airplane")
+    debug_assert(a.w == 32.0 && (a.h - 18.4).abs() < 0.001 && (a.radius - 9.2).abs() < 0.001, "h-[18.4px] w-[32px] rounded-full: \{a.w}x\{a.h}")
+    debug_assert(a.ground == (if dark { shadcn_tokens::alpha(p.input, 0.8) } else { p.input }), "data-unchecked:bg-input (dark /80)")
+    let ta = thumb(t, a)
+    debug_assert(ta.w == 16.0 && ta.x == a.x + 1.0 && (ta.y - (a.y + 1.2)).abs() < 0.001, "size-4 at the left, centred: \{ta.x - a.x},\{ta.y - a.y}")
+    debug_assert(ta.ground == (if dark { p.foreground } else { p.background }), "thumb: bg-background (dark unchecked: foreground)")
+    let b = sw(t, "Bluetooth")
+    let tb = thumb(t, b)
+    debug_assert(b.ground == p.primary, "checked: bg-primary")
+    debug_assert(tb.x == b.x + 15.0, "checked: translate-x-[calc(100%-2px)]: \{tb.x - b.x}")
+    debug_assert(tb.ground == (if dark { p.primary_foreground } else { p.background }), "dark checked thumb: primary-foreground")
+    let s = sw(t, "Small")
+    debug_assert(s.w == 24.0 && s.h == 14.0 && thumb(t, s).w == 12.0, "sm: 24 x 14, size-3")
+    let so = sw(t, "Small on")
+    debug_assert(thumb(t, so).x == so.x + 11.0, "sm checked: 10 along: \{thumb(t, so).x - so.x}")
+    let bad = sw(t, "Invalid")
+    debug_assert(bad.edge.1 == (if dark { shadcn_tokens::alpha(p.destructive, 0.5) } else { p.destructive }), "aria-invalid:border-destructive")
+    debug_assert(shadcn_parts::ring_on(t, bad) == Some((3.0, shadcn_tokens::alpha(p.destructive, if dark { 0.4 } else { 0.2 }))), "aria-invalid:ring-3")
+    debug_assert(shadcn_parts::group_alpha_over(t, sw(t, "Off")) == 0.5, "disabled: opacity-50")
+    shadcn_parts::assert_craft(t, "switches dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "switch_pointer_keys_label_and_disabled" {
+  let on = signals::signal(false)
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { switches(root, false, false, on, off) })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  t.click(view::Role::Switch, label="Airplane")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(on.get() && sw(t, "Airplane").ground == p.primary, "a press turns it on")
+  debug_assert(shadcn_parts::ring_on(t, sw(t, "Airplane")).is_none(), "no ring after a pointer press")
+  match shadcn_parts::words_node(t, "Airplane Mode") {
+    Some(w) => {
+      t.press_at(w.x + 10.0, w.y + 6.0)
+      t.release(w.x + 10.0, w.y + 6.0)
+    }
+    None => debug_assert(false, "no label")
+  }
+  t.frame()
+  debug_assert(!on.get(), "its label turns it off")
+  t.tab()
+  shadcn_parts::run_ms(t, 200.0)
+  let a = sw(t, "Airplane")
+  debug_assert(shadcn_parts::ring_on(t, a) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))) && a.edge.1 == p.ring, "focus-visible: ring-3 ring/50 border-ring")
+  shadcn_parts::assert_craft(t, "switch focused")
+  t.key(ui::key_enter)
+  t.frame()
+  debug_assert(on.get(), "Enter turns a switch")
+  t.key(ui::key_space)
+  t.frame()
+  debug_assert(!on.get(), "Space turns it back")
+  off.set(true)
+  shadcn_parts::run_ms(t, 200.0)
+  t.key(ui::key_space)
+  t.press_at(a.x + 8.0, a.y + 8.0)
+  t.release(a.x + 8.0, a.y + 8.0)
+  t.frame()
+  debug_assert(!on.get(), "disabled: nothing turns it")
+  match shadcn_parts::words_node(t, "Airplane Mode") {
+    Some(w) => debug_assert(shadcn_parts::group_alpha_over(t, w) == 0.5, "peer-disabled: its label at half")
+    None => ()
+  }
+  shadcn_parts::assert_craft(t, "switch disabled")
+  t.dispose()
+}
+
+test "switch_thumb_slides_frame_by_frame_both_ways" {
+  for reduced in [false, true] {
+    let on = signals::signal(false)
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { switches(root, false, reduced, on, off) })
+    let a = sw(t, "Airplane")
+    for way in [true, false] {
+      on.set(way)
+      let xs : Array[Double] = []
+      for _i in 0..<14 {
+        t.frame(ms=16.0)
+        xs.push(thumb(t, sw(t, "Airplane")).x - a.x)
+      }
+      let last = xs[xs.length() - 1]
+      debug_assert(last == (if way { 15.0 } else { 1.0 }), "settles in 150 ms: \{last} reduced=\{reduced} \{xs[0]} \{xs[3]} ground=\{sw(t, "Airplane").ground}")
+      if reduced {
+        debug_assert(xs[0] == last, "reduced motion: there at once")
+      } else {
+        debug_assert(xs[0] != last, "it slides")
+        for i in 1..<xs.length() {
+          debug_assert((xs[i] - xs[i - 1]).abs() <= 4.0, "no jump at frame \{i}: \{xs[i - 1]} -> \{xs[i]}")
+          debug_assert(if way { xs[i] >= xs[i - 1] } else { xs[i] <= xs[i - 1] }, "one way only at \{i}")
+        }
+      }
+    }
+    t.dispose()
+  }
+}
