@@ -1,0 +1,167 @@
+// What a slot's `bind` hangs on the control's node holds while the slot's trigger is there (`TriggerSlot::there`): a
+// trigger made in another binds to the outermost trigger's node, which lives on when the inner trigger goes.
+
+import "signals"
+import "ui"
+import "view"
+
+test "a_hover_an_inner_trigger_binds_stops_as_the_inner_trigger_goes" {
+  let shown = signals::signal(true)
+  let hovered = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      trigger_node(
+        col,
+        TriggerSlot::new(on_press=fn() -> Unit { () }),
+        fn(o : view::View) -> Unit {
+          o.box(fn(w : view::View) -> Unit { w.width(120.0).height(36.0).words("Hover me") })
+          o.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+            let made : signals::Ref[Option[TriggerSlot]] = signals::ref_new(None)
+            let slot = TriggerSlot::new(bind=fn(v : view::View) -> Unit {
+              v.reacts(
+                fn() -> Bool {
+                  v.pointed() &&
+                  (match made.v {
+                    Some(m) => m.there()
+                    None => false
+                  })
+                },
+                fn(p : Bool) -> Unit { hovered.set(p) },
+                at_start=false,
+              )
+            })
+            made.v = Some(slot)
+            trigger_node(s, slot, fn(_i : view::View) -> Unit { () })
+          }, at_once=true)
+        },
+        label=fn() -> String { "Outer" },
+      )
+    })
+  })
+  t.frame()
+  let o = need(t, "Outer")
+  let hover = fn(on : Bool) -> Bool {
+    if on {
+      t.move_to(o.x + o.w * 0.5, o.y + o.h * 0.5)
+    } else {
+      t.move_to(1.0, 1.0)
+    }
+    run_ms(t, 50.0)
+    hovered.get()
+  }
+  debug_assert(hover(true) && !hover(false), "the inner trigger there: the hover it bound follows the pointer")
+  shown.set(false)
+  run_ms(t, 50.0)
+  debug_assert(!hover(true), "the inner trigger gone: its hover with it")
+  debug_assert(!hover(false), "away")
+  shown.set(true)
+  run_ms(t, 50.0)
+  debug_assert(hover(true), "made again: bound again")
+  t.dispose()
+}
+
+test "a_key_an_inner_trigger_binds_stops_as_the_inner_trigger_goes" {
+  // A handler hung on the control's node (a menu's ↓) is the node's, not the inner trigger's: it stays when the inner
+  // trigger goes, and acts only while its slot is there.
+  let shown = signals::signal(true)
+  let downs = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      trigger_node(
+        col,
+        TriggerSlot::new(on_press=fn() -> Unit { () }),
+        fn(o : view::View) -> Unit {
+          o.box(fn(w : view::View) -> Unit { w.width(120.0).height(36.0).words("Menu") })
+          o.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+            let made : signals::Ref[Option[TriggerSlot]] = signals::ref_new(None)
+            let slot = TriggerSlot::new(bind=fn(v : view::View) -> Unit {
+              v.on_focused_key(fn(k : view::Key) -> Bool {
+                let there = match made.v {
+                  Some(m) => m.there()
+                  None => false
+                }
+                if there && k.code == ui::key_code_down {
+                  downs.v = downs.v + 1
+                  return true
+                }
+                false
+              })
+            })
+            made.v = Some(slot)
+            trigger_node(s, slot, fn(_i : view::View) -> Unit { () })
+          }, at_once=true)
+        },
+        label=fn() -> String { "Outer" },
+      )
+    })
+  })
+  t.frame()
+  t.tab()
+  t.frame()
+  t.key(ui::key_code_down)
+  run_ms(t, 50.0)
+  debug_assert(downs.v == 1, "the inner trigger there: its key acts: \{downs.v}")
+  shown.set(false)
+  run_ms(t, 50.0)
+  t.key(ui::key_code_down)
+  run_ms(t, 50.0)
+  debug_assert(downs.v == 1, "the inner trigger gone: its key with it: \{downs.v}")
+  shown.set(true)
+  run_ms(t, 50.0)
+  t.key(ui::key_code_down)
+  run_ms(t, 50.0)
+  debug_assert(downs.v == 2, "made again: one key acting, the new one's: \{downs.v}")
+  t.dispose()
+}
+
+test "a_key_an_inner_trigger_binds_stops_as_the_inner_trigger_starts_leaving" {
+  // On its way out, the inner trigger is no longer there.
+  let shown = signals::signal(true)
+  let downs = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      trigger_node(
+        col,
+        TriggerSlot::new(on_press=fn() -> Unit { () }),
+        fn(o : view::View) -> Unit {
+          o.box(fn(w : view::View) -> Unit { w.width(120.0).height(36.0).words("Menu") })
+          o.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+            let made : signals::Ref[Option[TriggerSlot]] = signals::ref_new(None)
+            let slot = TriggerSlot::new(bind=fn(v : view::View) -> Unit {
+              v.on_focused_key(fn(k : view::Key) -> Bool {
+                let there = match made.v {
+                  Some(m) => m.there()
+                  None => false
+                }
+                if there && k.code == ui::key_code_down {
+                  downs.v = downs.v + 1
+                  return true
+                }
+                false
+              })
+            })
+            made.v = Some(slot)
+            trigger_node(s, slot, fn(_i : view::View) -> Unit { () })
+          }, leave=300.0)
+        },
+        label=fn() -> String { "Outer" },
+      )
+    })
+  })
+  t.frame()
+  t.tab()
+  t.frame()
+  t.key(ui::key_code_down)
+  run_ms(t, 50.0)
+  debug_assert(downs.v == 1, "the inner trigger there: its key acts: \{downs.v}")
+  view::transition(fn() { shown.set(false) })
+  t.frame(ms=16.0)
+  t.key(ui::key_code_down)
+  t.frame(ms=16.0)
+  debug_assert(downs.v == 1, "on its way out: its key no longer acts: \{downs.v}")
+  run_ms(t, 400.0)
+  t.dispose()
+}

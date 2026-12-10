@@ -21,7 +21,7 @@ struct DialogInfo {
   set_open : (Bool) -> Unit
   title : signals::Signal[String]
   description : signals::Signal[String]
-  trigger : signals::Ref[Option[view::View]]
+  trigger : signals::Ref[Option[(view::View, () -> Bool)]]
 }
 
 fn no_dialog() -> DialogInfo {
@@ -83,9 +83,19 @@ pub fn dialog_node(
 /// the trigger is.
 pub fn dialog_trigger_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
   let info = dialog_ctx.untracked(parent)
+  // (the control it gives the focus back to: while this trigger is there, as a trigger made in another lives on)
+  let made : signals::Ref[Option[shadcn_parts::TriggerSlot]] = signals::ref_new(None)
+  let there = fn() -> Bool {
+    match made.v {
+      Some(s) => s.there()
+      None => false
+    }
+  }
+  let slot = shadcn_parts::TriggerSlot::new(bind=fn(v : view::View) -> Unit { info.trigger.v = Some((v, there)) }, on_press=fn() -> Unit { (info.set_open)(true) }, expanded=info.open, haspopup=true)
+  made.v = Some(slot)
   shadcn_parts::trigger_node(
     parent,
-    shadcn_parts::TriggerSlot::new(bind=fn(v : view::View) -> Unit { info.trigger.v = Some(v) }, on_press=fn() -> Unit { (info.set_open)(true) }, expanded=info.open, haspopup=true),
+    slot,
     content,
     label=label,
     loc=loc,
@@ -164,7 +174,10 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
             }
           },
           description=fn() -> String { info.description.get() },
-          return_focus?=info.trigger.v,
+          return_focus?=match info.trigger.v {
+            Some((v, there)) => if signals::untracked(there) { Some(v) } else { None }
+            None => None
+          },
           loc=loc,
         )
       })

@@ -28,6 +28,8 @@ pub struct TriggerSlot {
   expanded : Option[() -> Bool]
   haspopup : Bool
   disabled : () -> Bool
+  made : signals::Ref[Option[view::View]]
+  told : signals::Signal[Int]
 }
 
 /// A slot: `bind` is given the trigger's node once it is made; `on_press` runs when it is pressed (after what it holds
@@ -35,7 +37,9 @@ pub struct TriggerSlot {
 /// a popup (a dialog, a menu, a popover: Radix's `aria-haspopup`), so what it holds is not nudged down as it is pressed
 /// (`active:not-aria-[haspopup]:translate-y-px`); `disabled`: while it says so, the trigger is disabled (read out
 /// disabled, out of the keys' way, pressing nothing), what it holds drawn so (Radix puts a disabled Collapsible's
-/// `disabled` on its trigger).
+/// `disabled` on its trigger). What `bind` hangs on the node it is given (a hover, a key, a context press, an anchor)
+/// holds while `there()` says so: in a trigger made in another, that node is the outermost trigger's, which lives on
+/// when this one goes.
 pub fn TriggerSlot::new(
   bind~ : (view::View) -> Unit = fn(_v : view::View) -> Unit { () },
   on_press? : () -> Unit,
@@ -43,7 +47,32 @@ pub fn TriggerSlot::new(
   haspopup~ : Bool = false,
   disabled~ : () -> Bool = fn() -> Bool { false },
 ) -> TriggerSlot {
-  TriggerSlot::{ bind, on_press, expanded, haspopup, disabled }
+  TriggerSlot::{ bind, on_press, expanded, haspopup, disabled, made: signals::ref_new(None), told: signals::signal(0) }
+}
+
+/// Whether the trigger made with this slot is there: made, not let go, not on its way out (followed). What `bind`
+/// hangs on the control's node acts only while it says so (the control outlives a trigger made in another).
+pub fn TriggerSlot::there(self : TriggerSlot) -> Bool {
+  self.told.get()
+  match self.made.v {
+    Some(b) => b.alive() && !b.leaving()
+    None => false
+  }
+}
+
+/// The slot's trigger is `b`, for as long as `b` lives.
+fn TriggerSlot::made_as(self : TriggerSlot, b : view::View) -> Unit {
+  self.made.v = Some(b)
+  self.told.set(self.told.untracked() + 1)
+  b.owns(fn() -> Unit {
+    match self.made.v {
+      Some(m) if m.id() == b.id() => {
+        self.made.v = None
+        self.told.set(self.told.untracked() + 1)
+      }
+      _ => ()
+    }
+  })
 }
 
 /// What a pressable part's look reads of it: hovered, held, the keys' focus shown, whether what it opens is open
@@ -293,6 +322,7 @@ pub fn trigger_node(parent : view::View, slot : TriggerSlot, content : (view::Vi
     Some(outer) =>
     return parent.box(loc=loc, fn(b : view::View) -> Unit {
       b.shrink(0.0)
+      slot.made_as(b)
       outer.join(Inner::{ node: b, slot, label })
       content(b)
       (slot.bind)(outer.node)
@@ -301,6 +331,7 @@ pub fn trigger_node(parent : view::View, slot : TriggerSlot, content : (view::Vi
   }
   parent.box(loc=loc, fn(b : view::View) -> Unit {
     b.shrink(0.0)
+    slot.made_as(b)
     let tr = Trigger::{ node: b, slot, state: signals::ref_new(None), held: [], inner: [], told: signals::signal(0) }
     let name = fn() -> String {
       let said = label()
