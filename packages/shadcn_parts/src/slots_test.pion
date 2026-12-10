@@ -11,10 +11,10 @@ test "holds_counts_marked_parts_as_they_come_and_go" {
   let seen = signals::ref_new(-1)
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     root.box(fn(holder : view::View) -> Unit {
-      let h = holds(holder, Kbd)
+      let h = holds(holder, slot_kbd)
       holder.reacts(fn() -> Int { h.count() }, fn(n : Int) -> Unit { seen.v = n })
-      holder.box(fn(k : view::View) -> Unit { mark(k, Kbd) })
-      holder.show(fn() -> Bool { shown.get() }, fn(k : view::View) -> Unit { mark(k, Kbd) })
+      holder.box(fn(k : view::View) -> Unit { mark(k, slot_kbd) })
+      holder.show(fn() -> Bool { shown.get() }, fn(k : view::View) -> Unit { mark(k, slot_kbd) })
     })
   })
   debug_assert(seen.v == 1, "one there as it is made: \{seen.v}")
@@ -33,20 +33,20 @@ test "the_nearest_ancestor_of_a_name_is_the_one" {
   let asked : Array[Bool] = []
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     root.box(fn(outer : view::View) -> Unit {
-      let o = holds(outer, Kbd)
+      let o = holds(outer, slot_kbd)
       outer.reacts(fn() -> Int { o.count() }, fn(n : Int) -> Unit { outer_n.v = n })
-      asked.push(in_slot(outer, TooltipContent))
-      slot(outer, TooltipContent)
+      asked.push(in_slot(outer, slot_tooltip_content))
+      slot(outer, slot_tooltip_content)
       outer.box(fn(inner : view::View) -> Unit {
-        let i = holds(inner, Kbd)
+        let i = holds(inner, slot_kbd)
         inner.reacts(fn() -> Int { i.count() }, fn(n : Int) -> Unit { inner_n.v = n })
         inner.box(fn(k : view::View) -> Unit {
-          mark(k, Kbd)
-          asked.push(in_slot(k, TooltipContent))
-          asked.push(in_slot(k, Card))
+          mark(k, slot_kbd)
+          asked.push(in_slot(k, slot_tooltip_content))
+          asked.push(in_slot(k, slot_card))
         })
       })
-      outer.box(fn(k : view::View) -> Unit { mark(k, Kbd) })
+      outer.box(fn(k : view::View) -> Unit { mark(k, slot_kbd) })
     })
   })
   debug_assert(inner_n.v == 1 && outer_n.v == 1, "each counts its own: inner \{inner_n.v}, outer \{outer_n.v}")
@@ -58,8 +58,8 @@ test "the_nearest_ancestor_of_a_name_is_the_one" {
 /// `has-data-[slot=kbd]:pr-1.5`).
 fn TipBox(parent : view::View, children? : (view::View) -> Unit) -> view::View {
   parent.box(fn(b : view::View) -> Unit {
-    slot(b, TooltipContent)
-    let keys = holds(b, Kbd)
+    slot(b, slot_tooltip_content)
+    let keys = holds(b, slot_kbd)
     b.row(true).padding(fn() -> (Double, Double, Double, Double) { (12.0, 6.0, if keys.any() { 6.0 } else { 12.0 }, 6.0) })
     match children {
       Some(c) => c(b)
@@ -70,9 +70,9 @@ fn TipBox(parent : view::View, children? : (view::View) -> Unit) -> view::View {
 
 fn KeyBox(parent : view::View) -> view::View {
   parent.box(fn(k : view::View) -> Unit {
-    mark(k, Kbd)
+    mark(k, slot_kbd)
     let p = shadcn_tokens::ShadcnTokens::new().palette
-    k.width(Some(20.0)).height(Some(20.0)).ground(if in_slot(k, TooltipContent) { shadcn_tokens::alpha(p.background, 0.2) } else { p.muted })
+    k.width(Some(20.0)).height(Some(20.0)).ground(if in_slot(k, slot_tooltip_content) { shadcn_tokens::alpha(p.background, 0.2) } else { p.muted })
   })
 }
 
@@ -102,5 +102,31 @@ test "a_key_in_a_tooltip_takes_its_colours_and_tightens_its_end" {
     }
   }
   debug_assert(tip_w == 38.0, "pr-1.5 with a key in it: \{tip_w}\n\{dump(t)}")
+  t.dispose()
+}
+
+// A category's own names, made as constants in its package (here, the test's).
+let size_sm : SlotName = SlotName::attr("size", "sm")
+
+let size_xs : SlotName = SlotName::attr("size", "xs")
+
+test "names_by_attribute_value_are_their_own" {
+  debug_assert(SlotName::attr("size", "sm") == size_sm && size_sm != size_xs && SlotName::slot("kbd") == slot_kbd, "equal by attribute and value")
+  debug_assert(size_sm.to_string() == "data-size=\"sm\"", "as shadcn writes it")
+  let sm = signals::ref_new(-1)
+  let xs = signals::ref_new(-1)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(group : view::View) -> Unit {
+      // `has-data-[size=sm]`: a group reads whether it holds small items, apart from extra small ones.
+      let a = holds(group, size_sm)
+      let b = holds(group, size_xs)
+      group.reacts(fn() -> Int { a.count() }, fn(n : Int) -> Unit { sm.v = n })
+      group.reacts(fn() -> Int { b.count() }, fn(n : Int) -> Unit { xs.v = n })
+      group.box(fn(i : view::View) -> Unit { mark(i, size_sm) })
+      group.box(fn(i : view::View) -> Unit { mark(i, size_sm) })
+      group.box(fn(i : view::View) -> Unit { mark(i, SlotName::attr("size", "lg")) })
+    })
+  })
+  debug_assert(sm.v == 2 && xs.v == 0, "two small, none extra small: \{sm.v} \{xs.v}")
   t.dispose()
 }

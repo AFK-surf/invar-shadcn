@@ -24,11 +24,13 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   (`has-data-[icon=inline-start]:pl-2`) counts them with `shadcn_parts::inline_icons`, and a part made in it that is
   such an icon says so with `shadcn_parts::inline_icon(v, .Start)` (shadcn's `data-icon="inline-start"`).
 - **Parts that know of each other go through slots.** shadcn's `in-data-[slot=…]` and `has-data-[slot=…]` /
-  `has-data-[icon=…]`: an ancestor says its slot (`shadcn_parts::slot`) or counts a name (`holds`, read with
-  `Holds::any` / `count`, followed as parts come and go), a part asks (`in_slot`, read once as it is made: a part moved
-  under other ancestors is not asked again) or says it is one (`mark`); the nearest ancestor of a name is the one. Names
-  are `shadcn_parts::SlotName`'s (shadcn's own values; a missing one is added there). No category makes a context of its
-  own for this.
+  `has-data-[icon=…]` / `has-data-[size=…]`: an ancestor says its slot (`shadcn_parts::slot`) or counts a name
+  (`holds`, read with `Holds::any` / `count`, followed as parts come and go), a part asks (`in_slot`, read once as it
+  is made: a part moved under other ancestors is not asked again) or says it is one (`mark`); the nearest ancestor of
+  a name is the one. A name is a `shadcn_parts::SlotName`, `SlotName::slot("kbd")` (`data-slot`) or
+  `SlotName::attr("size", "sm")` (any `data-<attr>`), made once as a constant: in `shadcn_parts` when two or more
+  categories use it (`slot_kbd`, `icon_inline_start`, ...), else in the category's own package; components refer to
+  the constant, never write the words again. No category makes a context of its own for this.
 - **Reuse before writing.** Behaviour comes from `invar/headless` (`headless::button`, `TextField`, `dialog`,
   `selector`, `overlay`, ...), placement from `View::beside`, motion from `invar/motion`. Parts two or more packages
   share (the focus ring, Lucide icons, words, the press nudge, overlay presence, the floating layer, the craft gate,
