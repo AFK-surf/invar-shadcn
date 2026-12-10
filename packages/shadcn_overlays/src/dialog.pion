@@ -78,21 +78,18 @@ pub fn dialog_node(
   })
 }
 
-/// The button that opens the nearest dialog (`<DialogTrigger asChild><Button …/></DialogTrigger>`): a shadcn Button
-/// of `variant` named `label`; the focus comes back to it as the dialog closes.
-pub fn dialog_trigger_node(
-  parent : view::View,
-  label : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = shadcn_actions::ButtonVariant::Outline,
-  size~ : shadcn_actions::ButtonSize = shadcn_actions::ButtonSize::Default,
-  loc~ : String = "",
-) -> view::View {
+/// What opens the nearest dialog (`<DialogTrigger asChild>…</DialogTrigger>`): `content` made in a trigger slot whose
+/// claimant (the first pressable part in it, or the trigger itself) opens the dialog, is read out as a disclosure open
+/// while the dialog is, and gets the focus back as the dialog closes.
+pub fn dialog_trigger_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
   let info = dialog_ctx.untracked(parent)
-  let b = shadcn_actions::button_node(parent, label, fn() -> Unit { (info.set_open)(true) }, variant=fn() -> shadcn_actions::ButtonVariant {
-    variant
-  }, size=size, loc=loc)
-  info.trigger.v = Some(b)
-  b
+  shadcn_parts::trigger_node(
+    parent,
+    shadcn_parts::TriggerSlot::new(bind=fn(v : view::View) -> Unit { info.trigger.v = Some(v) }, on_press=fn() -> Unit { (info.set_open)(true) }, expanded=info.open),
+    content,
+    label=label,
+    loc=loc,
+  )
 }
 
 /// The overlay and the panel of the nearest dialog, made while it is open (and its 100 ms way out): the panel holds
@@ -248,19 +245,11 @@ pub fn dialog_footer_node(parent : view::View, content : (view::View) -> Unit, l
   })
 }
 
-/// A button that closes the nearest dialog (`<DialogClose asChild><Button …/></DialogClose>`).
-pub fn dialog_close_node(
-  parent : view::View,
-  label : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = shadcn_actions::ButtonVariant::Outline,
-  on_press~ : () -> Unit = fn() -> Unit { () },
-  loc~ : String = "",
-) -> view::View {
+/// What closes the nearest dialog (`<DialogClose asChild>…</DialogClose>`): `content` made in a trigger slot whose
+/// claimant closes it.
+pub fn dialog_close_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
   let info = dialog_ctx.untracked(parent)
-  shadcn_actions::button_node(parent, label, fn() -> Unit {
-    on_press()
-    (info.set_open)(false)
-  }, variant=fn() -> shadcn_actions::ButtonVariant { variant }, loc=loc)
+  shadcn_parts::trigger_node(parent, shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit { (info.set_open)(false) }), content, label=label, loc=loc)
 }
 
 fn kids(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {
@@ -283,16 +272,32 @@ pub fn Dialog(
   dialog_node(parent, kids(children), open_by?=shadcn_parts::opt_getter(open, open_by), default_open=default_open, on_open_change=on_open_change, loc=loc)
 }
 
-/// `<DialogTrigger label="Edit profile" variant={.Outline} />`
+/// `<DialogTrigger><Button label="Edit profile" variant={.Outline} /></DialogTrigger>` (anything inside: the first
+/// pressable part opens the dialog, or the whole of it), or the shorthand `<DialogTrigger label="Edit profile" />` (an
+/// outline Button).
 pub fn DialogTrigger(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
   label_by? : () -> String,
   variant~ : shadcn_actions::ButtonVariant = .Outline,
   size~ : shadcn_actions::ButtonSize = .Default,
+  children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  dialog_trigger_node(parent, shadcn_parts::live_getter(label, label_by), variant=variant, size=size, loc=loc)
+  let name = shadcn_parts::live_getter(label, label_by)
+  dialog_trigger_node(parent, shorthand(children, name, variant, size), label=name, loc=loc)
+}
+
+/// The children, or the shorthand's Button named `name`.
+fn shorthand(children : Option[(view::View) -> Unit], name : () -> String, variant : shadcn_actions::ButtonVariant, size : shadcn_actions::ButtonSize) -> (view::View) -> Unit {
+  match children {
+    Some(c) => c
+    None =>
+    fn(p : view::View) -> Unit {
+      shadcn_actions::button_node(p, name, fn() -> Unit { () }, variant=fn() -> shadcn_actions::ButtonVariant { variant }, size=size)
+      ()
+    }
+  }
 }
 
 /// `<DialogContent show_close_button={false}>…</DialogContent>`
@@ -321,14 +326,25 @@ pub fn DialogFooter(parent : view::View, children? : (view::View) -> Unit, loc~ 
   dialog_footer_node(parent, kids(children), loc=loc)
 }
 
-/// `<DialogClose label="Cancel" variant={.Outline} />`
+/// `<DialogClose><Button label="Cancel" variant={.Outline} /></DialogClose>`, or the shorthand
+/// `<DialogClose label="Cancel" />` (an outline Button); `on_press` runs before it closes.
 pub fn DialogClose(
   parent : view::View,
   into label~ : view::Live[String] = .Is("Close"),
   label_by? : () -> String,
   variant~ : shadcn_actions::ButtonVariant = .Outline,
   on_press~ : () -> Unit = fn() -> Unit { () },
+  children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  dialog_close_node(parent, shadcn_parts::live_getter(label, label_by), variant=variant, on_press=on_press, loc=loc)
+  let name = shadcn_parts::live_getter(label, label_by)
+  let body = match children {
+    Some(c) => c
+    None =>
+    fn(p : view::View) -> Unit {
+      shadcn_actions::button_node(p, name, on_press, variant=fn() -> shadcn_actions::ButtonVariant { variant })
+      ()
+    }
+  }
+  dialog_close_node(parent, body, label=name, loc=loc)
 }

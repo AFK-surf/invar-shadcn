@@ -162,3 +162,32 @@ test "button_dark_outline_keeps_its_input_border_under_the_focus_ring" {
   shadcn_parts::assert_craft(t, "dark outline focused")
   t.dispose()
 }
+
+test "button_holds_any_content_named_by_its_label" {
+  let clicks = ui::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Button label="Save draft" variant={.Outline} icon_start="check" on_press=>{ clicks.v = clicks.v + 1 }>
+        <ui::Text text="Save" />
+        <ui::Text text="⌘S" />
+      </Button>
+    </ui::Col>
+  })
+  let b = shadcn_parts::need(t, "Save draft")
+  debug_assert(b.h == 32.0, "the size's height still")
+  let save = match shadcn_parts::words_node(t, "Save") {
+    Some(d) => d
+    None => b
+  }
+  let key = match shadcn_parts::words_node(t, "⌘S") {
+    Some(d) => d
+    None => b
+  }
+  // The icon, then the content in the button's row, the size's gap (6) apart, padding 8 beside the icon.
+  debug_assert(save.x > b.x + 1.0 + 8.0 + 16.0 && key.x >= save.x + save.w + 6.0 - 0.01, "in the row: \{save.x - b.x} \{key.x - save.x - save.w}")
+  debug_assert(shadcn_parts::words_node(t, "Save draft").is_none(), "the label is not drawn, only read out")
+  t.click(view::Role::Button, label="Save draft")
+  debug_assert(clicks.v == 1, "pressed by its name")
+  shadcn_parts::assert_craft(t, "button with content")
+  t.dispose()
+}

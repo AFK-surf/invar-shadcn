@@ -21,6 +21,12 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   native line setting grows a line shorter than its face (`leading-none`) and seats its glyphs differently from CSS.
   The parity pictures are drawn so; a test that measures words of such a line gives its Tester the face's metrics
   (`Tester::tree(text=...)`) and `begun=fn() { ui::set_web_lines(true) }` (`dialog_lines_test.pion`).
+- **Triggers take any child (`asChild`).** A component's `XxxTrigger` / `XxxClose` is `shadcn_parts::trigger_node`
+  with a `TriggerSlot`: the owner binds its behaviour to the claimant (`bind`: anchor, opener, hover, context press),
+  and gives `on_press` / `expanded` where a press opens or closes it. Every part a person presses is made by
+  `shadcn_parts::pressable`, so the first such part inside a trigger claims it (deeper ones do not); with none, the
+  trigger's own box does. Keep a `label` shorthand beside the children. Never give a component its own press-to-open
+  wiring outside the slot.
 - **Two entry points.** A `*_node(parent, ...) -> view::View` builder taking getters (`() -> T`) and a PascalCase
   Pion-JSX tag whose props use `into x~ : view::Live[T]` + `x_by? : () -> T` and leading-dot enums. Run
   `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag.

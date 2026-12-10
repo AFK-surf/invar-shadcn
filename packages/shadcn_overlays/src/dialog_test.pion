@@ -182,3 +182,64 @@ test "dialog_motion_open_and_close_frame_by_frame" {
     t.dispose()
   }
 }
+
+fn drawn_role(t : ui::Tester, name : String, role : view::Role) -> Bool {
+  t.drawn_by_name(name, role=role).is_some()
+}
+
+test "dialog_trigger_and_close_take_any_child" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} gap={12.0}>
+      <Dialog>
+        <DialogTrigger>
+          <shadcn_actions::Button label="Settings" size={.Icon} icon="info" variant={.Ghost} />
+          <shadcn_actions::Button label="Not the trigger" />
+        </DialogTrigger>
+        <DialogContent show_close_button={false}>
+          <DialogHeader>
+            <DialogTitle text="Settings" />
+          </DialogHeader>
+          <DialogFooter>
+            <DialogClose>
+              <shadcn_actions::Button label="Done" />
+            </DialogClose>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </ui::Col>
+  }, w=1024.0, h=768.0)
+  // The icon button is the trigger, read out as a disclosure, closed.
+  t.click(view::Role::Button, label="Not the trigger")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_none(), "only the first pressable part claims the trigger")
+  t.click(view::Role::Button, label="Settings", expanded=false)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_some(), "the claimed Button opens the dialog")
+  shadcn_parts::assert_craft(t, "opened by an icon button")
+  t.click(view::Role::Button, label="Done")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_none(), "a Button inside DialogClose closes it")
+  debug_assert(focused_label(t) == "Settings", "the focus returns to the claimant: \{focused_label(t)}")
+  t.dispose()
+}
+
+test "a_trigger_of_nothing_pressable_is_pressed_itself" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} gap={12.0}>
+      <Dialog>
+        <DialogTrigger label="Open the card">
+          <ui::Text text="A card that opens a dialog" />
+        </DialogTrigger>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle text="Opened" />
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
+    </ui::Col>
+  }, w=1024.0, h=768.0)
+  t.click(view::Role::Button, label="Open the card")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_some(), "the trigger's own box is the button")
+  t.dispose()
+}

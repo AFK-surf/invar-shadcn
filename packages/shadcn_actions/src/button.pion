@@ -3,7 +3,6 @@
 // disabled at half opacity, `aria-invalid`'s destructive ring, the keyboard's focus ring, and a press that nudges it
 // down a point. Every measure comes from the style's `ButtonScale`; every colour from the theme.
 
-import "headless"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
@@ -111,8 +110,10 @@ fn ring_tone(t : shadcn_tokens::ShadcnTokens, variant : ButtonVariant) -> Option
 }
 
 /// A button in `parent` named `label` (drawn unless the size is icon-only: then `icon` is drawn and `label` is only
-/// read out). `icon_start` / `icon_end`: Lucide icons beside the label (shadcn's `data-icon="inline-start"` /
-/// `"inline-end"`), its padding on that side the tighter one.
+/// read out; or unless `content` is given: then what it makes is drawn in the label's place). `icon_start` /
+/// `icon_end`: Lucide icons beside the label (shadcn's `data-icon="inline-start"` / `"inline-end"`), its padding on
+/// that side the tighter one. Made by `shadcn_parts::pressable`: inside a trigger (`DialogTrigger`, ...) it is the
+/// trigger.
 pub fn button_node(
   parent : view::View,
   label : () -> String,
@@ -125,13 +126,14 @@ pub fn button_node(
   icon_end? : String,
   icon? : String,
   full~ : Bool = false,
+  content? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  headless::button(
+  shadcn_parts::pressable(
     parent,
     label,
-    fn(_v : view::View) -> Unit { on_press() },
-    fn(v : view::View, hb : headless::Button) -> Unit {
+    on_press,
+    fn(v : view::View, hb : shadcn_parts::Press) -> Unit {
       let m = fn() -> shadcn_tokens::ButtonSize { button_size_of(shadcn_tokens::scale(v).actions.button, size) }
       let radius = fn() -> Double { shadcn_tokens::tokens(v).r(m().radius) }
       let border = fn() -> Double { shadcn_tokens::scale(v).border }
@@ -199,6 +201,18 @@ pub fn button_node(
           Some(name) => glyph(name)
           None => ()
         }
+      } else if content is Some(make) {
+        // Whatever the caller puts in it (a spinner and words, a badge, a key), in the button's row and gap; `label`
+        // still names it.
+        match icon_start {
+          Some(name) => glyph(name)
+          None => ()
+        }
+        make(v)
+        match icon_end {
+          Some(name) => glyph(name)
+          None => ()
+        }
       } else {
         match icon_start {
           Some(name) => glyph(name)
@@ -237,7 +251,8 @@ pub fn button_node(
 }
 
 /// `<Button label="Save" variant={.Outline} size={.Sm} icon_start="plus" on_press=>{save()} />`;
-/// icon-only: `<Button label="Close" size={.Icon} icon="x" />`; `full`: as wide as what holds it (`w-full`).
+/// icon-only: `<Button label="Close" size={.Icon} icon="x" />`; `full`: as wide as what holds it (`w-full`); any
+/// content: `<Button label="Saving">…</Button>` (`label` names it).
 pub fn Button(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
@@ -254,6 +269,7 @@ pub fn Button(
   icon_end? : String,
   icon? : String,
   full~ : Bool = false,
+  children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
   button_node(
@@ -271,6 +287,7 @@ pub fn Button(
     icon_end?=icon_end,
     icon?=icon,
     full=full,
+    content?=children,
     loc=loc,
   )
 }

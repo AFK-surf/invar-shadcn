@@ -1,0 +1,49 @@
+// The trigger slot's shape is enough for a trigger that is not pressed: a hover trigger binds the hover to the Button
+// it holds through `bind` alone, without the Button knowing anything of it.
+
+import "shadcn_parts"
+import "signals"
+import "ui"
+import "view"
+
+/// A test-only hover trigger (a tooltip's would be so): `hovered` follows the pointer over whatever claims its slot.
+fn HoverTrigger(parent : view::View, hovered~ : signals::Signal[Bool], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let slot = shadcn_parts::TriggerSlot::new(bind=fn(v : view::View) -> Unit {
+    v.reacts(fn() -> Bool { v.pointed() }, fn(p : Bool) -> Unit { hovered.set(p) }, at_start=false)
+  })
+  shadcn_parts::trigger_node(
+    parent,
+    slot,
+    match children {
+      Some(c) => c
+      None => fn(_v : view::View) -> Unit { () }
+    },
+    loc=loc,
+  )
+}
+
+test "a_hover_trigger_binds_to_the_button_it_holds" {
+  let hovered = signals::signal(false)
+  let clicks = ui::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} gap={12.0}>
+      <HoverTrigger hovered={hovered}>
+        <Button label="Help" size={.Icon} icon="info" variant={.Ghost} on_press=>{ clicks.v = clicks.v + 1 } />
+        <Button label="Second" />
+      </HoverTrigger>
+    </ui::Col>
+  })
+  let help = shadcn_parts::need(t, "Help")
+  t.move_to(help.x + help.w * 0.5, help.y + help.h * 0.5)
+  t.frame()
+  debug_assert(hovered.get(), "the slot's bind follows the pointer over the claimant")
+  let second = shadcn_parts::need(t, "Second")
+  t.move_to(second.x + 4.0, second.y + 4.0)
+  t.frame()
+  debug_assert(!hovered.get(), "the second Button claimed nothing")
+  // Its own press still runs, and it stays a Button (no expanded: the slot has no press of its own).
+  t.click(view::Role::Button, label="Help")
+  debug_assert(clicks.v == 1, "its own press")
+  shadcn_parts::assert_craft(t, "hover trigger")
+  t.dispose()
+}
