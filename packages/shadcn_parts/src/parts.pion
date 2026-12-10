@@ -32,6 +32,16 @@ pub fn live_getter[T](v : view::Live[T], by : Option[() -> T]) -> () -> T {
   }
 }
 
+/// Whether words were said for a prop (a getter, or words not empty): a trigger's `label` shorthand stands only where
+/// they were.
+pub fn words_said(v : view::Live[String], by : Option[() -> String]) -> Bool {
+  by is Some(_) ||
+  (match v {
+    view::Live::Is(s) => s != ""
+    _ => true
+  })
+}
+
 /// A getter for a prop given as a value (`given`) or a getter (`by`), none where neither is.
 pub fn opt_getter[T](given : Option[T], by : Option[() -> T]) -> Option[() -> T] {
   match by {
@@ -171,9 +181,14 @@ pub fn focus_ring(control : view::View, shown : () -> Bool, tone? : () -> Option
 }
 
 /// `active:translate-y-px`: `v` nudged down the style's press offset while it is held and `live`.
-pub fn press_nudge(v : view::View, live : () -> Bool) -> Unit {
+/// `pressed`: whether it is held (its own node's, by default; a part in a trigger is held as the trigger is).
+pub fn press_nudge(v : view::View, live : () -> Bool, pressed? : () -> Bool) -> Unit {
+  let held = match pressed {
+    Some(f) => f
+    None => fn() -> Bool { v.pressed() }
+  }
   v.offset(fn() -> (Double, Double) {
-    if v.pressed() && live() { (0.0, shadcn_tokens::tokens(v).scale.press_dy) } else { (0.0, 0.0) }
+    if held() && live() { (0.0, shadcn_tokens::tokens(v).scale.press_dy) } else { (0.0, 0.0) }
   })
 }
 
@@ -266,6 +281,11 @@ pub fn float_layer(owner : view::View, make : (view::View) -> Unit) -> Unit {
 /// said and why in the category's parity doc; no other rule of the audit is the caller's to turn off.
 pub fn assert_craft(t : ui::Tester, label : String, first_line~ : Bool = true) -> Unit {
   t.assert_audit_with(craft_policy(first_line), label=label)
+  // (and what was made wrong round a trigger: told as it was made, the tree going on)
+  let faults = take_trigger_faults()
+  if !faults.is_empty() {
+    panic("\{label}: trigger faults:\n" + faults.join("\n"))
+  }
 }
 
 /// The craft audit's policy (assert_craft): Invar's style-agnostic one, its first-line rule as said.

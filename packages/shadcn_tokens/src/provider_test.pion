@@ -1,0 +1,28 @@
+test "a_tree_of_hundreds_reading_the_theme_turns_dark_at_once" {
+  // 300 parts each reading the theme: light to dark is one change reaching them all at once (the theme a broadcast),
+  // which the Tester's fan-out audit (on by default: 64) lets through. Without `broadcast` it stops the frame.
+  let dark = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    ShadcnProvider(root, mode_by=fn() -> ShadcnMode { if dark.get() { .Dark } else { .Light } }, ground=true, children=fn(p : view::View) -> Unit {
+      for _i in 0..<300 {
+        p.box(fn(b : view::View) -> Unit { b.height(1.0).ground(fn() -> Int64 { tokens(b).palette.background }) })
+      }
+    })
+  }, h=1000.0)
+  t.frame()
+  dark.set(true)
+  t.frame()
+  let dark_ground = ShadcnTokens::new(mode=.Dark).palette.background
+  let mut rows = 0
+  let mut turned = 0
+  for d in t.drawn() {
+    if d.h == 1.0 {
+      rows = rows + 1
+      if d.ground == dark_ground {
+        turned = turned + 1
+      }
+    }
+  }
+  debug_assert(rows == 300 && turned == 300, "all 300 dark: \{turned} of \{rows}")
+  t.dispose()
+}

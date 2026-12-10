@@ -1,0 +1,32 @@
+// What can be pressed or take the focus and is no leaf (a Checkbox, a Switch, an Input) in a trigger said `as_child`:
+// a fault, found in the tree as the faults are taken, not by a list of controls.
+
+import "shadcn_parts"
+import "signals"
+import "ui"
+import "view"
+
+test "a_checkbox_a_switch_or_an_input_in_a_trigger_said_as_child_is_a_fault" {
+  // Disabled or not: a control is no leaf for being disabled now.
+  for off in [false, true] {
+    for k in 0..<3 {
+      let on = signals::signal(false)
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+        shadcn_parts::trigger_node(root, shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit { () }), fn(host : view::View) -> Unit {
+          if k == 0 {
+            checkbox_node(host, fn() -> Bool { on.get() }, fn(o : Bool) -> Unit { on.set(o) }, label=fn() -> String { "Agree" }, disabled=fn() -> Bool { off })
+          } else if k == 1 {
+            switch_node(host, fn() -> Bool { on.get() }, fn(o : Bool) -> Unit { on.set(o) }, label=fn() -> String { "Agree" }, disabled=fn() -> Bool { off })
+          } else {
+            Input(host, label="Name", disabled=off)
+          }
+        }, as_child=true)
+      })
+      t.frame()
+      let what = if k == 0 { "Checkbox" } else if k == 1 { "Switch" } else { "Input" }
+      let told = view::array_any(shadcn_parts::take_trigger_faults(), fn(f : String) -> Bool { f.contains("is no leaf of it") })
+      debug_assert(told, "a \{what} (disabled \{off}): told")
+      t.dispose()
+    }
+  }
+}

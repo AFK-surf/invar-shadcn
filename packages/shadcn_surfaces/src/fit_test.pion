@@ -1,0 +1,47 @@
+// `w-fit` (Badge, Kbd): as wide as what they hold in a column that stretches what it holds; in a row, lined up as the
+// row says.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+/// The box `h` high round the words `w`: (its x, its width, its y).
+fn box_round(t : ui::Tester, w : String, h : Double) -> (Double, Double, Double) {
+  let words = match shadcn_parts::words_node(t, w) {
+    Some(d) => d
+    None => t.drawn()[0]
+  }
+  let mut found = (-1.0, -1.0, -1.0)
+  for d in t.drawn() {
+    if d.h == h && d.x <= words.x && d.x + d.w >= words.x + words.w && d.y <= words.y && d.y + d.h >= words.y + words.h {
+      found = (d.x, d.w, d.y)
+    }
+  }
+  found
+}
+
+test "a_badge_and_a_kbd_are_as_wide_as_they_hold_in_a_column_and_lined_up_by_a_row" {
+  let s = shadcn_tokens::ShadcnTokens::new().scale.surfaces
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.width(300.0).padding((10.0, 10.0, 10.0, 10.0)).gap(8.0)
+      badge_node(col, fn() -> String { "New" })
+      kbd_node(col, fn() -> String { "Ctrl" })
+      col.box(fn(r : view::View) -> Unit {
+        r.row(true).height(40.0).lines_up(Some(view::Along::Middle))
+        badge_node(r, fn() -> String { "Row" })
+      })
+    })
+  })
+  shadcn_parts::run_ms(t, 50.0)
+  let (bx, bw, _) = box_round(t, "New", s.badge.height)
+  let (kx, kw, _) = box_round(t, "Ctrl", s.kbd.height)
+  debug_assert(bx == 10.0 && bw > 0.0 && bw < 100.0, "the badge as wide as it holds, at the start: \{bx} \{bw}")
+  debug_assert(kx == 10.0 && kw > 0.0 && kw < 100.0, "the kbd as wide as it holds, at the start: \{kx} \{kw}")
+  let (_, rw, ry) = box_round(t, "Row", s.badge.height)
+  let row_top = 10.0 + s.badge.height + 8.0 + s.kbd.height + 8.0
+  debug_assert(rw > 0.0 && ry == row_top + (40.0 - s.badge.height) / 2.0, "in a row, lined up as the row says: \{ry}")
+  shadcn_parts::assert_craft(t, "w-fit")
+  t.dispose()
+}
