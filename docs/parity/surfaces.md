@@ -90,7 +90,8 @@ device pixel of the reference's, but where listed below. The skeletons and pictu
 
 Chrome rounds a box's x to a whole CSS pixel and not its words' ([`w0.md`](w0.md#method)); a twin with words goes where
 its words are. 32 badge cells whose layout x has a fraction (`destructive`, `outline`, `ghost` and their icon, spinner and
-link states) have their box's left and right edges 1 device pixel off Chrome's, never more, their words on Chrome's. Not
+link states) have their box's left and right edges 1 device pixel off Chrome's (the most measured; a fraction of up to half a CSS
+pixel could make it 1.5), their words on Chrome's. Not
 a difference of the component: Invar draws a box where it is laid out, Chrome on the nearest whole pixel (listed as an
 `invar` gap, with the other categories' cases).
 

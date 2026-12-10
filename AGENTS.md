@@ -38,9 +38,9 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   hidden and shown again:
   1. A part is made where it is said. It is not made in another host and kept alive there with `lives_with` where its
      order among others counts (shown again, it would be put last): a place first or last is the flex order
-     (`order-first` / `order-last`: `View::order`). Only a part that is the one of its kind in its host may be drawn
-     there, made at a mark where it is said and let go with it (`CardAction` in the header's action column, an
-     avatar's badge, a floating layer).
+     (`order-first` / `order-last`: `View::order`, coming with `invar` #898, not in the pinned revision yet). Only a
+     part that is the one of its kind in its host may be drawn there, made at a mark where it is said and let go with
+     it (`CardAction` in the header's action column, an avatar's badge, a floating layer).
   2. Where a part is among others (the n-th column, the first item, the last row, a panel's index) is read from
      `Registry::in_order` / `place_of`, the tree's order now: never from `kids()` indexes (a hidden `ui::Show` keeps a
      node there) nor from a count of what was made.
@@ -97,7 +97,10 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
 - **Motion.** Overlays come and go as shadcn's `animate-in` / `animate-out` do (their duration, CSS's `ease`, fade and
   zoom from 95 %, the side's slide); reduced motion (`tokens.reduced_motion`) keeps the fade and drops the movement.
   Every overlay is shown with `shadcn_parts::overlay_show` (its changes told as `view::transition`s: a tree that moves
-  only for a cause said, as `ui::run` and the Tester make it, lets a plain `View::show` go at once).
+  only for a cause said, as `ui::run` and the Tester make it, lets a plain `View::show` go at once). Tests take
+  `ui::Tester::tree`'s defaults (never `transitions_only=false`, never `Tester::new`): a part shown or hidden at once is
+  an `at_once` show, its change not wrapped in `view::transition`; a change wrapped in one says that what it moves
+  makes its way there.
 
 ## 2. Gates (all must pass before a PR)
 
@@ -125,7 +128,7 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   2. Add the twin of every case to `packages/shadcn_shots/src/parity_<category>.pion` (same words, icon, variant, size, state)
      and draw them: `SHADCN_SHOTS_OUT=<dir> $PIONC run packages/shadcn_shots` (Geist from the reference's `fonts`, or
      `SHADCN_FONT_DIR`: without it nothing is drawn and the run fails). A twin's top left goes where the reference's
-     control is in its cell (`controlAt`); a body that is not the control measured says `centred=true` or `place`.
+     control is in its cell: across where its words are (`laidAt`'s x) and down where its box is drawn (`controlAt`'s y), or where its box is drawn when it has no words (`case_place`); a body that is not the control measured says `centred=true` or `place`.
   3. Compare: `python3 scripts/parity_report.py --wave <wave> --cand <dir>`; it writes `shots/parity/` sheets
      (reference | Invar | heat map) and per-case metrics (an `INK` line where a word or icon box holds far less ink
      than the reference's, something not drawn; an `INK COLOUR` line where its ink's mean colour is off, words drawn

@@ -540,3 +540,121 @@ test "a_trigger_whose_only_part_is_hidden_later_claims_nothing" {
   debug_assert(ran.v == 1, "shown again, the part claims it: \{ran.v}")
   t.dispose()
 }
+
+/// How far `label`'s button moves down while a finger holds it.
+fn held_down_by(t : ui::Tester, label : String) -> Double {
+  let d = shadcn_parts::need(t, label)
+  t.touch(0, d.x + d.w * 0.5, d.y + d.h * 0.5)
+  shadcn_parts::run_ms(t, 100.0)
+  let held = shadcn_parts::need(t, label)
+  t.touch(3, d.x + d.w * 0.5, d.y + d.h * 0.5)
+  shadcn_parts::run_ms(t, 100.0)
+  held.y - d.y
+}
+
+test "a_slots_disabled_and_haspopup_are_its_claimants_alone" {
+  // Two Buttons in a trigger whose slot is disabled and opens a popup: the first (the claimant) is disabled and not
+  // nudged; the second is its own (pressable, nudged). The first hidden, the second takes the slot and both with it.
+  let shown = signals::signal(true)
+  let ran = ui::ref_new("")
+  let slot = shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit { () }, haspopup=true, disabled=fn() -> Bool { true })
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      shadcn_parts::trigger_node(col, slot, fn(v : view::View) -> Unit {
+        v.gap(12.0)
+        v.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+          button_node(s, fn() -> String { "First" }, fn() { ran.v = ran.v + "first;" })
+        }, at_once=true)
+        button_node(v, fn() -> String { "Second" }, fn() { ran.v = ran.v + "second;" })
+      })
+    })
+  })
+  t.frame()
+  let dy = shadcn_tokens::ShadcnTokens::new().scale.press_dy
+  debug_assert(read_disabled(t, "First") && !read_disabled(t, "Second"), "the claimant disabled, the other its own")
+  t.click(view::Role::Button, label="Second")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "second;", "the other presses: \{ran.v}")
+  debug_assert(held_down_by(t, "Second") == dy, "the other is nudged: it opens no popup")
+  shown.set(false)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(read_disabled(t, "Second") && held_down_by(t, "Second") == 0.0, "handed the slot: disabled with it, not nudged")
+  t.dispose()
+}
+
+test "a_claimant_on_its_way_out_claims_nothing" {
+  let shown = signals::signal(true)
+  let slot = shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit { () })
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      shadcn_parts::trigger_node(col, slot, fn(v : view::View) -> Unit {
+        v.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+          button_node(s, fn() -> String { "Only" }, fn() { () })
+        }, leave=300.0)
+      })
+    })
+  })
+  t.frame()
+  debug_assert(slot.claimant() is Some(_), "claimed")
+  view::transition(fn() { shown.set(false) })
+  t.frame(ms=16.0)
+  debug_assert(slot.claimant() is None, "on its way out: none claims it")
+  shadcn_parts::run_ms(t, 400.0)
+  t.dispose()
+}
+
+test "a_box_that_claimed_its_trigger_steps_aside_for_a_part_and_takes_it_back" {
+  // The box claims the slot (its only part hidden as it is made); the part shown takes it: one fade (the part's), the
+  // box's own press doing nothing; the part gone, the box has the slot back and presses.
+  let shown = signals::signal(false)
+  let off = signals::signal(true)
+  let ran = ui::ref_new(0)
+  let slot = shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit { ran.v = ran.v + 1 }, disabled=fn() -> Bool { off.get() })
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0)).gap(12.0)
+      shadcn_parts::trigger_node(col, slot, fn(v : view::View) -> Unit {
+        v.padding((16.0, 16.0, 16.0, 16.0))
+        v.box(fn(w : view::View) -> Unit { w.words("Words") })
+        v.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+          button_node(s, fn() -> String { "Part" }, fn() { () })
+        }, at_once=true)
+      }, label=fn() -> String { "Box" })
+    })
+  })
+  t.frame()
+  let (alone_layers, _) = shadcn_parts::group_layers(t)
+  debug_assert(alone_layers == [0.5], "alone, the box fades: \{alone_layers.length()}")
+  shown.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  let (layers, _) = shadcn_parts::group_layers(t)
+  debug_assert(layers == [0.5], "one fade, the part's, not two: \{layers.length()} layers")
+  match (slot.claimant(), t.drawn_by_name("Part")) {
+    (Some(c), Some(d)) => debug_assert(c.id() == d.id, "the part claims it")
+    _ => debug_assert(false, "the part claims it")
+  }
+  off.set(false)
+  shadcn_parts::run_ms(t, 50.0)
+  // (a tap on the box's own padding, off the part)
+  let bx = shadcn_parts::need(t, "Box")
+  t.touch(0, bx.x + 4.0, bx.y + 4.0)
+  t.touch(2, bx.x + 4.0, bx.y + 4.0)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == 0, "the box presses nothing while the part claims it: \{ran.v}")
+  t.click(view::Role::Button, label="Part")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == 1, "the part runs the slot once: \{ran.v}")
+  shown.set(false)
+  shadcn_parts::run_ms(t, 50.0)
+  match (slot.claimant(), t.drawn_by_name("Box")) {
+    (Some(c), Some(d)) => debug_assert(c.id() == d.id, "the box has it back")
+    _ => debug_assert(false, "the box has it back")
+  }
+  t.touch(0, bx.x + 4.0, bx.y + 4.0)
+  t.touch(2, bx.x + 4.0, bx.y + 4.0)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == 2, "and presses: \{ran.v}")
+  t.dispose()
+}

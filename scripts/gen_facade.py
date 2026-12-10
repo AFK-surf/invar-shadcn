@@ -231,6 +231,8 @@ def prop_faults():
                 for f in sorted(os.listdir(src_dir)) if f.endswith(".pion") and not f.endswith("_test.pion")]
         said, said_faults = package_fixed(pkg)
         faults += said_faults
+        # (what the file says that no tag of the package takes fixed: a line that has gone stale)
+        used = set()
         nodes = {}
         for s in srcs:
             for m in re.finditer(r"\npub fn (\w+_node)\(", s):
@@ -252,10 +254,17 @@ def prop_faults():
                     elif not into and pn + "_by" not in names and not fixed_prop(said, name, pn, names):
                         faults.append(f"{pkg}::{name}: `{pn}` is fixed as it is made: give it `{pn}_by`, or say so in "
                                       f"packages/{pkg}/fixed_props (`{name}.{pn}  # why`, or `{pn}  # why` for every tag of the package)")
+                for _into, pn, _mark, ty, _dflt in params:
+                    if not pn.endswith("_by") and pn not in PROP_EXEMPT and "->" not in ty and pn + "_by" not in names:
+                        used.add(f"{name}.{pn}")
+                        used.add(pn)
                 body = s[m.end():s.find("\n}\n", m.end())]
                 built = re.search(r"(\w+_node)\(", body)
                 if built and "disabled" in nodes.get(built.group(1), set()) and "disabled" not in names:
                     faults.append(f"{pkg}::{name}: `{built.group(1)}` takes `disabled`, the tag does not")
+        for what in said:
+            if what not in used:
+                faults.append(f"packages/{pkg}/fixed_props: `{what}` is no fixed prop of the package's tags now: take the line out")
     return faults
 
 

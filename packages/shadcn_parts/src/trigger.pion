@@ -40,10 +40,10 @@ pub fn TriggerSlot::new(
   TriggerSlot::{ bind, on_press, expanded, haspopup, disabled, claimed: signals::ref_new(None), cands: Registry::new() }
 }
 
-/// The node that claimed the slot, once one has.
+/// The node that claims the slot now: none once it is let go or on its way out (as a `Registry` reads it).
 pub fn TriggerSlot::claimant(self : TriggerSlot) -> Option[view::View] {
   match self.claimed.v {
-    Some(v) if v.alive() => Some(v)
+    Some(v) if v.alive() && !v.leaving() => Some(v)
     _ => None
   }
 }
@@ -94,7 +94,7 @@ pub struct Press {
   pressed_ : () -> Bool
   focus_shown_ : () -> Bool
   expanded_ : () -> Bool
-  haspopup_ : Bool
+  haspopup_ : () -> Bool
   disabled_ : () -> Bool
 }
 
@@ -123,16 +123,16 @@ pub fn Press::expanded(self : Press) -> Bool {
   (self.expanded_)()
 }
 
-/// Whether it is disabled: its own `disabled`, or the trigger's slot it claims says so. Its look fades it
+/// Whether it is disabled: its own `disabled`, or the trigger's slot it claims now says so. Its look fades it
 /// (`disabled:opacity-50`) by this.
 pub fn Press::disabled(self : Press) -> Bool {
   (self.disabled_)()
 }
 
-/// Whether what it opens is a popup (`aria-haspopup`): it claims a trigger's slot that says so. Such a part is not
-/// nudged as it is pressed.
+/// Whether what it opens is a popup (`aria-haspopup`): it claims a trigger's slot that says so, now. Such a part is
+/// not nudged as it is pressed.
 pub fn Press::haspopup(self : Press) -> Bool {
-  self.haspopup_
+  (self.haspopup_)()
 }
 
 /// A pressable part in `parent` called `label`, `on_press` run as it is pressed, drawn by `look`: a `headless::button`,
@@ -148,9 +148,11 @@ pub fn pressable(
 ) -> view::View {
   match open_slot(parent) {
     Some(slot) => {
-      let off = fn() -> Bool { disabled() || (slot.disabled)() }
-      // Whether it claims the slot now (set as it is made).
+      // Whether it claims the slot now (set as it is made): the slot's `disabled` and `haspopup` are the claimant's
+      // alone, another pressable part in the trigger its own.
       let first : signals::Ref[() -> Bool] = signals::ref_new(fn() -> Bool { false })
+      let off = fn() -> Bool { disabled() || ((first.v)() && (slot.disabled)()) }
+      let popup = fn() -> Bool { slot.haspopup && (first.v)() }
       let press = fn(_v : view::View) -> Unit {
         on_press()
         if (first.v)() {
@@ -170,7 +172,7 @@ pub fn pressable(
             press,
             fn(v : view::View, d : headless::Disclosure) -> Unit {
               first.v = stand_for(v, slot)
-              look(v, Press::{ hovered_: fn() -> Bool { d.hovered() }, pressed_: fn() -> Bool { d.pressed() }, focus_shown_: fn() -> Bool { d.focus_shown() }, expanded_: shown_open, haspopup_: slot.haspopup, disabled_: off })
+              look(v, Press::{ hovered_: fn() -> Bool { d.hovered() }, pressed_: fn() -> Bool { d.pressed() }, focus_shown_: fn() -> Bool { d.focus_shown() }, expanded_: shown_open, haspopup_: popup, disabled_: off })
             },
             disabled=off,
             loc=loc,
@@ -183,7 +185,7 @@ pub fn pressable(
           press,
           fn(v : view::View, b : headless::Button) -> Unit {
             first.v = stand_for(v, slot)
-            look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() }, expanded_: never, haspopup_: slot.haspopup, disabled_: off })
+            look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() }, expanded_: never, haspopup_: popup, disabled_: off })
           },
           disabled=off,
           loc=loc,
@@ -196,7 +198,7 @@ pub fn pressable(
       label,
       fn(_v : view::View) -> Unit { on_press() },
       fn(v : view::View, b : headless::Button) -> Unit {
-        look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() }, expanded_: never, haspopup_: false, disabled_: disabled })
+        look(v, Press::{ hovered_: fn() -> Bool { b.hovered() }, pressed_: fn() -> Bool { b.pressed() }, focus_shown_: fn() -> Bool { b.focus_shown() }, expanded_: never, haspopup_: never, disabled_: disabled })
       },
       disabled=disabled,
       loc=loc,
@@ -210,22 +212,44 @@ pub fn pressable(
 /// has a press. Not yet read out as expanded or collapsed then, whatever the slot's `expanded` says:
 /// `headless::disclosure` has no `in_node` to make the box itself one (docs/invar-gaps.md); a trigger holding a
 /// pressable part (a Button) is read out through that part. Whether the box is made pressable is settled as it is made
-/// (a node cannot stop being a button): one whose only pressable part is hidden then stays a button, the part shown
-/// later claiming the slot (a press of it is its own, never the box's too: it runs the slot once; the box stays a button
-/// round it); one made with a
-/// pressable part that is hidden later has nothing that claims it till a part is shown again.
+/// (a node cannot stop being a button): one whose only pressable part is hidden then claims the slot itself; a part
+/// shown later takes it (a press of it runs the slot once), the box's button then pressing nothing and fading nothing
+/// of its own (still a key stop, read out as a button round the part: the limit of a node made a button), and has it
+/// back as the part goes. One made with a
+/// pressable part that is hidden later has nothing that claims it (`claimant` none, nothing to press) till a part is
+/// shown again.
 pub fn trigger_node(parent : view::View, slot : TriggerSlot, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(b : view::View) -> Unit {
     b.shrink(0.0)
     trigger_ctx.provide_is(b, Some(slot))
     content(b)
     if signals::untracked(fn() -> Int { slot.cands.count() }) == 0 {
-      claim(b, slot)
+      // The box claims it while no part in it does: a part shown later takes the slot, the box's own button then
+      // pressing nothing and its fade the part's alone (it stays a key stop, read out as a button round the part: a
+      // node cannot stop being one); the part gone, the box has the slot back.
+      let alone = fn() -> Bool { slot.cands.count() == 0 }
+      b.reacts(alone, fn(a : Bool) -> Unit {
+        if a {
+          claim(b, slot)
+        }
+      })
       match slot.on_press {
-        Some(f) => headless::button(b, label, fn(_v : view::View) -> Unit { f() }, fn(_v : view::View, _b : headless::Button) -> Unit { () }, disabled=slot.disabled, in_node=true)
+        Some(f) =>
+        headless::button(
+          b,
+          label,
+          fn(_v : view::View) -> Unit {
+            if alone() {
+              f()
+            }
+          },
+          fn(_v : view::View, _b : headless::Button) -> Unit { () },
+          disabled=slot.disabled,
+          in_node=true,
+        )
         None => b
       }
-      b.group_alpha(fn() -> Double { if (slot.disabled)() { shadcn_tokens::scale(b).disabled_alpha } else { 1.0 } })
+      b.group_alpha(fn() -> Double { if (slot.disabled)() && alone() { shadcn_tokens::scale(b).disabled_alpha } else { 1.0 } })
       ()
     }
   })

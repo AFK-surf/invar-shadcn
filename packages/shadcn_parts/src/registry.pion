@@ -192,13 +192,14 @@ fn in_tree_order[T](items : Array[(Int, T, view::View)]) -> Array[(T, view::View
   let followed : collections::OrderedMap[Int, Bool] = collections::ordered_map_new()
   for e in items {
     let v = e.2
-    let pat = match v.parent() {
-      Some(p) => p.id().at
-      None => -1
-    }
-    if collections::ordered_map_get_mapkey(followed, pat) is None {
-      collections::ordered_map_set_mapkey(followed, pat, true)
-      v.tree.track_order_of(v.id())
+    // (a node put by, held by no parent, is followed on its own: what it waits in is its own)
+    match v.parent() {
+      Some(p) =>
+      if collections::ordered_map_get_mapkey(followed, p.id().at) is None {
+        collections::ordered_map_set_mapkey(followed, p.id().at, true)
+        v.tree.track_order_of(v.id())
+      }
+      None => v.tree.track_order_of(v.id())
     }
     placed.push((tree_path(v, index, seen), e.1, v))
   }
