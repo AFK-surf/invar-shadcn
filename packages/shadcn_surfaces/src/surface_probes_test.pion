@@ -1,0 +1,46 @@
+// What this package's tests read of a frame beside shadcn_parts' probes.
+
+import "shadcn_parts"
+import "ui"
+import "view"
+
+/// The drawn node whose words are `w`, or a failed assertion.
+fn word(t : ui::Tester, w : String) -> view::Drawn {
+  match shadcn_parts::words_node(t, w) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no words \{w}\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+/// The topmost drawn node of exactly this box (half a point of slack) with a ground, if any.
+fn grounded_at(t : ui::Tester, x : Double, y : Double, w : Double, h : Double) -> Option[view::Drawn] {
+  let mut found : Option[view::Drawn] = None
+  for d in t.drawn() {
+    if d.ground != 0L && (d.x - x).abs() < 0.5 && (d.y - y).abs() < 0.5 && (d.w - w).abs() < 0.5 && (d.h - h).abs() < 0.5 {
+      found = Some(d)
+    }
+  }
+  found
+}
+
+/// Every drawn node with ground `g`, in order.
+fn all_grounded(t : ui::Tester, g : Int64) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.ground == g {
+      out.push(d)
+    }
+  }
+  out
+}
+
+/// The group opacity drawn on `d` (`View::group_alpha`: CSS's `opacity` of a whole element).
+fn group_alpha_of(d : view::Drawn) -> Double {
+  match ui::view_tree() {
+    Some(tr) => tr.group_alpha_of(d.id)
+    None => 1.0
+  }
+}

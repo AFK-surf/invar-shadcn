@@ -1,0 +1,409 @@
+// Item: shadcn/ui's `<Item variant size>` and its parts (`ItemGroup`, `ItemMedia`, `ItemContent`, `ItemTitle`,
+// `ItemDescription`, `ItemActions`, `ItemHeader`, `ItemFooter`, `ItemSeparator`). A row that wraps, its parts centred
+// across it, `rounded-lg` with a 1 pt border (transparent; `outline` the border colour; `muted` on the muted colour at
+// half), `gap-2.5 px-3 py-2.5` (`xs`: `gap-2 px-2.5 py-2`), `text-sm`. A header or footer takes a line of its own.
+// The media (an icon, `size-4`; an image, `size-10 rounded-sm`, smaller as the item is) sits a half step down at the
+// top where a description is. The content grows; its title is `leading-snug font-medium` on one line, its description
+// the muted foreground on two at most. Given `on_press` the item is a link (shadcn's `asChild` on an `<a>`, made by
+// `shadcn_parts::pressable`): hovered it eases to the muted colour (`duration-100`), and the keyboard's focus shows
+// the ring.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's item `variant`.
+#derive(Eq)
+pub enum ItemVariant {
+  Default
+  Outline
+  Muted
+}
+
+/// shadcn's item `size`.
+#derive(Eq)
+pub enum ItemSize {
+  Default
+  Sm
+  Xs
+}
+
+/// shadcn's item media `variant`.
+#derive(Eq)
+pub enum ItemMediaVariant {
+  Default
+  Icon
+  Image
+}
+
+/// The measures of `size` in `s`.
+pub fn item_size_of(s : shadcn_tokens::ItemScale, size : ItemSize) -> shadcn_tokens::ItemSize {
+  match size {
+    ItemSize::Default => s.md
+    ItemSize::Sm => s.sm
+    ItemSize::Xs => s.xs
+  }
+}
+
+/// What an item's parts read of it: its size, and the descriptions and contents it holds (`group-has-data-[slot=…]`).
+struct ItemInfo {
+  size : ItemSize
+  descriptions : Option[shadcn_parts::Holds]
+  contents : Option[shadcn_parts::Holds]
+}
+
+fn no_item() -> ItemInfo {
+  ItemInfo::{ size: ItemSize::Default, descriptions: None, contents: None }
+}
+
+fn same_item(a : ItemInfo, b : ItemInfo) -> Bool {
+  let same_holds = match (a.descriptions, b.descriptions) {
+    (Some(x), Some(y)) => physical_equal(x, y)
+    (None, None) => true
+    _ => false
+  }
+  a.size == b.size && same_holds
+}
+
+let item_ctx : ui::Context[ItemInfo] = ui::Context::new(no_item, same=same_item)
+
+/// What an item draws with: ground and edge, hovered as a link or not, focused by the keyboard or not.
+pub fn item_paint(t : shadcn_tokens::ShadcnTokens, variant : ItemVariant, hovered : Bool, focused : Bool) -> (Int64, Int64) {
+  let p = t.palette
+  let ground = if hovered {
+    p.muted
+  } else {
+    match variant {
+      Muted => shadcn_tokens::alpha(p.muted, t.scale.surfaces.item.muted_ground)
+      _ => 0L
+    }
+  }
+  let edge = if focused {
+    p.ring
+  } else {
+    match variant {
+      Outline => p.border
+      _ => 0L
+    }
+  }
+  (ground, edge)
+}
+
+/// An item in `parent`, its parts made by `content`; `on_press` makes it a link called `label`.
+pub fn item_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  variant~ : () -> ItemVariant = fn() -> ItemVariant { ItemVariant::Default },
+  size~ : ItemSize = ItemSize::Default,
+  on_press? : () -> Unit,
+  label~ : () -> String = fn() -> String { "" },
+  loc~ : String = "",
+) -> view::View {
+  let look = fn(v : view::View, hovered : () -> Bool, focused : () -> Bool) -> Unit {
+    let descriptions = shadcn_parts::holds(v, slot_item_description)
+    let contents = shadcn_parts::holds(v, slot_item_content)
+    item_ctx.provide_is(v, ItemInfo::{ size, descriptions: Some(descriptions), contents: Some(contents) })
+    // Its size, for a group that holds it (`has-data-[size=sm]`).
+    match size {
+      ItemSize::Sm => shadcn_parts::mark(v, size_sm)
+      ItemSize::Xs => shadcn_parts::mark(v, size_xs)
+      ItemSize::Default => ()
+    }
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+    let m = fn() -> shadcn_tokens::ItemSize { item_size_of(t().scale.surfaces.item, size) }
+    let paint = fn() -> (Int64, Int64) { item_paint(t(), variant(), hovered(), focused()) }
+    let ground = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().0 }, ms=shadcn_tokens::tokens_now(v).scale.surfaces.item.hover_ms)
+    shadcn_parts::provide_text_ink(v, fn() -> Int64 { t().palette.foreground })
+    v
+    .row(true)
+    .wraps(fn() -> Option[Double] { Some(m().gap) })
+    .lines_up(Some(view::Along::Middle))
+    .fills_across(true)
+    .shrink(0.0)
+    .gap(fn() -> Double { m().gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let k = t().scale.border
+      (k + m().pad_x, k + m().pad_y, k + m().pad_x, k + m().pad_y)
+    })
+    .radius(fn() -> Double { t().r(t().scale.surfaces.item.radius) })
+    .ground(ground)
+    .edge(fn() -> (Double, Int64) { (t().scale.border, paint().1) })
+    shadcn_parts::focus_ring(v, focused)
+    content(v)
+  }
+  match on_press {
+    Some(press) =>
+    shadcn_parts::pressable(parent, label, press, fn(v : view::View, p : shadcn_parts::Press) -> Unit {
+      look(v, fn() -> Bool { p.hovered() }, fn() -> Bool { p.focus_shown() })
+    }, loc=loc)
+    None =>
+    parent.box(loc=loc, fn(v : view::View) -> Unit {
+      look(v, fn() -> Bool { false }, fn() -> Bool { false })
+      v.says(fn() -> Option[view::Said] { Some(view::said(view::Role::ListItem, label=label())) })
+    })
+  }
+}
+
+/// The item's media: an icon (`Icon`, `size-4`), an image from `src` (`Image`: a square `size-10` / `8` / `6` by the
+/// item's size, `rounded-sm`, covered), or what `content` makes; a half step down at the top where the item holds a
+/// description.
+pub fn item_media_node(parent : view::View, content : (view::View) -> Unit, variant~ : ItemMediaVariant = ItemMediaVariant::Default, icon? : String, src~ : () -> String = fn() -> String { "" }, icon_size? : Double, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(slot : view::View) -> Unit {
+    let info = item_ctx.untracked(slot)
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(slot) }
+    let described = fn() -> Bool {
+      match info.descriptions {
+        Some(h) => h.any()
+        None => false
+      }
+    }
+    // `self-start` beside a description: the slot spans the row's height, the media at its top.
+    slot.shrink(0.0).fills_across(described).lines_up(Some(view::Along::Start))
+    slot.box(fn(m : view::View) -> Unit {
+      m
+      .row(true)
+      .center()
+      .shrink(0.0)
+      .gap(fn() -> Double { t().scale.surfaces.item.media_gap })
+      .offset(fn() -> (Double, Double) { (0.0, if described() { t().scale.surfaces.item.media_dy } else { 0.0 }) })
+      if variant == ItemMediaVariant::Image {
+        let side = fn() -> Option[Double] { Some(item_size_of(t().scale.surfaces.item, info.size).image) }
+        m
+        .width(side)
+        .height(side)
+        .clips(true)
+        .radius(fn() -> Double { t().r(t().scale.surfaces.item.image_radius) })
+        m.box(fn(img : view::View) -> Unit {
+          img
+          .over(true)
+          .points(false)
+          .image(fn() -> Option[(String, String, Int)] {
+            let path = src()
+            let px = (item_size_of(t().scale.surfaces.item, info.size).image * t().scale.surfaces.avatar.decode_scale).to_int()
+            if path.length() == 0 { None } else { Some((path, "", px)) }
+          })
+          .image_covers(true)
+          .image_fades(false)
+        })
+      }
+      match icon {
+        Some(name) => {
+          let side = match icon_size {
+            Some(s) => s
+            None => shadcn_tokens::tokens_now(m).scale.surfaces.item.icon
+          }
+          icon_node(m, name, side, shadcn_parts::text_ink(m))
+          ()
+        }
+        None => ()
+      }
+      content(m)
+    })
+  })
+}
+
+/// The item's content: a column (`gap-1`; none on an `xs` item) taking what is left of the row; a second content in
+/// the same item takes only what it needs (`[&+[data-slot=item-content]]:flex-none`).
+pub fn item_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(c : view::View) -> Unit {
+    let info = item_ctx.untracked(c)
+    // The first content made in the item grows; one after it does not.
+    let first = match info.contents {
+      Some(h) => signals::untracked(fn() -> Int { h.count() }) == 0
+      None => true
+    }
+    shadcn_parts::mark(c, slot_item_content)
+    c.min_width(Some(0.0)).gap(fn() -> Double { item_size_of(shadcn_tokens::scale(c).surfaces.item, info.size).content_gap })
+    if first {
+      c.grow(1.0).shrink(1.0).basis(Some(0.0))
+    } else {
+      c.shrink(0.0)
+    }
+    content(c)
+  })
+}
+
+/// The item's title: `text-sm leading-snug font-medium`, wrapping as the reference's does (its `line-clamp-1` is undone
+/// by its own `flex`), `content` (a badge) after it `gap-2` apart.
+pub fn item_title_node(parent : view::View, text : () -> String, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(r : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(r) }
+    let step = shadcn_tokens::tokens_now(r).scale.surfaces.item.title
+    r.row(true).lines_up(Some(view::Along::Middle)).min_width(Some(0.0)).shrink(1.0).gap(fn() -> Double { t().scale.surfaces.item.title_gap })
+    r.box(fn(w : view::View) -> Unit {
+      w
+      .words(text, look=shadcn_parts::text_look(step, weight=shadcn_parts::tokens_weight(w), wrap=true))
+      .ink(shadcn_parts::text_ink(w))
+      .min_width(Some(0.0))
+      .shrink(1.0)
+      w.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Heading, label=text())) })
+    })
+    match content {
+      Some(c) => c(r)
+      None => ()
+    }
+  })
+}
+
+/// The item's description: the muted foreground, `text-sm leading-normal` (`text-xs` on an `xs` item), two lines at
+/// most (`line-clamp-2`); `pieces` (`text_piece` / `link_piece`) for words with links in them.
+pub fn item_description_node(parent : view::View, text : () -> String, pieces? : () -> Array[WordsPiece], loc~ : String = "") -> view::View {
+  let info = item_ctx.untracked(parent)
+  let node = rich_words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep { item_size_of(shadcn_tokens::scale(parent).surfaces.item, info.size).description },
+    fn() -> Int64 { shadcn_tokens::palette(parent).muted_foreground },
+    pieces?=pieces,
+    lines=2,
+    loc=loc,
+  )
+  shadcn_parts::mark(node, slot_item_description)
+  node
+}
+
+/// A row `gap` apart, its parts centred across it; `full`: a line of the item's own, its parts at its two ends
+/// (`basis-full justify-between`).
+fn item_row(parent : view::View, content : (view::View) -> Unit, full : Bool, loc~ : String) -> view::View {
+  parent.box(loc=loc, fn(r : view::View) -> Unit {
+    r.row(true).lines_up(Some(view::Along::Middle)).shrink(0.0).gap(fn() -> Double { shadcn_tokens::scale(r).surfaces.item.actions_gap })
+    if full {
+      r.width_share(1.0).justify(view::Lies::Between)
+    }
+    content(r)
+  })
+}
+
+/// The item's actions: a row `gap-2`.
+pub fn item_actions_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  item_row(parent, content, false, loc=loc)
+}
+
+/// The item's header: a line of its own above the rest, its parts at its two ends.
+pub fn item_header_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  item_row(parent, content, true, loc=loc)
+}
+
+/// The item's footer: a line of its own below the rest, its parts at its two ends.
+pub fn item_footer_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  item_row(parent, content, true, loc=loc)
+}
+
+/// Items in a column read out as a list, `gap-4` apart (`gap-2.5` where it holds small ones, `gap-2` extra small).
+pub fn item_group_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(g : view::View) -> Unit {
+    let sm = shadcn_parts::holds(g, size_sm)
+    let xs = shadcn_parts::holds(g, size_xs)
+    g
+    .fills_across(true)
+    .shrink(0.0)
+    .gap(fn() -> Double {
+      let s = shadcn_tokens::scale(g).surfaces.item
+      if xs.any() { s.xs.group_gap } else if sm.any() { s.sm.group_gap } else { s.md.group_gap }
+    })
+    g.says(fn() -> Option[view::Said] { Some(view::said(view::Role::List)) })
+    content(g)
+  })
+}
+
+/// A separator between a group's items, `my-2`.
+pub fn item_separator_node(parent : view::View, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(b : view::View) -> Unit {
+    b.fills_across(true).shrink(0.0).padding(fn() -> (Double, Double, Double, Double) {
+      let m = shadcn_tokens::scale(b).surfaces.item.separator_margin
+      (0.0, m, 0.0, m)
+    })
+    separator_node(b)
+    ()
+  })
+}
+
+/// `<Item variant={.Outline} size={.Sm}>…</Item>`; a link: `<Item label="Inbox" on_press=>{open()}>…</Item>`.
+pub fn Item(
+  parent : view::View,
+  variant~ : ItemVariant = .Default,
+  variant_by? : () -> ItemVariant,
+  size~ : ItemSize = .Default,
+  on_press? : () -> Unit,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  item_node(
+    parent,
+    children_of(children),
+    variant=match variant_by {
+      Some(f) => f
+      None => fn() -> ItemVariant { variant }
+    },
+    size=size,
+    on_press?=on_press,
+    label=shadcn_parts::live_getter(label, label_by),
+    loc=loc,
+  )
+}
+
+/// `<ItemMedia variant={.Icon} icon="inbox" />`, `<ItemMedia variant={.Image} src="…" />`.
+pub fn ItemMedia(
+  parent : view::View,
+  variant~ : ItemMediaVariant = .Default,
+  icon? : String,
+  icon_size? : Double,
+  into src~ : view::Live[String] = .Is(""),
+  src_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  item_media_node(
+    parent,
+    children_of(children),
+    variant=variant,
+    icon?=icon,
+    src=shadcn_parts::live_getter(src, src_by),
+    icon_size?=icon_size,
+    loc=loc,
+  )
+}
+
+/// `<ItemContent>…</ItemContent>`.
+pub fn ItemContent(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  item_content_node(parent, children_of(children), loc=loc)
+}
+
+/// `<ItemTitle text="Inbox" />`.
+pub fn ItemTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  item_title_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc=loc)
+}
+
+/// `<ItemDescription text="View all incoming messages." />`.
+pub fn ItemDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, pieces? : Array[WordsPiece], pieces_by? : () -> Array[WordsPiece], loc~ : String = "") -> view::View {
+  item_description_node(parent, shadcn_parts::live_getter(text, text_by), pieces?=shadcn_parts::opt_getter(pieces, pieces_by), loc=loc)
+}
+
+/// `<ItemActions>…</ItemActions>`.
+pub fn ItemActions(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  item_actions_node(parent, children_of(children), loc=loc)
+}
+
+/// `<ItemHeader>…</ItemHeader>`.
+pub fn ItemHeader(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  item_header_node(parent, children_of(children), loc=loc)
+}
+
+/// `<ItemFooter>…</ItemFooter>`.
+pub fn ItemFooter(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  item_footer_node(parent, children_of(children), loc=loc)
+}
+
+/// `<ItemGroup>…</ItemGroup>`.
+pub fn ItemGroup(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  item_group_node(parent, children_of(children), loc=loc)
+}
+
+/// `<ItemSeparator />`.
+pub fn ItemSeparator(parent : view::View, loc~ : String = "") -> view::View {
+  item_separator_node(parent, loc=loc)
+}

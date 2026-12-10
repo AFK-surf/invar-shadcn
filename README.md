@@ -39,7 +39,7 @@ import "shadcn"
 | `shadcn_parts` | `Icon` |
 | `shadcn_actions` | `Button` |
 | `shadcn_forms` | `Input`, `Select`, `SelectTrigger`, `SelectValue`, `SelectContent`, `SelectGroup`, `SelectLabel`, `SelectItem`, `SelectSeparator` |
-| `shadcn_surfaces` | `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardAction`, `CardContent`, `CardFooter` |
+| `shadcn_surfaces` | `Alert`, `AlertTitle`, `AlertDescription`, `AlertAction`, `AspectRatio`, `Avatar`, `AvatarImage`, `AvatarFallback`, `AvatarBadge`, `AvatarGroup`, `AvatarGroupCount`, `Badge`, `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardAction`, `CardContent`, `CardFooter`, `Empty`, `EmptyHeader`, `EmptyMedia`, `EmptyTitle`, `EmptyDescription`, `EmptyContent`, `Item`, `ItemMedia`, `ItemContent`, `ItemTitle`, `ItemDescription`, `ItemActions`, `ItemHeader`, `ItemFooter`, `ItemGroup`, `ItemSeparator`, `Kbd`, `KbdGroup`, `Progress`, `Separator`, `Skeleton`, `Spinner` |
 | `shadcn_overlays` | `Dialog`, `DialogTrigger`, `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter`, `DialogClose` |
 | `shadcn_navigation` | none yet |
 | `shadcn_data` | none yet |

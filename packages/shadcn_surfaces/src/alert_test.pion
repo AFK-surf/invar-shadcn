@@ -1,0 +1,137 @@
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+fn alerts(root : view::View, dark : Bool) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={16.0} width={560.0}>
+      <Alert>
+        <AlertTitle text="Success! Your changes have been saved." />
+        <AlertDescription text="This is an alert with title and description." />
+      </Alert>
+      <Alert icon="circle-alert">
+        <AlertTitle pieces={[text_piece("Heads up! Read "), link_piece("the docs", href="#docs"), text_piece(".")]} />
+        <AlertDescription text="With an icon." />
+      </Alert>
+      <Alert variant={.Destructive} icon="circle-alert">
+        <AlertTitle text="Something went wrong!" />
+        <AlertDescription text="Your session has expired. Please log in again." />
+      </Alert>
+      <Alert icon="circle-alert">
+        <AlertTitle text="The selected emails have been marked as spam." />
+        <AlertAction>
+          <shadcn_actions::Button label="Undo" size={.Xs} />
+        </AlertAction>
+      </Alert>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn alert_boxes(t : ui::Tester) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.edge.0 == 1.0 && d.radius == 10.0 && d.w == 512.0 {
+      out.push(d)
+    }
+  }
+  out
+}
+
+test "alert_parts_measure_and_paint_light_and_dark" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { alerts(root, dark) }, w=640.0)
+    shadcn_parts::assert_craft(t, "alerts dark=\{dark}")
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let boxes = alert_boxes(t)
+    debug_assert(boxes.length() == 4, "four alerts\n\{shadcn_parts::dump(t)}")
+    let a = boxes[0]
+    debug_assert(a.ground == p.card && a.edge == (1.0, p.border), "bg-card border rounded-lg")
+    let title = word(t, "Success! Your changes have been saved.")
+    debug_assert(title.x == a.x + 11.0 && title.y == a.y + 9.0, "px-2.5 py-2 inside the border: \{title.x - a.x},\{title.y - a.y}")
+    debug_assert(title.words_look.weight == 500 && title.words_look.size == 14.0 && title.h == 20.0 && title.ink == p.card_foreground, "font-medium text-sm: \{title.words_look.weight} \{title.words_look.size} \{title.h} \{title.ink}")
+    let desc = word(t, "This is an alert with title and description.")
+    debug_assert(desc.y == title.y + 20.0 + 2.0 && desc.ink == p.muted_foreground, "gap-0.5, text-muted-foreground")
+    debug_assert(a.h == 1.0 + 8.0 + 20.0 + 2.0 + 20.0 + 8.0 + 1.0, "height: \{a.h}")
+    // The icon takes a column: size-4, a half step down, gap-x-2 before the words.
+    let b = boxes[1]
+    let linked = word(t, "Heads up! Read the docs.")
+    debug_assert(linked.x == b.x + 11.0 + 16.0 + 8.0, "gap-x-2 after a size-4 icon: \{linked.x - b.x}")
+    debug_assert(linked.runs.length() == 3 && linked.runs[1].underline && linked.runs[1].text == "the docs", "the link underlined")
+    // Destructive: the destructive ink, the description at 90 %.
+    let d = word(t, "Something went wrong!")
+    debug_assert(d.ink == p.destructive, "text-destructive")
+    let dd = word(t, "Your session has expired. Please log in again.")
+    debug_assert(dd.ink == shadcn_tokens::alpha(p.destructive, 0.9), "text-destructive/90")
+    // The action at the top right, top-2 right-2; the words keep pr-18.
+    let c = boxes[3]
+    let undo = shadcn_parts::need(t, "Undo")
+    debug_assert(undo.y == c.y + 1.0 + 8.0 && undo.x + undo.w == c.x + c.w - 1.0 - 8.0, "top-2 right-2: \{undo.x + undo.w - c.x},\{undo.y - c.y}")
+    debug_assert(c.h == 1.0 + 8.0 + 20.0 + 2.0 + 8.0 + 1.0, "an icon makes two rows: one part alone keeps the gap below it: \{c.h}")
+    let spam = word(t, "The selected emails have been marked as spam.")
+    debug_assert(spam.x + spam.w <= c.x + c.w - 1.0 - 72.0 + 0.5, "pr-18 keeps the words clear")
+    debug_assert(t.drawn_by_name("", role=view::Role::Alert) is Some(_), "read out as an alert")
+    t.dispose()
+  }
+}
+
+test "alert_action_takes_the_keys_and_presses" {
+  let clicks = ui::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} width={560.0}>
+      <Alert>
+        <AlertTitle text="Marked as spam." />
+        <AlertAction>
+          <shadcn_actions::Button label="Undo" size={.Xs} on_press=>{ clicks.v = clicks.v + 1 } />
+        </AlertAction>
+      </Alert>
+    </ui::Col>
+  }, w=640.0)
+  t.tab()
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::ring_on(t, shadcn_parts::need(t, "Undo")) is Some(_), "the action takes the keys' focus")
+  shadcn_parts::assert_craft(t, "alert action focused")
+  t.press("Enter")
+  t.click(view::Role::Button, label="Undo")
+  debug_assert(clicks.v == 2, "pressed by key and pointer: \{clicks.v}")
+  t.dispose()
+}
+
+test "alert_links_are_links_and_plain_text_stays_plain" {
+  for dark in [false, true] {
+    let followed = ui::ref_new("")
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} gap={16.0} width={560.0}>
+          <Alert icon="circle-alert">
+            <AlertTitle text="A title with [brackets](like this) is words." />
+            <AlertDescription pieces={[
+              text_piece("Please verify your "),
+              link_piece("billing information", href="/billing", on_press=fn() -> Unit { followed.v = followed.v + "billing;" }),
+              text_piece(" and try again."),
+            ]} />
+          </Alert>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=640.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    // Plain text is never read for marks: drawn as it is, no link in it.
+    let plain = word(t, "A title with [brackets](like this) is words.")
+    debug_assert(plain.runs.length() == 0 && t.drawn_by_name("brackets", role=view::Role::Link) is None, "plain words stay plain")
+    // The pieces: one paragraph, the link underlined in the description's own ink, and a link of its own.
+    let d = word(t, "Please verify your billing information and try again.")
+    debug_assert(d.runs.length() == 3 && d.runs[1].underline && d.runs[1].color == p.muted_foreground, "the link's words underlined in the words' ink")
+    let link = shadcn_parts::need(t, "billing information", role=view::Role::Link)
+    debug_assert(link.x > d.x && link.w > 0.0 && link.w < d.w && link.h > 0.0, "the link over its own words: \{link.x - d.x} \{link.w}x\{link.h}")
+    t.click(view::Role::Link, label="billing information")
+    debug_assert(followed.v == "billing;", "a press follows it")
+    t.tab()
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(shadcn_parts::ring_on(t, shadcn_parts::need(t, "billing information", role=view::Role::Link)) is Some(_), "the keys' focus shows its ring\n\{shadcn_parts::dump(t)}")
+    shadcn_parts::assert_craft(t, "alert link focused dark=\{dark}")
+    t.press("Enter")
+    debug_assert(followed.v == "billing;billing;", "Enter follows it: \{followed.v}")
+    t.dispose()
+  }
+}

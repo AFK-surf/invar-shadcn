@@ -1,0 +1,42 @@
+// Progress: shadcn/ui's `<Progress value>` (Radix's, its behaviour `headless::progress`). A `h-1 rounded-full` track
+// of the muted colour as wide as what holds it, filled from its start by the primary as far as `value` is of 100; the
+// fill moves to a new value over 150 ms (`transition-all`), at once where motion is reduced. Read out as a progress bar
+// with its value; none (`value` not known) reads out as indeterminate and fills nothing.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "view"
+
+/// A progress bar in `parent` at `value` of `max` (100 unless said); none: not known.
+pub fn progress_node(parent : view::View, value : () -> Option[Double], max~ : Double = 100.0, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  headless::progress(parent, value, fn(track : view::View, p : headless::Progress) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(track) }
+    track
+    .row(true)
+    .shrink(0.0)
+    .fills_across(true)
+    .clips(true)
+    .height(fn() -> Option[Double] { Some(t().scale.surfaces.progress.height) })
+    .radius(fn() -> Double { t().scale.surfaces.progress.height * 0.5 })
+    .ground(fn() -> Int64 { t().palette.muted })
+    // `transition-all` of the indicator's offset: 150 ms on Tailwind's curve, at once where motion is reduced.
+    let shown = shadcn_parts::eases(track, fn() -> Double { p.part() }, ms=shadcn_tokens::tokens_now(track).scale.surfaces.progress.move_ms)
+    track.box(fn(fill : view::View) -> Unit {
+      fill
+      .points(false)
+      .fills_across(true)
+      .width_share(fn() -> Double { shadcn_parts::clamp01(shown()) })
+      .ground(fn() -> Int64 { t().palette.primary })
+    })
+  }, max=max, label=label, loc=loc)
+}
+
+/// `<Progress value={66.0} />`, `<Progress value_by=>{ done.get() } />`; `max` 100 unless said.
+pub fn Progress(parent : view::View, value? : Double, value_by? : () -> Option[Double], max~ : Double = 100.0, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, loc~ : String = "") -> view::View {
+  let v = match value_by {
+    Some(f) => f
+    None => fn() -> Option[Double] { value }
+  }
+  progress_node(parent, v, max=max, label=shadcn_parts::live_getter(label, label_by), loc=loc)
+}

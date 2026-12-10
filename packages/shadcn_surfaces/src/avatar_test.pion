@@ -1,0 +1,130 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn avatars(root : view::View, dark : Bool) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={16.0}>
+      <ui::Row gap={8.0}>
+        <Avatar size={.Sm} label="@a">
+          <AvatarImage src="face.png" />
+          <AvatarFallback text="CN" />
+        </Avatar>
+        <Avatar label="@b">
+          <AvatarImage src="missing.png" />
+          <AvatarFallback text="JZ" />
+          <AvatarBadge />
+        </Avatar>
+        <Avatar size={.Lg} label="@c">
+          <AvatarFallback text="PP" />
+          <AvatarBadge icon="check" />
+        </Avatar>
+      </ui::Row>
+      <AvatarGroup>
+        <Avatar size={.Lg}>
+          <AvatarFallback text="CN" />
+        </Avatar>
+        <Avatar size={.Lg}>
+          <AvatarFallback text="LR" />
+        </Avatar>
+        <AvatarGroupCount text="+3" />
+      </AvatarGroup>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn circle(t : ui::Tester, label : String) -> view::Drawn {
+  shadcn_parts::need(t, label, role=view::Role::Image)
+}
+
+test "avatar_sizes_image_fallback_badge_group_light_and_dark" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { avatars(root, dark) }, images=[("face.png", 96, 96)])
+    shadcn_parts::run_ms(t, 100.0)
+    shadcn_parts::assert_craft(t, "avatars dark=\{dark}")
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let a = circle(t, "@a")
+    let b = circle(t, "@b")
+    let c = circle(t, "@c")
+    debug_assert(a.w == 24.0 && b.w == 32.0 && c.w == 40.0 && a.radius == 12.0, "size-6 / size-8 / size-10, rounded-full")
+    // The image decoded shows; its fallback does not.
+    debug_assert(shadcn_parts::words_node(t, "CN") is Some(_), "the group's own CN")
+    let mut shows_image = false
+    for d in t.drawn() {
+      if d.image is Some((src, _, _)) && src == "face.png" && d.alpha == 1.0 {
+        shows_image = true
+      }
+    }
+    debug_assert(shows_image, "the decoded image shows\n\{shadcn_parts::dump(t)}")
+    let fallbacks = all_grounded(t, p.muted)
+    debug_assert(fallbacks.length() >= 2, "muted fallbacks")
+    // The image that cannot be decoded leaves its fallback: JZ on the muted colour, text-sm in the muted foreground.
+    let jz = word(t, "JZ")
+    debug_assert(jz.ink == p.muted_foreground && jz.words_look.size == 14.0, "text-sm text-muted-foreground")
+    // The hairline round each: after:border-border.
+    let mut edged = 0
+    for d in t.drawn() {
+      if d.edge == (1.0, p.border) && d.radius == d.w * 0.5 {
+        edged = edged + 1
+      }
+    }
+    debug_assert(edged >= 5, "every circle has its hairline: \{edged}")
+    // The badge at the bottom right: size-2.5 on the default, size-3 on the large, the primary, ring-2 background.
+    let badges = all_grounded(t, p.primary)
+    debug_assert(badges.length() == 2, "two badges")
+    let bb = badges[0]
+    debug_assert(bb.w == 10.0 && bb.x + bb.w == b.x + b.w && bb.y + bb.h == b.y + b.h, "size-2.5 at the bottom right")
+    debug_assert(bb.ring == (2.0, 0.0, p.background), "ring-2 ring-background")
+    debug_assert(badges[1].w == 12.0, "size-3 on a large avatar")
+    // The group overlaps by 8 and rings each in the background; its count takes the large size.
+    let cnt = word(t, "+3")
+    let count = match grounded_at(t, cnt.x + cnt.w * 0.5 - 20.0, cnt.y + cnt.h * 0.5 - 20.0, 40.0, 40.0) {
+      Some(d) => d
+      None => {
+        debug_assert(false, "the count is a 40 pt circle\n\{shadcn_parts::dump(t)}")
+        cnt
+      }
+    }
+    debug_assert(count.ground == p.muted && count.ring == (2.0, 0.0, p.background), "bg-muted ring-2 ring-background")
+    t.dispose()
+  }
+}
+
+test "avatar_fallback_and_image_follow_the_source" {
+  let src = signals::signal("late.png")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Avatar label="@late">
+        <AvatarImage src_by=>{ src.get() } />
+        <AvatarFallback text="LT" />
+      </Avatar>
+    </ui::Col>
+  }, images=[("late.png", 64, 64)])
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(shadcn_parts::words_node(t, "LT") is None, "the decoded image hides the fallback\n\{shadcn_parts::dump(t)}")
+  shadcn_parts::assert_craft(t, "avatar image shown")
+  // A source that cannot be decoded: the fallback comes back (Radix's `error` status), over what the image draws.
+  src.set("gone.png")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(shadcn_parts::words_node(t, "LT") is Some(_), "a failed image falls back\n\{shadcn_parts::dump(t)}")
+  let mut image_at = -1
+  let mut fallback_at = -1
+  let drawn = t.drawn()
+  let muted = shadcn_tokens::ShadcnTokens::new().palette.muted
+  for k in 0..<drawn.length() {
+    if drawn[k].image is Some(_) {
+      image_at = k
+    }
+    if drawn[k].ground == muted {
+      fallback_at = k
+    }
+  }
+  debug_assert(fallback_at > image_at, "the fallback's ground over the image's place: \{fallback_at} \{image_at}")
+  shadcn_parts::assert_craft(t, "avatar fallback shown")
+  src.set("late.png")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(shadcn_parts::words_node(t, "LT") is None, "and the image again")
+  t.dispose()
+}

@@ -1,0 +1,204 @@
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn items(root : view::View, dark : Bool) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={16.0} width={400.0}>
+      <Item variant={.Outline} label="All">
+        <ItemMedia variant={.Icon} icon="inbox" />
+        <ItemContent>
+          <ItemTitle text="Media + Title + Description" />
+          <ItemDescription text="This item includes media, title, and description." />
+        </ItemContent>
+        <ItemActions>
+          <shadcn_actions::Button label="Action" size={.Sm} />
+        </ItemActions>
+      </Item>
+      <Item variant={.Muted} size={.Xs} label="Small">
+        <ItemContent>
+          <ItemTitle text="Title Only" />
+        </ItemContent>
+      </Item>
+      <Item label="Head">
+        <ItemHeader>
+          <ui::Text text="Design System" />
+        </ItemHeader>
+        <ItemContent>
+          <ItemTitle text="Component Library" />
+        </ItemContent>
+        <ItemFooter>
+          <ui::Text text="Updated now" />
+        </ItemFooter>
+      </Item>
+      <ItemGroup>
+        <Item size={.Sm} label="One">
+          <ItemContent>
+            <ItemTitle text="Item 1" />
+          </ItemContent>
+        </Item>
+        <ItemSeparator />
+        <Item size={.Sm} label="Two">
+          <ItemContent>
+            <ItemTitle text="Item 2" />
+          </ItemContent>
+        </Item>
+      </ItemGroup>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn item_box(t : ui::Tester, label : String) -> view::Drawn {
+  shadcn_parts::need(t, label, role=view::Role::ListItem)
+}
+
+test "item_variants_sizes_parts_light_and_dark" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { items(root, dark) }, w=480.0)
+    shadcn_parts::assert_craft(t, "items dark=\{dark}")
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let all = item_box(t, "All")
+    debug_assert(all.w == 352.0 && all.radius == 10.0 && all.edge == (1.0, p.border), "w-full rounded-lg border-border: \{all.w}")
+    let title = word(t, "Media + Title + Description")
+    let desc = word(t, "This item includes media, title, and description.")
+    debug_assert(title.words_look.weight == 500 && title.h == 19.25 && title.words_look.wrap, "leading-snug font-medium, wrapping (flex undoes line-clamp-1): \{title.h}")
+    debug_assert(desc.ink == p.muted_foreground && desc.words_look.line == 21.0 && desc.words_look.max_lines == 2, "leading-normal muted, two lines")
+    debug_assert(desc.y == title.y + title.h + 4.0, "gap-1")
+    // The icon: size-4, at the top a half step down beside a description; px-3 py-2.5 inside the border.
+    let mut icon = all
+    for d in t.drawn() {
+      if d.shapes.length() > 0 && d.w == 16.0 && icon.w != 16.0 {
+        icon = d
+      }
+    }
+    debug_assert(icon.x == all.x + 13.0 && icon.y == all.y + 11.0 + 2.0, "self-start translate-y-0.5: \{icon.x - all.x},\{icon.y - all.y}")
+    debug_assert(title.x == icon.x + 16.0 + 10.0, "gap-2.5")
+    let act = shadcn_parts::need(t, "Action")
+    debug_assert(act.x + act.w == all.x + all.w - 13.0, "actions at the end")
+    debug_assert((act.y + act.h * 0.5 - (all.y + all.h * 0.5)).abs() < 0.5, "actions centred across (items-center)")
+    // Muted, extra small: bg-muted/50, px-2.5 py-2.
+    let small = item_box(t, "Small")
+    debug_assert(small.ground == shadcn_tokens::alpha(p.muted, 0.5) && small.edge.1 == 0L, "bg-muted/50 border-transparent")
+    let only = word(t, "Title Only")
+    debug_assert(only.x == small.x + 11.0 && only.y == small.y + 9.0 && small.h == 2.0 + 16.0 + 19.25, "xs: px-2.5 py-2: \{small.h}")
+    // Header and footer take lines of their own.
+    let head = item_box(t, "Head")
+    let h1 = word(t, "Design System")
+    let lib = word(t, "Component Library")
+    let foot = word(t, "Updated now")
+    debug_assert(h1.y < lib.y && lib.y < foot.y && h1.x == head.x + 13.0 && lib.x == head.x + 13.0, "header, content, footer stacked")
+    debug_assert(lib.y == h1.y + h1.h + 10.0, "the wrap's line gap is the item's gap: \{lib.y - h1.y - h1.h}")
+    // A group of small items: gap-2.5; the separator my-2 between.
+    let one = item_box(t, "One")
+    let two = item_box(t, "Two")
+    debug_assert(two.y == one.y + one.h + 10.0 + 8.0 + 1.0 + 8.0 + 10.0, "gap-2.5, my-2 hairline: \{two.y - one.y - one.h}")
+    t.dispose()
+  }
+}
+
+test "item_link_hover_focus_press_frame_by_frame" {
+  for dark in [false, true] {
+    let clicks = ui::ref_new(0)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} width={400.0}>
+          <Item label="Open inbox" on_press=>{ clicks.v = clicks.v + 1 }>
+            <ItemContent>
+              <ItemTitle text="Inbox (Link)" />
+            </ItemContent>
+          </Item>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=480.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    t.click(view::Role::Button, label="Open inbox")
+    debug_assert(clicks.v == 1, "a link item takes a press")
+    let d = shadcn_parts::need(t, "Open inbox")
+    t.move_to(d.x + 20.0, d.y + 10.0)
+    // [a]:hover:bg-muted over duration-100: eased in, frame by frame.
+    let mut last = -1.0
+    for _i in 0..<9 {
+      t.frame(ms=16.0)
+      let a = (shadcn_parts::need(t, "Open inbox").ground & 0xFFL).to_double() / 255.0
+      debug_assert(last < 0.0 || (a >= last && a - last < 0.6), "eases in: \{last} to \{a}")
+      last = a
+    }
+    debug_assert(shadcn_parts::need(t, "Open inbox").ground == p.muted, "at rest on bg-muted")
+    shadcn_parts::assert_craft(t, "item link hovered dark=\{dark}")
+    t.move_to(1.0, 1.0)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(shadcn_parts::ring_on(t, shadcn_parts::need(t, "Open inbox")) is None, "no ring after a pointer press")
+    t.tab()
+    shadcn_parts::run_ms(t, 200.0)
+    let f = shadcn_parts::need(t, "Open inbox")
+    debug_assert(shadcn_parts::ring_on(t, f) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))) && f.edge.1 == p.ring, "focus-visible:border-ring ring-3 ring/50")
+    shadcn_parts::assert_craft(t, "item link focused dark=\{dark}")
+    t.press("Enter")
+    debug_assert(clicks.v == 2, "Enter follows it")
+    t.dispose()
+  }
+}
+
+test "item_group_gap_follows_its_items_sizes" {
+  let small = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} width={400.0}>
+      <ItemGroup>
+        <Item label="A">
+          <ItemContent>
+            <ItemTitle text="A" />
+          </ItemContent>
+        </Item>
+        <ui::Show when=>{ small.get() }>
+          <Item size={.Xs} label="B">
+            <ItemContent>
+              <ItemTitle text="B" />
+            </ItemContent>
+          </Item>
+        </ui::Show>
+        <Item label="C">
+          <ItemContent>
+            <ItemTitle text="C" />
+          </ItemContent>
+        </Item>
+      </ItemGroup>
+    </ui::Col>
+  })
+  let gap = fn() -> Double {
+    let a = shadcn_parts::need(t, "A", role=view::Role::ListItem)
+    let c = shadcn_parts::need(t, "C", role=view::Role::ListItem)
+    if small.untracked() {
+      let b = shadcn_parts::need(t, "B", role=view::Role::ListItem)
+      b.y - a.y - a.h
+    } else {
+      c.y - a.y - a.h
+    }
+  }
+  debug_assert(gap() == 8.0, "has-data-[size=xs]:gap-2: \{gap()}")
+  small.set(false)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(gap() == 16.0, "gap-4 once none is small: \{gap()}")
+  t.dispose()
+}
+
+test "aspect_ratio_keeps_its_proportion" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} width={400.0} gap={8.0}>
+      <AspectRatio ratio={16.0 / 9.0}>
+        <ui::Box fill bg={0x336699FFL} />
+      </AspectRatio>
+      <AspectRatio ratio={1.0}>
+        <ui::Box fill bg={0x993366FFL} />
+      </AspectRatio>
+    </ui::Col>
+  })
+  let a = all_grounded(t, 0x336699FFL)[0]
+  let b = all_grounded(t, 0x993366FFL)[0]
+  debug_assert(a.w == 352.0 && a.h == 198.0, "16:9 of 352: \{a.w}x\{a.h}")
+  debug_assert(b.w == 352.0 && b.h == 352.0, "1:1")
+  shadcn_parts::assert_craft(t, "aspect ratios")
+  t.dispose()
+}
