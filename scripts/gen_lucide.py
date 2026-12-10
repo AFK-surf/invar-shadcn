@@ -3,14 +3,17 @@
 
 lucide.json holds the Lucide (ISC) icons shadcn/ui draws here, as lucide-static's `icon-nodes.json` gives them (each
 icon a list of SVG elements on a 24-unit grid, stroked 2 units wide, round caps and joins). Every element becomes one
-or more contours (curves and arcs flattened to within 0.02 units), drawn as invar `paint` strokes.
+string of SVG path data; `shadcn_parts::lucide` cuts it into outlines as it draws (`pixels::svg_path`), so an icon
+costs a binary its path text alone (some 150 bytes), drawn or not.
 
   python3 scripts/gen_lucide.py          # rewrite the generated file
   python3 scripts/gen_lucide.py --check  # fail when it is stale
   python3 scripts/gen_lucide.py --add <icon-nodes.json> <name>...   # copy more icons in from a lucide-static release
+  python3 scripts/gen_lucide.py --scan <shadcn>/apps/v4/registry/bases/radix <lucide-static package dir>
+      # copy in every icon shadcn's components and examples name (`lucide="ChevronDownIcon"`), resolved through
+      # lucide-static's aliases (`Bold` is `LetterB`)
 """
 import json
-import math
 import os
 import re
 import sys
@@ -18,228 +21,41 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "scripts", "upstream", "lucide.json")
 OUT = os.path.join(ROOT, "packages", "shadcn_parts", "src", "lucide_gen.pion")
-TOL = 0.02
 
 
-def flat_cubic(p0, p1, p2, p3, out):
-    def dist(p, a, b):
-        ax, ay = a
-        bx, by = b
-        px, py = p
-        dx, dy = bx - ax, by - ay
-        n = dx * dx + dy * dy
-        if n == 0:
-            return math.hypot(px - ax, py - ay)
-        t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / n))
-        return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
-
-    def rec(a, b, c, d, depth):
-        if depth > 12 or max(dist(b, a, d), dist(c, a, d)) <= TOL:
-            out.append(d)
-            return
-        ab = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
-        bc = ((b[0] + c[0]) / 2, (b[1] + c[1]) / 2)
-        cd = ((c[0] + d[0]) / 2, (c[1] + d[1]) / 2)
-        abc = ((ab[0] + bc[0]) / 2, (ab[1] + bc[1]) / 2)
-        bcd = ((bc[0] + cd[0]) / 2, (bc[1] + cd[1]) / 2)
-        m = ((abc[0] + bcd[0]) / 2, (abc[1] + bcd[1]) / 2)
-        rec(a, ab, abc, m, depth + 1)
-        rec(m, bcd, cd, d, depth + 1)
-
-    rec(p0, p1, p2, p3, 0)
-
-
-def arc_to_cubics(x1, y1, rx, ry, phi, fa, fs, x2, y2):
-    """SVG elliptical arc (endpoint form) as cubic Béziers."""
-    if rx == 0 or ry == 0:
-        return [((x1, y1), (x2, y2), (x2, y2), (x2, y2))]
-    rx, ry = abs(rx), abs(ry)
-    cp, sp = math.cos(math.radians(phi)), math.sin(math.radians(phi))
-    dx, dy = (x1 - x2) / 2, (y1 - y2) / 2
-    x1p, y1p = cp * dx + sp * dy, -sp * dx + cp * dy
-    lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry)
-    if lam > 1:
-        rx, ry = rx * math.sqrt(lam), ry * math.sqrt(lam)
-    num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p
-    den = rx * rx * y1p * y1p + ry * ry * x1p * x1p
-    co = math.sqrt(max(0.0, num / den)) if den else 0.0
-    if fa == fs:
-        co = -co
-    cxp, cyp = co * rx * y1p / ry, -co * ry * x1p / rx
-    cx = cp * cxp - sp * cyp + (x1 + x2) / 2
-    cy = sp * cxp + cp * cyp + (y1 + y2) / 2
-
-    def ang(ux, uy, vx, vy):
-        a = math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)
-        return a
-
-    t1 = ang(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry)
-    dt = ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry)
-    if not fs and dt > 0:
-        dt -= 2 * math.pi
-    elif fs and dt < 0:
-        dt += 2 * math.pi
-    n = max(1, int(math.ceil(abs(dt) / (math.pi / 2))))
-    seg = dt / n
-    k = 4 / 3 * math.tan(seg / 4)
-    out = []
-    t = t1
-
-    def pt(a):
-        x, y = rx * math.cos(a), ry * math.sin(a)
-        return (cp * x - sp * y + cx, sp * x + cp * y + cy)
-
-    def dv(a):
-        x, y = -rx * math.sin(a), ry * math.cos(a)
-        return (cp * x - sp * y, sp * x + cp * y)
-
-    for _ in range(n):
-        p0, p3 = pt(t), pt(t + seg)
-        d0, d3 = dv(t), dv(t + seg)
-        out.append((p0, (p0[0] + k * d0[0], p0[1] + k * d0[1]), (p3[0] - k * d3[0], p3[1] - k * d3[1]), p3))
-        t += seg
-    return out
-
-
-def parse_path(d):
-    toks = re.findall(r"[A-Za-z]|-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?", d)
-    i = 0
-    contours = []
-    pts = []
-    cur = (0.0, 0.0)
-    start = cur
-    cmd = None
-    last_ctrl = None
-
-    def num():
-        nonlocal i
-        v = float(toks[i])
-        i += 1
-        return v
-
-    def flag():
-        # arc flags may be packed ("01")
-        nonlocal i
-        t = toks[i]
-        if len(t) > 1 and t[0] in "01" and not t.startswith("0."):
-            toks[i] = t[1:]
-            return int(t[0])
-        i += 1
-        return int(float(t))
-
-    def finish(closed):
-        nonlocal pts
-        if len(pts) >= 2:
-            if closed and pts[-1] == pts[0]:
-                pts.pop()
-            contours.append((pts, closed))
-        pts = []
-
-    while i < len(toks):
-        if re.fullmatch(r"[A-Za-z]", toks[i]):
-            cmd = toks[i]
-            i += 1
-            if cmd in "Zz":
-                finish(True)
-                cur = start
-                last_ctrl = None
-                continue
-        rel = cmd.islower()
-        c = cmd.upper()
-        ox, oy = cur if rel else (0.0, 0.0)
-        if c == "M":
-            finish(False)
-            cur = (ox + num(), oy + num())
-            start = cur
-            pts = [cur]
-            cmd = "l" if rel else "L"
-            last_ctrl = None
-        elif c == "L":
-            cur = (ox + num(), oy + num())
-            pts.append(cur)
-            last_ctrl = None
-        elif c == "H":
-            cur = ((cur[0] if rel else 0.0) + num(), cur[1])
-            pts.append(cur)
-            last_ctrl = None
-        elif c == "V":
-            cur = (cur[0], (cur[1] if rel else 0.0) + num())
-            pts.append(cur)
-            last_ctrl = None
-        elif c in "CS":
-            if c == "C":
-                p1 = (ox + num(), oy + num())
-            else:
-                p1 = (2 * cur[0] - last_ctrl[0], 2 * cur[1] - last_ctrl[1]) if last_ctrl else cur
-            p2 = (ox + num(), oy + num())
-            p3 = (ox + num(), oy + num())
-            flat_cubic(cur, p1, p2, p3, pts)
-            last_ctrl = p2
-            cur = p3
-        elif c == "Q":
-            q = (ox + num(), oy + num())
-            p3 = (ox + num(), oy + num())
-            p1 = (cur[0] + 2 / 3 * (q[0] - cur[0]), cur[1] + 2 / 3 * (q[1] - cur[1]))
-            p2 = (p3[0] + 2 / 3 * (q[0] - p3[0]), p3[1] + 2 / 3 * (q[1] - p3[1]))
-            flat_cubic(cur, p1, p2, p3, pts)
-            last_ctrl = None
-            cur = p3
-        elif c == "A":
-            rx, ry, phi = num(), num(), num()
-            fa, fs = flag(), flag()
-            p = (ox + num(), oy + num())
-            for a, b, cc, dd in arc_to_cubics(cur[0], cur[1], rx, ry, phi, fa, fs, p[0], p[1]):
-                flat_cubic(a, b, cc, dd, pts)
-            cur = p
-            last_ctrl = None
-        else:
-            raise ValueError(f"unsupported path command {cmd} in {d}")
-    finish(False)
-    return contours
-
-
-def circle(cx, cy, r):
-    pts = []
-    d = 0.0
-    k = 4 / 3 * math.tan(math.pi / 8)
-    quads = [((cx + r, cy), (cx + r, cy + k * r), (cx + k * r, cy + r), (cx, cy + r)),
-             ((cx, cy + r), (cx - k * r, cy + r), (cx - r, cy + k * r), (cx - r, cy)),
-             ((cx - r, cy), (cx - r, cy - k * r), (cx - k * r, cy - r), (cx, cy - r)),
-             ((cx, cy - r), (cx + k * r, cy - r), (cx + r, cy - k * r), (cx + r, cy))]
-    pts = [quads[0][0]]
-    for q in quads:
-        flat_cubic(*q, pts)
-    pts.pop()
-    return [(pts, True)]
-
-
-def rect(x, y, w, h, rx, ry):
-    if rx <= 0:
-        return [([(x, y), (x + w, y), (x + w, y + h), (x, y + h)], True)]
-    d = f"M{x + rx} {y}H{x + w - rx}A{rx} {ry} 0 0 1 {x + w} {y + ry}V{y + h - ry}A{rx} {ry} 0 0 1 {x + w - rx} {y + h}H{x + rx}A{rx} {ry} 0 0 1 {x} {y + h - ry}V{y + ry}A{rx} {ry} 0 0 1 {x + rx} {y}Z"
-    return parse_path(d)
-
-
-def element(kind, a):
-    f = lambda k, dflt=0.0: float(a.get(k, dflt))
-    if kind == "path":
-        return parse_path(a["d"])
-    if kind == "circle":
-        return circle(f("cx"), f("cy"), f("r"))
-    if kind == "line":
-        return [([(f("x1"), f("y1")), (f("x2"), f("y2"))], False)]
-    if kind == "rect":
-        rx = f("rx", a.get("ry", 0.0))
-        return rect(f("x"), f("y"), f("width"), f("height"), rx, f("ry", rx))
-    if kind in ("polyline", "polygon"):
-        v = [float(t) for t in re.findall(r"-?\d*\.?\d+", a["points"])]
-        return [(list(zip(v[0::2], v[1::2])), kind == "polygon")]
-    raise ValueError(f"unsupported element {kind}")
+def num(v):
+    return fmt(float(v))
 
 
 def fmt(v):
-    s = f"{round(v, 4):.4f}".rstrip("0")
-    return s + "0" if s.endswith(".") else s
+    s = f"{round(v, 4):.4f}".rstrip("0").rstrip(".")
+    return "0" if s in ("", "-0") else s
+
+
+def element(kind, a):
+    """SVG element `kind` with attributes `a` as path data (what `pixels::svg_path` reads)."""
+    f = lambda k, dflt=0.0: float(a.get(k, dflt))
+    if kind == "path":
+        return a["d"]
+    if kind == "circle":
+        cx, cy, r = f("cx"), f("cy"), f("r")
+        return f"M{fmt(cx - r)} {fmt(cy)}a{fmt(r)} {fmt(r)} 0 1 0 {fmt(2 * r)} 0a{fmt(r)} {fmt(r)} 0 1 0 {fmt(-2 * r)} 0Z"
+    if kind == "line":
+        return f"M{num(a['x1'])} {num(a['y1'])}L{num(a['x2'])} {num(a['y2'])}"
+    if kind == "rect":
+        x, y, w, h = f("x"), f("y"), f("width"), f("height")
+        rx = f("rx", a.get("ry", 0.0))
+        ry = f("ry", rx)
+        if rx <= 0:
+            return f"M{fmt(x)} {fmt(y)}h{fmt(w)}v{fmt(h)}h{fmt(-w)}Z"
+        return (f"M{fmt(x + rx)} {fmt(y)}H{fmt(x + w - rx)}A{fmt(rx)} {fmt(ry)} 0 0 1 {fmt(x + w)} {fmt(y + ry)}"
+                f"V{fmt(y + h - ry)}A{fmt(rx)} {fmt(ry)} 0 0 1 {fmt(x + w - rx)} {fmt(y + h)}H{fmt(x + rx)}"
+                f"A{fmt(rx)} {fmt(ry)} 0 0 1 {fmt(x)} {fmt(y + h - ry)}V{fmt(y + ry)}A{fmt(rx)} {fmt(ry)} 0 0 1 {fmt(x + rx)} {fmt(y)}Z")
+    if kind in ("polyline", "polygon"):
+        v = [fmt(float(t)) for t in re.findall(r"-?\d*\.?\d+", a["points"])]
+        d = "M" + " L".join(f"{x} {y}" for x, y in zip(v[0::2], v[1::2]))
+        return d + ("Z" if kind == "polygon" else "")
+    raise ValueError(f"unsupported element {kind}")
 
 
 def render():
@@ -249,31 +65,81 @@ def render():
         "// Generated by scripts/gen_lucide.py from scripts/upstream/lucide.json (" + data["source"] + ").",
         "// Do not edit by hand.",
         "",
-        'import "paint"',
-        "",
         "/// The Lucide icons carried here (their Lucide names).",
         "pub fn lucide_names() -> Array[String] {",
         "  [",
     ]
     lines += [f'    "{n}",' for n in sorted(icons)]
-    lines += ["  ]", "}", "", "fn lucide_draw(name : String, scale : Double, ink : Int64, width : Double) -> Array[paint::Shape] {", "  match name {"]
+    lines += ["  ]", "}", "",
+              "/// The name Lucide carries icon `name` under now, where `name` is one of its other names (`circle-alert`).",
+              "fn lucide_canonical(name : String) -> String {", "  match name {"]
+    for a, k in sorted(data.get("aliases", {}).items()):
+        lines.append(f'    "{a}" => "{k}"')
+    lines += ["    _ => name", "  }", "}", "",
+              "/// The path data of Lucide icon `name` (or another of its names) on its 24-unit grid, one path an element; none",
+              "/// for a name not carried.",
+              "fn lucide_paths(name : String) -> Array[String] {", "  match lucide_canonical(name) {"]
     for name in sorted(icons):
         lines.append(f'    "{name}" => [')
-        lines.append("      paint::shape_of([")
         for kind, attrs in icons[name]:
-            for pts, closed in element(kind, attrs):
-                vals = [fmt(c) for p in pts for c in p]
-                lines.append("        (scaled([")
-                for j in range(0, len(vals), 10):
-                    lines.append("          " + ", ".join(vals[j:j + 10]) + ",")
-                lines.append(f"        ], scale), {str(closed).lower()}),")
-        lines.append("      ], stroke=ink, width=width),")
+            lines.append(f'      "{element(kind, attrs)}",')
         lines.append("    ]")
     lines += ["    _ => []", "  }", "}", ""]
     return "\n".join(lines)
 
 
+def pascal(name):
+    return "".join(p[:1].upper() + p[1:] for p in name.split("-"))
+
+
+def kebab(pascal_name):
+    """`CircleAlert` -> `circle-alert`, `Clock2` -> `clock-2`: Lucide's names for its components."""
+    return re.sub(r"(?<!^)(?=[A-Z])|(?<=[A-Za-z])(?=[0-9])", "-", pascal_name).lower()
+
+
+def scan(radix, package):
+    """The Lucide names of every icon shadcn's radix components and examples draw."""
+    nodes = json.load(open(os.path.join(package, "icon-nodes.json"), encoding="utf-8"))
+    by_pascal = {pascal(k): k for k in nodes}
+    alias = {}
+    dts = open(os.path.join(package, "dist", "lucide-static.d.ts"), encoding="utf-8").read()
+    for block in re.findall(r"export \{([^}]*)\}", dts):
+        for part in block.split(","):
+            m = re.match(r"\s*(\w+) as (\w+)\s*$", part)
+            if m:
+                alias[m.group(2)] = m.group(1)
+    found, missing = set(), set()
+    for sub in ("ui", "examples"):
+        for root, _, files in os.walk(os.path.join(radix, sub)):
+            for f in files:
+                for m in re.finditer(r'lucide="(\w+)"', open(os.path.join(root, f), encoding="utf-8").read()):
+                    n = m.group(1)[:-4] if m.group(1).endswith("Icon") else m.group(1)
+                    n = alias.get(n, n)
+                    (found if n in by_pascal else missing).add(by_pascal.get(n, n))
+    if missing:
+        raise SystemExit(f"not in lucide-static: {sorted(missing)}")
+    # Every other name Lucide gives a carried icon (`circle-alert`, `home`, `loader-2`, `bold`), as the icon's.
+    aliases = {}
+    for a, canon in alias.items():
+        k = by_pascal.get(canon)
+        if k:
+            aliases[kebab(a)] = k
+    return nodes, sorted(found), aliases
+
+
 def main(argv):
+    if "--scan" in argv:
+        i = argv.index("--scan")
+        nodes, names, aliases = scan(argv[i + 1], argv[i + 2])
+        data = json.load(open(SRC, encoding="utf-8"))
+        added = [n for n in names if n not in data["icons"]]
+        for n in names:
+            data["icons"][n] = nodes[n]
+        data["icons"] = dict(sorted(data["icons"].items()))
+        data["aliases"] = {a: k for a, k in sorted(aliases.items()) if k in data["icons"] and a not in data["icons"]}
+        json.dump(data, open(SRC, "w", encoding="utf-8"), indent=1)
+        print(f"{len(added)} added, {len(data['icons'])} carried")
+        return 0
     if "--add" in argv:
         i = argv.index("--add")
         nodes = json.load(open(argv[i + 1], encoding="utf-8"))

@@ -329,6 +329,7 @@ def compare(ref, cand, box=None, threshold=2, loose=16, heat=None, glyphs=None):
     return {
         "size": [w, h],
         "outside_glyphs": res_glyph,
+        "glyph_ink": glyph_ink(a, b, glyphs, (w - ref.w) // 2, (h - ref.h) // 2, loose) if glyphs else None,
         "ref_size": [ref.w, ref.h],
         "cand_size": [cand.w, cand.h],
         "rmse": round((sq / (n * 3)) ** 0.5, 3),
@@ -339,6 +340,26 @@ def compare(ref, cand, box=None, threshold=2, loose=16, heat=None, glyphs=None):
         "cand_box": list(cbox) if cbox else None,
         "colours": colours,
     }, a, b
+
+
+def glyph_ink(a, b, glyphs, ox, oy, loose):
+    """How much ink each word and icon box holds in the candidate for each the reference has: pixels further than
+    `loose` from the box's most common colour, the candidate's over the reference's (1: as much; far below 1: words
+    or an icon missing, which the changes outside the boxes cannot show). The lowest and highest of the boxes."""
+    ratios = []
+    for gx, gy, gw, gh in glyphs:
+        pts = [(x, y) for y in range(max(0, gy + oy), min(a.h, gy + oy + gh)) for x in range(max(0, gx + ox), min(a.w, gx + ox + gw))]
+        if not pts:
+            continue
+        counts = []
+        for img in (a, b):
+            m = mode_colour(img, pts)
+            counts.append(sum(1 for x, y in pts if delta(img.get(x, y), m) > loose))
+        if counts[0] > 0:
+            ratios.append(counts[1] / counts[0])
+    if not ratios:
+        return None
+    return {"min": round(min(ratios), 3), "max": round(max(ratios), 3)}
 
 
 def triple(a, b, heat, gap=8, ground=(128, 128, 128)):

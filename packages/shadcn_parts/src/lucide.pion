@@ -1,20 +1,36 @@
-// The Lucide glyphs drawn as `paint` shapes (lucide_gen.pion holds their outlines).
+// The Lucide glyphs drawn as `paint` shapes: lucide_gen.pion holds each icon's path data, cut into outlines here as
+// an icon is made (`pixels::svg_path`), so an icon no one draws costs a binary its path text alone.
 
 import "paint"
+import "pixels"
 
-// Each generated contour is a fresh array owned by its shape.
-fn scaled(points : Array[Double], scale : Double) -> Array[Double] {
-  if scale != 1.0 {
-    for i in 0..<points.length() {
-      points[i] = points[i] * scale
+/// How finely an icon's curves are cut: for this many pixels a point (a 3x screen's, with room).
+let cut_px_per_pt : Double = 4.0
+
+/// The outlines of Lucide icon `name` drawn `size` points across: each element's subpaths, points on a grid `size`
+/// wide.
+fn lucide_outlines(name : String, size : Double) -> Array[(Array[Double], Bool)] {
+  let k = size / 24.0
+  let out : Array[(Array[Double], Bool)] = []
+  for d in lucide_paths(name) {
+    for sub in pixels::svg_path(d, k * cut_px_per_pt) {
+      let (pts, closed) = sub
+      for i in 0..<pts.length() {
+        pts[i] = pts[i] * k
+      }
+      out.push((pts, closed))
     }
   }
-  points
+  out
 }
 
-/// The shapes of Lucide icon `name` `size` points across in `ink`, stroked 2 of its 24 units wide; none for a name not
-/// carried.
-pub fn lucide_shapes(name : String, size : Double, ink : Int64) -> Array[paint::Shape] {
-  let scale = size / 24.0
-  lucide_draw(name, scale, ink, 2.0 * scale)
+/// The shapes of Lucide icon `name` `size` points across in `ink`, stroked 2 of its 24 units wide (round caps and
+/// joins), filled with `fill` too where given (a pressed toggle's `fill-foreground`); none for a name not carried.
+pub fn lucide_shapes(name : String, size : Double, ink : Int64, fill? : Int64) -> Array[paint::Shape] {
+  let outlines = lucide_outlines(name, size)
+  let stroke = paint::shape_of(outlines, stroke=ink, width=2.0 * size / 24.0)
+  match fill {
+    Some(f) => [paint::shape_of(outlines, fill=f), stroke]
+    None => [stroke]
+  }
 }

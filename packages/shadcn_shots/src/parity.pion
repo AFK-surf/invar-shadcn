@@ -5,11 +5,14 @@
 //   SHADCN_SHOTS_ONLY=<slug>[/<case>]  one component (or one case)
 //   SHADCN_FONT_DIR=<dir>      Geist-400/500/600.ttf to set the words in (the reference's typeface); default
 //                              $HOME/.cache/invar-shadcn-ref/fonts when it holds them, else the host's own face
+//   SHADCN_REF_DIR=<dir>       the reference (scripts/capture_ref.mjs's output), for its pictures (`ref_image`);
+//                              default $HOME/.cache/invar-shadcn-ref
 
 import "film"
 import "hostapi"
 import "shadcn"
 import "shadcn_tokens"
+import "signals"
 import "ui"
 import "view"
 
@@ -65,13 +68,41 @@ fn Cell(parent : view::View, w~ : Double, h~ : Double, place~ : Option[(Double, 
   })
 }
 
+/// The case being drawn (its component, theme and id), for `ref_image`.
+let drawing : signals::Ref[(String, String, String)] = signals::ref_new(("", "", ""))
+
+/// Where the reference is (SHADCN_REF_DIR, else $HOME/.cache/invar-shadcn-ref): read as the run starts, outside any
+/// tree (a tree being drawn reads an environment of its own).
+let ref_dir : signals::Ref[String] = signals::ref_new("")
+
+/// The reference's own copy of the `n`th picture (`<img>`, from 0) of the case being drawn, as the browser drew it
+/// (scripts/capture_ref.mjs's `img/<case>-<n>.png`; its box and styles in that case's `images` in metrics.json), given
+/// to the tree as a picture: what a twin shows with `View::image`, so both draw the same pixels. "" where the
+/// reference holds none.
+pub fn ref_image(n : Int) -> String {
+  let (slug, theme, id) = drawing.v
+  let path = "\{ref_dir.v}/\{slug}/\{theme}/img/\{id}-\{n}.png"
+  match film::read_file_bytes(path) {
+    Some(png) => {
+      let key = "mem:shadcn-ref:\{slug}/\{theme}/\{id}-\{n}"
+      ui::add_image(key, png)
+      key
+    }
+    None => {
+      film::say("shadcn_shots parity: no reference picture at \{path}")
+      ""
+    }
+  }
+}
+
+/// Where the reference's typeface is (SHADCN_FONT_DIR, else the reference's `fonts`), read as the run starts.
+let font_dir : signals::Ref[String] = signals::ref_new("")
+
 /// The reference's typeface (Geist) set as the words' face, where its files are at hand.
 pub fn use_reference_face() -> Bool {
-  let given = ui::env("SHADCN_FONT_DIR")
-  let dir = if given != "" { given } else { ui::env("HOME") + "/.cache/invar-shadcn-ref/fonts" }
   let mut ok = true
   for w in [400, 500, 600] {
-    ok = ui::face_add(hostapi::face_ui, "\{dir}/Geist-\{w}.ttf", weight=w) && ok
+    ok = ui::face_add(hostapi::face_ui, "\{font_dir.v}/Geist-\{w}.ttf", weight=w) && ok
   }
   ok
 }
@@ -79,6 +110,11 @@ pub fn use_reference_face() -> Bool {
 /// Draws every parity cell into `<dir>/<slug>/<theme>/<id>.png`; the number of cells that failed.
 pub fn parity_main(dir : String) -> Int {
   let only = ui::env("SHADCN_SHOTS_ONLY")
+  let given = ui::env("SHADCN_REF_DIR")
+  ref_dir.v = if given != "" { given } else { ui::env("HOME") + "/.cache/invar-shadcn-ref" }
+  let fonts = ui::env("SHADCN_FONT_DIR")
+  font_dir.v = if fonts != "" { fonts } else { ref_dir.v + "/fonts" }
+  let face_said = signals::ref_new(false)
   // Lines set as a browser sets them (`ui::set_web_lines`), as an app of this library sets them; SHADCN_NATIVE_LINES=1
   // draws with the native line setting instead, for comparison.
   let web = ui::env("SHADCN_NATIVE_LINES") == ""
@@ -91,13 +127,17 @@ pub fn parity_main(dir : String) -> Int {
         continue
       }
       let path = "\{dir}/\{c.slug}/\{theme}/\{c.id}.png"
+      drawing.v = (c.slug, theme, c.id)
       let body = c.body
       let w = c.w
       let h = c.h
       let place = c.place
       let tree = fn(root : view::View) -> Unit {
         ui::set_web_lines(web)
-        use_reference_face()
+        if !use_reference_face() && !face_said.v {
+          face_said.v = true
+          film::say("shadcn_shots parity: Geist not found in \{font_dir.v}: the host's own face draws the words")
+        }
         <shadcn::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
           <Cell w={w} h={h} place={place} body={body} />
         </shadcn::ShadcnProvider>

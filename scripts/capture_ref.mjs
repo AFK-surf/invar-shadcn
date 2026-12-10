@@ -6,10 +6,10 @@
 // local Chrome over the DevTools protocol; no npm packages.
 //
 //   node scripts/capture_ref.mjs --slug button [--theme light|dark|both] [--out <dir>] [--force] [--only <case-id>]
-//   node scripts/capture_ref.mjs --overview [--out <dir>]      (the five W0 examples' pages, whole, for the overview)
 //
-// Output (default $HOME/.cache/invar-shadcn-ref/<slug>/<theme>/): <case>.png (the cell at 3x), page.png (the whole
-// example page), metrics.json. A capture already on disk is reused unless --force: taken once, compared many times.
+// Output (default $HOME/.cache/invar-shadcn-ref/<slug>/<theme>/): <case>.png (the cell at 3x), metrics.json, and
+// img/<case>-<n>.png: every <img> of the case's element as the browser draws it, alone (metrics.json's `images`: its
+// source, box and styles), for the twin to draw the same picture. A capture already on disk is reused unless --force: taken once, compared many times.
 // Cases come from scripts/shadcn_cases.mjs. The reference's typeface (Geist 400 / 500 / 600) is kept in
 // $HOME/.cache/invar-shadcn-ref/fonts for the Invar parity cells (packages/shadcn_shots).
 
@@ -33,7 +33,6 @@ function parseArgs(argv) {
     else if (k === '--out') a.out = next();
     else if (k === '--only') a.only = next();
     else if (k === '--force') a.force = true;
-    else if (k === '--overview') a.overview = true;
     else if (k === '--help' || k === '-h') a.help = true;
     else throw new Error(`unknown argument ${k}`);
   }
@@ -193,7 +192,52 @@ async function runCase(page, c) {
   // The clip is in the document's coordinates: the page's scroll added back.
   const png = await page.shot({ x: x + rect[8], y: y + rect[9], width: cw, height: ch }, !c.inViewport);
   metrics.cell = { w: cw, h: ch, controlAt: { x: +(rect[0] - x).toFixed(2), y: +(rect[1] - y).toFixed(2) } };
-  return { png, metrics };
+  const images = await imagesOf(page, target, !c.inViewport);
+  metrics.images = images.map(({ png: _, ...meta }) => meta);
+  return { png, metrics, images: images.map((i) => i.png) };
+}
+
+// Every <img> the measured element holds, as the browser draws it (its own `filter` and `object-fit` with it), alone
+// on a transparent ground and unclipped (its own corners and what holds it cut nothing: the twin cuts it with its own
+// corners): a twin draws the same picture. Each with where it came from, its box (from the element's top left), and
+// the styles the browser drew it by.
+async function imagesOf(page, target, beyond) {
+  const found = await page.eval(`(() => {
+    const e = ${target};
+    const root = e.getBoundingClientRect();
+    return [...e.querySelectorAll('img')].filter((img) => img.complete && img.naturalWidth > 0).map((img, n) => {
+      img.setAttribute('data-ref-img', String(n));
+      const b = img.getBoundingClientRect();
+      const cs = getComputedStyle(img);
+      return { n, src: img.currentSrc || img.src, natural: [img.naturalWidth, img.naturalHeight],
+        box: { x: +(b.x - root.x).toFixed(2), y: +(b.y - root.y).toFixed(2), w: +b.width.toFixed(2), h: +b.height.toFixed(2) },
+        filter: cs.filter, objectFit: cs.objectFit, objectPosition: cs.objectPosition, borderRadius: cs.borderTopLeftRadius,
+        opacity: cs.opacity };
+    });
+  })()`);
+  if (!found.length) return [];
+  await page.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
+  const out = [];
+  try {
+    for (const meta of found) {
+      const r = await page.eval(`(() => {
+        const st = document.createElement('style');
+        st.id = 'ref-img-alone';
+        st.textContent = 'html,body{background:transparent!important}*{visibility:hidden!important;overflow:visible!important;clip-path:none!important}' +
+          '[data-ref-img="${meta.n}"]{visibility:visible!important;border-radius:0!important;opacity:1!important}';
+        document.head.appendChild(st);
+        const b = document.querySelector('[data-ref-img="${meta.n}"]').getBoundingClientRect();
+        return [b.x + window.scrollX, b.y + window.scrollY, b.width, b.height];
+      })()`);
+      await sleep(80);
+      const png = await page.shot({ x: r[0], y: r[1], width: r[2], height: r[3] }, beyond);
+      await page.eval(`(() => { document.getElementById('ref-img-alone').remove(); return true; })()`);
+      out.push({ ...meta, png });
+    }
+  } finally {
+    await page.send('Emulation.setDefaultBackgroundColorOverride', {});
+  }
+  return out;
 }
 
 function pageUrl(example) {
@@ -229,8 +273,10 @@ async function captureTheme(slug, theme, outDir, opts) {
       if (opts.only && c.id !== opts.only) continue;
       await load(page, spec.example, theme);
       try {
-        const { png, metrics } = await runCase(page, c);
+        const { png, metrics, images } = await runCase(page, c);
         writeFileSync(join(outDir, `${c.id}.png`), png);
+        if (images.length) mkdirSync(join(outDir, 'img'), { recursive: true });
+        images.forEach((img, n) => writeFileSync(join(outDir, 'img', `${c.id}-${n}.png`), img));
         out.cases[c.id] = { note: c.note || '', forced: c.forced || null, ...metrics };
         process.stderr.write(`  ${slug}/${theme}/${c.id}: ${metrics.box.w}x${metrics.box.h}\n`);
       } catch (e) {
@@ -242,40 +288,6 @@ async function captureTheme(slug, theme, outDir, opts) {
     return out;
   } finally {
     await page.close();
-  }
-}
-
-// The whole example page of each W0 component, as served, for the overview pictures.
-async function captureOverview(outDir) {
-  mkdirSync(outDir, { recursive: true });
-  for (const theme of ['light', 'dark']) {
-    const page = await launch({ width: 1280, height: 900, scale: SCALE });
-    try {
-      await page.send('Page.addScriptToEvaluateOnNewDocument', { source: initScript(theme) });
-      for (const [slug, spec] of Object.entries(CASES)) {
-        await load(page, spec.example, theme);
-        for (const [i, shot] of (spec.overview || []).entries()) {
-          await load(page, spec.example, theme);
-          for (const step of shot.steps || []) {
-            if (step.click) {
-              const p = await page.eval(`(() => { const e = window.__find(${JSON.stringify(step.click)}); e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
-              await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p[0], y: p[1] });
-              await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: p[0], y: p[1], button: 'left', clickCount: 1, buttons: 1 });
-              await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p[0], y: p[1], button: 'left', clickCount: 1, buttons: 0 });
-              await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
-            }
-            if (step.wait) await sleep(step.wait);
-          }
-          const r = await page.eval(`(() => { const e = ${shot.target ? `document.querySelector(${JSON.stringify(shot.target)})` : `window.__find(${JSON.stringify(shot.find)})`}; e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return [b.x + window.scrollX, b.y + window.scrollY, b.width, b.height]; })()`);
-          await sleep(300);
-          const m = shot.margin ?? 0;
-          writeFileSync(join(outDir, `${theme}-${slug}-${i}.png`), await page.shot({ x: r[0] - m, y: r[1] - m, width: r[2] + 2 * m, height: r[3] + 2 * m }));
-          process.stderr.write(`  overview ${theme} ${slug} ${i}: ${r[2]}x${r[3]}\n`);
-        }
-      }
-    } finally {
-      await page.close();
-    }
   }
 }
 
@@ -303,15 +315,11 @@ async function ensureFonts(dir) {
 
 async function main() {
   const a = parseArgs(process.argv.slice(2));
-  if (a.help || (!a.slug && !a.overview)) {
+  if (a.help || !a.slug) {
     process.stdout.write(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 14).map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\n');
     process.exit(a.help ? 0 : 2);
   }
   await ensureFonts(join(ROOT, 'fonts'));
-  if (a.overview) {
-    await captureOverview(a.out || join(ROOT, 'overview'));
-    return;
-  }
   const themes = a.theme === 'both' ? ['light', 'dark'] : [a.theme];
   const results = [];
   for (const theme of themes) {

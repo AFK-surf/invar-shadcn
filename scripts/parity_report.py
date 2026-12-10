@@ -2,7 +2,12 @@
 """Compare a wave's parity cells with the live ui.shadcn.com reference and build the evidence. Standard library only.
 
   python3 scripts/parity_report.py --wave w0 --cand <shadcn_shots parity dir> [--ref ~/.cache/invar-shadcn-ref]
-                                   [--out shots/parity] [--json <file>] [--slugs button,input]
+                                   [--out shots/parity] [--json <file>] [--slugs button,input] [--overview]
+
+A wave's components are declared by their categories, in scripts/cases/<category>.mjs: `export const WAVES =
+{"<wave>": ["<slug>", ...]};` (JSON, one line or many). `--overview` writes one sheet a component and theme,
+<out>/<wave>-overview-<slug>-<theme>.png: every case's reference cell above its Invar twin, in rows at most 5000
+pixels wide, for people to look at.
 
 For every component of the wave, theme (light, dark) and case: scripts/pixel_compare.py's metrics (the control box
 from the reference's metrics.json), a triple picture under <out>/<wave>/<slug>-<theme>.png (one row per case:
@@ -15,14 +20,14 @@ Take the reference:    node scripts/capture_ref.mjs --slug <slug>   (once; it is
 import argparse
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pixel_compare as pc  # noqa: E402
 
-WAVES = {
-    "w0": ["button", "input", "card", "dialog", "select"],
-}
+# Below this share of the reference's ink in a word or icon box, a case is called out (INK).
+INK_LOW = 0.6
 
 # Pictures are this many device pixels a point.
 S = 3
@@ -78,81 +83,98 @@ def caption(res, ref_case):
     return f"RMSE {res['rmse']:.1f}  MAX {res['max_delta']}  CHANGED {c[keys[0]]:.2f}% / {c[keys[1]]:.2f}%{geo}"
 
 
-# The overview: every W0 component on one sheet, the reference's cells beside Invar's in the same places.
-OVERVIEW = [
-    [("button", f"{v}-default") for v in ("default", "secondary", "outline", "ghost", "destructive", "link")],
-    [("button", c) for c in ("default-icon-end", "outline-icon-start", "outline-icon", "default-focus", "outline-disabled", "outline-invalid")],
-    [("input", c) for c in ("placeholder", "filled", "focus", "invalid")],
-    [("select", c) for c in ("placeholder", "focus", "open", "open-chosen", "groups-content")],
-    [("card", c) for c in ("default", "small", "header-border")],
-    [("dialog", "form"), ("dialog", "no-close"), ("card", "header-action")],
-]
+# The overview sheets: one a component and theme, the reference's cells above Invar's in the same places, every case
+# of the component in rows no wider than this many pixels.
+OVERVIEW_W = 5000
 
 
-def panel(root, theme, side, ground):
-    """One side of the overview: the OVERVIEW cells of `root` (a reference or a candidate tree) in rows, and its size."""
-    rows = []
-    for row in OVERVIEW:
-        imgs = []
-        for slug, cid in row:
-            pth = os.path.join(root, slug, theme, f"{cid}.png")
-            if os.path.exists(pth):
-                imgs.append(pc.Img.load(pth, ground=ground))
-        rows.append(imgs)
-    gap = 24
-    w = max(sum(i.w for i in r) + gap * (len(r) - 1) for r in rows if r)
-    h = sum(max(i.h for i in r) for r in rows if r) + gap * (len(rows) - 1)
-    img = pc.Img(w, h, fill=ground)
-    y = 0
-    for r in rows:
-        if not r:
-            continue
-        x = 0
-        for i in r:
-            img.blit(i, x, y)
-            x += i.w + gap
-        y += max(i.h for i in r) + gap
-    return img
-
-
-def overview(ref_root, cand_root, out_dir, theme):
-    # The page's ground, as the first reference cell has it.
-    first = pc.Img.load(os.path.join(ref_root, "button", theme, "default-default.png"))
-    ground = first.corner()
-    a = panel(ref_root, theme, "UI.SHADCN.COM", ground)
-    b = panel(cand_root, theme, "INVAR", ground)
-    head, gap, pad = 60, 96, 48
-    w = a.w + b.w + gap + pad * 2
-    h = max(a.h, b.h) + head + pad * 2
-    img = pc.Img(w, h, fill=ground)
+def overview(ref_root, cand_root, out_dir, wave, slug, theme):
+    meta = os.path.join(ref_root, slug, theme, "metrics.json")
+    if not os.path.exists(meta):
+        return None
+    with open(meta) as f:
+        ids = [cid for cid, rc in json.load(f)["cases"].items() if not rc.get("error")]
+    cells = []
+    for cid in ids:
+        rp = os.path.join(ref_root, slug, theme, f"{cid}.png")
+        cp = os.path.join(cand_root, slug, theme, f"{cid}.png")
+        if os.path.exists(rp):
+            ref = pc.Img.load(rp)
+            cand = pc.Img.load(cp, ground=ref.corner()) if os.path.exists(cp) else None
+            cells.append((cid, ref, cand))
+    if not cells:
+        return None
+    ground = cells[0][1].corner()
     ink = (20, 20, 20) if sum(ground) > 384 else (235, 235, 235)
-    text(img, pad, pad, "UI.SHADCN.COM (NOVA, NEUTRAL)", ink, 4)
-    text(img, pad + a.w + gap, pad, "INVAR SHADCN", ink, 4)
-    img.blit(a, pad, pad + head)
-    img.blit(b, pad + a.w + gap, pad + head)
-    img.fill_rect(pad + a.w + gap // 2 - 1, pad, 3, h - pad * 2, (128, 128, 128))
-    path = os.path.join(out_dir, f"w0-overview-{theme}.png")
+    faint = (110, 110, 110) if sum(ground) > 384 else (160, 160, 160)
+    gap, label, pad, head = 24, 22, 48, 60
+    # The cells' places, wrapped into rows: the same for both halves.
+    places, rows_h, x, y, row_h = [], [], 0, 0, 0
+    for cid, ref, _ in cells:
+        w, h = ref.w, ref.h + label
+        if x > 0 and x + w > OVERVIEW_W - 2 * pad:
+            x, y = 0, y + row_h + gap
+            row_h = 0
+        places.append((x, y))
+        x += w + gap
+        row_h = max(row_h, h)
+    half_w = max(px + ref.w for (px, _), (_, ref, _) in zip(places, cells))
+    half_h = y + row_h
+    W = half_w + 2 * pad
+    H = 2 * (head + half_h) + 3 * pad
+    img = pc.Img(W, H, fill=ground)
+    for n, (title, pick) in enumerate((("UI.SHADCN.COM (NOVA, NEUTRAL)", 1), ("INVAR SHADCN", 2))):
+        top = pad + n * (head + half_h + pad)
+        if n:
+            img.fill_rect(pad, top - pad // 2 - 1, half_w, 3, (128, 128, 128))
+        text(img, pad, top, f"{slug.upper()}  {theme.upper()}  {title}", ink, 4)
+        for (px, py), cell in zip(places, cells):
+            text(img, pad + px, top + head + py, cell[0], faint, 2)
+            if cell[pick] is not None:
+                img.blit(cell[pick], pad + px, top + head + py + label)
+    path = os.path.join(out_dir, f"{wave}-overview-{slug}-{theme}.png")
     img.save(path)
     return path
 
 
+def waves():
+    """Each wave's components, as the categories declare them: `export const WAVES = {...}` (JSON) in
+    scripts/cases/<category>.mjs, a wave's components in the order the files and lists give them."""
+    out = {}
+    cases = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cases")
+    for name in sorted(os.listdir(cases)):
+        if not name.endswith(".mjs"):
+            continue
+        with open(os.path.join(cases, name), encoding="utf-8") as f:
+            m = re.search(r"^export const WAVES = (\{.*?\});$", f.read(), re.S | re.M)
+        if not m:
+            continue
+        for wave, slugs in json.loads(m.group(1)).items():
+            out.setdefault(wave, [])
+            out[wave] += [s for s in slugs if s not in out[wave]]
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--wave", default="w0", choices=sorted(WAVES))
+    known = waves()
+    ap.add_argument("--wave", default="w0", choices=sorted(known))
     ap.add_argument("--cand", required=True, help="the shadcn_shots parity output directory")
     ap.add_argument("--ref", default=os.path.join(os.path.expanduser("~"), ".cache", "invar-shadcn-ref"))
     ap.add_argument("--slugs", help="only these components (comma-separated)")
     ap.add_argument("--out", default="shots/parity")
     ap.add_argument("--json", dest="json_out")
     ap.add_argument("--themes", default="light,dark")
-    ap.add_argument("--overview", action="store_true", help="write the overview sheets (w0-overview-<theme>.png) only")
+    ap.add_argument("--overview", action="store_true",
+                    help="write the overview sheets only (<wave>-overview-<slug>-<theme>.png: reference above, Invar below)")
     a = ap.parse_args(argv)
+    slugs = a.slugs.split(",") if a.slugs else known[a.wave]
     if a.overview:
         os.makedirs(a.out, exist_ok=True)
         for theme in a.themes.split(","):
-            print(overview(a.ref, a.cand, a.out, theme))
+            for slug in slugs:
+                print(overview(a.ref, a.cand, a.out, a.wave, slug, theme) or f"MISSING {slug} {theme}: no reference")
         return 0
-    slugs = a.slugs.split(",") if a.slugs else WAVES[a.wave]
     os.makedirs(os.path.join(a.out, a.wave), exist_ok=True)
     summary = {"wave": a.wave, "cases": []}
     missing = []
@@ -233,7 +255,14 @@ def main(argv=None):
     for r in summary["cases"]:
         c = list(r["changed_pct"].values())
         og = r.get("outside_glyphs") or {}
-        print(f"{r['theme']:<5} {r['slug'] + '/' + r['case']:<40} rmse {r['rmse']:6.2f}  max {r['max_delta']:3d}  t2 {c[0]:6.2f}%  t16 {c[1]:6.2f}%  outside-glyphs t16 {og.get('t16', 0):6.3f}% ({og.get('pixels', 0)} px) {og.get('bbox')}")
+        gi = r.get("glyph_ink") or {}
+        print(f"{r['theme']:<5} {r['slug'] + '/' + r['case']:<40} rmse {r['rmse']:6.2f}  max {r['max_delta']:3d}  t2 {c[0]:6.2f}%  t16 {c[1]:6.2f}%  outside-glyphs t16 {og.get('t16', 0):6.3f}% ({og.get('pixels', 0)} px) {og.get('bbox')}  ink {gi.get('min', '-')}..{gi.get('max', '-')}")
+    # Words or an icon drawn with far less ink than the reference's (missing, or another glyph): the changes outside
+    # the word and icon boxes cannot show it.
+    for r in summary["cases"]:
+        gi = r.get("glyph_ink")
+        if gi and gi["min"] < INK_LOW:
+            print(f"INK {r['theme']} {r['slug']}/{r['case']}: a word or icon box holds {gi['min']:.2f} of the reference's ink")
     for m in missing:
         print("MISSING", m)
     return 1 if missing else 0

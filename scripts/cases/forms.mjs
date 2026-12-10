@@ -51,3 +51,7 @@ export const CASES = {
   input: { example: 'input-example', cases: inputCases },
   select: { example: 'select-example', cases: selectCases },
 };
+
+// This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its
+// docs/parity/<wave>.md take them in.
+export const WAVES = {"w0": ["input", "select"]};

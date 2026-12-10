@@ -21,3 +21,7 @@ const dialogCases = [
 export const CASES = {
   dialog: { example: 'dialog-example', cases: dialogCases },
 };
+
+// This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its
+// docs/parity/<wave>.md take them in.
+export const WAVES = {"w0": ["dialog"]};

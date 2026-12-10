@@ -58,13 +58,12 @@ pub fn text_w(s : String, step : shadcn_tokens::TextStep, weight~ : Int = 400) -
 /// name as Lucide has it (`"chevron-down"`, see `lucide_names()`). Takes no pointer.
 pub fn lucide(parent : view::View, name : String, size : Double, ink : () -> Int64, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(node : view::View) -> Unit {
-    let scale = size / 24.0
     node
     .width(Some(size))
     .height(Some(size))
     .shrink(0.0)
     .points(false)
-    .shapes(lucide_draw(name, scale, 0x01010100L, 2.0 * scale))
+    .shapes(lucide_shapes(name, size, 0x01010100L))
     .tint(ink, loc=loc)
   })
 }
@@ -105,18 +104,18 @@ pub fn press_nudge(v : view::View, live : () -> Bool) -> Unit {
   })
 }
 
-/// A colour that eases to what `target` says over `ms` (the style's `control_ms`) on Tailwind's curve as it changes (`transition-colors`), there
-/// at once where motion is reduced.
-pub fn eases_colour(v : view::View, target : () -> Int64, ms~ : Double) -> () -> Int64 {
-  let from = ui::ref_new(signals::untracked(target))
-  let to = ui::ref_new(signals::untracked(target))
+/// What `target` says, eased to over `ms` on Tailwind's curve as it changes (`transition-*`), there at once where
+/// motion is reduced; `mix(a, b, k)` a share `k` of the way from `a` to `b`. Where it eases from and to are signals, so
+/// a change is a change to what reads it whether the way moves or not.
+fn eases_by[T : Eq](v : view::View, target : () -> T, ms : Double, mix : (T, T, Double) -> T) -> () -> T {
+  let from = signals::signal(signals::untracked(target))
+  let to = signals::signal(signals::untracked(target))
   let way = motion::NodeWay::new(1.0)
   v.reacts(
     target,
-    fn(c : Int64) -> Unit {
-      let now = ui::blend(from.v, to.v, clamp01(way.shown(v)))
-      from.v = now
-      to.v = c
+    fn(c : T) -> Unit {
+      from.set(mix(from.get(), to.get(), clamp01(way.shown(v))))
+      to.set(c)
       if shadcn_tokens::tokens_now(v).reduced_motion {
         way.put(1.0)
       } else {
@@ -126,10 +125,22 @@ pub fn eases_colour(v : view::View, target : () -> Int64, ms~ : Double) -> () ->
     },
     at_start=false,
   )
-  fn() -> Int64 {
+  fn() -> T {
     let k = clamp01(way.shown(v))
-    if k >= 1.0 { to.v } else { ui::blend(from.v, to.v, k) }
+    if k >= 1.0 { to.get() } else { mix(from.get(), to.get(), k) }
   }
+}
+
+/// A colour that eases to what `target` says over `ms` (the style's `control_ms`) on Tailwind's curve as it changes
+/// (`transition-colors`), there at once where motion is reduced.
+pub fn eases_colour(v : view::View, target : () -> Int64, ms~ : Double) -> () -> Int64 {
+  eases_by(v, target, ms, fn(a : Int64, b : Int64, k : Double) -> Int64 { ui::blend(a, b, k) })
+}
+
+/// A number that eases to what `target` says over `ms` on Tailwind's curve as it changes (`transition-*` of a size, an
+/// offset, an opacity), there at once where motion is reduced.
+pub fn eases(v : view::View, target : () -> Double, ms~ : Double) -> () -> Double {
+  eases_by(v, target, ms, fn(a : Double, b : Double, k : Double) -> Double { a + (b - a) * k })
 }
 
 /// How far in an overlay is (0 gone, 1 there) as `v` is made and as it leaves (`View::show`'s `leave`): over `ms` on

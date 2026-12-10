@@ -1,0 +1,54 @@
+// Every carried Lucide icon is read whole from its path data: outlines on its grid, nothing past it, closed where the
+// element is (a circle's, a rect's).
+
+test "every_lucide_icon_is_read_onto_its_grid" {
+  for name in lucide_names() {
+    let shapes = lucide_shapes(name, 24.0, 0xff000000L)
+    if shapes.length() != 1 || shapes[0].outlines.length() == 0 {
+      panic("\{name}: no outlines")
+    }
+    for sub in shapes[0].outlines {
+      let (pts, _) = sub
+      if pts.length() < 4 || pts.length() % 2 != 0 {
+        panic("\{name}: a subpath of \{pts.length()} numbers")
+      }
+      for v in pts {
+        if v < -0.01 || v > 24.01 {
+          panic("\{name}: a point at \{v}, off its 24-unit grid")
+        }
+      }
+    }
+  }
+}
+
+test "a_circle_is_one_closed_round_outline_and_a_fill_comes_under_the_stroke" {
+  let shapes = lucide_shapes("circle-check", 16.0, 0xff000000L, fill=0xff00ff00L)
+  if shapes.length() != 2 || shapes[0].fill != 0xff00ff00L || shapes[1].stroke != 0xff000000L {
+    panic("fill then stroke")
+  }
+  let (ring, closed) = shapes[1].outlines[0]
+  if !closed {
+    panic("the circle is closed")
+  }
+  // r 10 of 24 units at 16 points: every point 6.667 from the middle (8, 8), within what the cut takes off.
+  let mut i = 0
+  while i < ring.length() {
+    let dx = ring[i] - 8.0
+    let dy = ring[i + 1] - 8.0
+    let r = (dx * dx + dy * dy).sqrt()
+    if r < 6.6 || r > 6.67 {
+      panic("a point \{r} from the middle")
+    }
+    i = i + 2
+  }
+  // Lucide's other names for an icon draw it (`circle-alert` is `circle-exclamation-point` now, `bold` `letter-b`).
+  for pair in [("circle-alert", "circle-exclamation-point"), ("bold", "letter-b"), ("home", "house"), ("loader-2", "loader-circle")] {
+    let (other, name) = pair
+    if lucide_shapes(other, 16.0, 0xff000000L)[0].outlines.length() != lucide_shapes(name, 16.0, 0xff000000L)[0].outlines.length() {
+      panic("\{other} draws \{name}")
+    }
+  }
+  if lucide_shapes("no-such-icon", 16.0, 0xff000000L)[0].outlines.length() != 0 {
+    panic("an unknown name draws nothing")
+  }
+}

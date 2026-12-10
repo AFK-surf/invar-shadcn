@@ -2,3 +2,7 @@
 // packages/shadcn_shots/src/parity_data.pion.
 
 export const CASES = {};
+
+// This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its
+// docs/parity/<wave>.md take them in.
+export const WAVES = {};

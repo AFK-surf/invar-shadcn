@@ -191,3 +191,47 @@ test "button_holds_any_content_named_by_its_label" {
   shadcn_parts::assert_craft(t, "button with content")
   t.dispose()
 }
+
+test "a_hovered_link_keeps_its_words_and_underlines_them" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Button label="Link" variant={.Link} />
+    </ui::Col>
+  })
+  let d = shadcn_parts::need(t, "Link")
+  t.move_to(d.x + d.w * 0.5, d.y + d.h * 0.5)
+  shadcn_parts::run_ms(t, 300.0)
+  // The words stay laid out as they were with the underline over them (a node of words holding the underline lost
+  // its size: the hovered link drew nothing), the underline as wide as they are.
+  let words = shadcn_parts::words_node(t, "Link").unwrap_or(t.drawn()[0])
+  debug_assert(words.w > 20.0 && words.h > 10.0, "the words keep their size\n\{shadcn_parts::dump(t)}")
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let mut line = false
+  for n in t.drawn() {
+    if n.ground == p.primary && n.h == 1.0 && (n.w - words.w).abs() < 0.01 && n.y > words.y + words.h * 0.5 {
+      line = true
+    }
+  }
+  debug_assert(line, "underline-offset-4 under the words\n\{shadcn_parts::dump(t)}")
+  shadcn_parts::assert_craft(t, "link hovered")
+  t.dispose()
+}
+
+test "with_motion_reduced_a_hovered_button_is_its_hover_colour_at_once" {
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+      <ui::Col pad={24.0}>
+        <Button label="Default" />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let d = shadcn_parts::need(t, "Default")
+  t.move_to(d.x + d.w * 0.5, d.y + d.h * 0.5)
+  t.frame(ms=16.0)
+  debug_assert(shadcn_parts::ground_in(t, d, shadcn_tokens::alpha(p.primary, 0.8)).is_some(), "hover:bg-primary/80 at once\n\{shadcn_parts::dump(t)}")
+  t.move_to(1.0, 1.0)
+  t.frame(ms=16.0)
+  debug_assert(shadcn_parts::ground_in(t, d, p.primary).is_some(), "bg-primary at once again\n\{shadcn_parts::dump(t)}")
+  t.dispose()
+}
