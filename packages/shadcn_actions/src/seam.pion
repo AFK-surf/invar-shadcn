@@ -1,0 +1,398 @@
+// Parts set edge to edge in one row or column, sharing their edges: a ButtonGroup's buttons, texts, separators (and,
+// with the forms, inputs and select triggers), a ToggleGroup's items with no spacing. CSS does it with selectors on the
+// group's children (`[&>*:not(:first-child)]:rounded-l-none [&>*:not(:first-child)]:border-l-0
+// [&>*:not(:last-child)]:rounded-r-none`); here the group holds a seam (`seam_group`) and each part made in it takes a
+// seat (`seat`, `take_seat`): kept while the part lives (`shadcn_parts::Registry`), its place read in the tree's order
+// now, so a part hidden and shown again (`ui::Show`) sits where it is said.
+//
+// A part after the first is one edge narrower (`border-l-0`); what is drawn of it is a layer over its box reaching back
+// over the edge before it where the part before draws an edge, the part before cutting its end edge under it, so the
+// two show one edge (Invar draws an edge on all four sides or none: docs/invar-gaps.md); after a part with no edge (a
+// separator) it cuts its own start edge instead. A seam whose group lays its parts apart (groups in a group, 8 apart)
+// joins nothing: each part keeps its own corners and edges.
+//
+// The keys' ring of a part in a joined seam (`focus-visible:z-10`) is drawn by the group over all its parts: a ring
+// layer made after them (`seam_rings`), one box beside each part that rings, following where that part is drawn.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// What a part's ring is: shown while `shown`, its corners where its own are `radius` round (its seat's), its edge while
+/// shown (`border-ring`) and its ring (width, colour); drawn round `anchor` (what is drawn of the part), `height` high.
+pub struct SeamRing {
+  shown : () -> Bool
+  radius : () -> Double
+  edge : () -> (Double, Int64)
+  ring : () -> (Double, Int64)
+  anchor : signals::Ref[Option[view::View]]
+  height : () -> Double
+}
+
+/// A part's ring for a seam: see `SeamRing`.
+pub fn seam_ring(shown~ : () -> Bool, radius~ : () -> Double, edge~ : () -> (Double, Int64), ring~ : () -> (Double, Int64), height~ : () -> Double) -> SeamRing {
+  SeamRing::{ shown, radius, edge, ring, anchor: signals::ref_new(None), height }
+}
+
+/// The ring `shadcn_parts::focus_ring` draws, shown (width, colour): `aria-invalid`'s destructive one where `invalid`,
+/// else the keys' ring in `tone` (its colour and alpha) or the theme's.
+pub fn ring_values(t : shadcn_tokens::ShadcnTokens, invalid : Bool, tone? : (Int64, Double)) -> (Double, Int64) {
+  let (ink, k) = if invalid {
+    (t.palette.destructive, t.pick(t.scale.invalid_ring_alpha))
+  } else {
+    match tone {
+      Some(g) => g
+      None => (t.palette.ring, t.scale.ring_alpha)
+    }
+  }
+  (t.scale.ring, shadcn_tokens::alpha(ink, k))
+}
+
+/// A part of a seam: who it is (its node's id, and a key for the ring layer), whether it is one of the group's own
+/// parts (shadcn's `data-slot`: a Button, a separator, a group in it; ButtonGroupText has none), a group of its own,
+/// whether it draws an edge the next part may share, and its ring.
+struct SeamPart {
+  id : view::NodeId
+  owner : view::View
+  key : Int
+  slot : Bool
+  group : Bool
+  edged : Bool
+  ring : Option[SeamRing]
+}
+
+/// A seam: its parts, whether it runs down a column, and whether it joins them (no gap between them).
+pub struct Seam {
+  priv parts : shadcn_parts::Registry[SeamPart]
+  priv vertical : () -> Bool
+  /// The last of its own parts takes the group's end corners even before a part with no slot (Nova's
+  /// `[&>[data-slot]:not(:has(~[data-slot]))]:rounded-r-lg!`).
+  priv last_slot_rounds : Bool
+  priv apart : () -> Bool
+  priv keys : signals::Ref[Int]
+}
+
+fn no_seam() -> Option[Seam] {
+  None
+}
+
+fn same_seam(a : Option[Seam], b : Option[Seam]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.parts, y.parts)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let seam_ctx : ui::Context[Option[Seam]] = ui::Context::new(no_seam, same=same_seam)
+
+/// The seam of the group `v` (said before what it holds is made): its parts in a row, or a column while `vertical`.
+pub fn seam_group(v : view::View, vertical~ : () -> Bool, last_slot_rounds~ : Bool = false) -> Seam {
+  let parts : shadcn_parts::Registry[SeamPart] = shadcn_parts::Registry::new()
+  let apart = fn() -> Bool { parts.any(fn(p : SeamPart) -> Bool { p.group }) }
+  let s = Seam::{ parts, vertical, last_slot_rounds, apart, keys: signals::ref_new(0) }
+  seam_ctx.provide_is(v, Some(s))
+  s
+}
+
+/// No seam for what `v` holds (a part that holds parts of its own, not of the seam round it).
+pub fn no_seam_in(v : view::View) -> Unit {
+  seam_ctx.provide_is(v, None)
+}
+
+/// Whether one of its parts is a group of its own (`has-[>[data-slot=button-group]]`): its parts are laid apart then,
+/// none joined.
+pub fn Seam::holds_a_group(self : Seam) -> Bool {
+  (self.apart)()
+}
+
+/// A part's seat in a seam: where it is now (followed).
+pub struct Seat {
+  priv seam : Seam
+  priv id : view::NodeId
+  priv owner : view::View
+}
+
+fn add_part(s : Seam, owner : view::View, slot : Bool, group : Bool, edged : Bool, ring : Option[SeamRing]) -> Unit {
+  let key = s.keys.v
+  s.keys.v = key + 1
+  s.parts.add(owner, SeamPart::{ id: owner.id(), owner, key, slot, group, edged, ring })
+}
+
+/// The seat of the part `owner` made in `parent` (none outside a seam): one with an edge of its own. `slot`: one of the
+/// group's own parts; `ring`: its keys' ring, drawn by the group while the seam joins its parts.
+pub fn seat(parent : view::View, owner : view::View, slot~ : Bool = true, ring? : SeamRing) -> Option[Seat] {
+  match seam_ctx.untracked(parent) {
+    Some(s) => {
+      // Only the group's own children sit in its seam (CSS's `[&>*]`): what the part holds is in none.
+      no_seam_in(owner)
+      add_part(s, owner, slot, false, true, ring)
+      Some(Seat::{ seam: s, id: owner.id(), owner })
+    }
+    None => None
+  }
+}
+
+/// The part `owner` made in `parent` takes its seat in the seam round it, if any, where it draws no edge (a separator,
+/// a group in a group: it counts in the seam's order; `group`: a group of its own).
+pub fn take_seat(parent : view::View, owner : view::View, slot~ : Bool = true, group~ : Bool = false) -> Unit {
+  match seam_ctx.untracked(parent) {
+    Some(s) => {
+      no_seam_in(owner)
+      add_part(s, owner, slot, group, false, None)
+    }
+    None => ()
+  }
+}
+
+/// Whether the seam runs down a column (followed).
+pub fn Seat::vertical(self : Seat) -> Bool {
+  (self.seam.vertical)()
+}
+
+/// Whether the seam joins its parts now: none of them a group of its own (followed).
+pub fn Seat::joined(self : Seat) -> Bool {
+  !(self.seam.apart)()
+}
+
+fn Seat::around(self : Seat) -> (Option[SeamPart], Option[SeamPart], Int, Int) {
+  let all = self.seam.parts.in_order()
+  let mut at = -1
+  for i in 0..<all.length() {
+    if all[i].id == self.id {
+      at = i
+    }
+  }
+  let before = if at > 0 { Some(all[at - 1]) } else { None }
+  let after = if at >= 0 && at < all.length() - 1 { Some(all[at + 1]) } else { None }
+  (before, after, at, all.length())
+}
+
+/// Whether it is the first of the seam's parts now (followed).
+pub fn Seat::first(self : Seat) -> Bool {
+  self.seam.parts.place_of(self.owner) <= 0
+}
+
+/// Whether it takes the group's end corners now: the last part, or, where the last of the group's own parts rounds
+/// (`last_slot_rounds`), the last of its own parts (followed).
+pub fn Seat::last(self : Seat) -> Bool {
+  let all = self.seam.parts.in_order()
+  if all.length() == 0 {
+    return true
+  }
+  if all[all.length() - 1].id == self.id {
+    return true
+  }
+  if !self.seam.last_slot_rounds {
+    return false
+  }
+  let mut last_slot : Option[view::NodeId] = None
+  for p in all {
+    if p.slot {
+      last_slot = Some(p.id)
+    }
+  }
+  last_slot == Some(self.id)
+}
+
+/// Its corners (top left, top right, bottom right, bottom left) where its own are `r` round: square on the seam's
+/// inside while it joins its parts.
+pub fn Seat::corners(self : Seat, r : Double) -> (Double, Double, Double, Double) {
+  if !self.joined() {
+    return (r, r, r, r)
+  }
+  let first = self.first()
+  let last = self.last()
+  if self.vertical() {
+    (if first { r } else { 0.0 }, if first { r } else { 0.0 }, if last { r } else { 0.0 }, if last { r } else { 0.0 })
+  } else {
+    (if first { r } else { 0.0 }, if last { r } else { 0.0 }, if last { r } else { 0.0 }, if first { r } else { 0.0 })
+  }
+}
+
+fn Seat::along(self : Seat, k : Double) -> (Double, Double) {
+  if self.vertical() { (0.0, k) } else { (k, 0.0) }
+}
+
+/// How much narrower (or shorter, down a column) its box is than its own: `edge` after the first part of a joined seam
+/// (`border-l-0`), what is drawn of it reaching that far back.
+pub fn Seat::lead(self : Seat, edge : Double) -> (Double, Double) {
+  if !self.joined() || self.first() {
+    (0.0, 0.0)
+  } else {
+    self.along(edge)
+  }
+}
+
+/// How far back what is drawn of it shows: over the edge before it where the part before draws one, none where it does
+/// not (a separator: its own start edge cut, as `border-l-0` has none).
+pub fn Seat::reach(self : Seat, edge : Double) -> (Double, Double) {
+  let (before, _, _, _) = self.around()
+  match before {
+    Some(p) if p.edged => self.lead(edge)
+    _ => (0.0, 0.0)
+  }
+}
+
+/// How far its end edge is cut away under the part after it: `edge` where the part after it, joined, draws the edge
+/// they share; none before a part with no edge, or at the end.
+pub fn Seat::trail(self : Seat, edge : Double) -> (Double, Double) {
+  if !self.joined() {
+    return (0.0, 0.0)
+  }
+  let (_, after, _, _) = self.around()
+  match after {
+    Some(p) if p.edged => self.along(edge)
+    _ => (0.0, 0.0)
+  }
+}
+
+/// Whether its own keys' ring is drawn by the group (a joined seam's ring layer) rather than by it.
+pub fn Seat::ring_by_group(self : Seat) -> Bool {
+  self.joined()
+}
+
+/// What is drawn of a seated part `v`: `draw` given a box from where it reaches back to its end, cut at its start where
+/// the part before draws no edge and at its end under the part after it (so two see-through edges never lie one over
+/// the other); `ring` given its box, where the part draws its own ring (a seam laid apart); `ring_of`: its ring in the
+/// group's ring layer, found by a line across the top of its box.
+pub fn seated_frame(v : view::View, s : Seat, edge : () -> Double, draw : (view::View) -> Unit, ring : (view::View) -> Unit, ring_of? : SeamRing) -> Unit {
+  let zero = (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+  v.box(fn(clip : view::View) -> Unit {
+    clip
+    .over(true, edges=zero)
+    .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+      let (x, y) = s.reach(edge())
+      let (tx, ty) = s.trail(edge())
+      (Some(-x), Some(-y), Some(tx), Some(ty))
+    })
+    .points(false)
+    .clips(true)
+    clip.box(fn(frame : view::View) -> Unit {
+      frame
+      .over(true, edges=zero)
+      .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+        let (x, y) = s.lead(edge())
+        let (rx, ry) = s.reach(edge())
+        let (tx, ty) = s.trail(edge())
+        (Some(rx - x), Some(ry - y), Some(-tx), Some(-ty))
+      })
+      .points(false)
+      draw(frame)
+    })
+  })
+  // (its own ring where its seam lays parts apart; the group's ring layer draws it where they are joined)
+  v.show(fn() -> Bool { !s.ring_by_group() }, fn(own : view::View) -> Unit {
+    own.over(true, edges=zero).points(false)
+    ring(own)
+  })
+  // Where the group's ring layer finds it: a line across its box's top, as wide as its box.
+  match ring_of {
+    Some(sr) =>
+    v.box(fn(top : view::View) -> Unit {
+      top.over(true, edges=(Some(0.0), Some(0.0), Some(0.0), None)).height(Some(0.0)).points(false)
+      sr.anchor.v = Some(top)
+    })
+    None => ()
+  }
+}
+
+/// The group `g`'s ring layer over its parts (made after them): the keys' ring of each part of `s` that says one,
+/// beside what is drawn of it, its edge and ring over its neighbours, while the seam joins its parts.
+pub fn seam_rings(g : view::View, s : Seam) -> Unit {
+  let zero = (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+  g.box(fn(layer : view::View) -> Unit {
+    layer.over(true, edges=zero).points(false)
+    layer.each(
+      fn() -> Array[Int] {
+        let keys : Array[Int] = []
+        if !(s.apart)() {
+          for p in s.parts.in_order() {
+            if p.ring is Some(_) {
+              keys.push(p.key)
+            }
+          }
+        }
+        keys
+      },
+      fn(k : Int) -> Int { k },
+      fn(row : view::View, key : signals::Signal[Int]) -> Unit {
+        let k = signals::untracked(fn() -> Int { key.get() })
+        let mut found : Option[(SeamPart, SeamRing)] = None
+        for p in signals::untracked(fn() -> Array[SeamPart] { s.parts.items() }) {
+          match p.ring {
+            Some(r) if p.key == k => found = Some((p, r))
+            _ => ()
+          }
+        }
+        guard found is Some((part, sr)) else { return }
+        let st = Seat::{ seam: s, id: part.id, owner: part.owner }
+        guard sr.anchor.v is Some(anchor) else { return }
+        // Its ring round its box (Chrome's `focus-visible:ring-3` round the border box, `border-l-0`: no start edge),
+        // its edge drawn reaching back over the edge before it and cut there, so `border-ring` shows on its other sides
+        // and the shared edge stays its neighbour's.
+        let lead = fn() -> (Double, Double) { st.lead((sr.edge)().0) }
+        let corners = fn() -> Option[(Double, Double, Double, Double)] { Some(st.corners((sr.radius)())) }
+        row
+        .points(false)
+        // As tall as the part's box is laid out (a part as tall as what it holds: an input group round a textarea), its
+        // own height till that is told.
+        .height(fn() -> Option[Double] {
+          match part.owner.laid_size_told() {
+            Some((_, h)) => Some(h)
+            None => Some((sr.height)() - lead().1)
+          }
+        })
+        .corners(corners)
+        .ring(fn() -> (Double, Double, Int64) {
+          let (w, c) = (sr.ring)()
+          if (sr.shown)() { (w, 0.0, c) } else { (0.0, 0.0, 0L) }
+        })
+        row.box(fn(clip : view::View) -> Unit {
+          clip.over(true, edges=zero).points(false).clips(true).corners(corners)
+          clip.box(fn(e : view::View) -> Unit {
+            e
+            .over(true, edges=zero)
+            .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+              let (x, y) = lead()
+              (Some(-x), Some(-y), Some(0.0), Some(0.0))
+            })
+            .points(false)
+            .corners(corners)
+            .edge(fn() -> (Double, Int64) { if (sr.shown)() { (sr.edge)() } else { (0.0, 0L) } })
+          })
+        })
+        row.beside(anchor.id(), side=view::Side::Bottom, along=view::Along::Start, offset=0.0, padding=0.0, width=view::BesideWidth::Anchor, flip=false)
+      },
+      at_once=true,
+    )
+  })
+}
+
+/// Whether a part with its seat, if any, has its ring drawn by its group (a joined seam). Its own edge then keeps its
+/// resting colour: the ring layer draws `border-ring` (or the invalid edge) on its sides, and the edge it shares with the
+/// part before it stays that part's, as `border-l-0` leaves it in Chrome.
+pub fn seated_by_group(s : Option[Seat]) -> Bool {
+  match s {
+    Some(seat) => seat.ring_by_group()
+    None => false
+  }
+}
+
+/// The corners of a part with its seat, if any, its own being `r` (all four `r` outside a seam).
+pub fn seated_corners(s : Option[Seat], r : Double) -> (Double, Double, Double, Double) {
+  match s {
+    Some(seat) => seat.corners(r)
+    None => (r, r, r, r)
+  }
+}
+
+/// How much narrower a part with its seat, if any, is (none outside a seam).
+pub fn seated_lead(s : Option[Seat], edge : Double) -> (Double, Double) {
+  match s {
+    Some(seat) => seat.lead(edge)
+    None => (0.0, 0.0)
+  }
+}

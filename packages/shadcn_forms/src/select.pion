@@ -15,6 +15,7 @@
 // trigger showing the placeholder till an item of that value comes back.
 
 import "headless"
+import "shadcn_actions"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
@@ -185,25 +186,9 @@ pub fn select_trigger_node(parent : view::View, content : (view::View) -> Unit, 
     let off = fn() -> Bool { sl.disabled() }
     // The keys' ring while the trigger has them and the content is closed (open, Radix's content has the focus).
     let ringed = fn() -> Bool { v.focus_shown() && !sl.is_open() }
-    v
-    .row(true)
-    .lines_up(Some(view::Along::Middle))
-    .lies_along(view::Lies::Between)
-    .shrink(0.0)
-    .width(view::Live::Is(width))
-    .height(fn() -> Option[Double] { Some(if size == SelectSize::Sm { sc().height_sm } else { sc().height }) })
-    .padding(fn() -> (Double, Double, Double, Double) { (border() + sc().pad_l, 0.0, border() + sc().pad_r, 0.0) })
-    .gap(fn() -> Double { sc().gap })
-    .radius(fn() -> Double { t().r(if size == SelectSize::Sm { sc().radius_sm } else { sc().radius }) })
-    .ground(fn() -> Int64 {
-      let tk = t()
-      if tk.dark() {
-        shadcn_tokens::alpha(tk.palette.input, if v.pointed() && !off() { sc().dark_hover } else { sc().dark_ground })
-      } else {
-        0L
-      }
-    })
-    .edge(fn() -> (Double, Int64) {
+    let radius = fn() -> Double { t().r(if size == SelectSize::Sm { sc().radius_sm } else { sc().radius }) }
+    let height = fn() -> Double { if size == SelectSize::Sm { sc().height_sm } else { sc().height } }
+    let edge = fn() -> (Double, Int64) {
       let tk = t()
       let p = tk.palette
       let c = if (info.invalid)() {
@@ -214,9 +199,59 @@ pub fn select_trigger_node(parent : view::View, content : (view::View) -> Unit, 
         p.input
       }
       (border(), c)
-    })
+    }
+    // In a button group, its seat in the group's seam: drawn as its other parts are, its ring drawn by the group.
+    let sring = shadcn_actions::seam_ring(
+      shown=fn() -> Bool { ringed() || (info.invalid)() },
+      radius~,
+      edge~,
+      ring=fn() -> (Double, Int64) { shadcn_actions::ring_values(t(), (info.invalid)()) },
+      height~,
+    )
+    let seated = shadcn_actions::seat(parent, v, ring=sring)
+    let lead = fn() -> (Double, Double) { shadcn_actions::seated_lead(seated, border()) }
+    v
+    .row(true)
+    .lines_up(Some(view::Along::Middle))
+    .lies_along(view::Lies::Between)
+    .shrink(0.0)
+    .width(view::Live::Is(width))
+    .height(fn() -> Option[Double] { Some(height() - lead().1) })
+    .padding(fn() -> (Double, Double, Double, Double) { (border() - lead().0 + sc().pad_l, 0.0, border() + sc().pad_r, 0.0) })
+    .gap(fn() -> Double { sc().gap })
     .group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
-    shadcn_parts::focus_ring(v, ringed, invalid=info.invalid)
+    let corners_of = fn(box : view::View) -> Unit {
+      if seated is Some(_) {
+        box.corners(fn() -> Option[(Double, Double, Double, Double)] { Some(shadcn_actions::seated_corners(seated, radius())) })
+      } else {
+        box.radius(radius)
+      }
+    }
+    // Its ground under its edge (no `bg-clip-padding`).
+    let draw = fn(box : view::View) -> Unit {
+      corners_of(box)
+      box
+      .ground(fn() -> Int64 {
+        let tk = t()
+        if tk.dark() {
+          shadcn_tokens::alpha(tk.palette.input, if v.pointed() && !off() { sc().dark_hover } else { sc().dark_ground })
+        } else {
+          0L
+        }
+      })
+      .edge(fn() -> (Double, Int64) { if shadcn_actions::seated_by_group(seated) { (border(), t().palette.input) } else { edge() } })
+    }
+    let ring = fn(box : view::View) -> Unit {
+      corners_of(box)
+      shadcn_parts::focus_ring(box, ringed, invalid=info.invalid)
+    }
+    match seated {
+      Some(st) => shadcn_actions::seated_frame(v, st, border, draw, ring, ring_of=sring)
+      None => {
+        draw(v)
+        ring(v)
+      }
+    }
     content(v)
     shadcn_parts::lucide(v, "chevron-down", signals::untracked(sc).icon, ink=fn() -> Int64 { t().palette.muted_foreground })
   }, loc=loc)

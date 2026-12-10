@@ -126,6 +126,10 @@ pub fn input_group_node(parent : view::View, content : (view::View) -> Unit, loc
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(g) }
     let s = fn() -> shadcn_tokens::InputGroupScale { t().scale.forms.input_group }
     let border = fn() -> Double { t().scale.border }
+    // Where it is drawn in a button group's seam, under what it holds (made first).
+    let under = g.box(fn(u : view::View) -> Unit {
+      u.over(true, edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).points(false)
+    })
     let slot = fn(at : view::View, across : Bool) -> view::View {
       at.box(fn(b : view::View) -> Unit {
         b.shrink(0.0).fills_across(true)
@@ -166,28 +170,8 @@ pub fn input_group_node(parent : view::View, content : (view::View) -> Unit, loc
     let invalid = fn() -> Bool { any_of(info, fn(c : GroupControl) -> Bool { (c.invalid)() }) }
     let off = fn() -> Bool { any_of(info, fn(c : GroupControl) -> Bool { (c.disabled)() }) }
     let tall = fn() -> Bool { info.tall() }
-    g
-    .fills_across(true)
-    .shrink(0.0)
-    .min_width(Some(0.0))
-    .height(fn() -> Option[Double] { if tall() { None } else { Some(s().height) } })
-    .padding(fn() -> (Double, Double, Double, Double) {
-      let b = border()
-      (b, b, b, b)
-    })
-    .radius(fn() -> Double { t().r(s().radius) })
-    .ground(fn() -> Int64 {
-      let tk = t()
-      let p = tk.palette
-      if off() {
-        shadcn_tokens::alpha(p.input, tk.pick(s().disabled_ground))
-      } else if tk.dark() {
-        shadcn_tokens::alpha(p.input, s().dark_ground)
-      } else {
-        0L
-      }
-    })
-    .edge(fn() -> (Double, Int64) {
+    let radius = fn() -> Double { t().r(s().radius) }
+    let edge = fn() -> (Double, Int64) {
       let tk = t()
       let p = tk.palette
       // (`has-[[aria-invalid=true]]:border-destructive`, dark as light: the group has no `/50` of its own)
@@ -199,9 +183,63 @@ pub fn input_group_node(parent : view::View, content : (view::View) -> Unit, loc
         p.input
       }
       (border(), c)
+    }
+    // In a button group, its seat in the group's seam: drawn as its other parts are, its ring drawn by the group.
+    let sring = shadcn_actions::seam_ring(
+      shown=fn() -> Bool { focused() || invalid() },
+      radius~,
+      edge~,
+      ring=fn() -> (Double, Int64) { shadcn_actions::ring_values(t(), invalid()) },
+      height=fn() -> Double { s().height },
+    )
+    let seated = shadcn_actions::seat(parent, g, ring=sring)
+    let lead = fn() -> (Double, Double) { shadcn_actions::seated_lead(seated, border()) }
+    g
+    .fills_across(true)
+    .shrink(0.0)
+    .min_width(Some(0.0))
+    .height(fn() -> Option[Double] { if tall() { None } else { Some(s().height - lead().1) } })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let b = border()
+      let (x, y) = lead()
+      (b - x, b - y, b, b)
     })
     .group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
-    shadcn_parts::focus_ring(g, focused, invalid=invalid)
+    let corners_of = fn(box : view::View) -> Unit {
+      if seated is Some(_) {
+        box.corners(fn() -> Option[(Double, Double, Double, Double)] { Some(shadcn_actions::seated_corners(seated, radius())) })
+      } else {
+        box.radius(radius)
+      }
+    }
+    // Its ground under its edge (no `bg-clip-padding`).
+    let draw = fn(box : view::View) -> Unit {
+      corners_of(box)
+      box
+      .ground(fn() -> Int64 {
+        let tk = t()
+        let p = tk.palette
+        if off() {
+          shadcn_tokens::alpha(p.input, tk.pick(s().disabled_ground))
+        } else if tk.dark() {
+          shadcn_tokens::alpha(p.input, s().dark_ground)
+        } else {
+          0L
+        }
+      })
+      .edge(fn() -> (Double, Int64) { if shadcn_actions::seated_by_group(seated) { (border(), t().palette.input) } else { edge() } })
+    }
+    let ring = fn(box : view::View) -> Unit {
+      corners_of(box)
+      shadcn_parts::focus_ring(box, focused, invalid=invalid)
+    }
+    match seated {
+      Some(st) => shadcn_actions::seated_frame(under, st, border, draw, ring, ring_of=sring)
+      None => {
+        draw(g)
+        ring(g)
+      }
+    }
     content(mid)
   })
 }

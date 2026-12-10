@@ -1,0 +1,239 @@
+// Every prop of the toggles' and the button group's tags reaches what it says, given as a value and as a getter
+// (`x_by`, changed and read again); and the branches of their looks a picture would show.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn a_one(t : ui::Tester, role : view::Role, label : String, what : String, disabled? : Bool, checked? : view::Check) -> Unit {
+  let n = t.all(role, label=label, disabled?=disabled, checked?=checked).length()
+  debug_assert(n == 1, "\{what}: \{n} of \{label}\n\{t.semantics_dump()}")
+}
+
+fn pressed_of(t : ui::Tester, label : String) -> Option[Bool] {
+  match t.try_get(view::Role::Button, label=label) {
+    Ok(n) => n.pressed
+    Err(_) => None
+  }
+}
+
+fn words_ink(t : ui::Tester, w : String) -> Int64 {
+  match shadcn_parts::words_node(t, w) {
+    Some(d) => d.ink
+    None => -1L
+  }
+}
+
+/// A part whose words are muted (`text-muted-foreground`), for what takes the words' colour round it.
+fn Muted(parent : view::View, children? : (view::View) -> Unit) -> view::View {
+  parent.box(fn(m : view::View) -> Unit {
+    shadcn_parts::provide_text_ink(m, fn() -> Int64 { shadcn_tokens::palette(m).muted_foreground })
+    match children {
+      Some(f) => f(m)
+      None => ()
+    }
+  })
+}
+
+test "toggle_props_and_branches" {
+  let name = signals::signal("Name one")
+  let words = signals::signal("Words one")
+  let bad = signals::signal(false)
+  let outline = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0}>
+        <Muted>
+          <Toggle label_by=>{ name.get() } text_by=>{ words.get() } invalid_by=>{ bad.get() } variant_by=>{ if outline.get() { .Outline } else { .Default } } />
+        </Muted>
+        <Toggle label="Held" text="Held" pressed />
+        <ui::Row><Toggle label="Empty" /></ui::Row>
+        <Toggle label="Holder"><shadcn_parts::Icon name="star" /></Toggle>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  a_one(t, view::Role::Button, "Name one", "label_by")
+  debug_assert(shadcn_parts::words_node(t, "Words one") is Some(_), "text_by drawn")
+  // The words' colour round it, but the foreground hovered (`hover:text-foreground`).
+  debug_assert(words_ink(t, "Words one") == p.muted_foreground, "currentColor: \{words_ink(t, "Words one")}")
+  let w = shadcn_parts::need(t, "Name one")
+  t.move_to(w.x + w.w / 2.0, w.y + w.h / 2.0)
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(words_ink(t, "Words one") == p.foreground, "hovered: the foreground")
+  t.leave()
+  t.frame()
+  // `pressed` given: on, and a press tells but changes nothing it shows.
+  debug_assert(pressed_of(t, "Held") == Some(true), "pressed given")
+  t.click(view::Role::Button, label="Held")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(pressed_of(t, "Held") == Some(true), "pressed given: the caller's")
+  // An empty toggle is a square: min-w-8.
+  debug_assert(shadcn_parts::need(t, "Empty").w == 32.0, "min-w-8: \{shadcn_parts::need(t, "Empty").w}")
+  debug_assert(view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.shapes.length() > 0 }), "children made in it")
+  name.set("Name two")
+  words.set("Words two")
+  bad.set(true)
+  outline.set(true)
+  shadcn_parts::run_ms(t, 400.0)
+  a_one(t, view::Role::Button, "Name two", "label_by followed")
+  debug_assert(shadcn_parts::words_node(t, "Words two") is Some(_), "text_by followed")
+  let n2 = shadcn_parts::need(t, "Name two")
+  debug_assert(n2.edge == (1.0, p.destructive), "variant_by outline, invalid_by: the destructive edge: \{n2.edge.0}")
+  t.dispose()
+}
+
+test "a_focused_outline_toggle_takes_the_ring_edge_and_an_invalid_one_the_destructive_ring" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Row pad={24.0} gap={8.0}>
+        <Toggle label="Edge" text="Edge" variant={.Outline} />
+        <Toggle label="Bad focus" text="Bad focus" variant={.Outline} invalid />
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  t.tab()
+  t.frame()
+  debug_assert(shadcn_parts::need(t, "Edge").edge == (1.0, p.ring), "focus-visible:border-ring")
+  t.tab()
+  t.frame()
+  let bf = shadcn_parts::need(t, "Bad focus")
+  debug_assert(shadcn_parts::ring_on(t, bf) == Some((3.0, shadcn_tokens::alpha(p.destructive, 0.2))), "invalid and focused: ring-destructive/20")
+  t.dispose()
+}
+
+test "toggle_group_props_and_branches" {
+  let gname = signals::signal("Group one")
+  let picked = signals::signal(["b"])
+  let outline = signals::signal(false)
+  let iname = signals::signal("Item one")
+  let itext = signals::signal("Text one")
+  let ioff = signals::signal(false)
+  let ibad = signals::signal(false)
+  let iout = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={400.0}>
+        <ToggleGroup label_by=>{ gname.get() } value_by=>{ picked.get() } variant_by=>{ if outline.get() { .Outline } else { .Default } }>
+          <ToggleGroupItem value="a" text="A" />
+          <ToggleGroupItem value="b" text="B" />
+        </ToggleGroup>
+        <ToggleGroup label="Given" value={["x"]} disabled>
+          <ToggleGroupItem value="x" text="X" />
+          <ToggleGroupItem value="y" text="Y" />
+        </ToggleGroup>
+        <ToggleGroup label="Items">
+          <ToggleGroupItem value="i" label_by=>{ iname.get() } text_by=>{ itext.get() } disabled_by=>{ ioff.get() } invalid_by=>{ ibad.get() } variant_by=>{ if iout.get() { .Outline } else { .Default } } />
+          <ToggleGroupItem value="j" text="Bad" variant={.Outline} invalid />
+          <ToggleGroupItem value="k" label="Holder"><shadcn_parts::Icon name="star" /></ToggleGroupItem>
+        </ToggleGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, h=600.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  a_one(t, view::Role::Group, "Group one", "label_by")
+  a_one(t, view::Role::Group, "Given", "label given")
+  debug_assert(pressed_of(t, "B") == Some(true) && pressed_of(t, "A") == Some(false), "value_by")
+  debug_assert(pressed_of(t, "X") == Some(true), "value given")
+  a_one(t, view::Role::Button, "Y", "the group disabled given", disabled=true)
+  debug_assert(shadcn_parts::need(t, "A").edge.0 == 0.0, "variant_by default: no edge")
+  a_one(t, view::Role::Button, "Item one", "item label_by", disabled=false)
+  debug_assert(shadcn_parts::words_node(t, "Text one") is Some(_), "item text_by")
+  debug_assert(shadcn_parts::need(t, "Bad").edge == (1.0, p.destructive), "item invalid given")
+  debug_assert(view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.shapes.length() > 0 }), "item children made")
+  gname.set("Group two")
+  picked.set(["a"])
+  outline.set(true)
+  iname.set("Item two")
+  itext.set("Text two")
+  ioff.set(true)
+  ibad.set(true)
+  iout.set(true)
+  shadcn_parts::run_ms(t, 400.0)
+  a_one(t, view::Role::Group, "Group two", "label_by followed")
+  debug_assert(pressed_of(t, "A") == Some(true), "value_by followed")
+  debug_assert(shadcn_parts::need(t, "A").edge == (1.0, p.input), "variant_by followed: outline")
+  a_one(t, view::Role::Button, "Item two", "item label_by and disabled_by followed", disabled=true)
+  debug_assert(shadcn_parts::words_node(t, "Text two") is Some(_), "item text_by followed")
+  debug_assert(shadcn_parts::need(t, "Item two").edge == (1.0, p.destructive), "item variant_by and invalid_by followed")
+  t.dispose()
+}
+
+test "button_group_props_and_branches" {
+  let gname = signals::signal("Group one")
+  let txt = signals::signal("Text one")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0}>
+        <ButtonGroup label_by=>{ gname.get() }>
+          <ButtonGroupText text_by=>{ txt.get() } />
+          <Button label="Go" variant={.Outline} />
+        </ButtonGroup>
+        <ButtonGroup label="Last">
+          <Button label="First" variant={.Outline} />
+          <Button label="Own last" variant={.Outline} />
+          <ButtonGroupText><shadcn_parts::Icon name="star" /></ButtonGroupText>
+        </ButtonGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  a_one(t, view::Role::Group, "Group one", "label_by")
+  debug_assert(shadcn_parts::words_node(t, "Text one") is Some(_), "text_by")
+  debug_assert(view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.shapes.length() > 0 }), "ButtonGroupText children made")
+  // The last of the group's own parts takes its end corners before a text (Nova's rounded-r-lg!).
+  let own = shadcn_parts::need(t, "Own last")
+  let own_frame = view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.edge.0 == 1.0 && d.x + d.w == own.x + own.w && d.corners == Some((0.0, 10.0, 10.0, 0.0)) })
+  debug_assert(own_frame, "the last own part rounded at the end")
+  gname.set("Group two")
+  txt.set("Text two")
+  shadcn_parts::run_ms(t, 200.0)
+  a_one(t, view::Role::Group, "Group two", "label_by followed")
+  debug_assert(shadcn_parts::words_node(t, "Text two") is Some(_), "text_by followed")
+  t.dispose()
+}
+
+test "a_vertical_toggle_groups_arrows_go_down_it" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0}>
+        <ToggleGroup label="Down" orientation={.Vertical}>
+          <ToggleGroupItem value="u" text="Up" />
+          <ToggleGroupItem value="d" text="Down" />
+        </ToggleGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.tab()
+  t.frame()
+  t.key(ui::key_code_down)
+  t.frame()
+  debug_assert(t.focus_said().contains("Down"), "vertical: ↓ to the next: \{t.focus_said()}")
+  t.dispose()
+}
+
+test "a_seams_shared_edge_is_drawn_once_and_a_focused_part_rings_whole" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0}>
+        <ButtonGroup label="Pair">
+          <Button label="Left" variant={.Outline} />
+          <Button label="Right" variant={.Outline} />
+        </ButtonGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let left = shadcn_parts::need(t, "Left")
+  let right = shadcn_parts::need(t, "Right")
+  // The first's edge is cut at its end, under the second's: two see-through edges never one over the other.
+  let cut = view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.clips && d.x == left.x && d.x + d.w == left.x + left.w - 1.0 })
+  debug_assert(cut, "the shared edge cut from the first\n\{shadcn_parts::dump(t)}")
+  // With the keys' focus, its ring whole round it (`*:focus-visible:z-10` is the tree's stacking, not read here).
+  t.tab()
+  t.frame()
+  debug_assert(t.focus_said().contains("Left") && view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.ring.0 == 3.0 && d.x == left.x && d.w == left.w }), "focused: its ring round its whole box")
+  debug_assert(right.x == left.x + left.w, "abutting")
+  t.dispose()
+}

@@ -1,0 +1,129 @@
+// ButtonGroup: shadcn/ui's `<ButtonGroup orientation>`, `<ButtonGroupText>` and `<ButtonGroupSeparator>`. A row (or a
+// column) as wide as what it holds (`w-fit`), its parts as tall as its tallest (`items-stretch`), set edge to edge in a
+// seam (seam.pion): square inside, each after the first drawn over the edge before it, the last of its own parts
+// rounded at the group's end (Nova's `[&>[data-slot]:not(:has(~[data-slot]))]:rounded-r-lg!`); groups in a group 8
+// apart (`has-[>[data-slot=button-group]]:gap-2`). Read out a group (`role="group"`). Its parts are Buttons, inputs,
+// select triggers, texts, separators and groups: each takes its seat as it is made.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's button group `orientation`.
+#derive(Eq)
+pub enum ButtonGroupOrientation {
+  Horizontal
+  Vertical
+}
+
+/// A button group in `parent`, what it holds made by `content`, down a column where `vertical`, read out as a group
+/// called `label`.
+pub fn button_group_node(parent : view::View, content : (view::View) -> Unit, vertical~ : Bool = false, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(g : view::View) -> Unit {
+    // (itself a part of the seam round it, if any: a group in a group)
+    take_seat(parent, g, group=true)
+    let s = seam_group(g, vertical=fn() -> Bool { vertical }, last_slot_rounds=true)
+    g
+    .row(!vertical)
+    .shrink(0.0)
+    .gap(fn() -> Double { if s.holds_a_group() { shadcn_tokens::scale(g).actions.button_group.nested_gap } else { 0.0 } })
+    .says(fn() -> Option[view::Said] { Some(view::said(view::Role::Group, label=label())) })
+    content(g)
+    // The keys' ring of its parts, over them all (`focus-visible:z-10`).
+    seam_rings(g, s)
+  })
+}
+
+/// Words (and what `content` makes: an icon, a label, an input) in a button group: `bg-muted rounded-lg border px-2.5
+/// gap-2 text-sm font-medium`, its icons `size-4`. No part of the group's own (no `data-slot`): it takes the group's
+/// end corners only where it is last.
+pub fn button_group_text_node(parent : view::View, text : () -> String, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(b : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(b) }
+    let s = fn() -> shadcn_tokens::ButtonGroupScale { t().scale.actions.button_group }
+    let border = fn() -> Double { t().scale.border }
+    let seated = seat(parent, b, slot=false)
+    let lead = fn() -> (Double, Double) { seated_lead(seated, border()) }
+    let corners = fn() -> (Double, Double, Double, Double) { seated_corners(seated, t().r(s().text_radius)) }
+    shadcn_parts::provide_text_ink(b, fn() -> Int64 { t().palette.foreground })
+    b
+    .row(true)
+    .lines_up(Some(view::Along::Middle))
+    .shrink(0.0)
+    .gap(fn() -> Double { s().text_gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let (x, y) = lead()
+      let k = border()
+      (k - x + s().text_pad_x, k - y, k + s().text_pad_x, k)
+    })
+    // Its ground under its edge (no `bg-clip-padding`); in a seam drawn as its other parts are, over the edge before
+    // it and cut under the edge after it (seam.pion).
+    let draw = fn(frame : view::View) -> Unit {
+      frame
+      .corners(fn() -> Option[(Double, Double, Double, Double)] { Some(corners()) })
+      .ground(fn() -> Int64 { t().palette.muted })
+      .edge(fn() -> (Double, Int64) { (border(), t().palette.border) })
+    }
+    match seated {
+      Some(st) => seated_frame(b, st, border, draw, fn(_r : view::View) -> Unit { () })
+      None => draw(b)
+    }
+    b.show(fn() -> Bool { text() != "" }, fn(host : view::View) -> Unit {
+      let step = signals::untracked(fn() -> shadcn_tokens::TextStep { s().text })
+      shadcn_parts::words(host, text, fn() -> shadcn_tokens::TextStep { step }, fn() -> Int64 { t().palette.foreground }, weight=shadcn_parts::tokens_weight(host), wrap=false)
+    })
+    match content {
+      Some(make) => make(b)
+      None => ()
+    }
+  })
+}
+
+/// A line between a group's parts (`ButtonGroupSeparator`: shadcn's Separator, `bg-input`, `self-stretch`): down a row
+/// one point wide and a point short of each end (`my-px`), across a column one point high (`mx-px`). A part of the
+/// group's own (`data-slot`).
+pub fn button_group_separator_node(parent : view::View, vertical~ : Bool = true, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(l : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(l) }
+    let inset = fn() -> Double { t().scale.actions.button_group.separator_inset }
+    take_seat(parent, l)
+    l.shrink(0.0).points(false).ground(fn() -> Int64 { t().palette.input })
+    if vertical {
+      l
+      .width(fn() -> Option[Double] { Some(t().scale.border) })
+      .margin(fn() -> (Double, Double, Double, Double) { (0.0, inset(), 0.0, inset()) })
+    } else {
+      l
+      .height(fn() -> Option[Double] { Some(t().scale.border) })
+      .margin(fn() -> (Double, Double, Double, Double) { (inset(), 0.0, inset(), 0.0) })
+    }
+  })
+}
+
+/// `<ButtonGroup><Button label="Archive" variant={.Outline} />…</ButtonGroup>`; `orientation={.Vertical}`: a column.
+pub fn ButtonGroup(
+  parent : view::View,
+  orientation~ : ButtonGroupOrientation = .Horizontal,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let make = match children {
+    Some(f) => f
+    None => fn(_v : view::View) -> Unit { () }
+  }
+  button_group_node(parent, make, vertical=orientation == ButtonGroupOrientation::Vertical, label=shadcn_parts::live_getter(label, label_by), loc~)
+}
+
+/// `<ButtonGroupText text="https://" />`, or anything in it as children.
+pub fn ButtonGroupText(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  button_group_text_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+}
+
+/// `<ButtonGroupSeparator />` (down a row; `orientation={.Horizontal}` across a column).
+pub fn ButtonGroupSeparator(parent : view::View, orientation~ : ButtonGroupOrientation = .Vertical, loc~ : String = "") -> view::View {
+  button_group_separator_node(parent, vertical=orientation == ButtonGroupOrientation::Vertical, loc~)
+}

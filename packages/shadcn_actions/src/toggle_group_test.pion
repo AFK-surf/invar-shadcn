@@ -1,0 +1,292 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn groups(root : view::View, dark : Bool, fmt : signals::Signal[Array[String]], align : signals::Signal[Array[String]], off : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={24.0} width={400.0}>
+      <ToggleGroup label="Format" value_by=>{ fmt.get() } on_value_change={fn(v : Array[String]) -> Unit { fmt.set(v) }} spacing={1.0} disabled_by=>{ off.get() }>
+        <ToggleGroupItem value="bold" label="Bold" icon="bold" />
+        <ToggleGroupItem value="italic" label="Italic" icon="italic" />
+        <ToggleGroupItem value="underline" label="Underline" icon="underline" disabled />
+        <ToggleGroupItem value="strike" label="Strike" icon="strikethrough" />
+      </ToggleGroup>
+      <ToggleGroup label="Align" type_={.Single} variant={.Outline} size={.Sm} value_by=>{ align.get() } on_value_change={fn(v : Array[String]) -> Unit { align.set(v) }}>
+        <ToggleGroupItem value="left" text="Left" />
+        <ToggleGroupItem value="center" text="Center" />
+        <ToggleGroupItem value="right" text="Right" />
+      </ToggleGroup>
+      <ToggleGroup label="Joined" variant={.Outline} spacing={0.0} default_value={["b"]}>
+        <ToggleGroupItem value="a" text="One" />
+        <ToggleGroupItem value="b" text="Two" />
+        <ToggleGroupItem value="c" text="Three" />
+      </ToggleGroup>
+      <ToggleGroup label="Down" orientation={.Vertical} spacing={2.0}>
+        <ToggleGroupItem value="x" text="Top" />
+        <ToggleGroupItem value="y" text="Bottom wider" />
+      </ToggleGroup>
+      <ToggleGroup label="Own">
+        <ToggleGroupItem value="s" label="Own small" icon="bold" size={.Sm} />
+        <ToggleGroupItem value="i" icon="bookmark" icon_start text="Marked" />
+      </ToggleGroup>
+      <ToggleGroup label="Joined small" variant={.Outline} size={.Sm} spacing={0.0}>
+        <ToggleGroupItem value="p" text="Sm one" />
+        <ToggleGroupItem value="q" text="Sm two" />
+      </ToggleGroup>
+      <ToggleGroup label="Joined icons" variant={.Outline} spacing={0.0}>
+        <ToggleGroupItem value="m" icon="bookmark" icon_start text="Mark" />
+        <ToggleGroupItem value="n" text="Next" />
+      </ToggleGroup>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+/// What is drawn of a seated part: its edge box, reaching back over the edge before it.
+fn frame_of(t : ui::Tester, n : String) -> view::Drawn {
+  let v = shadcn_parts::need(t, n)
+  for d in t.drawn() {
+    if d.edge.0 == 1.0 && d.y <= v.y && d.y + d.h >= v.y + v.h && d.x + d.w == v.x + v.w && (d.x == v.x || d.x == v.x - 1.0) && d.w >= v.w {
+      return d
+    }
+  }
+  debug_assert(false, "no frame for \{n}\n\{shadcn_parts::dump(t)}")
+  v
+}
+
+fn new_groups(dark : Bool) -> (ui::Tester, signals::Signal[Array[String]], signals::Signal[Array[String]], signals::Signal[Bool]) {
+  let fmt = signals::signal(["bold"])
+  let align = signals::signal(["left"])
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { groups(root, dark, fmt, align, off) }, h=600.0)
+  (t, fmt, align, off)
+}
+
+test "toggle_group_lays_out_paints_and_passes_craft" {
+  for dark in [false, true] {
+    let (t, _, _, _) = new_groups(dark)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    shadcn_parts::assert_craft(t, "toggle groups dark=\{dark}")
+    let d = fn(n : String) -> view::Drawn { shadcn_parts::need(t, n) }
+    // spacing 1: 4 apart; the default spacing 2: 8 apart.
+    debug_assert(d("Italic").x - (d("Bold").x + d("Bold").w) == 4.0, "spacing 1: gap-1")
+    debug_assert(d("Center").x - (d("Left").x + d("Left").w) == 8.0, "spacing 2 (default): gap-2")
+    // The group's variant and size are its items': outline, h-7.
+    debug_assert(d("Left").h == 28.0 && d("Left").edge == (1.0, p.input), "the group's size and variant")
+    debug_assert(shadcn_parts::ground_in(t, d("Bold"), p.muted) is Some(_), "on: bg-muted")
+    debug_assert(shadcn_parts::group_alpha_over(t, d("Underline")) == 0.5, "an item disabled alone")
+    // spacing 0: a seam, px-2, square inside, rounded at its ends, each edge shared.
+    // (each box after the first one edge narrower, `border-l-0`, abutting the one before; what is drawn of it reaches
+    // back over the edge before it)
+    let (one, two, three) = (d("One"), d("Two"), d("Three"))
+    debug_assert(two.x == one.x + one.w && three.x == two.x + two.w, "abutting boxes: \{one.x} \{one.w} \{two.x}")
+    let (f1, f2, f3) = (frame_of(t, "One"), frame_of(t, "Two"), frame_of(t, "Three"))
+    debug_assert(f1.x == one.x && f2.x == two.x - 1.0 && f3.x == three.x - 1.0, "shared edges: each frame over the edge before it")
+    debug_assert(f1.corners == Some((10.0, 0.0, 0.0, 10.0)) && f2.corners == Some((0.0, 0.0, 0.0, 0.0)) && f3.corners == Some((0.0, 10.0, 10.0, 0.0)), "first:rounded-l-lg last:rounded-r-lg, rounded-none between")
+    let words = shadcn_parts::text_w("Two", shadcn_tokens::ShadcnTokens::new().scale.text_sm, weight=500)
+    debug_assert((f2.w - (2.0 + 8.0 + words + 8.0)).abs() < 0.6, "spacing 0: px-2: \{f2.w} vs \{words}")
+    // The one on as said (`defaultValue`).
+    debug_assert(f2.ground == p.muted && f1.ground != p.muted, "default_value: Two on")
+    // An item's own size where the group says none; an icon at the start of its words (`pl-2`, `pl-1.5` joined).
+    let tk = shadcn_tokens::ShadcnTokens::new()
+    debug_assert(d("Own small").h == 28.0 && d("Own small").w == 10.0 + 14.0 + 10.0, "the item's own size: \{d("Own small").w}x\{d("Own small").h}")
+    let marked = shadcn_parts::text_w("Marked", tk.scale.text_sm, weight=500)
+    debug_assert((d("Marked").w - (8.0 + 16.0 + 4.0 + marked + 10.0)).abs() < 0.6, "icon_start: pl-2, gap-1: \{d("Marked").w}")
+    let mark = shadcn_parts::text_w("Mark", tk.scale.text_sm, weight=500)
+    debug_assert((d("Mark").w - (1.0 + 6.0 + 16.0 + 4.0 + mark + 8.0 + 1.0)).abs() < 0.6, "joined: pl-1.5 beside the icon, px-2: \{d("Mark").w}")
+    // Small and joined: its ends `rounded-lg` still (the small toggle's own corners are 8).
+    debug_assert(frame_of(t, "Sm one").corners == Some((10.0, 0.0, 0.0, 10.0)) && frame_of(t, "Sm two").corners == Some((0.0, 10.0, 10.0, 0.0)), "first:rounded-l-lg whatever the size")
+    // Vertical: a column, its items as wide as it.
+    debug_assert(d("Top").w == d("Bottom wider").w && d("Bottom wider").y - (d("Top").y + d("Top").h) == 8.0, "a column of items as wide as it")
+    t.dispose()
+  }
+}
+
+test "toggle_group_turns_single_and_multiple_and_moves_by_its_keys" {
+  let (t, fmt, align, off) = new_groups(false)
+  t.click(view::Role::Button, label="Italic")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(fmt.get() == ["bold", "italic"], "multiple: each its own: \{fmt.get().length()}")
+  t.click(view::Role::Button, label="Bold")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(fmt.get() == ["italic"], "multiple: off again")
+  t.click(view::Role::Button, label="Right")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(align.get() == ["right"], "single: one at a time")
+  t.click(view::Role::Button, label="Right")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(align.get().length() == 0, "single: the one on pressed again: none")
+  // The keys: Tab stops once in the group, the arrows move along it passing the disabled item, Enter turns.
+  t.tab()
+  t.frame()
+  let focused = fn() -> String { t.focus_said() }
+  debug_assert(focused().contains("Italic"), "Tab: the item on: \{focused()}")
+  t.key(ui::key_code_right)
+  t.frame()
+  debug_assert(focused().contains("Strike"), "→ passes the disabled item: \{focused()}")
+  shadcn_parts::assert_craft(t, "toggle group focused")
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(fmt.get() == ["italic", "strike"], "Enter turns it")
+  off.set(true)
+  shadcn_parts::run_ms(t, 300.0)
+  t.click(view::Role::Button, label="Bold")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(fmt.get() == ["italic", "strike"], "the group disabled: nothing turns")
+  debug_assert(shadcn_parts::group_alpha_over(t, shadcn_parts::need(t, "Bold")) == 0.5, "disabled at half")
+  t.dispose()
+}
+
+test "a_seams_ends_follow_its_items_shown" {
+  let first = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <ToggleGroup label="Joined" variant={.Outline} spacing={0.0}>
+          <ui::Show when=>{ first.get() }>
+            <ToggleGroupItem value="a" text="One" />
+          </ui::Show>
+          <ToggleGroupItem value="b" text="Two" />
+          <ToggleGroupItem value="c" text="Three" />
+        </ToggleGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let c = fn(n : String) -> Option[(Double, Double, Double, Double)] { frame_of(t, n).corners }
+  for round in 0..<4 {
+    if first.get() {
+      debug_assert(c("One") == Some((10.0, 0.0, 0.0, 10.0)) && c("Two") == Some((0.0, 0.0, 0.0, 0.0)), "round \{round}: One first, Two inside")
+      debug_assert(frame_of(t, "Two").x == shadcn_parts::need(t, "One").x + shadcn_parts::need(t, "One").w - 1.0, "round \{round}: Two over One's edge")
+    } else {
+      debug_assert(c("Two") == Some((10.0, 0.0, 0.0, 10.0)), "round \{round}: Two first now: rounded at its start, drawn at the group's start")
+    }
+    first.set(!first.get())
+    t.frame(ms=1000.0)
+  }
+  t.dispose()
+}
+
+/// The drawn nodes with a ring, each with where it is drawn among all (its index in the frame's drawing).
+fn rings(t : ui::Tester) -> Array[(view::Drawn, Int)] {
+  let out : Array[(view::Drawn, Int)] = []
+  let all = t.drawn()
+  for i in 0..<all.length() {
+    if all[i].ring.0 > 0.0 {
+      out.push((all[i], i))
+    }
+  }
+  out
+}
+
+fn drawn_at(t : ui::Tester, d : view::Drawn) -> Int {
+  let all = t.drawn()
+  for i in 0..<all.length() {
+    if all[i].id == d.id {
+      return i
+    }
+  }
+  -1
+}
+
+/// The last edge drawn in the keys' ring colour (`border-ring`: the ring layer's), with where it is drawn among all.
+fn ring_edge(t : ui::Tester, c : Int64) -> (view::Drawn, Int) {
+  let all = t.drawn()
+  let mut at = -1
+  for i in 0..<all.length() {
+    if all[i].edge == (1.0, c) {
+      at = i
+    }
+  }
+  debug_assert(at >= 0, "no border-ring\n\{shadcn_parts::dump(t)}")
+  (all[if at >= 0 { at } else { 0 }], at)
+}
+
+fn same_box(a : view::Drawn, b : view::Drawn) -> Bool {
+  (a.x - b.x).abs() < 0.01 && (a.y - b.y).abs() < 0.01 && (a.w - b.w).abs() < 0.01 && (a.h - b.h).abs() < 0.01
+}
+
+test "a_joined_groups_ring_is_drawn_over_its_items" {
+  let words = signals::signal("Two")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <ToggleGroup label="Joined" variant={.Outline} spacing={0.0}>
+          <ToggleGroupItem value="a" text="One" />
+          <ToggleGroupItem value="b" text_by=>{ words.get() } label="Middle" />
+          <ToggleGroupItem value="c" text="Three" />
+        </ToggleGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let p = tk.palette
+  let names = ["One", "Middle", "Three"]
+  t.tab()
+  t.frame()
+  for at in 0..<3 {
+    let n = names[at]
+    debug_assert(t.focus_said().contains(n), "\{n} has the keys: \{t.focus_said()}")
+    let rs = rings(t)
+    debug_assert(rs.length() == 1, "\{n}: one ring, the group's (the item draws none of its own): \{rs.length()}")
+    let (r, ri) = rs[0]
+    let f = frame_of(t, n)
+    let b = shadcn_parts::need(t, n)
+    debug_assert(same_box(r, b), "\{n}: the ring round its box: \{r.x},\{r.y} \{r.w}x\{r.h} vs \{b.x},\{b.y} \{b.w}x\{b.h}")
+    debug_assert(r.ring.0 == 3.0 && r.ring.2 == shadcn_tokens::alpha(p.ring, tk.scale.ring_alpha), "ring-3 ring-ring/50")
+    debug_assert(r.corners == f.corners, "\{n}: the ring's corners its own")
+    debug_assert(f.edge == (1.0, p.input), "\{n}: its own edge at rest (the one it shares with the item before it stays that item's)")
+    // `border-ring`: drawn where what is drawn of it is (cut at its box's start: the shared edge its neighbour's).
+    let cut = view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.clips && same_box(d, b) })
+    debug_assert(cut, "\{n}: border-ring cut at its box (no start edge, `border-l-0`)")
+    let (e, ei) = ring_edge(t, p.ring)
+    debug_assert(same_box(e, f) && e.corners == f.corners, "\{n}: border-ring where its frame is: \{e.x} vs \{f.x}")
+    for m in names {
+      debug_assert(ri > drawn_at(t, frame_of(t, m)) && ei > drawn_at(t, frame_of(t, m)), "\{n}: the ring drawn after \{m}")
+    }
+    shadcn_parts::assert_craft(t, "joined ring on \{n}")
+    t.key(ui::key_code_right)
+    t.frame()
+  }
+  // Its item grows: the ring with it, in the same frame.
+  t.key(ui::key_code_left)
+  t.key(ui::key_code_left)
+  t.frame()
+  words.set("A good deal longer")
+  t.frame()
+  let (r, _) = rings(t)[0]
+  let b = shadcn_parts::need(t, "Middle")
+  let (e, _) = ring_edge(t, shadcn_tokens::ShadcnTokens::new().palette.ring)
+  debug_assert(same_box(r, b) && same_box(e, frame_of(t, "Middle")) && b.w > 60.0, "the ring as wide as its item in the frame it grows: \{r.w} vs \{b.w}")
+  t.dispose()
+}
+
+test "a_joined_rings_follow_its_item_as_one_before_it_comes_and_goes" {
+  let first = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <ToggleGroup label="Joined" variant={.Outline} spacing={0.0} default_value={["b"]}>
+          <ui::Show when=>{ first.get() }>
+            <ToggleGroupItem value="a" text="One" />
+          </ui::Show>
+          <ToggleGroupItem value="b" text="Two" />
+          <ToggleGroupItem value="c" text="Three" />
+        </ToggleGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.tab()
+  t.frame()
+  debug_assert(t.focus_said().contains("Two"), "Tab: the item on")
+  for round in 0..<4 {
+    let rs = rings(t)
+    debug_assert(rs.length() == 1, "round \{round}: one ring")
+    let (r, _) = rs[0]
+    let f = frame_of(t, "Two")
+    debug_assert(same_box(r, shadcn_parts::need(t, "Two")) && r.corners == f.corners, "round \{round}: the ring on Two where it is drawn now: \{r.x} vs \{f.x}")
+    first.set(!first.get())
+    t.frame(ms=1000.0)
+  }
+  t.dispose()
+}
