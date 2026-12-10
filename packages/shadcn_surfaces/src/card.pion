@@ -16,18 +16,17 @@ pub enum CardSize {
   Sm
 }
 
-/// What a card's parts read of the card they are in: its size, and whether a footer closes it.
+/// What a card's parts read of the card they are in: its size.
 struct CardInfo {
   size : CardSize
-  footed : signals::Signal[Int]
 }
 
 fn no_card() -> CardInfo {
-  CardInfo::{ size: Default, footed: signals::signal(0) }
+  CardInfo::{ size: CardSize::Default }
 }
 
 fn same_card(a : CardInfo, b : CardInfo) -> Bool {
-  physical_equal(a.footed, b.footed) && a.size == b.size
+  a.size == b.size
 }
 
 let card_ctx : ui::Context[CardInfo] = ui::Context::new(no_card, same=same_card)
@@ -42,15 +41,16 @@ pub fn card_spacing(v : view::View) -> Double {
 }
 
 /// A card in `parent`, its parts made by `content`. `width` / `max_width` as said (`w-full max-w-sm`: none and 384).
-pub fn card_node(parent : view::View, content : (view::View) -> Unit, size~ : CardSize = Default, width? : Double, max_width? : Double, loc~ : String = "") -> view::View {
+pub fn card_node(parent : view::View, content : (view::View) -> Unit, size~ : CardSize = CardSize::Default, width? : Double, max_width? : Double, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(c : view::View) -> Unit {
-    let footed = signals::signal(0)
-    card_ctx.provide_is(c, CardInfo::{ size, footed })
+    // A footer closes it (`has-data-[slot=card-footer]:pb-0`).
+    let footed = shadcn_parts::holds(c, slot_card_footer)
+    card_ctx.provide_is(c, CardInfo::{ size, })
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(c) }
     let sp = fn() -> Double { card_spacing(c) }
     c
     .gap(sp)
-    .padding(fn() -> (Double, Double, Double, Double) { (0.0, sp(), 0.0, if footed.get() > 0 { 0.0 } else { sp() }) })
+    .padding(fn() -> (Double, Double, Double, Double) { (0.0, sp(), 0.0, if footed.any() { 0.0 } else { sp() }) })
     .radius(fn() -> Double { t().r(t().scale.surfaces.card.radius) })
     .ground(fn() -> Int64 { t().palette.card })
     .ink(fn() -> Int64 { t().palette.card_foreground })
@@ -78,9 +78,6 @@ fn same_action_slot(a : Option[view::View], b : Option[view::View]) -> Bool {
   }
 }
 
-/// `data-slot="card-action"` (this category's own name).
-let card_action_slot : shadcn_parts::SlotName = shadcn_parts::SlotName::slot("card-action")
-
 // The header's place for its action (shadcn's `col-start-2 row-span-2 row-start-1 justify-self-end`): a `CardAction`
 // made among the header's title and description goes there, not where it is made.
 let card_action_ctx : ui::Context[Option[view::View]] = ui::Context::new(no_action_slot, same=same_action_slot)
@@ -106,14 +103,14 @@ pub fn card_header_node(parent : view::View, content : (view::View) -> Unit, act
       // The action's column (`grid-cols-[1fr_auto]` only `has-data-[slot=card-action]`): its gap there only while it
       // holds an action, so a header without one gives its words the whole width.
       let slot = row.box(fn(slot : view::View) -> Unit {
-        let held = shadcn_parts::holds(slot, card_action_slot)
+        let held = shadcn_parts::holds(slot, slot_card_action)
         slot.shrink(0.0).margin(fn() -> (Double, Double, Double, Double) {
           (if held.any() { t().scale.surfaces.card.header_gap } else { 0.0 }, 0.0, 0.0, 0.0)
         })
         match action {
           Some(a) =>
           slot.box(fn(b : view::View) -> Unit {
-            shadcn_parts::mark(b, card_action_slot)
+            shadcn_parts::mark(b, slot_card_action)
             a(b)
           })
           None => slot
@@ -136,7 +133,7 @@ pub fn card_title_node(parent : view::View, text : () -> String, loc~ : String =
     text,
     fn() -> shadcn_tokens::TextStep {
       let s = shadcn_tokens::scale(parent).surfaces.card
-      if card_ctx.get(parent).size == Sm { s.title_sm } else { s.title }
+      if card_ctx.get(parent).size == CardSize::Sm { s.title_sm } else { s.title }
     },
     fn() -> Int64 { shadcn_tokens::palette(parent).card_foreground },
     weight=shadcn_parts::tokens_weight(parent),
@@ -173,9 +170,7 @@ pub fn card_content_node(parent : view::View, content : (view::View) -> Unit, lo
 /// The card's footer: a row on the muted wash at the card's foot, a hairline above it, the card's spacing all round.
 pub fn card_footer_node(parent : view::View, content : (view::View) -> Unit, column~ : Bool = false, gap~ : Double = 0.0, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(f : view::View) -> Unit {
-    let info = card_ctx.untracked(f)
-    info.footed.set(info.footed.untracked() + 1)
-    f.owns(fn() -> Unit { info.footed.set(info.footed.untracked() - 1) })
+    shadcn_parts::mark(f, slot_card_footer)
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(f) }
     f
     .shrink(0.0)
@@ -239,7 +234,7 @@ pub fn CardAction(parent : view::View, children? : (view::View) -> Unit, loc~ : 
   }
   at.box(loc=loc, fn(a : view::View) -> Unit {
     a.shrink(0.0)
-    shadcn_parts::mark(a, card_action_slot)
+    shadcn_parts::mark(a, slot_card_action)
     card_action_ctx.provide_is(a, None)
     (children_or_none(children))(a)
   })

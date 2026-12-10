@@ -1,0 +1,37 @@
+// Spinner: shadcn/ui's `<Spinner>`. Lucide's loader-circle, `size-4`, turning once a second (`animate-spin`) in the
+// colour of what holds it (`currentColor`: a badge's or an alert's ink, the foreground elsewhere); read out as a status,
+// "Loading".
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "view"
+
+/// A spinner in `parent`, `size` points across (the style's `size-4` unless said), in `ink` (what holds it says, unless
+/// given); `label` is what it is read out as; `data_icon` the side of a part's words it stands at (shadcn's
+/// `data-icon="inline-start"`: a Button or Badge holding it tightens its padding there).
+pub fn spinner_node(parent : view::View, size? : Double, ink? : () -> Int64, label~ : () -> String = fn() -> String { "Loading" }, data_icon? : shadcn_parts::IconSide, loc~ : String = "") -> view::View {
+  let side = match size {
+    Some(s) => s
+    None => shadcn_tokens::tokens_now(parent).scale.surfaces.spinner.size
+  }
+  let colour = match ink {
+    Some(f) => f
+    None => shadcn_parts::text_ink(parent)
+  }
+  let node = icon_node(parent, "loader-circle", side, colour, loc=loc)
+  node.turn(fn() -> Double {
+    let period = shadcn_tokens::scale(node).surfaces.spinner.turn_ms
+    node.cycle(period) * 2.0 * 3.141592653589793
+  })
+  node.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Status, label=label())) })
+  match data_icon {
+    Some(side) => shadcn_parts::inline_icon(node, side)
+    None => ()
+  }
+  node
+}
+
+/// `<Spinner />`, `<Spinner size={24.0} />`; in a button's words: `<Spinner data_icon={.Start} />`.
+pub fn Spinner(parent : view::View, size? : Double, ink_by? : () -> Int64, into label~ : view::Live[String] = .Is("Loading"), label_by? : () -> String, data_icon? : shadcn_parts::IconSide, loc~ : String = "") -> view::View {
+  spinner_node(parent, size?=size, ink?=ink_by, label=shadcn_parts::live_getter(label, label_by), data_icon?=data_icon, loc=loc)
+}

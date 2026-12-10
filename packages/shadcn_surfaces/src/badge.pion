@@ -1,0 +1,196 @@
+// Badge: shadcn/ui's `<Badge variant>`. A `h-5` pill (`rounded-4xl`) with a 1 pt edge, `px-2` (`px-1.5` beside an
+// icon), its words `text-xs font-medium`, `size-3` icons or a spinner at either end. Six variants (default, secondary,
+// destructive, outline, ghost, link). Given `on_press` it is a link (shadcn's `asChild` on an `<a>`, made by
+// `shadcn_parts::pressable`): hovered, its ground eases to the variant's link hover, and the keyboard's focus shows the
+// ring. The ghost's ground and the link's underline follow the pointer either way, as shadcn's `hover:` does.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "view"
+
+/// shadcn's badge `variant`.
+#derive(Eq)
+pub enum BadgeVariant {
+  Default
+  Secondary
+  Destructive
+  Outline
+  Ghost
+  Link
+}
+
+/// What a badge draws with: ground, edge, ink, and whether its words are underlined.
+pub struct BadgePaint {
+  pub ground : Int64
+  pub edge : Int64
+  pub ink : Int64
+  pub underline : Bool
+}
+
+/// The paint of `variant` on `t`, hovered (`hover:` for the ghost and the link) and / or hovered as a link (`[a]:hover:`)
+/// and / or focused by the keyboard (`focus-visible:border-ring`).
+pub fn badge_paint(t : shadcn_tokens::ShadcnTokens, variant : BadgeVariant, hovered : Bool, link : Bool, focused : Bool) -> BadgePaint {
+  let p = t.palette
+  let b = t.scale.surfaces.badge
+  let a = shadcn_tokens::alpha
+  let over = hovered && link
+  let plain = BadgePaint::{ ground: 0L, edge: 0L, ink: p.foreground, underline: false }
+  let base = match variant {
+    Default => { ..plain, ground: if over { a(p.primary, b.link_hover) } else { p.primary }, ink: p.primary_foreground }
+    Secondary => { ..plain, ground: if over { a(p.secondary, b.link_hover) } else { p.secondary }, ink: p.secondary_foreground }
+    Destructive => {
+      ..plain,
+      ground: a(p.destructive, if over { b.destructive_hover } else { t.pick(b.destructive_ground) }),
+      ink: p.destructive,
+    }
+    Outline => {
+      ..plain,
+      ground: if over { p.muted } else { 0L },
+      edge: p.border,
+      ink: if over { p.muted_foreground } else { p.foreground },
+    }
+    Ghost => {
+      ..plain,
+      ground: if hovered { if t.dark() { a(p.muted, b.ghost_dark_hover) } else { p.muted } } else { 0L },
+      ink: if hovered { p.muted_foreground } else { p.foreground },
+    }
+    Link => { ..plain, ink: p.primary, underline: hovered }
+  }
+  if focused { { ..base, edge: p.ring } } else { base }
+}
+
+/// A badge in `parent` saying `text`; `icon_start` / `icon_end` Lucide icons at its ends (`data-icon="inline-*"`),
+/// `spinner` a spinner at its start; `on_press` makes it a link; `invalid` its `aria-invalid` ring. `content`, where
+/// given, is drawn in the words' place (as a Button's is: `text` then names it alone), between the start and end icons.
+pub fn badge_node(
+  parent : view::View,
+  text : () -> String,
+  variant~ : () -> BadgeVariant = fn() -> BadgeVariant { BadgeVariant::Default },
+  icon_start? : String,
+  icon_end? : String,
+  spinner~ : Bool = false,
+  on_press? : () -> Unit,
+  invalid~ : () -> Bool = fn() -> Bool { false },
+  content? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let look = fn(v : view::View, hovered : () -> Bool, focused : () -> Bool) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+    let m = shadcn_tokens::tokens_now(v).scale.surfaces.badge
+    let link = on_press is Some(_)
+    let paint = fn() -> BadgePaint { badge_paint(t(), variant(), hovered(), link, focused()) }
+    let ground = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().ground }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
+    let ink = fn() -> Int64 { paint().ink }
+    // Its own icons and any part made in it that says it is one (`data-icon="inline-*"`: a Spinner, a glyph).
+    let icons = shadcn_parts::inline_icons(v)
+    let starts = fn() -> Bool { icon_start is Some(_) || spinner || icons.start() }
+    let ends = fn() -> Bool { icon_end is Some(_) || icons.end() }
+    shadcn_parts::provide_text_ink(v, ink)
+    v
+    .row(true)
+    .center()
+    .shrink(0.0)
+    .height(fn() -> Option[Double] { Some(t().scale.surfaces.badge.height) })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let s = t().scale.surfaces.badge
+      let k = t().scale.border
+      (k + if starts() { s.pad_icon } else { s.pad_x }, 0.0, k + if ends() { s.pad_icon } else { s.pad_x }, 0.0)
+    })
+    .gap(fn() -> Double { t().scale.surfaces.badge.gap })
+    .radius(fn() -> Double { shadcn_parts::dmin(t().r(t().scale.surfaces.badge.radius), t().scale.surfaces.badge.height * 0.5) })
+    .ground(ground)
+    .edge(fn() -> (Double, Int64) {
+      let e = if invalid() { t().palette.destructive } else { paint().edge }
+      (t().scale.border, e)
+    })
+    // `focus-visible:ring-ring/50` for every variant: as ui.shadcn.com draws it, the base class wins over the
+    // destructive variant's `focus-visible:ring-destructive/20` (measured: the ring's colour at half, light and dark).
+    shadcn_parts::focus_ring(v, focused, invalid=invalid)
+    if spinner {
+      spinner_node(v, size=m.icon, ink=ink)
+      ()
+    }
+    match icon_start {
+      Some(name) => {
+        icon_node(v, name, m.icon, ink)
+        ()
+      }
+      None => ()
+    }
+    match content {
+      // What it is given in its words' place (`text` then only names it), any inline icon among it tightening its side.
+      Some(c) => c(v)
+      None =>
+      v.show(fn() -> Bool { text().length() > 0 }, fn(w : view::View) -> Unit {
+        w.shrink(0.0)
+        w.box(fn(words : view::View) -> Unit {
+          words.words(text, look=shadcn_parts::text_look(m.text, weight=shadcn_parts::tokens_weight(words))).ink(ink).shrink(0.0)
+        })
+        // The link's underline (`underline-offset-4`), under the words while hovered.
+        w.show(fn() -> Bool { paint().underline }, fn(line : view::View) -> Unit {
+          line
+          .over(true)
+          .points(false)
+          .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+            let b = shadcn_tokens::scale(line).surfaces.badge
+            (Some(0.0), Some(b.text.line * 0.5 + b.text.size * b.underline_baseline + b.underline_offset - b.underline_thickness), Some(0.0), None)
+          })
+          .height(fn() -> Option[Double] { Some(shadcn_tokens::scale(line).surfaces.badge.underline_thickness) })
+          .ground(ink)
+        })
+      })
+    }
+    match icon_end {
+      Some(name) => {
+        icon_node(v, name, m.icon, ink)
+        ()
+      }
+      None => ()
+    }
+  }
+  match on_press {
+    Some(press) =>
+    shadcn_parts::pressable(parent, text, press, fn(v : view::View, p : shadcn_parts::Press) -> Unit {
+      look(v, fn() -> Bool { p.hovered() }, fn() -> Bool { p.focus_shown() })
+    }, loc=loc)
+    None =>
+    parent.box(loc=loc, fn(v : view::View) -> Unit {
+      look(v, fn() -> Bool { v.pointed() }, fn() -> Bool { false })
+      v.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Text, label=text())) })
+    })
+  }
+}
+
+/// `<Badge text="New" variant={.Secondary} icon_start="badge-check" />`; a link: `<Badge text="Docs"
+/// icon_end="arrow-up-right" on_press=>{open()} />`.
+pub fn Badge(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  variant~ : BadgeVariant = .Default,
+  variant_by? : () -> BadgeVariant,
+  icon_start? : String,
+  icon_end? : String,
+  spinner~ : Bool = false,
+  on_press? : () -> Unit,
+  into invalid~ : view::Live[Bool] = .Is(false),
+  invalid_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  badge_node(
+    parent,
+    shadcn_parts::live_getter(text, text_by),
+    variant=match variant_by {
+      Some(f) => f
+      None => fn() -> BadgeVariant { variant }
+    },
+    icon_start?=icon_start,
+    icon_end?=icon_end,
+    spinner=spinner,
+    on_press?=on_press,
+    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    content?=children,
+    loc=loc,
+  )
+}

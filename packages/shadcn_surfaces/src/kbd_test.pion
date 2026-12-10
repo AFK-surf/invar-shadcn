@@ -1,0 +1,72 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+test "kbd_and_group_measure_and_paint_light_and_dark" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} gap={16.0}>
+          <ui::Row gap={8.0}>
+            <Kbd text="Ctrl" />
+            <Kbd text="C" />
+            <Kbd icon_start="arrow-left" text="Left" />
+            <Kbd icon_start="circle-dashed" />
+          </ui::Row>
+          <KbdGroup>
+            <Kbd text="Shift" />
+            <Kbd text="P" />
+          </KbdGroup>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    shadcn_parts::assert_craft(t, "kbd dark=\{dark}")
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    let keys = all_grounded(t, p.muted)
+    debug_assert(keys.length() == 6, "six keys\n\{shadcn_parts::dump(t)}")
+    let ctrl = keys[0]
+    let w = shadcn_parts::text_w("Ctrl", tk.scale.text_xs, weight=500)
+    debug_assert(ctrl.h == 20.0 && ctrl.radius == 6.0 && (ctrl.w - (8.0 + w)).abs() < 0.6, "h-5 rounded-sm px-1: \{ctrl.w}x\{ctrl.h} r\{ctrl.radius}")
+    let c = keys[1]
+    debug_assert(c.w == 20.0, "min-w-5: \{c.w}")
+    let words = word(t, "Ctrl")
+    debug_assert(words.ink == p.muted_foreground && words.words_look.size == 12.0 && words.words_look.weight == 500, "text-xs font-medium text-muted-foreground")
+    let left = keys[2]
+    let lw = shadcn_parts::text_w("Left", tk.scale.text_xs, weight=500)
+    debug_assert((left.w - (8.0 + 12.0 + 4.0 + lw)).abs() < 0.6, "size-3 icon, gap-1: \{left.w}")
+    debug_assert(keys[3].w == 20.0, "an icon alone keeps min-w-5")
+    debug_assert(keys[5].x == keys[4].x + keys[4].w + 4.0, "KbdGroup gap-1")
+    debug_assert(t.drawn_by_name("Ctrl", role=view::Role::Button) is None, "a key takes no press")
+    t.dispose()
+  }
+}
+
+test "kbd_in_a_tooltip_takes_its_look_and_says_it_is_a_key" {
+  for dark in [false, true] {
+    let mut keys : Option[shadcn_parts::Holds] = None
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0}>
+          <ui::Box children={fn(tip : view::View) -> Unit {
+            shadcn_parts::slot(tip, shadcn_parts::slot_tooltip_content)
+            keys = Some(shadcn_parts::holds(tip, shadcn_parts::slot_kbd))
+            tip.row(true).gap(8.0).padding((12.0, 6.0, 6.0, 6.0)).ground(fn() -> Int64 { shadcn_tokens::palette(tip).foreground })
+            <Kbd in={tip} text="S" />
+          }} />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    let key = all_grounded(t, shadcn_tokens::alpha(p.background, if dark { 0.1 } else { 0.2 }))
+    debug_assert(key.length() == 1, "bg-background/20 (dark /10)\n\{shadcn_parts::dump(t)}")
+    debug_assert(word(t, "S").ink == p.background, "text-background")
+    match keys {
+      Some(h) => debug_assert(h.count() == 1, "the tooltip counts the key it holds (has-data-[slot=kbd])")
+      None => debug_assert(false, "no holds")
+    }
+    t.dispose()
+  }
+}

@@ -1,0 +1,175 @@
+// What moves on its own: the spinner's turn, the skeleton's pulse, the progress bar's fill.
+
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "spinner_turns_once_a_second_frame_by_frame" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Row pad={24.0} gap={24.0}>
+          <Spinner />
+          <Spinner size={24.0} />
+        </ui::Row>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let spinners = fn() -> Array[view::Drawn] {
+      let out : Array[view::Drawn] = []
+      for d in t.drawn() {
+        if d.shapes.length() > 0 {
+          out.push(d)
+        }
+      }
+      out
+    }
+    let s = spinners()
+    debug_assert(s.length() == 2 && s[0].w == 16.0 && s[1].w == 24.0 && s[0].tint == p.foreground, "size-4 in the foreground, size-6 said")
+    debug_assert(t.drawn_by_name("Loading", role=view::Role::Status) is Some(_), "read out as a status, Loading")
+    let mut last = s[0].turn
+    let mut went = 0.0
+    for _i in 0..<62 {
+      t.frame(ms=16.0)
+      let r = spinners()[0].turn
+      let step = if r >= last { r - last } else { r + 2.0 * 3.141592653589793 - last }
+      debug_assert(step > 0.0 && step < 0.11, "a steady turn, 2π a second: \{step} a frame")
+      went = went + step
+      last = r
+    }
+    debug_assert((went - 0.992 * 2.0 * 3.141592653589793).abs() < 0.05, "one turn in 992 ms: \{went}")
+    shadcn_parts::assert_craft(t, "spinners dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "skeleton_pulses_to_half_and_back_frame_by_frame" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} gap={8.0} width={300.0}>
+          <Skeleton width={40.0} height={40.0} round />
+          <Skeleton width={150.0} height={16.0} />
+          <Skeleton share={0.5} height={16.0} />
+          <Skeleton full aspect={2.0} />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let blocks = all_grounded(t, p.muted)
+    debug_assert(blocks.length() == 4, "four blocks\n\{shadcn_parts::dump(t)}")
+    debug_assert(blocks[0].w == 40.0 && blocks[0].radius >= 20.0, "size-10 rounded-full")
+    debug_assert(blocks[1].w == 150.0 && blocks[1].h == 16.0 && blocks[1].radius == 8.0, "h-4 w-[150px] rounded-md")
+    debug_assert(blocks[2].w == 126.0, "w-1/2 of 252: \{blocks[2].w}")
+    debug_assert(blocks[3].w == 252.0 && blocks[3].h == 126.0, "w-full aspect 2: \{blocks[3].w}x\{blocks[3].h}")
+    shadcn_parts::assert_craft(t, "skeletons dark=\{dark}")
+    // The pulse: down to 0.5 at 1 s, back to 1 at 2 s, never a jump.
+    let mut low = 1.0
+    let mut last = group_alpha_of(all_grounded(t, p.muted)[1])
+    for _i in 0..<125 {
+      t.frame(ms=16.0)
+      let a = group_alpha_of(all_grounded(t, p.muted)[1])
+      debug_assert((a - last).abs() < 0.05, "no single-frame jump: \{last} to \{a}")
+      if a < low {
+        low = a
+      }
+      last = a
+    }
+    debug_assert(low < 0.52 && low >= 0.5, "opacity 50 % at its middle: \{low}")
+    t.dispose()
+  }
+}
+
+test "skeleton_pulse_curve" {
+  debug_assert(pulse_alpha(0.0, 0.5) == 1.0 && pulse_alpha(0.5, 0.5) == 0.5, "1 at the start, 0.5 at the middle")
+  debug_assert((pulse_alpha(0.999999, 0.5) - 1.0).abs() < 0.001, "back to 1 at the end")
+}
+
+test "progress_fills_to_its_value_and_moves_frame_by_frame" {
+  for dark in [false, true] {
+    let v = signals::signal(Some(25.0))
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} gap={16.0} width={300.0}>
+          <Progress value_by=>{ v.get() } label="Upload" />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let track = all_grounded(t, p.muted)[0]
+    debug_assert(track.w == 252.0 && track.h == 4.0 && track.radius == 2.0, "h-1 w-full rounded-full: \{track.w}x\{track.h}")
+    let fill = fn() -> view::Drawn { all_grounded(t, p.primary)[0] }
+    debug_assert(fill().w == 63.0 && fill().x == track.x, "25 % from the start: \{fill().w}")
+    match t.drawn_by_name("Upload", role=view::Role::ProgressBar) {
+      Some(_) => ()
+      None => debug_assert(false, "read out as a progress bar\n\{shadcn_parts::dump(t)}")
+    }
+    shadcn_parts::assert_craft(t, "progress dark=\{dark}")
+    v.set(Some(75.0))
+    let mut last = fill().w
+    for _i in 0..<12 {
+      t.frame(ms=16.0)
+      let w = fill().w
+      debug_assert(w >= last && w - last < 60.0, "it moves on, never a jump: \{last} to \{w}")
+      last = w
+    }
+    debug_assert(fill().w == 189.0, "at rest on 75 % after 150 ms: \{fill().w}")
+    v.set(Some(150.0))
+    shadcn_parts::run_ms(t, 300.0)
+    debug_assert(fill().w == 252.0, "held to its most")
+    v.set(None)
+    shadcn_parts::run_ms(t, 300.0)
+    debug_assert(all_grounded(t, p.primary).length() == 0 || fill().w == 0.0, "not known: nothing filled")
+    t.dispose()
+  }
+}
+
+test "progress_reduced_motion_jumps" {
+  let v = signals::signal(Some(10.0))
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+      <ui::Col pad={24.0} width={300.0}>
+        <Progress value_by=>{ v.get() } />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  v.set(Some(50.0))
+  t.frame(ms=16.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  debug_assert(all_grounded(t, p.primary)[0].w == 126.0, "reduced motion: there at once")
+  t.dispose()
+}
+
+test "spinner_in_a_button_takes_its_ink_and_tightens_its_padding" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Row pad={24.0} gap={16.0}>
+          <shadcn_actions::Button label="Submit" children={fn(b : view::View) -> Unit {
+            <Spinner in={b} data_icon={.Start} />
+          }} />
+          <Badge text="Saving" variant={.Secondary} children={fn(b : view::View) -> Unit {
+            <Spinner in={b} data_icon={.End} />
+          }} />
+        </ui::Row>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let b = shadcn_parts::need(t, "Submit")
+    let mut spins : Array[view::Drawn] = []
+    for d in t.drawn() {
+      if d.shapes.length() > 0 {
+        spins.push(d)
+      }
+    }
+    debug_assert(spins.length() == 2, "two spinners\n\{shadcn_parts::dump(t)}")
+    debug_assert(spins[0].tint == p.primary_foreground, "currentColor: the button's words' colour")
+    debug_assert(spins[0].x == b.x + 1.0 + 8.0, "data-icon=inline-start: pl-2 beside it: \{spins[0].x - b.x}")
+    debug_assert(spins[1].tint == p.secondary_foreground, "and the badge's")
+    shadcn_parts::assert_craft(t, "spinners in parts dark=\{dark}")
+    t.dispose()
+  }
+}
