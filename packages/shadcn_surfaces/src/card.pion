@@ -78,6 +78,9 @@ fn same_action_slot(a : Option[view::View], b : Option[view::View]) -> Bool {
   }
 }
 
+/// `data-slot="card-action"` (this category's own name).
+let card_action_slot : shadcn_parts::SlotName = shadcn_parts::SlotName::slot("card-action")
+
 // The header's place for its action (shadcn's `col-start-2 row-span-2 row-start-1 justify-self-end`): a `CardAction`
 // made among the header's title and description goes there, not where it is made.
 let card_action_ctx : ui::Context[Option[view::View]] = ui::Context::new(no_action_slot, same=same_action_slot)
@@ -93,7 +96,6 @@ pub fn card_header_node(parent : view::View, content : (view::View) -> Unit, act
       row
       .row(true)
       .lines_up(Some(view::Along::Start))
-      .gap(fn() -> Double { t().scale.surfaces.card.header_gap })
       .padding(fn() -> (Double, Double, Double, Double) {
         let sp = card_spacing(row)
         (sp, 0.0, sp, if border { sp } else { 0.0 })
@@ -101,12 +103,22 @@ pub fn card_header_node(parent : view::View, content : (view::View) -> Unit, act
       let texts = row.box(fn(texts : view::View) -> Unit {
         texts.grow(1.0).shrink(1.0).basis(Some(0.0)).min_width(Some(0.0)).gap(fn() -> Double { t().scale.surfaces.card.header_gap })
       })
+      // The action's column (`grid-cols-[1fr_auto]` only `has-data-[slot=card-action]`): its gap there only while it
+      // holds an action, so a header without one gives its words the whole width.
       let slot = row.box(fn(slot : view::View) -> Unit {
-        slot.shrink(0.0)
+        let held = shadcn_parts::holds(slot, card_action_slot)
+        slot.shrink(0.0).margin(fn() -> (Double, Double, Double, Double) {
+          (if held.any() { t().scale.surfaces.card.header_gap } else { 0.0 }, 0.0, 0.0, 0.0)
+        })
         match action {
-          Some(a) => a(slot)
-          None => ()
+          Some(a) =>
+          slot.box(fn(b : view::View) -> Unit {
+            shadcn_parts::mark(b, card_action_slot)
+            a(b)
+          })
+          None => slot
         }
+        ()
       })
       card_action_ctx.provide_is(texts, Some(slot))
       content(texts)
@@ -227,6 +239,7 @@ pub fn CardAction(parent : view::View, children? : (view::View) -> Unit, loc~ : 
   }
   at.box(loc=loc, fn(a : view::View) -> Unit {
     a.shrink(0.0)
+    shadcn_parts::mark(a, card_action_slot)
     card_action_ctx.provide_is(a, None)
     (children_or_none(children))(a)
   })

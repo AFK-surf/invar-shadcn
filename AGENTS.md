@@ -49,7 +49,7 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
 - **Two entry points.** A `*_node(parent, ...) -> view::View` builder taking getters (`() -> T`) and a PascalCase
   Pion-JSX tag whose props use `into x~ : view::Live[T]` + `x_by? : () -> T` and leading-dot enums. Run
   `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag, the package's types its signature names, and
-  what the package marks `// @facade` on the line before it (doc lines may come between): a function that makes a
+  what the package marks `// @facade` on the line before it (doc lines and attributes may come between): a function that makes a
   prop's value (`text_piece(...)` for a `pieces` prop), a type an app names. An app imports `shadcn` alone.
 - **A style is data.** Every measure that changes with the style (heights, paddings, radius steps, type, gaps,
   shadows, durations, alphas of colour mixes) is a field of `shadcn_tokens::ShadcnScale`, read through

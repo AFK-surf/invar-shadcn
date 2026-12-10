@@ -86,7 +86,24 @@ def render_readme():
     return cur[:a] + table + cur[b:]
 
 
-FACADE_MARK = re.compile(r"^// @facade\n(?:///.*\n)*pub (?:fn|struct|enum|type) (\w+)", re.M)
+# `// @facade`, then doc lines and attributes (`#derive(Eq)`) in any order, then the item.
+FACADE_MARK = re.compile(r"^// @facade\n(?:(?:///.*|#.*)\n)*pub (?:fn|struct|enum|type) (\w+)", re.M)
+
+# What FACADE_MARK must find (and must not), checked with every run.
+MARK_CASES = [
+    ("// @facade\npub fn text_piece(s : String) -> Piece {", ["text_piece"]),
+    ("// @facade\n/// A piece.\n#derive(Eq)\npub struct Piece {", ["Piece"]),
+    ("// @facade\n#derive(Eq, Show)\n/// Its size.\npub enum PieceSize {", ["PieceSize"]),
+    ("// @facade\n\npub fn apart() -> Unit {", []),
+    ("/// @facade\npub fn doc_only() -> Unit {", []),
+]
+
+
+def check_mark():
+    for src, want in MARK_CASES:
+        got = FACADE_MARK.findall(src)
+        if got != want:
+            raise SystemExit(f"gen_facade.py: FACADE_MARK found {got} in {src!r}, not {want}")
 
 
 def render():
@@ -151,6 +168,7 @@ def facade_deps():
 
 
 def main(argv):
+    check_mark()
     outs = [(OUT, render()), (README, render_readme())]
     if "--check" in argv:
         stale = [p for p, text in outs if (open(p, encoding="utf-8").read() if os.path.exists(p) else "") != text]

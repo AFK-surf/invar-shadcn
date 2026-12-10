@@ -99,6 +99,15 @@ fn same_entries(a : Array[Entry], b : Array[Entry]) -> Bool {
 
 let slots_ctx : ui::Context[Array[Entry]] = ui::Context::new(no_entries, same=same_entries)
 
+/// The entry of `name` above `v`: its ancestors' alone, whatever `v` says of itself (a group nested in one of its
+/// own kind counts in the outer one, not in itself).
+fn entry_above(v : view::View, name : SlotName) -> Option[Entry] {
+  match v.parent() {
+    Some(p) => entry_of(p, name)
+    None => None
+  }
+}
+
 fn entry_of(v : view::View, name : SlotName) -> Option[Entry] {
   for e in slots_ctx.untracked(v) {
     if e.name == name {
@@ -129,10 +138,10 @@ pub fn slot(v : view::View, name : SlotName) -> Unit {
   put(v, Entry::{ name, in_slot: true, holds: held })
 }
 
-/// Whether `v` is in the slot `name` (`in-data-[slot=…]`): the nearest ancestor saying it. Read once, as `v` is made
+/// Whether `v` is in the slot `name` (`in-data-[slot=…]`): the nearest ancestor saying it (`v` itself not one). Read once, as `v` is made
 /// (where it is then); a part moved under other ancestors later is not asked again.
 pub fn in_slot(v : view::View, name : SlotName) -> Bool {
-  match entry_of(v, name) {
+  match entry_above(v, name) {
     Some(e) => e.in_slot
     None => false
   }
@@ -152,9 +161,9 @@ pub fn holds(v : view::View, name : SlotName) -> Holds {
 }
 
 /// `v` is a part of `name` (`data-slot="kbd"`, `data-icon="inline-start"`): counted by the nearest ancestor that
-/// `holds` it, while `v` is there.
+/// `holds` it (`v` itself not one, though it `holds` the name for what it holds), while `v` is there.
 pub fn mark(v : view::View, name : SlotName) -> Unit {
-  match entry_of(v, name) {
+  match entry_above(v, name) {
     Some(e) =>
     match e.holds {
       Some(n) => {

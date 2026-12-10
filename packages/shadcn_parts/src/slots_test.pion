@@ -130,3 +130,27 @@ test "names_by_attribute_value_are_their_own" {
   debug_assert(sm.v == 2 && xs.v == 0, "two small, none extra small: \{sm.v} \{xs.v}")
   t.dispose()
 }
+
+test "a_part_of_a_name_that_holds_its_own_counts_in_the_outer_one" {
+  // A button group in a button group: it counts the groups it holds, and is one of the outer's.
+  let group = SlotName::slot("button-group")
+  let outer_n = signals::ref_new(-1)
+  let inner_n = signals::ref_new(-1)
+  let inner_in = signals::ref_new(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(outer : view::View) -> Unit {
+      let o = holds(outer, group)
+      outer.reacts(fn() -> Int { o.count() }, fn(n : Int) -> Unit { outer_n.v = n })
+      outer.box(fn(inner : view::View) -> Unit {
+        let i = holds(inner, group)
+        slot(inner, group)
+        mark(inner, group)
+        inner_in.v = in_slot(inner, group)
+        inner.reacts(fn() -> Int { i.count() }, fn(n : Int) -> Unit { inner_n.v = n })
+      })
+    })
+  })
+  debug_assert(outer_n.v == 1 && inner_n.v == 0, "counted in the outer, not in itself: outer \{outer_n.v} inner \{inner_n.v}")
+  debug_assert(!inner_in.v, "not in the slot it says itself")
+  t.dispose()
+}

@@ -114,3 +114,41 @@ test "a_card_action_among_the_headers_children_sits_at_its_top_right" {
   shadcn_parts::assert_craft(t, "card action")
   t.dispose()
 }
+
+test "a_header_without_an_action_gives_its_words_the_whole_width" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={24.0} width={432.0}>
+        <Card width={384.0}>
+          <CardHeader>
+            <CardTitle text="Alone" />
+          </CardHeader>
+        </Card>
+        <Card width={384.0}>
+          <CardHeader>
+            <CardTitle text="Beside" />
+            <CardAction>
+              <shadcn_actions::Button label="Act" size={.Sm} />
+            </CardAction>
+          </CardHeader>
+        </Card>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let sc = shadcn_tokens::ShadcnScale::of(.Nova).surfaces.card
+  // The words' column: a box holding the title, as wide as the header's inside without an action (384 - 2 x 16).
+  let col_w = fn(title : String) -> Double {
+    let w = shadcn_parts::words_node(t, title).unwrap_or(t.drawn()[0])
+    let mut best = 0.0
+    for d in t.drawn() {
+      if d.x == w.x && d.y == w.y && d.w > best && d.w < 384.0 - 1.0 {
+        best = d.w
+      }
+    }
+    best
+  }
+  let act = shadcn_parts::need(t, "Act")
+  debug_assert(col_w("Alone") == 384.0 - 2.0 * sc.spacing, "no action: the whole inside, \{col_w("Alone")}")
+  debug_assert((col_w("Beside") - (384.0 - 2.0 * sc.spacing - sc.header_gap - act.w)).abs() < 0.01, "with one: less its width and the gap, \{col_w("Beside")}")
+  t.dispose()
+}
