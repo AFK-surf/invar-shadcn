@@ -23,6 +23,12 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   default (`shadcn_parts::text_ink`; `lucide` does). A part that tightens its padding beside an icon
   (`has-data-[icon=inline-start]:pl-2`) counts them with `shadcn_parts::inline_icons`, and a part made in it that is
   such an icon says so with `shadcn_parts::inline_icon(v, .Start)` (shadcn's `data-icon="inline-start"`).
+- **Parts that know of each other go through slots.** shadcn's `in-data-[slot=…]` and `has-data-[slot=…]` /
+  `has-data-[icon=…]`: an ancestor says its slot (`shadcn_parts::slot`) or counts a name (`holds`, read with
+  `Holds::any` / `count`, followed as parts come and go), a part asks (`in_slot`, read once as it is made: a part moved
+  under other ancestors is not asked again) or says it is one (`mark`); the nearest ancestor of a name is the one. Names
+  are `shadcn_parts::SlotName`'s (shadcn's own values; a missing one is added there). No category makes a context of its
+  own for this.
 - **Reuse before writing.** Behaviour comes from `invar/headless` (`headless::button`, `TextField`, `dialog`,
   `selector`, `overlay`, ...), placement from `View::beside`, motion from `invar/motion`. Parts two or more packages
   share (the focus ring, Lucide icons, words, the press nudge, overlay presence, the floating layer, the craft gate,
