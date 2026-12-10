@@ -21,7 +21,7 @@ struct DialogInfo {
   set_open : (Bool) -> Unit
   title : signals::Signal[String]
   description : signals::Signal[String]
-  opener : signals::Ref[Option[view::View]]
+  opener : shadcn_parts::Opener
   panel : signals::Signal[Option[view::NodeId]]
 }
 
@@ -31,7 +31,7 @@ fn no_dialog() -> DialogInfo {
     set_open: fn(_o : Bool) -> Unit { () },
     title: signals::signal(""),
     description: signals::signal(""),
-    opener: signals::ref_new(None),
+    opener: shadcn_parts::Opener::new(),
     panel: signals::signal(None),
   }
 }
@@ -72,7 +72,7 @@ pub fn dialog_node(
       set_open,
       title: signals::signal(""),
       description: signals::signal(""),
-      opener: signals::ref_new(None),
+      opener: shadcn_parts::Opener::new(),
       panel: signals::signal(None),
     })
     // Laid out as what it holds is (a trigger in a row stays in the row).
@@ -89,12 +89,11 @@ pub fn dialog_trigger_node(parent : view::View, content : (view::View) -> Unit, 
   let made : signals::Ref[Option[shadcn_parts::TriggerSlot]] = signals::ref_new(None)
   let slot = shadcn_parts::TriggerSlot::new(
     on_press=fn() -> Unit {
-      // (the leaf pressed: what the focus goes back to, this time)
-      info.opener.v = match made.v {
-        Some(s) => s.node()
-        None => None
+      // (the leaf pressed: what the focus goes back to, where this press opened it)
+      match made.v {
+        Some(s) => info.opener.opening(s, info.open, fn() -> Unit { (info.set_open)(true) })
+        None => (info.set_open)(true)
       }
-      (info.set_open)(true)
     },
     expanded=info.open,
     controls=fn() -> Option[view::NodeId] { info.panel.get() },
@@ -184,11 +183,7 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
           },
           description=fn() -> String { info.description.get() },
           // (the leaf that opened it, taken: one opened otherwise has none, the framework's own)
-          return_focus?={
-            let o = info.opener.v
-            info.opener.v = None
-            o
-          },
+          return_focus?=info.opener.take(),
           loc=loc,
         )
       })
@@ -320,8 +315,10 @@ pub fn DialogTrigger(
   loc~ : String = "",
 ) -> view::View {
   let name = shadcn_parts::live_getter(label, label_by)
-  // (the shorthand's Button is the leaf)
-  dialog_trigger_node(parent, shorthand(children, name, variant_getter(variant, variant_by), size), as_child=as_child || children is None, label=name, loc=loc)
+  // (the shorthand, children none and a label said, is a Button, the leaf; `as_child` with none holds no control)
+  let short = children is None && !as_child && shadcn_parts::words_said(label, label_by)
+  let content = if short { shorthand(children, name, variant_getter(variant, variant_by), size) } else { kids(children) }
+  dialog_trigger_node(parent, content, as_child=as_child || short, label=name, loc=loc)
 }
 
 /// The children, or the shorthand's Button named `name`.
@@ -384,8 +381,10 @@ pub fn DialogClose(
   loc~ : String = "",
 ) -> view::View {
   let name = shadcn_parts::live_getter(label, label_by)
+  let short = children is None && !as_child && shadcn_parts::words_said(label, label_by)
   let body = match children {
     Some(c) => c
+    None if !short => fn(_p : view::View) -> Unit { () }
     None =>
     fn(p : view::View) -> Unit {
       shadcn_actions::button_node(p, name, fn() -> Unit { () }, variant=variant_getter(variant, variant_by))
@@ -394,5 +393,5 @@ pub fn DialogClose(
   }
   // `on_press` is the slot's, run as the close is pressed (after the leaf's own), before the dialog closes. The
   // shorthand's Button is the leaf; a close of its own control is read out by the words of what it holds.
-  dialog_close_node(parent, body, as_child=as_child || children is None, on_press=on_press, loc=loc)
+  dialog_close_node(parent, body, as_child=as_child || short, on_press=on_press, loc=loc)
 }

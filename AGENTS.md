@@ -60,22 +60,25 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   a `TriggerSlot`, in one of two ways, as Radix's `asChild`: said `as_child` (`<DialogTrigger as_child><Button
   …/></DialogTrigger>`, where shadcn writes `asChild`), it makes no control and hands its slot to the one leaf made in
   it (none there: nothing to press; two: a fault); not said so (`<DialogTrigger>Open</DialogTrigger>`, a `label`
-  shorthand), it is its own control and what it holds is only drawn (a leaf there: a fault). The leaf is the control and
-  keeps its role (a Button a button, a Link a link): triggers said `as_child` in one another hand it their slots as it
-  is made, its own `on_press` first and then theirs from the innermost out, a key to its own handling and then their
-  `on_key`, a context press to their `on_menu`, read out `expanded` / `controls` (a button made a disclosure; a link or
-  a toggle cannot say it yet: a fault), `haspopup` (not nudged as it is pressed), disabled as any slot says. An owner
-  never touches the leaf: it says all of that on the slot and reads the leaf through it (`node()`: an anchor, where the
-  focus goes back, read as it is used; `hovered()`, `pressed()`, `focus_shown()`), following them on a node of its own;
-  `attach` hangs on the leaf only what a `headless` function asking for a node needs (`TooltipGroup::trigger`), never a
-  key or context press handler. Everything goes with the leaf; one on its way out takes nothing. **Leaves** are every
-  part a person presses: Button, a Badge or an Item that presses (`shadcn_parts::pressable`), BreadcrumbLink and the
-  links in words (`shadcn_parts::leaf` and `Leaf::made` round a `headless` control), and so Toggle and ToggleGroupItem;
-  a new button or link a person can put in a trigger is made through one of these two, never a bare `headless` control
-  (a part of a component's own, a tab, a select's trigger, a page link, is no leaf). A Checkbox or a Switch is no leaf
-  (`shadcn_parts::no_leaf_here`: a fault in a trigger said `as_child`). The faults are told by `assert_craft`; a slot's
-  `on_press` cannot call off an outer one's (no `preventDefault`). Never give a component its own press-to-open wiring
-  outside the slot.
+  shorthand where a label is said), it is its own control (a ContextMenuTrigger's own region) and what it holds is only
+  drawn (a leaf there: a fault). The leaf is the control and keeps its role (a Button a button, a Link a link): triggers
+  said `as_child` in one another hand it their slots as it is made, its own `on_press` first and then theirs from the
+  innermost out, a key to its own handling and then their `on_key`, a context press to their `on_menu`, read out
+  `expanded` / `controls` (a button made a disclosure; a link or a toggle cannot say it yet: a fault), `haspopup` (not
+  nudged as it is pressed; not read out yet: docs/invar-gaps.md), disabled as any slot says. One judgement decides
+  whether the slots hold the leaf (`Leaf::live`: there, not on its way out, its chain clear of a second leaf): a press,
+  a key, a context press, `disabled`, `expanded` and what is attached all go by it. An owner never touches the leaf: it
+  says all of that on the slot and reads the leaf through it (`node()`: an anchor, read as it is used; `hovered()`,
+  `pressed()`, `focus_shown()`), following them on a node of its own; `attach` hangs on the leaf only what a `headless`
+  function asking for a node needs (`TooltipGroup::trigger`, disabled by the judgement it is given), never a key or
+  context press handler. Where the focus goes back is `shadcn_parts::Opener`'s: the leaf whose press opened it, none
+  where it was opened otherwise. Everything goes with the leaf. **Leaves** are every part a person can put in a trigger:
+  Button, a Badge or an Item that presses (`shadcn_parts::pressable`), BreadcrumbLink and the links in words
+  (`shadcn_parts::leaf`, `Leaf::made` and `Leaf::wire` round a `headless` control); the pull request that brings Toggle
+  and ToggleGroupItem makes them leaves and tests each. Anything else under a trigger said `as_child` that can be
+  pressed or take the focus (an Input, a Checkbox, a bare `headless` control) is a fault, found in the tree: no list of
+  controls is kept. The faults are told by `assert_craft`; a slot's `on_press` cannot call off an outer one's (no
+  `preventDefault`). Never give a component its own press-to-open wiring outside the slot.
 - **Two entry points.** A `*_node(parent, ...) -> view::View` builder taking getters (`() -> T`) and a PascalCase
   Pion-JSX tag with leading-dot enums. Run `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag, the
   package's types its signature names, and what the package marks `// @facade` on the line before it (doc lines and

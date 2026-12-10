@@ -36,7 +36,7 @@ pub struct TriggerSlot {
   disabled : () -> Bool
   on_key : Option[(view::Key) -> Bool]
   on_menu : Option[(view::Menu) -> Unit]
-  attach : Option[(view::View) -> Unit]
+  attach : Option[(view::View, () -> Bool) -> Unit]
   layer : signals::Ref[Option[Layer]]
 }
 
@@ -50,8 +50,10 @@ pub struct TriggerSlot {
 /// disabled.
 ///
 /// `attach` is the one way to hang something on the leaf's node, and only for a `headless` function that asks for a
-/// node to watch (`TooltipGroup::trigger`, `HoverCard::trigger`): given the leaf as it is made, what it hangs goes with
-/// it. It never sets what the leaf takes one of (a key handler, a context press): those are `on_key` / `on_menu`.
+/// node to watch (`TooltipGroup::trigger`, `HoverCard::trigger`): given the leaf as it is made, and whether the slots
+/// hold it (the one judgement a press, a key and `disabled` go by too: its `headless` function disabled by it), what it
+/// hangs goes with the leaf. It never sets what the leaf takes one of (a key handler, a context press): those are
+/// `on_key` / `on_menu`.
 ///
 /// Unlike Radix's merged handlers, a slot's `on_press` cannot call off what an outer one does (no `preventDefault`).
 pub fn TriggerSlot::new(
@@ -62,7 +64,7 @@ pub fn TriggerSlot::new(
   disabled~ : () -> Bool = fn() -> Bool { false },
   on_key? : (view::Key) -> Bool,
   on_menu? : (view::Menu) -> Unit,
-  attach? : (view::View) -> Unit,
+  attach? : (view::View, () -> Bool) -> Unit,
 ) -> TriggerSlot {
   TriggerSlot::{ on_press, expanded, controls, haspopup, disabled, on_key, on_menu, attach, layer: signals::ref_new(None) }
 }
@@ -98,9 +100,11 @@ pub fn TriggerSlot::focus_shown(self : TriggerSlot) -> Bool {
   self.reads(fn(c : view::View) -> Bool { c.focus_shown() })
 }
 
-/// A trigger as the leaves made in it read it: its slot, and its leaves (`told` moving as one comes or goes).
+/// A trigger as the leaves made in it read it: its slot, its node (said `as_child`), and its leaves (`told` moving as
+/// one comes or goes).
 pub struct Layer {
   slot : TriggerSlot
+  box : signals::Ref[Option[view::View]]
   leaves : Array[view::View]
   told : signals::Signal[Int]
 }
@@ -167,23 +171,79 @@ let chain_ctx : ui::Context[Chain] = ui::Context::new(no_chain, same=same_chain)
 
 let trigger_fault_list : Array[String] = []
 
+/// The triggers said `as_child` there now, as their subtrees are looked over for what is no leaf.
+let delegating : Array[Layer] = []
+
 fn fault(said : String) -> Unit {
   trigger_fault_list.push(said)
 }
 
-/// The trigger faults told since the last were taken, taken (what `assert_craft` reports; a test of a fault takes it).
+/// What can be pressed or take the focus under a trigger said `as_child` and is none of its leaves (nor in one): an
+/// Input, a Checkbox, a bare `headless` control. Read from the tree (what takes the focus, what says it can be
+/// done), not from a list of controls.
+fn look_over_delegating() -> Unit {
+  let live : Array[Layer] = []
+  for l in delegating {
+    match l.box.v {
+      Some(b) => if b.alive() { live.push(l) }
+      None => ()
+    }
+  }
+  delegating.clear()
+  for l in live {
+    delegating.push(l)
+  }
+  for l in live {
+    let b = match l.box.v {
+      Some(b) => b
+      None => continue
+    }
+    let leaves : Array[view::NodeId] = []
+    for v in l.leaves {
+      leaves.push(v.id())
+    }
+    // (every node under it but its leaves and what they hold)
+    let under : Array[view::NodeId] = []
+    let walk : Array[view::View] = b.kids()
+    while walk.pop() is Some(v) {
+      if leaves.contains(v.id()) {
+        continue
+      }
+      under.push(v.id())
+      for k in v.kids() {
+        walk.push(k)
+      }
+    }
+    if under.is_empty() {
+      continue
+    }
+    let tree = b.tree
+    let takes : Array[view::NodeId] = []
+    for f in tree.focus_order() {
+      takes.push(f.id)
+    }
+    for s in tree.said_order() {
+      match s.said {
+        Some(said) => if !said.actions.is_empty() { takes.push(s.id) }
+        None => ()
+      }
+    }
+    for id in under {
+      if takes.contains(id) {
+        fault("[TRIGGER] a part that can be pressed or take the focus in a trigger said as_child is no leaf of it (an Input, a Checkbox, a bare headless control): hold a Button or a Link there, or keep the part out of the trigger")
+        break
+      }
+    }
+  }
+}
+
+/// The trigger faults told since the last were taken (and what is no leaf under a trigger said `as_child` now),
+/// taken: what `assert_craft` reports; a test of a fault takes it.
 pub fn take_trigger_faults() -> Array[String] {
+  look_over_delegating()
   let out = trigger_fault_list.copy()
   trigger_fault_list.clear()
   out
-}
-
-/// What a part that is no leaf (a Checkbox, a Switch, a field) says as it is made: in a trigger said `as_child`, a
-/// fault (it takes no trigger's behaviour; put the trigger round a Button).
-pub fn no_leaf_here(parent : view::View, what : String) -> Unit {
-  if chain_ctx.untracked(parent).layers.length() > 0 {
-    fault("[TRIGGER] a \{what} in a trigger said as_child: it is no leaf a trigger hands its behaviour to; hold a Button (or a Link) there")
-  }
 }
 
 // ---- leaves -----------------------------------------------------------------------------------------------------------
@@ -205,7 +265,8 @@ pub struct Leaf {
 
 /// A leaf of `kind` about to be made in `parent`: the chain round it, its faults told (a pressable part in a trigger of
 /// its own control; a chain saying `expanded` round a leaf that cannot say it). Every pressable part is made through
-/// one (`pressable` does it; a part made by another `headless` control calls it, then `Leaf::made`).
+/// one: `pressable` does it; a part made by another `headless` control calls `Leaf::made` in its look and
+/// `Leaf::wire` on what that control returns.
 pub fn leaf(parent : view::View, kind~ : LeafKind = LeafKind::Button) -> Leaf {
   let c = chain_ctx.untracked(parent)
   if c.own {
@@ -227,20 +288,18 @@ fn Leaf::open_layer(self : Leaf) -> Option[Layer] {
   None
 }
 
-/// Whether its chain is unclear now (a trigger of it holding two leaves): its slots do nothing then.
-fn Leaf::unclear(self : Leaf) -> Bool {
-  view::array_any(self.layers, fn(l : Layer) -> Bool { l.present().length() > 1 })
-}
-
+/// Whether its slots hold it now (followed): the one place every part of what a trigger adds to its leaf asks. The leaf
+/// is there (made, not on its way out) and its chain is clear (no trigger of it holds two leaves). While not, the leaf
+/// is only itself: no slot's press, key, context press, disabled, expanded, `haspopup` or attached behaviour.
 fn Leaf::live(self : Leaf) -> Bool {
   match self.node.v {
-    Some(v) => present(v) && !self.unclear()
+    Some(v) => present(v) && !view::array_any(self.layers, fn(l : Layer) -> Bool { l.present().length() > 1 })
     None => false
   }
 }
 
-/// What a press runs: the leaf's own, then (the leaf there, its chain clear) each slot's from the innermost out, all of
-/// them though the leaf's own takes it away.
+/// What a press runs: the leaf's own, then (its slots holding it as it is pressed) each slot's from the innermost out,
+/// all of them though the leaf's own takes it away.
 pub fn Leaf::press(self : Leaf, own : () -> Unit) -> () -> Unit {
   fn() -> Unit {
     let slots = signals::untracked(fn() -> Bool { self.live() })
@@ -256,13 +315,13 @@ pub fn Leaf::press(self : Leaf, own : () -> Unit) -> () -> Unit {
   }
 }
 
-/// Whether it is disabled: its own say, or any slot's.
+/// Whether it is disabled: its own say, or (its slots holding it) any slot's.
 pub fn Leaf::disabled(self : Leaf, own : () -> Bool) -> () -> Bool {
-  fn() -> Bool { own() || view::array_any(self.layers, fn(l : Layer) -> Bool { (l.slot.disabled)() }) }
+  fn() -> Bool { own() || (self.live() && view::array_any(self.layers, fn(l : Layer) -> Bool { (l.slot.disabled)() })) }
 }
 
-/// Whether what it opens is open, and what that is: the innermost slot saying `expanded` (a button leaf only); None
-/// where none says it.
+/// Whether what it opens is open, and what that is: the innermost slot saying `expanded` (a button leaf only), while
+/// its slots hold it; None where none says it.
 pub fn Leaf::expanded(self : Leaf) -> Option[(() -> Bool, () -> Option[view::NodeId])] {
   if self.kind != LeafKind::Button {
     return None
@@ -270,41 +329,43 @@ pub fn Leaf::expanded(self : Leaf) -> Option[(() -> Bool, () -> Option[view::Nod
   match self.open_layer() {
     Some(l) =>
     match l.slot.expanded {
-      Some(open) =>
-      Some(
-        (
-          open,
-          match l.slot.controls {
-            Some(c) => c
-            None => fn() -> Option[view::NodeId] { None }
-          },
-        ),
-      )
+      Some(open) => {
+        let controls = match l.slot.controls {
+          Some(c) => c
+          None => fn() -> Option[view::NodeId] { None }
+        }
+        Some((fn() -> Bool { self.live() && open() }, fn() -> Option[view::NodeId] { if self.live() { controls() } else { None } }))
+      }
       None => None
     }
     None => None
   }
 }
 
-/// Whether what it opens is a popup: any slot says so.
+/// Whether what it opens is a popup: any slot says so, while its slots hold it.
 pub fn Leaf::haspopup(self : Leaf) -> () -> Bool {
   let any = view::array_any(self.layers, fn(l : Layer) -> Bool { l.slot.haspopup })
-  fn() -> Bool { any }
+  fn() -> Bool { any && self.live() }
 }
 
-/// The leaf is `v` (in its look, before what it holds is made): held by each trigger of its chain while it lives, its
-/// keys and context presses handed to the slots, what they attach attached, and nothing in it a leaf of the chain.
+/// The leaf is `v` (in its look, before what it holds is made): held by each trigger of its chain while it lives, and
+/// nothing in it a leaf of the chain.
 pub fn Leaf::made(self : Leaf, v : view::View) -> Unit {
   self.node.v = Some(v)
   chain_ctx.provide_is(v, no_chain())
-  if self.layers.is_empty() {
-    return
-  }
   for l in self.layers {
     l.hold(v)
   }
-  if signals::untracked(fn() -> Bool { self.unclear() }) {
+  if !self.layers.is_empty() && !signals::untracked(fn() -> Bool { self.live() }) {
     fault("[TRIGGER] two pressable parts in one trigger said as_child: it hands its behaviour to one; keep one there (Radix's asChild takes one child)")
+  }
+}
+
+/// The leaf `v` made whole (its control's own handling set): the slots' keys after its own, their context presses,
+/// what they attach, each acting while they hold it.
+pub fn Leaf::wire(self : Leaf, v : view::View) -> Unit {
+  if self.layers.is_empty() {
+    return
   }
   // (one way in for keys, after the leaf's own handling: none set by an owner, where one would put another's out)
   v.owns(
@@ -321,10 +382,11 @@ pub fn Leaf::made(self : Leaf, v : view::View) -> Unit {
       false
     }),
   )
+  // (a context press: the slots' alone, a leaf taking none of its own; `View::on_menu` keeps one, none to go after)
   if view::array_any(self.layers, fn(l : Layer) -> Bool { l.slot.on_menu is Some(_) }) {
-    let off = self.disabled(fn() -> Bool { false })
+    // (a disabled leaf takes no press, a context press with it)
     v.on_menu(fn(m : view::Menu) -> Unit {
-      if self.live() && !off() {
+      if self.live() {
         for l in self.layers {
           match l.slot.on_menu {
             Some(f) => f(m)
@@ -336,7 +398,7 @@ pub fn Leaf::made(self : Leaf, v : view::View) -> Unit {
   }
   for l in self.layers {
     match l.slot.attach {
-      Some(f) => f(v)
+      Some(f) => f(v, fn() -> Bool { self.live() })
       None => ()
     }
   }
@@ -414,7 +476,7 @@ fn leaf_control(
       disabled_: off,
     }
   }
-  match lf.expanded() {
+  let v = match lf.expanded() {
     Some((open, controls)) =>
     headless::disclosure(
       parent,
@@ -444,12 +506,15 @@ fn leaf_control(
       loc~,
     )
   }
+  // (after the control and its look: what they handle first)
+  lf.wire(v)
+  v
 }
 
 /// A pressable part in `parent` called `label`, `on_press` run as it is pressed, drawn by `look`: a leaf, a
 /// `headless::button` (a `disclosure` where a trigger round it says `expanded`), taking the behaviour of the triggers
-/// said `as_child` round it. Every shadcn part a person presses is made by this (or by `leaf` and `Leaf::made` round
-/// another `headless` control), so any of them can be a trigger's leaf.
+/// said `as_child` round it. Every shadcn part a person presses is made by this (or by `leaf`, `Leaf::made` and
+/// `Leaf::wire` round another `headless` control), so any of them can be a trigger's leaf.
 pub fn pressable(
   parent : view::View,
   label : () -> String,
@@ -475,7 +540,7 @@ pub fn trigger_node(
   loc~ : String = "",
 ) -> view::View {
   let round = chain_ctx.untracked(parent)
-  let layer = Layer::{ slot, leaves: [], told: signals::signal(0) }
+  let layer = Layer::{ slot, box: signals::ref_new(None), leaves: [], told: signals::signal(0) }
   slot.layer.v = Some(layer)
   let chain : Array[Layer] = [layer]
   for l in round.layers {
@@ -484,6 +549,8 @@ pub fn trigger_node(
   if as_child {
     return parent.box(loc=loc, fn(b : view::View) -> Unit {
       b.shrink(0.0)
+      layer.box.v = Some(b)
+      delegating.push(layer)
       chain_ctx.provide_is(b, Chain::{ layers: chain, own: round.own })
       content(b)
     })
@@ -499,4 +566,33 @@ pub fn trigger_node(
     chain_ctx.provide_is(b, Chain::{ layers: [], own: true })
     content(b)
   })
+}
+
+/// Who opened what a trigger opens (where the focus goes back as it closes): the leaf pressed, kept only where that
+/// press opened it (closed before, open after); a press turned down (a caller keeping it closed) leaves nothing, and
+/// what is opened otherwise (by its caller, by a key of its own) has none. Every component whose trigger gives the
+/// focus back keeps its opener so.
+pub struct Opener {
+  node : signals::Ref[Option[view::View]]
+}
+
+pub fn Opener::new() -> Opener {
+  Opener::{ node: signals::ref_new(None) }
+}
+
+/// `open` run for a press of `slot`'s leaf: that leaf kept where what `is_open` reads went from closed to open by it.
+pub fn Opener::opening(self : Opener, slot : TriggerSlot, is_open : () -> Bool, open : () -> Unit) -> Unit {
+  let was = signals::untracked(is_open)
+  let pressed = signals::untracked(fn() -> Option[view::View] { slot.node() })
+  open()
+  if !was && signals::untracked(is_open) {
+    self.node.v = pressed
+  }
+}
+
+/// The leaf that opened it, taken (as what it opened is made): None where it was opened otherwise.
+pub fn Opener::take(self : Opener) -> Option[view::View] {
+  let o = self.node.v
+  self.node.v = None
+  o
 }
