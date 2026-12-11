@@ -270,7 +270,9 @@ export const CASES = {
   typography: {
     docs: {
       viewBase: 'https://ui.shadcn.com/view/new-york-v4',
+      autoHeight: ['typography-demo'],
       order: [
+        'typography-demo',
         'typography-h1',
         'typography-h2',
         'typography-h3',

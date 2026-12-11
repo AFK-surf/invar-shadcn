@@ -316,17 +316,19 @@ async function runDocsCase(page, slug, theme, name, docs) {
   await page.eval(HELPERS);
   let target;
   if (isView) {
-    // Match shadcn_examples::stage / docs_case (638 x 288, 40 pt padding, centered) on standalone /view/new-york-v4/<name> pages.
+    // Match shadcn_examples::stage / docs_case (638 x 288, or h-auto when listed in docs.autoHeight, 40 pt padding) on standalone /view/new-york-v4/<name> pages.
+    const autoHeight = Boolean(docs.autoHeight && docs.autoHeight.includes(name));
     await page.eval(`(() => {
       const el = document.querySelector('div.bg-background');
       if (!el) throw new Error('missing div.bg-background');
       el.style.width = '638px';
-      el.style.height = '288px';
+      el.style.height = ${autoHeight ? "'auto'" : "'288px'"};
+      el.style.minHeight = ${autoHeight ? "'0px'" : "'288px'"};
       el.style.padding = '40px';
       el.style.display = 'flex';
       el.style.flexDirection = 'column';
       el.style.alignItems = 'center';
-      el.style.justifyContent = 'center';
+      el.style.justifyContent = ${autoHeight ? "'flex-start'" : "'center'"};
       el.style.boxSizing = 'border-box';
       return true;
     })()`);

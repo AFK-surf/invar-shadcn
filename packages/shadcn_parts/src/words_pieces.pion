@@ -60,14 +60,19 @@ pub fn rich_words(
   center~ : Bool = false,
   lines~ : Int = 0,
   tracking~ : Double = 0.0,
+  italic~ : Bool = false,
+  mono~ : Bool = false,
+  tabular~ : Bool = false,
+  wrap~ : Bool = true,
+  underline? : () -> Bool,
   loc~ : String = "",
 ) -> view::View {
   let s = signals::untracked(step)
   // Letter spacing said only where the style says some: the face's own otherwise (its kerning kept).
   let look = if tracking == 0.0 {
-    view::WordsLook::of(s.size, weight=weight, line=s.line, wrap=true, balance=balance, max_lines=lines)
+    view::WordsLook::of(s.size, weight=weight, line=s.line, wrap=wrap, balance=balance, max_lines=lines, tabular=Some(tabular))
   } else {
-    view::WordsLook::of(s.size, weight=weight, line=s.line, wrap=true, balance=balance, max_lines=lines, tracking=view::Spacing::Ems(tracking))
+    view::WordsLook::of(s.size, weight=weight, line=s.line, wrap=wrap, balance=balance, max_lines=lines, tracking=view::Spacing::Ems(tracking), tabular=Some(tabular))
   }
   let words_of = fn(w : view::View) -> Unit {
     w.min_width(Some(0.0))
@@ -100,9 +105,13 @@ pub fn rich_words(
             fn() {
               let out = []
               let colour = ink()
+              let under = match underline {
+                Some(u) => u()
+                None => false
+              }
               for i in 0..<ps.length() {
-                let r = view::words_run(ps[i].text, ink=colour)
-                out.push(if ps[i].link { { ..r, underline: true, link: link_of(i) } } else { r })
+                let r = { ..view::words_run(ps[i].text, ink=colour), italic, mono }
+                out.push(if ps[i].link { { ..r, underline: true, link: link_of(i) } } else { { ..r, underline: under } })
               }
               out
             },

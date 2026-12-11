@@ -1,5 +1,6 @@
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -72,5 +73,41 @@ test "plain_text_is_never_read_for_marks" {
   })
   debug_assert(words_node(t, "[a link](https://x.test) and *stars*").is_some(), "the words as they are")
   debug_assert(t.drawn_by_name("a link", role=view::Role::Link) is None, "no link made of them")
+  t.dispose()
+}
+
+test "span_pieces_preserves_italic_mono_tabular_cls_and_link_underline" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <Span
+          cls={[tw::italic, tw::font_mono, tw::tabular_nums]}
+          pieces={[text_piece("Count 1111 "), link_piece("details", href="#details"), text_piece(" done")]}
+        />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.draw()
+  let mut found_runs = false
+  for d in t.drawn() {
+    if d.runs.length() == 3 && d.runs[1].text == "details" {
+      found_runs = true
+      debug_assert(d.words_look.tabular == Some(true), "Span pieces preserves tabular_nums")
+      for r in d.runs {
+        debug_assert(r.italic, "Span pieces preserves italic on run: " + r.text)
+        debug_assert(r.mono, "Span pieces preserves font_mono on run: " + r.text)
+      }
+      debug_assert(!d.runs[0].underline && d.runs[1].underline && !d.runs[2].underline, "only link piece is underlined")
+    }
+  }
+  debug_assert(found_runs, "Span pieces rendered 3 styled runs\n\{dump(t)}")
+  let link = t.get(view::Role::Link, label="details")
+  t.tab()
+  t.frame()
+  let focused = match t.focused() {
+    Some(n) => n.id == link.id
+    None => false
+  }
+  debug_assert(focused, "Span pieces link remains Tab-focusable")
   t.dispose()
 }

@@ -176,3 +176,33 @@ test "words_among_a_link_buttons_children_are_underlined_while_it_is_hovered" {
   shadcn_parts::assert_craft(t, "link with a span")
   t.dispose()
 }
+
+test "span_pieces_in_link_button_keeps_nowrap_and_hover_underline" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Button label="View project" variant={.Link}>
+        <shadcn_parts::Span pieces={[shadcn_parts::text_piece("View project")]} />
+        <lucide::ArrowUpRight ref_view={shadcn_parts::inline_end} />
+      </Button>
+    </ui::Col>
+  })
+  let d = shadcn_parts::need(t, "View project", role=view::Role::Button)
+  let check_wrap = fn() -> Bool {
+    for n in t.drawn() {
+      if n.runs.length() > 0 && n.runs[0].text == "View project" {
+        return !n.words_look.wrap
+      }
+    }
+    false
+  }
+  debug_assert(check_wrap(), "Span pieces inside Button sets wrap=false")
+  debug_assert(run_words(t, "View project") == Some(false), "not underlined at rest\n\{shadcn_parts::dump(t)}")
+  t.move_to(d.x + d.w * 0.5, d.y + d.h * 0.5)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(run_words(t, "View project") == Some(true), "underlined while hovered")
+  t.move_to(d.x + d.w + 40.0, d.y + d.h + 40.0)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(run_words(t, "View project") == Some(false), "underline clears once pointer leaves")
+  shadcn_parts::assert_craft(t, "link button with span pieces")
+  t.dispose()
+}
