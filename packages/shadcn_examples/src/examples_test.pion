@@ -189,3 +189,92 @@ test "surfaces_image_examples_use_same_origin_assets" {
     debug_assert(src.contains("assets/"), "\{name}: must reference same-origin assets/ image")
   }
 }
+
+test "overlays_open_forms_name_all_textfields" {
+  let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <DialogDemo />
+    </shadcn::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  t1.click(view::Role::Button, label="Open Dialog")
+  for _i in 0..<20 {
+    t1.frame(ms=16.0)
+  }
+  debug_assert(
+    t1.query(view::Role::TextField, label="Name") is Some(_) && t1.query(view::Role::TextField, label="Username") is Some(_),
+    "DialogDemo open fields must be named",
+  )
+  t1.dispose()
+
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <SheetDemo />
+    </shadcn::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  t2.click(view::Role::Button, label="Open")
+  for _i in 0..<20 {
+    t2.frame(ms=16.0)
+  }
+  debug_assert(
+    t2.query(view::Role::TextField, label="Name") is Some(_) && t2.query(view::Role::TextField, label="Username") is Some(_),
+    "SheetDemo open fields must be named",
+  )
+  t2.dispose()
+
+  let t3 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <PopoverDemo />
+    </shadcn::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  t3.click(view::Role::Button, label="Open popover")
+  for _i in 0..<20 {
+    t3.frame(ms=16.0)
+  }
+  debug_assert(
+    t3.query(view::Role::TextField, label="Width") is Some(_) && t3.query(view::Role::TextField, label="Height") is Some(_),
+    "PopoverDemo open fields must be named",
+  )
+  t3.dispose()
+}
+
+test "overlays_open_menus_draw_item_captions_with_shortcuts" {
+  let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <DropdownMenuDemo />
+    </shadcn::ShadcnProvider>
+  }, w=600.0, h=500.0)
+  t1.click(view::Role::Button, label="Open")
+  for _i in 0..<20 {
+    t1.frame(ms=16.0)
+  }
+  let words1 : Array[String] = []
+  for d in t1.drawn() {
+    if d.words != "" {
+      words1.push(d.words)
+    }
+  }
+  for cap in ["Profile", "Billing", "Settings", "Log out", "⇧⌘P", "⌘B", "⌘S", "⇧⌘Q"] {
+    debug_assert(words1.contains(cap), "DropdownMenuDemo missing \{cap}: " + words1.join("|"))
+  }
+  t1.dispose()
+
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <MenubarDemo />
+    </shadcn::ShadcnProvider>
+  }, w=600.0, h=500.0)
+  t2.click(view::Role::MenuItem, label="File")
+  for _i in 0..<20 {
+    t2.frame(ms=16.0)
+  }
+  let words2 : Array[String] = []
+  for d in t2.drawn() {
+    if d.words != "" {
+      words2.push(d.words)
+    }
+  }
+  for cap in ["New Tab", "New Window", "Print", "⌘T", "⌘N", "⌘P"] {
+    debug_assert(words2.contains(cap), "MenubarDemo missing \{cap}: " + words2.join("|"))
+  }
+  t2.dispose()
+}

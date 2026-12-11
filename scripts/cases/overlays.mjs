@@ -262,19 +262,67 @@ const comboboxCases = [
 ];
 
 export const CASES = {
-  dialog: { example: 'dialog-example', cases: dialogCases },
-  popover: { example: 'popover-example', cases: popoverCases },
-  tooltip: { example: 'tooltip-example', cases: tooltipCases },
-  'hover-card': { example: 'hover-card-example', cases: hoverCardCases },
-  'dropdown-menu': { example: 'dropdown-menu-example', cases: dropdownMenuCases },
-  'context-menu': { example: 'context-menu-example', cases: contextMenuCases },
-  menubar: { example: 'menubar-example', cases: menubarCases },
-  'alert-dialog': { example: 'alert-dialog-example', cases: alertDialogCases },
-  sheet: { example: 'sheet-example', cases: sheetCases },
-  drawer: { example: 'drawer-example', cases: drawerCases },
-  command: { example: 'command-example', cases: commandCases },
+  dialog: {
+    example: 'dialog-example',
+    docs: { order: ['dialog-demo', 'dialog-close-button'], skip: [] },
+    cases: dialogCases,
+  },
+  popover: {
+    example: 'popover-example',
+    docs: { order: ['popover-demo'], skip: [] },
+    cases: popoverCases,
+  },
+  tooltip: {
+    example: 'tooltip-example',
+    docs: { order: ['tooltip-demo'], skip: [] },
+    cases: tooltipCases,
+  },
+  'hover-card': {
+    example: 'hover-card-example',
+    docs: { order: ['hover-card-demo'], skip: [] },
+    cases: hoverCardCases,
+  },
+  'dropdown-menu': {
+    example: 'dropdown-menu-example',
+    docs: { order: ['dropdown-menu-demo', 'dropdown-menu-checkboxes'], skip: [] },
+    cases: dropdownMenuCases,
+  },
+  'context-menu': {
+    example: 'context-menu-example',
+    docs: { order: ['context-menu-demo'], skip: [] },
+    cases: contextMenuCases,
+  },
+  menubar: {
+    example: 'menubar-example',
+    docs: { order: ['menubar-demo'], skip: [] },
+    cases: menubarCases,
+  },
+  'alert-dialog': {
+    example: 'alert-dialog-example',
+    docs: { order: ['alert-dialog-demo', 'alert-dialog-destructive'], skip: [] },
+    cases: alertDialogCases,
+  },
+  sheet: {
+    example: 'sheet-example',
+    docs: { order: ['sheet-demo', 'sheet-side'], skip: [] },
+    cases: sheetCases,
+  },
+  drawer: {
+    example: 'drawer-example',
+    docs: { order: ['drawer-demo'], skip: [] },
+    cases: drawerCases,
+  },
+  command: {
+    example: 'command-example',
+    docs: { order: ['command-demo'], skip: [] },
+    cases: commandCases,
+  },
   sonner: { example: 'sonner-example', cases: sonnerCases },
-  combobox: { example: 'combobox-example', cases: comboboxCases },
+  combobox: {
+    example: 'combobox-example',
+    docs: { order: ['combobox-demo'], skip: [] },
+    cases: comboboxCases,
+  },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its
