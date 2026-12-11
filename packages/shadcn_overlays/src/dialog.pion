@@ -23,7 +23,6 @@ struct DialogInfo {
   title : signals::Signal[String]
   description : signals::Signal[String]
   panel : signals::Signal[Option[view::NodeId]]
-  opener : shadcn_parts::Opener
 }
 
 fn no_dialog() -> DialogInfo {
@@ -33,7 +32,6 @@ fn no_dialog() -> DialogInfo {
     title: signals::signal(""),
     description: signals::signal(""),
     panel: signals::signal(None),
-    opener: shadcn_parts::Opener::new(),
   }
 }
 
@@ -68,16 +66,12 @@ pub fn dialog_node(
         on_open_change(o)
       }
     }
-    // (who opened it, for that opening alone)
-    let opener = shadcn_parts::Opener::new()
-    opener.follow(root, open)
     dialog_ctx.provide_is(root, DialogInfo::{
       open,
       set_open,
       title: signals::signal(""),
       description: signals::signal(""),
       panel: signals::signal(None),
-      opener,
     })
     // Laid out as what it holds is (a trigger in a row stays in the row).
     root.shrink(0.0)
@@ -87,44 +81,18 @@ pub fn dialog_node(
 
 /// What opens the nearest dialog (`<DialogTrigger as_child>…</DialogTrigger>`): a trigger (`shadcn_parts::trigger_node`)
 /// whose leaf (what `content` makes, `as_child`; else the trigger itself) opens the dialog. As it closes, the focus goes
-/// back to the leaf whose press opened it (`shadcn_parts::Opener`, a stopgap), or where it was as it opened (the
-/// framework's rule, `headless::dialog`). Unlike Radix (the focus always to the trigger), one opened by its caller gives
-/// it back to what had it then.
+/// back where the framework says (`headless::dialog`): to what had it as it opened, else to what the person acted on
+/// to open it (the leaf pressed, the control that took the key). Unlike Radix (the focus always to the trigger), one
+/// opened by its caller gives it back to what had it then.
 pub fn dialog_trigger_node(parent : view::View, content : (view::View) -> Unit, as_child~ : Bool = false, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
   let info = dialog_ctx.untracked(parent)
-  let made : signals::Ref[Option[shadcn_parts::TriggerSlot]] = signals::ref_new(None)
   let slot = shadcn_parts::TriggerSlot::new(
-    on_press=fn() -> Unit {
-      // (the leaf pressed: what the focus goes back to, where this press opened it)
-      match made.v {
-        Some(s) => info.opener.opening(s, info.open, fn() -> Unit { (info.set_open)(true) })
-        None => (info.set_open)(true)
-      }
-    },
+    on_press=fn() -> Unit { (info.set_open)(true) },
     expanded=info.open,
     controls=fn() -> Option[view::NodeId] { info.panel.get() },
     haspopup=true,
   )
-  made.v = Some(slot)
   shadcn_parts::trigger_node(parent, slot, content, as_child~, label~, loc~)
-}
-
-/// What has the focus now, where that is not `panel` nor in it.
-fn outside_focus(panel : view::View) -> Option[view::NodeId] {
-  let (id, _) = panel.tree.focused_now()
-  match id {
-    Some(f) => {
-      let mut at = panel.tree.view_of(f)
-      while at is Some(v) {
-        if v.id() == panel.id() {
-          return None
-        }
-        at = v.parent()
-      }
-      Some(f)
-    }
-    None => None
-  }
 }
 
 /// The overlay and the panel of the nearest dialog, made while it is open (and its 100 ms way out): the panel holds
@@ -171,24 +139,6 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
             panel.owns(fn() -> Unit {
               if info.panel.untracked() == Some(panel.id()) {
                 info.panel.set(None)
-              }
-            })
-            // (each opening says to the panel where the focus goes back, the one it was made for and one opened again
-            // on its way out alike: the leaf pressed, else what has the focus as it opens; the last said holds,
-            // `View::opened_by`)
-            panel.reacts(info.open, fn(open : Bool) -> Unit {
-              if open {
-                let to = match info.opener.take() {
-                  Some(o) => Some(o.id())
-                  None => outside_focus(panel)
-                }
-                match to {
-                  Some(id) => {
-                    panel.opened_by(view::Opener::ByNode(id))
-                    ()
-                  }
-                  None => ()
-                }
               }
             })
             let reduced = fn() -> Bool { t().reduced_motion }
