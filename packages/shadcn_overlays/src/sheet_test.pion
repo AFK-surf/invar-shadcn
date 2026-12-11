@@ -1,0 +1,212 @@
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn sheet_app(root : view::View, dark : Bool, side : Side, said : signals::Ref[Array[String]], close_button~ : Bool = true) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={12.0}>
+      <shadcn_actions::Button label="Before" variant={.Outline} />
+      <Sheet on_open_change={fn(o : Bool) -> Unit { said.v.push(if o { "open" } else { "closed" }) }}>
+        <SheetTrigger label="Open" />
+        <SheetContent side={side} show_close_button={close_button}>
+          <SheetHeader>
+            <SheetTitle text="Edit profile" />
+            <SheetDescription text="Make changes to your profile here. Click save when you're done." />
+          </SheetHeader>
+          <SheetFooter>
+            <shadcn_actions::Button label="Save changes" full />
+            <SheetClose label="Cancel" />
+          </SheetFooter>
+        </SheetContent>
+      </Sheet>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+/// The sheet's panel: the node casting the large shadow with square corners.
+fn sheet_panel(t : ui::Tester) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.shadow.0 > 0.0 && d.radius == 0.0 && d.w > 100.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+fn need_panel(t : ui::Tester) -> view::Drawn {
+  match sheet_panel(t) {
+    Some(p) => p
+    None => {
+      debug_assert(false, "no sheet\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+fn open_sheet(t : ui::Tester) -> view::Drawn {
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 400.0)
+  need_panel(t)
+}
+
+/// The drawn node of `ground` inside `p` (its ground, its hairline).
+fn inside_with(t : ui::Tester, p : view::Drawn, ground : Int64, w~ : Double = -1.0, h~ : Double = -1.0) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.ground == ground && d.x >= p.x && d.y >= p.y && d.x + d.w <= p.x + p.w + 0.01 && d.y + d.h <= p.y + p.h + 0.01 && (w < 0.0 || d.w == w) && (h < 0.0 || d.h == h) {
+      return Some(d)
+    }
+  }
+  None
+}
+
+test "sheet_sits_on_each_side_with_its_hairline_inside" {
+  for dark in [false, true] {
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    for side in [Side::Right, Side::Left, Side::Top, Side::Bottom] {
+      let said : signals::Ref[Array[String]] = ui::ref_new([])
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit { sheet_app(root, dark, side, said) }, w=1024.0, h=768.0)
+      let p = open_sheet(t)
+      let name = match side {
+        Right => "right"
+        Left => "left"
+        Top => "top"
+        Bottom => "bottom"
+      }
+      let what = "\{name} dark=\{dark}"
+      match side {
+        Right => debug_assert(p.w == 384.0 && p.h == 768.0 && p.x == 1024.0 - 384.0 && p.y == 0.0, "right: h-full w-3/4 sm:max-w-sm: \{p.x},\{p.y} \{p.w}x\{p.h}")
+        Left => debug_assert(p.w == 384.0 && p.h == 768.0 && p.x == 0.0 && p.y == 0.0, "left: \{p.x},\{p.y} \{p.w}x\{p.h}")
+        Top => debug_assert(p.w == 1024.0 && p.x == 0.0 && p.y == 0.0 && p.h < 300.0, "top: as tall as it holds: \{p.x},\{p.y} \{p.w}x\{p.h}")
+        Bottom => debug_assert(p.w == 1024.0 && p.y + p.h == 768.0 && p.h < 300.0, "bottom: \{p.x},\{p.y} \{p.w}x\{p.h}")
+      }
+      // The hairline on its inner side in the border colour, the ground inside it.
+      let across = side == Right || side == Left
+      match inside_with(t, p, tk.palette.border, w=if across { 1.0 } else { p.w }, h=if across { p.h } else { 1.0 }) {
+        Some(l) => {
+          let at_inner = match side {
+            Right => l.x == p.x
+            Left => l.x + l.w == p.x + p.w
+            Top => l.y + l.h == p.y + p.h
+            Bottom => l.y == p.y
+          }
+          debug_assert(at_inner, "border on its inner side: \{l.x},\{l.y} \{what}")
+        }
+        None => debug_assert(false, "no hairline \{what}\n\{shadcn_parts::dump(t)}")
+      }
+      match inside_with(t, p, tk.palette.popover, w=if across { p.w - 1.0 } else { p.w }, h=if across { p.h } else { p.h - 1.0 }) {
+        Some(_) => ()
+        None => debug_assert(false, "bg-popover inside the hairline (bg-clip-padding) \{what}")
+      }
+      // Its header 16 in from its inner edge, the title on a 24 line, the description 2 under it.
+      let title = match shadcn_parts::words_node(t, "Edit profile") {
+        Some(w) => w
+        None => {
+          debug_assert(false, "no title")
+          p
+        }
+      }
+      let inner_x = if side == Right { p.x + 1.0 } else { p.x }
+      let inner_y = if side == Bottom { p.y + 1.0 } else { p.y }
+      debug_assert(title.x == inner_x + 16.0 && title.y == inner_y + 16.0 && title.h == 24.0 && title.ink == tk.palette.foreground, "p-4 text-base text-foreground: \{title.x - p.x},\{title.y - p.y} \{title.h} \{what}")
+      match shadcn_parts::words_node(t, "Make changes to your profile here. Click save when you're done.") {
+        Some(d) => debug_assert(d.y == title.y + 24.0 + 2.0 && d.ink == tk.palette.muted_foreground, "gap-0.5, muted: \{d.y - title.y} \{what}")
+        None => debug_assert(false, "no description")
+      }
+      // The ✕ 12 in from the top right.
+      let x = shadcn_parts::need(t, "Close")
+      debug_assert(x.w == 28.0 && x.x + x.w == p.x + p.w - 12.0 && x.y == p.y + 12.0, "top-3 right-3: \{p.x + p.w - x.x - x.w},\{x.y - p.y} \{what}")
+      // Its footer's buttons one above another as wide as it, 16 in, 8 apart.
+      let save = shadcn_parts::need(t, "Save changes")
+      let cancel = shadcn_parts::need(t, "Cancel")
+      debug_assert(save.x == inner_x + 16.0 && save.w == (if across { p.w - 1.0 } else { p.w }) - 32.0 && cancel.w == save.w && cancel.y == save.y + save.h + 8.0, "flex-col gap-2 p-4: \{save.x - p.x} \{save.w} \{cancel.w} \{cancel.y - save.y} \{what}")
+      if across {
+        debug_assert(cancel.y + cancel.h == p.y + p.h - 16.0, "mt-auto: the footer at its foot: \{p.y + p.h - cancel.y - cancel.h} \{what}")
+      }
+      shadcn_parts::assert_craft(t, "sheet \{what}")
+      t.dispose()
+    }
+  }
+}
+
+test "sheet_opens_traps_focus_and_closes_every_way" {
+  let said : signals::Ref[Array[String]] = ui::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { sheet_app(root, false, .Right, said) }, w=1024.0, h=768.0)
+  debug_assert(sheet_panel(t).is_none(), "closed at first")
+  debug_assert(open_sheet(t).w > 0.0, "it opens again")
+  debug_assert(t.drawn_by_name("Edit profile", role=view::Role::Dialog).is_some(), "a dialog named by its title")
+  for _i in 0..<6 {
+    t.tab()
+    t.frame()
+    let f = focused_label(t)
+    debug_assert(f == "Close" || f == "Cancel" || f == "Save changes", "Tab stays in it: \{f}")
+  }
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(sheet_panel(t).is_none(), "Escape closes it")
+  debug_assert(focused_label(t) == "Open", "the focus returns to the trigger: \{focused_label(t)}")
+  debug_assert(open_sheet(t).w > 0.0, "it opens again")
+  t.press_at(100.0, 400.0)
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(sheet_panel(t).is_none(), "a press on the overlay closes it")
+  debug_assert(open_sheet(t).w > 0.0, "it opens again")
+  t.click(view::Role::Button, label="Close")
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(sheet_panel(t).is_none(), "the ✕ closes it")
+  debug_assert(open_sheet(t).w > 0.0, "it opens again")
+  t.click(view::Role::Button, label="Cancel")
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(sheet_panel(t).is_none(), "SheetClose closes it")
+  debug_assert(said_all(said.v) == "open,closed,open,closed,open,closed,open,closed,", "told: \{said_all(said.v)}")
+  t.dispose()
+}
+
+test "sheet_without_its_close_button" {
+  let said : signals::Ref[Array[String]] = ui::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { sheet_app(root, false, .Right, said, close_button=false) }, w=1024.0, h=768.0)
+  debug_assert(open_sheet(t).w > 0.0, "it opens again")
+  debug_assert(t.drawn_by_name("Close", role=view::Role::Button).is_none(), "showCloseButton={false}: no ✕")
+  shadcn_parts::assert_craft(t, "sheet no close")
+  t.dispose()
+}
+
+test "sheet_parts_mount_and_unmount_in_a_show" {
+  let on = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Show when=>{ on.get() } at_once>
+        <Sheet default_open>
+          <SheetTrigger label="Open" />
+          <SheetContent side={.Left}>
+            <SheetHeader>
+              <SheetTitle text="Title" />
+              <SheetDescription text="Words" />
+            </SheetHeader>
+            <SheetFooter>
+              <SheetClose label="Cancel" />
+            </SheetFooter>
+          </SheetContent>
+        </Sheet>
+      </ui::Show>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(sheet_panel(t).is_some(), "mounted open")
+  on.set(false)
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(sheet_panel(t).is_none(), "gone with its show")
+  on.set(true)
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(sheet_panel(t).is_some(), "back")
+  t.dispose()
+}
+
+test "sheet_is_three_quarters_of_a_narrow_window" {
+  let said : signals::Ref[Array[String]] = ui::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { sheet_app(root, false, .Right, said) }, w=480.0, h=640.0)
+  let p = open_sheet(t)
+  debug_assert(p.w == 360.0 && p.x == 120.0, "w-3/4 under sm:max-w-sm: \{p.x} \{p.w}")
+  t.dispose()
+}

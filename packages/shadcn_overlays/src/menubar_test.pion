@@ -1,0 +1,314 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn app_bar(root : view::View, dark : Bool, chosen : signals::Ref[Array[String]], urls : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={60.0} width={480.0}>
+      <Menubar label="App">
+        <MenubarMenu>
+          <MenubarTrigger text="File" />
+          <MenubarContent label="File">
+            <MenubarItem text="New Tab" on_select={fn() -> Unit { chosen.v.push("New Tab") }}>
+              <shadcn_parts::Span text="New Tab" />
+              <MenubarShortcut text="⌘T" />
+            </MenubarItem>
+            <MenubarItem text="New Incognito Window" disabled />
+            <MenubarSeparator />
+            <MenubarSub>
+              <MenubarSubTrigger text="Share" />
+              <MenubarSubContent>
+                <MenubarItem text="Email link" on_select={fn() -> Unit { chosen.v.push("Email link") }} />
+              </MenubarSubContent>
+            </MenubarSub>
+          </MenubarContent>
+        </MenubarMenu>
+        <MenubarMenu>
+          <MenubarTrigger text="View" />
+          <MenubarContent label="View">
+            <MenubarLabel text="Show" />
+            <MenubarCheckboxItem text="Always Show Full URLs" checked_by=>{ urls.get() } on_checked_change={fn(c : Bool) -> Unit { urls.set(c) }} />
+            <MenubarItem text="Reload" inset />
+          </MenubarContent>
+        </MenubarMenu>
+      </Menubar>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+/// The bar: the drawn node 32 high with a 1 pt edge in the border colour.
+fn bar_drawn(t : ui::Tester) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.h == 32.0 && d.edge.0 == 1.0 && d.radius == 10.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+fn bar_menu(t : ui::Tester) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.ring.0 == 1.0 && d.radius == 10.0 && d.shadow.0 > 0.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+fn has_keys(t : ui::Tester) -> String {
+  match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+}
+
+fn trigger_of(t : ui::Tester, name : String) -> view::Drawn {
+  shadcn_parts::need(t, name, role=view::Role::MenuItem)
+}
+
+test "menubar_draws_its_bar_and_triggers" {
+  for dark in [false, true] {
+    let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { app_bar(root, dark, chosen, signals::signal(false)) }, w=1024.0, h=768.0)
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let b = match bar_drawn(t) {
+      Some(d) => d
+      None => {
+        debug_assert(false, "no bar\n\{shadcn_parts::dump(t)}")
+        t.drawn()[0]
+      }
+    }
+    debug_assert(b.edge.1 == tk.palette.border && b.w == 360.0, "h-8 rounded-lg border, as wide as what holds it: \{b.w}")
+    let f = trigger_of(t, "File")
+    debug_assert(f.x == b.x + 4.0 && f.y == b.y + 4.0 && f.h == 24.0 && f.radius == 6.0, "p-[3px] in the border; py-[2px] of a 20 line, rounded-sm: \{f.x - b.x},\{f.y - b.y} \{f.h} r\{f.radius}")
+    match shadcn_parts::words_node(t, "File") {
+      Some(w) => debug_assert(w.x == f.x + 6.0 && w.words_look.weight == 500 && w.ink == tk.palette.foreground, "px-1.5 font-medium")
+      None => debug_assert(false, "no words")
+    }
+    let v = trigger_of(t, "View")
+    debug_assert(v.x == f.x + f.w + 2.0, "gap-0.5: \{v.x - f.x - f.w}")
+    debug_assert(t.drawn_by_name("App", role=view::Role::MenuBar).is_some(), "read out as a menubar")
+    shadcn_parts::assert_craft(t, "menubar dark=\{dark}")
+    // The pointer on a trigger washes it.
+    t.move_to(v.x + 4.0, v.y + 4.0)
+    t.frame()
+    debug_assert(trigger_of(t, "View").ground == tk.palette.muted, "hover:bg-muted")
+    t.dispose()
+  }
+}
+
+test "menubar_opens_a_menu_under_its_trigger_and_switches_on_hover" {
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { app_bar(root, false, chosen, signals::signal(false)) }, w=1024.0, h=768.0)
+  t.click(view::Role::MenuItem, label="File")
+  shadcn_parts::run_ms(t, 200.0)
+  let f = trigger_of(t, "File")
+  let m = match bar_menu(t) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "a press opens it\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  debug_assert(m.y == f.y + f.h + 8.0 && m.x == f.x - 4.0, "8 under it, 4 before its start: \{m.x - f.x},\{m.y - f.y - f.h}")
+  debug_assert(m.w >= 144.0 && trigger_of(t, "File").ground == tk.palette.muted, "min-w-36; its trigger washed while open")
+  shadcn_parts::assert_craft(t, "menubar menu open")
+  // The pointer coming onto another trigger opens that one's menu.
+  let v = trigger_of(t, "View")
+  t.move_to(v.x + 4.0, v.y + 4.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::words_node(t, "Always Show Full URLs").is_some() && shadcn_parts::words_node(t, "New Tab").is_none(), "hover switches the open menu")
+  // Its check carries its mark at the start (`pl-7`, `left-1.5`); its label is `text-sm font-medium` in the menu's ink.
+  let ck = shadcn_parts::need(t, "Always Show Full URLs", role=view::Role::MenuItemCheckbox)
+  match shadcn_parts::words_node(t, "Always Show Full URLs") {
+    Some(w) => debug_assert(w.x == ck.x + 28.0, "pl-7: \{w.x - ck.x}")
+    None => ()
+  }
+  match shadcn_parts::words_node(t, "Show") {
+    Some(w) => debug_assert(w.words_look.size == 14.0 && w.ink == tk.palette.popover_foreground && w.words_look.weight == 500, "a menubar label")
+    None => debug_assert(false, "no label")
+  }
+  t.click(view::Role::MenuItemCheckbox, label="Always Show Full URLs")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(bar_menu(t).is_none(), "choosing closes it")
+  t.click(view::Role::MenuItem, label="View")
+  shadcn_parts::run_ms(t, 200.0)
+  let ck2 = shadcn_parts::need(t, "Always Show Full URLs", role=view::Role::MenuItemCheckbox)
+  let mut mark = false
+  for d in t.drawn() {
+    if d.w == 16.0 && d.h == 16.0 && (d.x - (ck2.x + 6.0)).abs() < 0.01 {
+      mark = true
+    }
+  }
+  debug_assert(mark, "the checked check's mark 6 in from the start")
+  t.press_at(1000.0, 700.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(bar_menu(t).is_none(), "a press outside closes it")
+  t.dispose()
+}
+
+test "menubar_keys_go_along_the_bar_and_into_the_menu" {
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { app_bar(root, false, chosen, signals::signal(false)) }, w=1024.0, h=768.0)
+  t.tab()
+  t.frame()
+  debug_assert(has_keys(t) == "File", "one Tab stop, on its first trigger: \{has_keys(t)}")
+  t.key(ui::key_code_right)
+  t.frame()
+  debug_assert(has_keys(t) == "View", "→ to the next trigger")
+  t.key(ui::key_code_left)
+  t.frame()
+  t.key(ui::key_code_down)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(bar_menu(t).is_some() && has_keys(t) == "New Tab", "↓ opens it on its first item: \{has_keys(t)}")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(bar_menu(t).is_none() && has_keys(t) == "File", "Escape closes it, the keys back on the trigger: \{has_keys(t)}")
+  t.key(ui::key_enter)
+  shadcn_parts::run_ms(t, 200.0)
+  t.key(ui::key_enter)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(chosen.v.length() == 1 && chosen.v[0] == "New Tab", "Enter opens it and chooses its first item")
+  t.dispose()
+}
+
+test "menubar_measures_are_the_styles_data" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    let base = shadcn_tokens::ShadcnTokens::new()
+    let o = base.scale.overlays
+    let other = { ..base.scale, overlays: { ..o, menubar: { ..o.menubar, height: 40.0, side_offset: 2.0, align_offset: 0.0 } } }
+    <shadcn_tokens::ShadcnProvider in={root} tokens={base.with_scale(other)} ground>
+      <ui::Col pad={60.0} width={400.0}>
+        <Menubar>
+          <MenubarMenu>
+            <MenubarTrigger text="File" />
+            <MenubarContent>
+              <MenubarItem text="New" />
+            </MenubarContent>
+          </MenubarMenu>
+        </Menubar>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  t.click(view::Role::MenuItem, label="File")
+  shadcn_parts::run_ms(t, 200.0)
+  let f = trigger_of(t, "File")
+  let mut tall = false
+  for d in t.drawn() {
+    if d.h == 40.0 && d.edge.0 == 1.0 {
+      tall = true
+    }
+  }
+  match bar_menu(t) {
+    Some(m) => debug_assert(tall && m.y == f.y + f.h + 2.0 && m.x == f.x, "the scale's: \{m.y - f.y - f.h} \{m.x - f.x}")
+    None => debug_assert(false, "open")
+  }
+  t.dispose()
+}
+
+test "menubar_a_press_on_the_open_trigger_closes_its_menu" {
+  // Its open trigger is what opened it (the overlay's anchor): a press there closes the menu, it does not open again.
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { app_bar(root, false, chosen, signals::signal(false)) }, w=1024.0, h=768.0)
+  t.click(view::Role::MenuItem, label="File")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(bar_menu(t).is_some(), "open")
+  t.click(view::Role::MenuItem, label="File")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(bar_menu(t).is_none(), "a press on its open trigger closes it")
+  t.dispose()
+}
+
+test "menubar_arrows_in_an_open_menu_go_to_its_neighbours_menu" {
+  // → in the File menu (on an item) opens View's, the keys on its first item; ← back to File's; → on Share (a
+  // submenu's trigger) opens its submenu instead; ← in the submenu closes it, staying in File; ← from File goes round
+  // to the last menu, View.
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { app_bar(root, false, chosen, signals::signal(false)) }, w=1024.0, h=768.0)
+  t.tab()
+  t.key(ui::key_code_down)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(has_keys(t) == "New Tab", "File open on its first item: \{has_keys(t)}")
+  t.key(ui::key_code_right)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(t.drawn_by_name("Reload", role=view::Role::MenuItem).is_some() && t.drawn_by_name("New Tab", role=view::Role::MenuItem).is_none(), "→: View's menu instead\n\{shadcn_parts::dump(t)}")
+  debug_assert(has_keys(t) == "Always Show Full URLs", "the keys on its first item: \{has_keys(t)}")
+  t.key(ui::key_code_left)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(has_keys(t) == "New Tab", "←: File's again: \{has_keys(t)}")
+  t.key(ui::key_code_left)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(has_keys(t) == "Always Show Full URLs", "← from the first goes round to the last: \{has_keys(t)}")
+  t.key(ui::key_code_right)
+  shadcn_parts::run_ms(t, 300.0)
+  // To Share, the submenu's trigger: → opens its submenu.
+  t.key(ui::key_code_down)
+  t.frame()
+  debug_assert(has_keys(t) == "Share", "↓ past the disabled one to Share: \{has_keys(t)}")
+  t.key(ui::key_code_right)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(has_keys(t) == "Email link", "→ on a submenu's trigger opens it: \{has_keys(t)}")
+  t.key(ui::key_code_left)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(has_keys(t) == "Share" && t.drawn_by_name("New Tab", role=view::Role::MenuItem).is_some(), "← in the submenu closes it, in File still: \{has_keys(t)}")
+  shadcn_parts::assert_craft(t, "menubar arrowed")
+  t.dispose()
+}
+
+test "menubar_arrows_pass_a_menu_hidden_in_a_show_and_find_it_again" {
+  // Three menus, the last in a `ui::Show` (so hiding it moves none of the others): → from Help's menu opens Edit's;
+  // Edit hidden, it goes round to File's; shown again, Edit's.
+  let edit = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={60.0} width={480.0}>
+        <Menubar label="App">
+          <MenubarMenu>
+            <MenubarTrigger text="File" />
+            <MenubarContent>
+              <MenubarItem text="New Tab" />
+            </MenubarContent>
+          </MenubarMenu>
+          <MenubarMenu>
+            <MenubarTrigger text="Help" />
+            <MenubarContent>
+              <MenubarItem text="About" />
+            </MenubarContent>
+          </MenubarMenu>
+          <ui::Show when=>{ edit.get() } at_once>
+            <MenubarMenu>
+              <MenubarTrigger text="Edit" />
+              <MenubarContent>
+                <MenubarItem text="Undo" />
+              </MenubarContent>
+            </MenubarMenu>
+          </ui::Show>
+        </Menubar>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  let from_help = fn() -> String {
+    t.click(view::Role::MenuItem, label="Help")
+    shadcn_parts::run_ms(t, 200.0)
+    t.key(ui::key_code_down)
+    t.frame()
+    t.key(ui::key_code_right)
+    shadcn_parts::run_ms(t, 300.0)
+    let k = has_keys(t)
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 300.0)
+    k
+  }
+  t.frame()
+  debug_assert(from_help() == "Undo", "→ from Help: Edit's")
+  edit.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(from_help() == "New Tab", "Edit hidden: round to File's")
+  edit.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(from_help() == "Undo", "Edit back: Edit's")
+  t.dispose()
+}

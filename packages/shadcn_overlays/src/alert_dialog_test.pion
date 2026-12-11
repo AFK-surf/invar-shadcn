@@ -1,0 +1,251 @@
+import "lucide"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn alert_app(root : view::View, dark : Bool, size : AlertDialogSize, media : Bool, said : signals::Ref[Array[String]]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={12.0}>
+      <shadcn_actions::Button label="Before" variant={.Outline} />
+      <AlertDialog on_open_change={fn(o : Bool) -> Unit { said.v.push(if o { "open" } else { "closed" }) }}>
+        <AlertDialogTrigger label="Show Dialog" />
+        <AlertDialogContent size={size}>
+          <AlertDialogHeader>
+            if media {
+              <AlertDialogMedia>
+                <lucide::Bluetooth />
+              </AlertDialogMedia>
+            }
+            <AlertDialogTitle text="Are you absolutely sure?" />
+            <AlertDialogDescription text="This action cannot be undone. This will permanently delete your account." />
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel on_press={fn() -> Unit { said.v.push("cancel") }} />
+            <AlertDialogAction on_press={fn() -> Unit { said.v.push("continue") }} />
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn said_all(a : Array[String]) -> String {
+  let mut s = ""
+  for x in a {
+    s = s + x + ","
+  }
+  s
+}
+
+fn need_words(t : ui::Tester, w : String) -> view::Drawn {
+  match shadcn_parts::words_node(t, w) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no words \{w}\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+/// The drawn node `w` wide on the ground `g`.
+fn need_ground(t : ui::Tester, g : Int64, w~ : Double) -> view::Drawn {
+  for d in t.drawn() {
+    if d.ground == g && d.w == w {
+      return d
+    }
+  }
+  debug_assert(false, "nothing \{w} wide on that ground\n\{shadcn_parts::dump(t)}")
+  t.drawn()[0]
+}
+
+fn open_alert(t : ui::Tester) -> view::Drawn {
+  t.click(view::Role::Button, label="Show Dialog")
+  shadcn_parts::run_ms(t, 200.0)
+  match panel(t) {
+    Some(p) => p
+    None => {
+      debug_assert(false, "the trigger opens it\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+test "alert_dialog_opens_as_an_alert_and_closes_only_by_its_buttons_and_escape" {
+  for dark in [false, true] {
+    let said : signals::Ref[Array[String]] = ui::ref_new([])
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { alert_app(root, dark, .Default, false, said) }, w=1024.0, h=768.0)
+    debug_assert(panel(t).is_none(), "closed at first")
+    let p = open_alert(t)
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    debug_assert(p.w == 384.0 && p.ground == tk.palette.popover && p.alpha == 1.0, "sm:max-w-sm bg-popover: \{p.w}")
+    debug_assert(t.drawn_by_name("Are you absolutely sure?", role=view::Role::AlertDialog).is_some(), "an alert dialog named by its title")
+    debug_assert(t.drawn_by_name("Close", role=view::Role::Button).is_none(), "no ✕")
+    shadcn_parts::assert_craft(t, "alert dialog open dark=\{dark}")
+    // The focus went in: Tab stays in it.
+    for _i in 0..<4 {
+      t.tab()
+      t.frame()
+      debug_assert(focused_label(t) == "Cancel" || focused_label(t) == "Continue", "Tab stays in it: \{focused_label(t)}")
+    }
+    // A press on the overlay leaves it open.
+    t.press_at(4.0, 4.0)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(panel(t).is_some(), "a press outside leaves an alert open")
+    // Cancel runs its press and closes it; the focus goes back to the trigger.
+    t.click(view::Role::Button, label="Cancel")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(panel(t).is_none(), "Cancel closes it")
+    debug_assert(focused_label(t) == "Show Dialog", "the focus returns to the trigger: \{focused_label(t)}")
+    // The action too; and Escape.
+    debug_assert(open_alert(t).w > 0.0, "it opens again")
+    t.click(view::Role::Button, label="Continue")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(panel(t).is_none(), "the action closes it")
+    debug_assert(open_alert(t).w > 0.0, "it opens again")
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(panel(t).is_none(), "Escape closes it")
+    debug_assert(said_all(said.v) == "open,cancel,closed,open,continue,closed,open,closed,", "told: \{said_all(said.v)}")
+    t.dispose()
+  }
+}
+
+test "alert_dialog_lays_out_its_header_and_footer_by_size" {
+  for dark in [false, true] {
+    for size in [AlertDialogSize::Default, AlertDialogSize::Sm] {
+      for media in [false, true] {
+        let said : signals::Ref[Array[String]] = ui::ref_new([])
+        let t = ui::Tester::tree(fn(root : view::View) -> Unit { alert_app(root, dark, size, media, said) }, w=1024.0, h=768.0)
+        let p = open_alert(t)
+        let sm = size == AlertDialogSize::Sm
+        let what = "sm=\{sm} media=\{media} dark=\{dark}"
+        debug_assert(p.w == (if sm { 320.0 } else { 384.0 }), "max-w-xs / sm:max-w-sm: \{p.w} \{what}")
+        let title = need_words(t, "Are you absolutely sure?")
+        let desc = need_words(t, "This action cannot be undone. This will permanently delete your account.")
+        debug_assert(title.h == 24.0, "text-base: a 24 line: \{title.h} \{what}")
+        debug_assert(desc.y == title.y + title.h + 6.0, "gap-1.5: \{desc.y - title.y - title.h} \{what}")
+        debug_assert(title.words_center == sm && desc.words_center == sm, "sm: its words centred line by line (text-center), default at the start \{what}")
+        if media {
+          let m = need_ground(t, shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette.muted, w=40.0)
+          debug_assert(m.h == 40.0 && m.radius == 8.0, "size-10 rounded-md: \{m.h} \{m.radius} \{what}")
+          if sm {
+            debug_assert(m.x + 20.0 == p.x + p.w / 2.0 && m.y == p.y + 16.0, "sm: the media in the middle, at the top: \{m.x} \{what}")
+            debug_assert(title.y == m.y + 40.0 + 8.0 + 6.0, "sm: the title under the media (mb-2, gap-1.5): \{title.y - m.y} \{what}")
+          } else {
+            debug_assert(m.x == p.x + 16.0 && m.y == p.y + 16.0, "default: the media at the start: \{m.x - p.x} \{what}")
+            debug_assert(title.x == m.x + 40.0 + 16.0 && title.y == m.y, "default: the words beside it (gap-x-4): \{title.x - m.x} \{what}")
+          }
+        } else if sm {
+          debug_assert((title.x + title.w / 2.0 - (p.x + p.w / 2.0)).abs() < 0.5, "sm: the title in the middle \{what}")
+        } else {
+          debug_assert(title.x == p.x + 16.0 && desc.x == p.x + 16.0, "default: the words at the start \{what}")
+        }
+        let cancel = shadcn_parts::need(t, "Cancel")
+        let go = shadcn_parts::need(t, "Continue")
+        debug_assert(go.x > cancel.x && go.y == cancel.y, "cancel first, then the action \{what}")
+        if sm {
+          debug_assert(cancel.w == go.w && cancel.x == p.x + 16.0 && go.x + go.w == p.x + p.w - 16.0 && go.x - cancel.x - cancel.w == 8.0, "sm: grid-cols-2 gap-2: \{cancel.x - p.x} \{cancel.w} \{go.w} \{what}")
+        } else {
+          debug_assert(go.x + go.w == p.x + p.w - 16.0 && go.x - cancel.x - cancel.w == 8.0 && cancel.w < go.w + 10.0 && cancel.w > 40.0 && cancel.w < 100.0, "default: at the end, as wide as their words: \{cancel.w} \{go.w} \{what}")
+        }
+        shadcn_parts::assert_craft(t, "alert dialog \{what}")
+        t.dispose()
+      }
+    }
+  }
+}
+
+test "alert_dialog_media_takes_the_colours_it_is_given" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <AlertDialog default_open>
+        <AlertDialogContent size={.Sm}>
+          <AlertDialogHeader>
+            <AlertDialogMedia ground={fn(t : shadcn_tokens::ShadcnTokens) -> Int64 { shadcn_tokens::alpha(t.palette.destructive, 0.1) }} ink={fn(t : shadcn_tokens::ShadcnTokens) -> Int64 { t.palette.destructive }}>
+              <lucide::Trash />
+            </AlertDialogMedia>
+            <AlertDialogTitle text="Delete chat?" />
+          </AlertDialogHeader>
+        </AlertDialogContent>
+      </AlertDialog>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 200.0)
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let m = need_ground(t, shadcn_tokens::alpha(tk.palette.destructive, 0.1), w=40.0)
+  debug_assert(m.w == 40.0, "the ground given")
+  let mut inked = false
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.w == 24.0 {
+      inked = d.tint == tk.palette.destructive
+    }
+  }
+  debug_assert(inked, "the icon in the ink given, 24 across")
+  shadcn_parts::assert_craft(t, "alert dialog destructive media")
+  t.dispose()
+}
+
+test "alert_dialog_parts_mount_and_unmount_in_a_show" {
+  let on = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Show when=>{ on.get() } at_once>
+        <AlertDialog default_open>
+          <AlertDialogTrigger label="Show Dialog" />
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogMedia>
+                <lucide::Bluetooth />
+              </AlertDialogMedia>
+              <AlertDialogTitle text="Sure?" />
+              <AlertDialogDescription text="It cannot be undone." />
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel />
+              <AlertDialogAction />
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </ui::Show>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_some(), "mounted open")
+  on.set(false)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_none(), "gone with its show")
+  on.set(true)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(panel(t).is_some(), "back")
+  t.dispose()
+}
+
+test "alert_dialog_description_holds_a_link" {
+  let followed : signals::Ref[Int] = ui::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <AlertDialog default_open>
+        <AlertDialogContent size={.Sm}>
+          <AlertDialogHeader>
+            <AlertDialogTitle text="Delete chat?" />
+            <AlertDialogDescription pieces={[shadcn_parts::text_piece("View "), shadcn_parts::link_piece("Settings", on_press=fn() -> Unit { followed.v = followed.v + 1 }), shadcn_parts::text_piece(" first.")]} />
+          </AlertDialogHeader>
+        </AlertDialogContent>
+      </AlertDialog>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(t.drawn_by_name("Settings", role=view::Role::Link).is_some(), "the link is a link of its own\n\{shadcn_parts::dump(t)}")
+  match shadcn_parts::words_node(t, "View Settings first.") {
+    Some(w) => debug_assert(w.ink == shadcn_tokens::ShadcnTokens::new().palette.muted_foreground, "its words muted, the link in them")
+    None => debug_assert(false, "no words\n\{shadcn_parts::dump(t)}")
+  }
+  t.click(view::Role::Link, label="Settings")
+  t.frame()
+  debug_assert(followed.v == 1, "the link followed")
+  shadcn_parts::assert_craft(t, "alert dialog with a link")
+  t.dispose()
+}

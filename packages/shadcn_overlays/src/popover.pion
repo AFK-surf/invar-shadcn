@@ -1,0 +1,371 @@
+// Popover: shadcn/ui's `<Popover>` and its parts (`PopoverTrigger`, `PopoverContent`, `PopoverAnchor`,
+// `PopoverHeader`, `PopoverTitle`, `PopoverDescription`). The content floats 4 points beside its trigger (or its
+// anchor) on the side asked, lined up at its start, middle or end, 288 points wide unless said, on the popover colour
+// inside a hairline ring with a medium shadow, what it holds 10 points in and 10 apart; it fades and zooms in from 95 %
+// about the edge toward its trigger as it slides in 8 points from that side in 100 ms, and fades and zooms back out (a
+// fade alone where motion is reduced). Not modal: the trigger toggles it, the focus goes into it as it opens and back
+// to the trigger as it closes, Escape and a press anywhere but on it or its trigger close it, and from the first frame
+// of its way out it takes no press (`headless::overlay`, the stack every floating layer of the window shares).
+
+import "headless"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// The side of its trigger a floating content goes (Radix's `side`).
+#derive(Eq)
+pub enum Side {
+  Top
+  Right
+  Bottom
+  Left
+}
+
+/// Where along that side it lines up with its trigger (Radix's `align`).
+#derive(Eq)
+pub enum Align {
+  Start
+  Center
+  End
+}
+
+fn view_side(s : Side) -> view::Side {
+  match s {
+    Top => view::Side::Top
+    Right => view::Side::Right
+    Bottom => view::Side::Bottom
+    Left => view::Side::Left
+  }
+}
+
+fn view_along(a : Align) -> view::Along {
+  match a {
+    Start => view::Along::Start
+    Center => view::Along::Middle
+    End => view::Along::End
+  }
+}
+
+/// How far a content that slides in from `side` by `d` points is moved while it is `k` of the way in.
+fn slide_from(side : Side, d : Double, k : Double) -> (Double, Double) {
+  let s = d * (1.0 - k)
+  match side {
+    // (on its trigger's foot, it comes down from above: `slide-in-from-top-2`; and so on round)
+    Bottom => (0.0, -s)
+    Top => (0.0, s)
+    Right => (-s, 0.0)
+    Left => (s, 0.0)
+  }
+}
+
+/// What a popover's parts read of the popover they are in.
+struct PopoverInfo {
+  open : () -> Bool
+  set_open : (Bool) -> Unit
+  title : signals::Signal[String]
+  // (its trigger's slot: its leaf read as it is used)
+  trigger : signals::Ref[Option[shadcn_parts::TriggerSlot]]
+  // (each anchor said, kept while it is there: the first in the tree's order is the one)
+  anchors : shadcn_parts::Registry[view::View]
+  // (its content's panel while it is made: what the trigger controls)
+  panel : signals::Signal[Option[view::NodeId]]
+}
+
+fn no_popover() -> PopoverInfo {
+  PopoverInfo::{
+    open: fn() -> Bool { false },
+    set_open: fn(_o : Bool) -> Unit { () },
+    title: signals::signal(""),
+    trigger: signals::ref_new(None),
+    anchors: shadcn_parts::Registry::new(),
+    panel: signals::signal(None),
+  }
+}
+
+fn same_popover(a : PopoverInfo, b : PopoverInfo) -> Bool {
+  physical_equal(a.title, b.title)
+}
+
+let popover_ctx : ui::Context[PopoverInfo] = ui::Context::new(no_popover, same=same_popover)
+
+/// A popover in `parent`: open as `open_by` says (controlled, `on_open_change` told what it is to be) or as it keeps
+/// itself (from `default_open`). Its parts (a trigger, an anchor, the content) are made by `content`.
+pub fn popover_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(root : view::View) -> Unit {
+    let own = signals::signal(default_open)
+    let open = match open_by {
+      Some(f) => f
+      None => fn() -> Bool { own.get() }
+    }
+    let set_open = fn(o : Bool) -> Unit {
+      let was = signals::untracked(open)
+      if open_by is None {
+        own.set(o)
+      }
+      if was != o {
+        on_open_change(o)
+      }
+    }
+    popover_ctx.provide_is(root, PopoverInfo::{
+      open,
+      set_open,
+      title: signals::signal(""),
+      trigger: signals::ref_new(None),
+      anchors: shadcn_parts::Registry::new(),
+      panel: signals::signal(None),
+    })
+    root.shrink(0.0)
+    content(root)
+  })
+}
+
+/// What opens and closes the nearest popover (`<PopoverTrigger asChild>…</PopoverTrigger>`): a trigger holding what
+/// `content` makes, which toggles it, is read out as a disclosure open while it is, and is what it goes beside.
+pub fn popover_trigger_node(parent : view::View, content : (view::View) -> Unit, as_child~ : Bool = false, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  let info = popover_ctx.untracked(parent)
+  let slot = shadcn_parts::TriggerSlot::new(
+    on_press=fn() -> Unit { (info.set_open)(!signals::untracked(info.open)) },
+    expanded=info.open,
+    controls=fn() -> Option[view::NodeId] { info.panel.get() },
+    haspopup=true,
+  )
+  info.trigger.v = Some(slot)
+  shadcn_parts::trigger_node(parent, slot, content, as_child~, label~, loc~)
+}
+
+/// What the nearest popover's content goes beside instead of its trigger (`<PopoverAnchor>…</PopoverAnchor>`), while it
+/// is there: gone, the content goes beside the trigger again.
+pub fn popover_anchor_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let info = popover_ctx.untracked(parent)
+  parent.box(loc=loc, fn(a : view::View) -> Unit {
+    a.shrink(0.0)
+    info.anchors.add(a, a)
+    content(a)
+  })
+}
+
+/// The nearest popover's content, made while it is open (and its 100 ms way out): what `content` makes, on `side` of
+/// its trigger (or anchor) `side_offset` points away (the style's 4 where none), lined up by `align` (moved
+/// `align_offset` along), `width` points wide (the style's 288 where none).
+pub fn popover_content_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  side~ : Side = Bottom,
+  align~ : Align = Center,
+  side_offset? : Double,
+  align_offset~ : Double = 0.0,
+  width? : Double,
+  loc~ : String = "",
+) -> Unit {
+  let info = popover_ctx.untracked(parent)
+  shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
+    popover_ctx.provide_is(layer, info)
+    let ms = shadcn_tokens::tokens_now(layer).scale.overlays.popover.motion.ms
+    shadcn_parts::overlay_show(layer, info.open, ms, fn(host : view::View, shown : () -> Double) -> Unit {
+      let entering = fn() -> Bool { !host.leaving() }
+      // (the layer over the window takes no pointer: the content alone does, none from the first frame it leaves)
+      host.over(true).points(false)
+      // (the first anchor there now, else the trigger)
+      let anchors = signals::untracked(fn() -> Array[view::View] { info.anchors.in_order() })
+      let anchor = if anchors.length() > 0 { Some(anchors[0]) } else { leaf_now(info.trigger) }
+      headless::overlay(
+        host,
+        fn(_how : headless::OverlayDismiss) -> Unit { (info.set_open)(false) },
+        fn(place : view::View, _o : headless::Overlay) -> Unit {
+          let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
+          let sc = fn() -> shadcn_tokens::PopoverScale { t().scale.overlays.popover }
+          let now = signals::untracked(sc)
+          let reduced = fn() -> Bool { t().reduced_motion }
+          // Where it goes (beside its anchor), apart from how it is drawn coming and going (the panel inside).
+          match anchor {
+            Some(a) => {
+              place.beside(
+                a.id(),
+                side=view_side(side),
+                along=view_along(align),
+                offset=match side_offset {
+                  Some(o) => o
+                  None => now.side_offset
+                },
+                along_offset=align_offset,
+                padding=now.collision_pad,
+              )
+              ()
+            }
+            None => ()
+          }
+          place.box(fn(panel : view::View) -> Unit {
+            told_panel(panel, info.panel)
+            panel
+            .width(Some(
+              match width {
+                Some(w) => w
+                None => now.w
+              },
+            ))
+            .gap(fn() -> Double { sc().gap })
+            .padding(fn() -> (Double, Double, Double, Double) {
+              let p = sc().pad
+              (p, p, p, p)
+            })
+            .radius(fn() -> Double { t().r(sc().radius) })
+            .ground(fn() -> Int64 { t().palette.popover })
+            .ink(fn() -> Int64 { t().palette.popover_foreground })
+            .ring(fn() -> (Double, Double, Int64) { (t().scale.border, 0.0, shadcn_tokens::alpha(t().palette.foreground, sc().ring_alpha)) })
+            // `shadow-md`, its larger layer (Invar draws one shadow a node).
+            .shadow(fn() -> (Double, Double, Int64) {
+              let k = sc().shadow[0]
+              (k.sigma, k.dy, k.ink)
+            })
+            .shadow_outside(true)
+            .group_alpha(shown)
+            .scale(fn() -> Double { if reduced() { 1.0 } else { sc().motion.zoom + (1.0 - sc().motion.zoom) * shown() } }, about=view::Pivot::FromBeside)
+            .offset(fn() -> (Double, Double) {
+              // `slide-in-from-<side>-2` on the way in only.
+              if reduced() || !entering() { (0.0, 0.0) } else { slide_from(side, sc().motion.slide, shown()) }
+            })
+            shadcn_parts::provide_text_ink(panel, fn() -> Int64 { t().palette.popover_foreground })
+            content(panel)
+          })
+        },
+        anchor?=leaf_now(info.trigger),
+        auto_focus=true,
+        label=fn() -> String { info.title.get() },
+        keeps=fn() -> Array[view::View] {
+          match anchor {
+            Some(a) => [a]
+            None => []
+          }
+        },
+        loc=loc,
+      )
+    })
+  })
+}
+
+/// The popover's header: its title and description stacked 2 points apart (`gap-0.5 text-sm`).
+pub fn popover_header_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(h : view::View) -> Unit {
+    h.shrink(0.0).gap(fn() -> Double { shadcn_tokens::scale(h).overlays.popover.header_gap })
+    content(h)
+  })
+}
+
+/// The popover's title (`font-medium`, `text-sm`): it names the popover to a screen reader too.
+pub fn popover_title_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  let info = popover_ctx.untracked(parent)
+  let node = shadcn_parts::words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).overlays.popover.text },
+    fn() -> Int64 { shadcn_tokens::palette(parent).popover_foreground },
+    weight=shadcn_parts::tokens_weight(parent),
+    loc=loc,
+  )
+  tells(node, text, info.title)
+  node.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Heading, label=text())) })
+  node
+}
+
+/// The popover's description (`text-muted-foreground`, `text-sm`).
+pub fn popover_description_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  shadcn_parts::words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).overlays.popover.text },
+    fn() -> Int64 { shadcn_tokens::palette(parent).muted_foreground },
+    loc=loc,
+  )
+}
+
+/// Words set as the popover's content sets them (`text-sm`, its ink): plain words put straight in a content.
+pub fn popover_text_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  shadcn_parts::words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).overlays.popover.text },
+    fn() -> Int64 { shadcn_tokens::palette(parent).popover_foreground },
+    loc=loc,
+  )
+}
+
+/// `<Popover open_by=>{…} on_open_change={…}>…</Popover>` (or `default_open`).
+pub fn Popover(
+  parent : view::View,
+  open? : Bool,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  popover_node(parent, kids(children), open_by?=shadcn_parts::opt_getter(open, open_by), default_open=default_open, on_open_change=on_open_change, loc=loc)
+}
+
+/// `<PopoverTrigger><Button label="Open Popover" variant={.Outline} /></PopoverTrigger>` (anything inside: the first
+/// pressable part toggles it, or the whole of it), or the shorthand `<PopoverTrigger label="Open Popover" />` (an
+/// outline Button).
+pub fn PopoverTrigger(
+  parent : view::View,
+  as_child~ : Bool = false,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = .Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = .Default,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let name = shadcn_parts::live_getter(label, label_by)
+  popover_trigger_node(parent, shorthand(children, name, variant_getter(variant, variant_by), size), as_child=as_child || children is None, label=name, loc=loc)
+}
+
+/// `<PopoverAnchor>…</PopoverAnchor>`
+pub fn PopoverAnchor(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  popover_anchor_node(parent, kids(children), loc=loc)
+}
+
+/// `<PopoverContent side={.Top} align={.Start} width={256.0}>…</PopoverContent>`
+pub fn PopoverContent(
+  parent : view::View,
+  side~ : Side = .Bottom,
+  align~ : Align = .Center,
+  side_offset? : Double,
+  align_offset~ : Double = 0.0,
+  width? : Double,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  popover_content_node(parent, kids(children), side=side, align=align, side_offset?=side_offset, align_offset=align_offset, width?=width, loc=loc)
+  parent
+}
+
+/// `<PopoverHeader>…</PopoverHeader>`
+pub fn PopoverHeader(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  popover_header_node(parent, kids(children), loc=loc)
+}
+
+/// `<PopoverTitle text="Dimensions" />`
+pub fn PopoverTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  popover_title_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<PopoverDescription text="Set the dimensions for the layer." />`
+pub fn PopoverDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  popover_description_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<PopoverText text="Aligned to start" />`: plain words in a content, as the content sets them.
+pub fn PopoverText(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  popover_text_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}

@@ -1,0 +1,466 @@
+// Drawer: shadcn/ui's `<Drawer>` (vaul) and its parts (`DrawerTrigger`, `DrawerClose`, `DrawerContent`,
+// `DrawerHeader`, `DrawerFooter`, `DrawerTitle`, `DrawerDescription`). A panel at an edge of the window over the
+// dialog's overlay (`direction`, the bottom by default): at the bottom (or top) as wide as the window, as tall as it
+// holds (80 % of the window at most), its open side's corners round, a handle at its top when at the bottom; at the
+// right (or left) the window's full height, 3/4 of its width and 384 points at most. It slides in from its edge over
+// 500 ms on vaul's curve, the overlay fading with it (a fade alone where motion is reduced). Modal while open
+// (`headless::drawer`): Escape and a press on the overlay close it; dragged toward its edge it follows, and let go a
+// quarter of the way (or flung) it closes, else it goes back. With `snap_points` (fractions of it showing) it rests at
+// one of them, dragged between them.
+
+import "headless"
+import "motion"
+import "paint"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// What a drawer's parts read of the drawer they are in: its edge, its snap points and the one it rests at.
+struct DrawerInfo {
+  direction : Side
+  snaps : Array[Double]
+  snap : () -> Int
+  set_snap : (Int) -> Unit
+}
+
+fn no_drawer() -> DrawerInfo {
+  DrawerInfo::{ direction: Bottom, snaps: [1.0], snap: fn() -> Int { 0 }, set_snap: fn(_i : Int) -> Unit { () } }
+}
+
+let drawer_ctx : ui::Context[DrawerInfo] = ui::Context::new(no_drawer)
+
+/// A drawer in `parent` at the `direction` edge, open as `open_by` says (controlled, `on_open_change` told) or as it
+/// keeps itself (from `default_open`); with `snap_points` (fractions of it showing, the first where it opens unless
+/// `snap_by` says), resting at one, `on_snap_change` told where a drag takes it.
+pub fn drawer_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  direction~ : Side = Bottom,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  snap_points~ : Array[Double] = [],
+  snap_by? : () -> Int,
+  on_snap_change~ : (Int) -> Unit = fn(_i : Int) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  let own = signals::signal(0)
+  let snap = match snap_by {
+    Some(f) => f
+    None => fn() -> Int { own.get() }
+  }
+  let info = DrawerInfo::{
+    direction,
+    snaps: if snap_points.is_empty() { [1.0] } else { snap_points },
+    snap,
+    set_snap: fn(i : Int) -> Unit {
+      if snap_by is None {
+        own.set(i)
+      }
+      on_snap_change(i)
+    },
+  }
+  dialog_node(
+    parent,
+    fn(root : view::View) -> Unit {
+      drawer_ctx.provide_is(root, info)
+      content(root)
+    },
+    open_by?=open_by,
+    default_open=default_open,
+    on_open_change=on_open_change,
+    loc=loc,
+  )
+}
+
+/// What opens the nearest drawer (`<DrawerTrigger asChild>`): as a dialog's trigger.
+pub fn drawer_trigger_node(parent : view::View, content : (view::View) -> Unit, as_child~ : Bool = false, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  dialog_trigger_node(parent, content, as_child~, label~, loc~)
+}
+
+/// What closes the nearest drawer (`<DrawerClose asChild>`), `on_press` run first.
+pub fn drawer_close_node(parent : view::View, content : (view::View) -> Unit, as_child~ : Bool = false, on_press~ : () -> Unit = fn() -> Unit { () }, loc~ : String = "") -> view::View {
+  dialog_close_node(parent, content, as_child~, on_press~, loc~)
+}
+
+/// `(dx, dy)` moving a panel at `edge` `d` points toward that edge.
+fn toward(edge : Side, d : Double) -> (Double, Double) {
+  match edge {
+    Top => (0.0, -d)
+    Right => (d, 0.0)
+    Bottom => (0.0, d)
+    Left => (-d, 0.0)
+  }
+}
+
+/// The overlay and the panel of the nearest drawer, made while it is open (and its way out): `content` (a header, a
+/// body, a footer) one under another, under the handle where it is at the bottom.
+pub fn drawer_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> Unit {
+  let info = dialog_ctx.untracked(parent)
+  let dinfo = drawer_ctx.untracked(parent)
+  let edge = dinfo.direction
+  let across = edge == Right || edge == Left
+  shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
+    dialog_ctx.provide_is(layer, info)
+    drawer_ctx.provide_is(layer, dinfo)
+    let ms = shadcn_tokens::tokens_now(layer).scale.overlays.drawer.ms
+    shadcn_parts::overlay_show(layer, info.open, ms, fn(host : view::View, _shown : () -> Double) -> Unit {
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(host) }
+      let s = fn() -> shadcn_tokens::DrawerScale { t().scale.overlays.drawer }
+      let d = fn() -> shadcn_tokens::DialogScale { t().scale.overlays.dialog }
+      let (e1, e2, e3, e4) = shadcn_tokens::tokens_now(host).scale.overlays.drawer.ease
+      let ease = motion::cubic_bezier(e1, e2, e3, e4)
+      let spec = fn() -> motion::Spec { motion::tween_to(duration=s().ms, ease=ease) }
+      let shown = eased_presence(host, fn() -> Double { s().ms }, ease)
+      let reduced = fn() -> Bool { t().reduced_motion }
+      // How far a drag has it now (toward its edge), and how far back it has yet to go once let go.
+      let dragged = signals::signal(0.0)
+      let back = motion::NodeWay::new(0.0)
+      // The fraction of it showing at rest (its snap point), going from one to another as the drag leaves it.
+      let snap_now = fn() -> Double {
+        let i = dinfo.snap()
+        if i >= 0 && i < dinfo.snaps.length() {
+          dinfo.snaps[i]
+        } else {
+          dinfo.snaps[dinfo.snaps.length() - 1]
+        }
+      }
+      let rest = motion::NodeWay::new(signals::untracked(snap_now))
+      host.reacts(snap_now, fn(k : Double) -> Unit { rest.go(host, k, spec()) }, at_start=false)
+      let mut panel_ref : Option[view::View] = None
+      // How long it is toward its edge (its size at full height or width; the window's before it is laid out).
+      let extent = fn() -> Double {
+        let (ww, wh) = ui::window_size_now()
+        let laid = match panel_ref {
+          Some(p) => {
+            let (pw, ph) = p.laid_size()
+            if across {
+              pw
+            } else {
+              ph
+            }
+          }
+          None => 0.0
+        }
+        if laid > 0.0 {
+          laid
+        } else if across {
+          ww
+        } else {
+          wh
+        }
+      }
+      // How far toward its edge it is drawn now.
+      let hidden = fn() -> Double {
+        let ext = extent()
+        let k = shown()
+        let at_rest = (1.0 - rest.shown(host)) * ext
+        let held = dragged.get() + back.shown(host)
+        let slid = if reduced() { at_rest } else { ext - k * (ext - at_rest) }
+        slid + held
+      }
+      host.over(true).points(fn() -> Bool { !host.leaving() })
+      // The overlay: the dialog's, fading with the panel and as it is dragged out.
+      host.box(fn(scrim : view::View) -> Unit {
+        scrim
+        .over(true)
+        .scrim_under()
+        .glass(fn() -> Option[paint::Glass] {
+          let ext = extent()
+          let out = if ext > 0.0 { (dragged.get() + back.shown(host)) / ext } else { 0.0 }
+          let k = shown() * (1.0 - (if out < 0.0 { 0.0 } else if out > 1.0 { 1.0 } else { out }))
+          let o = d()
+          Some(paint::Glass::frosted(blur=o.overlay_blur, tint=shadcn_tokens::alpha(o.overlay_ink, o.overlay_alpha), solid=shadcn_tokens::alpha(o.overlay_ink, o.overlay_alpha), strength=k))
+        })
+      })
+      host.box(fn(stage : view::View) -> Unit {
+        stage
+        .over(true)
+        .points(false)
+        .row(across)
+        .lies_along(if edge == Right || edge == Bottom { view::Lies::End } else { view::Lies::Start })
+        headless::drawer(
+          stage,
+          fn() -> String { info.title.get() },
+          info.open,
+          fn() -> Unit { (info.set_open)(false) },
+          fn(panel : view::View, dr : headless::Drawer) -> Unit {
+            // (what its trigger controls, while it is made)
+            told_panel(panel, info.panel)
+            panel_ref = Some(panel)
+            let r = fn() -> Double { t().r(s().radius) }
+            if across {
+              panel.width_share(fn() -> Double { s().share }).max_width(fn() -> Option[Double] { Some(s().max_w) }).fills_across(true)
+            } else {
+              panel
+              .fills_across(true)
+              .max_height(fn() -> Option[Double] {
+                let (_w, h) = ui::window_size_now()
+                let cap = h * s().max_h_share
+                Some(if h - s().room < cap { h - s().room } else { cap })
+              })
+            }
+            // Its corners on the open side round (`rounded-t-xl` at the bottom, ...).
+            let corners = fn() -> Option[(Double, Double, Double, Double)] {
+              let k = r()
+              Some(
+                match edge {
+                  Bottom => (k, k, 0.0, 0.0)
+                  Top => (0.0, 0.0, k, k)
+                  Right => (k, 0.0, 0.0, k)
+                  Left => (0.0, k, k, 0.0)
+                },
+              )
+            }
+            panel
+            .shrink(0.0)
+            .min_height(Some(0.0))
+            .corners(corners)
+            .ground(fn() -> Int64 { t().palette.popover })
+            .ink(fn() -> Int64 { t().palette.popover_foreground })
+            .group_alpha(fn() -> Double { if reduced() { shown() } else { 1.0 } })
+            .offset(fn() -> (Double, Double) { toward(edge, hidden()) })
+            // The border on its inner side over its ground, following its round corners: the border's ink, the ground
+            // again one in from that side.
+            let b = fn() -> Double { t().scale.border }
+            panel.box(fn(edge_ink : view::View) -> Unit {
+              edge_ink.over(true).corners(corners).ground(fn() -> Int64 { t().palette.border }).points(false)
+            })
+            panel.box(fn(fill : view::View) -> Unit {
+              fill
+              .over(true)
+              .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+                let w = b()
+                match edge {
+                  Bottom => (Some(0.0), Some(w), Some(0.0), Some(0.0))
+                  Top => (Some(0.0), Some(0.0), Some(0.0), Some(w))
+                  Right => (Some(w), Some(0.0), Some(0.0), Some(0.0))
+                  Left => (Some(0.0), Some(0.0), Some(w), Some(0.0))
+                }
+              })
+              .corners(corners)
+              .ground(fn() -> Int64 { t().palette.popover })
+              .points(false)
+            })
+            panel.padding(fn() -> (Double, Double, Double, Double) {
+              let w = b()
+              match edge {
+                Bottom => (0.0, w, 0.0, 0.0)
+                Top => (0.0, 0.0, 0.0, w)
+                Right => (w, 0.0, 0.0, 0.0)
+                Left => (0.0, 0.0, w, 0.0)
+              }
+            })
+            // The handle (`mx-auto mt-4 h-1 w-[100px] rounded-full bg-muted`), at the bottom alone.
+            if edge == Bottom {
+              panel.box(fn(row : view::View) -> Unit {
+                // (`mx-auto`: in the middle of a row across it)
+                row.row(true).lies_along(view::Lies::Middle).shrink(0.0).points(false)
+                row.box(fn(handle : view::View) -> Unit {
+                  handle
+                  .shrink(0.0)
+                  .margin(fn() -> (Double, Double, Double, Double) { (0.0, s().handle_top, 0.0, 0.0) })
+                  .width(fn() -> Option[Double] { Some(s().handle_w) })
+                  .height(fn() -> Option[Double] { Some(s().handle_h) })
+                  .radius(fn() -> Double { s().handle_h / 2.0 })
+                  .ground(fn() -> Int64 { t().palette.muted })
+                  .points(false)
+                })
+              })
+            }
+            shadcn_parts::provide_text_ink(panel, fn() -> Int64 { t().palette.popover_foreground })
+            content(panel)
+            // Dragged anywhere on it (past a small slop, so a press on what it holds is still that press's).
+            // (how much of it shows at its snap point: what a drag's way is a share of)
+            dr.handle(panel, extent_by=fn() -> Double { extent() * snap_now() }, slop=ui::touch_slop())
+            panel.reacts(fn() -> Double { dr.drag_offset() }, fn(o : Double) -> Unit { dragged.set(o) }, at_start=false)
+          },
+          edge=match edge {
+            Top => headless::DrawerEdge::Top
+            Right => headless::DrawerEdge::Right
+            Bottom => headless::DrawerEdge::Bottom
+            Left => headless::DrawerEdge::Left
+          },
+          snap_points=dinfo.snaps,
+          active_snap=dinfo.snap,
+          on_snap=dinfo.set_snap,
+          dismiss_threshold=shadcn_tokens::tokens_now(host).scale.overlays.drawer.close_threshold,
+          velocity_threshold=shadcn_tokens::tokens_now(host).scale.overlays.drawer.fling,
+          // Let go where it was dragged to: from there back to rest (or out, closing) on vaul's curve; where motion is
+          // reduced, back at once (no movement made by itself).
+          on_release=fn(at : Double, _v : Double, _closes : Bool) -> Unit {
+            match panel_ref {
+              Some(p) => if signals::untracked(reduced) { back.put(0.0) } else { back.go_from(p, at, 0.0, spec()) }
+              None => ()
+            }
+            dragged.set(0.0)
+          },
+          description=fn() -> String { info.description.get() },
+          // (the leaf that opened it, taken: one opened otherwise has none, the framework's own)
+          loc=loc,
+        )
+        ()
+      })
+    })
+  })
+}
+
+/// The drawer's header (`flex-col gap-0.5 p-4`): its title and description.
+pub fn drawer_header_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(h : view::View) -> Unit {
+    let s = fn() -> shadcn_tokens::DrawerScale { shadcn_tokens::scale(h).overlays.drawer }
+    h
+    .shrink(0.0)
+    .gap(fn() -> Double { s().header_gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let p = s().pad
+      (p, p, p, p)
+    })
+    content(h)
+  })
+}
+
+/// The drawer's footer (`mt-auto flex-col gap-2 p-4`): at its foot, its buttons one above another as wide as it.
+pub fn drawer_footer_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(f : view::View) -> Unit {
+    let s = fn() -> shadcn_tokens::DrawerScale { shadcn_tokens::scale(f).overlays.drawer }
+    // (`mt-auto`: it takes the room left, its buttons at its foot)
+    f
+    .shrink(0.0)
+    .grow(1.0)
+    .lies_along(view::Lies::End)
+    .gap(fn() -> Double { s().footer_gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let p = s().pad
+      (p, p, p, p)
+    })
+    content(f)
+  })
+}
+
+/// The drawer's title (`text-foreground text-base font-medium`): it names the drawer to a screen reader too.
+pub fn drawer_title_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  let info = dialog_ctx.untracked(parent)
+  let node = shadcn_parts::words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).overlays.drawer.title },
+    fn() -> Int64 { shadcn_tokens::palette(parent).foreground },
+    weight=shadcn_parts::tokens_weight(parent),
+    loc=loc,
+  )
+  tells(node, text, info.title)
+  node.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Heading, label=text())) })
+  node
+}
+
+/// The drawer's description (`text-muted-foreground text-sm`): it describes the drawer to a screen reader too.
+pub fn drawer_description_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  let info = dialog_ctx.untracked(parent)
+  let node = shadcn_parts::words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).overlays.drawer.text },
+    fn() -> Int64 { shadcn_tokens::palette(parent).muted_foreground },
+    loc=loc,
+  )
+  tells(node, text, info.description)
+  node
+}
+
+/// `<Drawer direction={.Right} snap_points={[0.4, 1.0]}>…</Drawer>` (open as `open_by` says, or `default_open`).
+pub fn Drawer(
+  parent : view::View,
+  direction~ : Side = .Bottom,
+  open? : Bool,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  snap_points~ : Array[Double] = [],
+  snap? : Int,
+  snap_by? : () -> Int,
+  on_snap_change~ : (Int) -> Unit = fn(_i : Int) -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let snap_get = match (snap, snap_by) {
+    (_, Some(f)) => Some(f)
+    (Some(i), None) => Some(fn() -> Int { i })
+    (None, None) => None
+  }
+  drawer_node(
+    parent,
+    kids(children),
+    direction=direction,
+    open_by?=shadcn_parts::opt_getter(open, open_by),
+    default_open=default_open,
+    on_open_change=on_open_change,
+    snap_points=snap_points,
+    snap_by?=snap_get,
+    on_snap_change=on_snap_change,
+    loc=loc,
+  )
+}
+
+/// `<DrawerTrigger><Button label="Open" variant={.Outline} /></DrawerTrigger>`, or the shorthand
+/// `<DrawerTrigger label="Open" />` (an outline Button).
+pub fn DrawerTrigger(
+  parent : view::View,
+  as_child~ : Bool = false,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = .Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = .Default,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let name = shadcn_parts::live_getter(label, label_by)
+  drawer_trigger_node(parent, shorthand(children, name, variant_getter(variant, variant_by), size), as_child=as_child || children is None, label=name, loc=loc)
+}
+
+/// `<DrawerClose as_child><Button label="Cancel" variant={.Outline} /></DrawerClose>`, or the shorthand
+/// `<DrawerClose label="Cancel" />` (an outline Button); `on_press` runs before it closes.
+pub fn DrawerClose(
+  parent : view::View,
+  as_child~ : Bool = false,
+  into label~ : view::Live[String] = .Is("Close"),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = .Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let name = shadcn_parts::live_getter(label, label_by)
+  drawer_close_node(parent, shorthand(children, name, variant_getter(variant, variant_by), .Default), as_child=as_child || children is None, on_press=on_press, loc=loc)
+}
+
+/// `<DrawerContent>…</DrawerContent>`
+pub fn DrawerContent(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  drawer_content_node(parent, kids(children), loc=loc)
+  parent
+}
+
+/// `<DrawerHeader>…</DrawerHeader>`
+pub fn DrawerHeader(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  drawer_header_node(parent, kids(children), loc=loc)
+}
+
+/// `<DrawerFooter>…</DrawerFooter>`
+pub fn DrawerFooter(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  drawer_footer_node(parent, kids(children), loc=loc)
+}
+
+/// `<DrawerTitle text="Move Goal" />`
+pub fn DrawerTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  drawer_title_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<DrawerDescription text="Set your daily activity goal." />`
+pub fn DrawerDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  drawer_description_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}

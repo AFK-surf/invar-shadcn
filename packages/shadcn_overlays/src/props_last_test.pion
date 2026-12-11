@@ -1,0 +1,291 @@
+// The props the per-prop round's second run still found untested.
+
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn pl_said(t : ui::Tester, name : String) -> Bool {
+  for s in t.semantics() {
+    if s.label == name && !s.hidden {
+      return true
+    }
+  }
+  false
+}
+
+fn pl_described(t : ui::Tester, d : String) -> Bool {
+  for s in t.semantics() {
+    if s.description == d && !s.hidden {
+      return true
+    }
+  }
+  false
+}
+
+fn pl_has(t : ui::Tester, w : String) -> Bool {
+  shadcn_parts::words_node(t, w).is_some()
+}
+
+fn pl_panels(t : ui::Tester) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.ring.0 == 1.0 && d.radius == 10.0 && d.shadow.0 > 0.0 {
+      out.push(d)
+    }
+  }
+  out
+}
+
+test "a_dropdown_menus_content_takes_its_placement_width_and_name" {
+  let name = signals::signal("Menu one")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Row pad={200.0} gap={400.0}>
+        <DropdownMenu default_open>
+          <DropdownMenuTrigger label="Placed" />
+          <DropdownMenuContent side={.Right} align={.End} side_offset={10.0} align_offset={6.0} min_width={300.0} label_by=>{ name.get() }>
+            <DropdownMenuItem text="One" />
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <DropdownMenu default_open>
+          <DropdownMenuTrigger label="Sized" />
+          <DropdownMenuContent width={200.0}>
+            <DropdownMenuItem text="Two" />
+            <DropdownMenuSub default_open>
+              <DropdownMenuSubTrigger text="More" />
+              <DropdownMenuSubContent label="Sub menu">
+                <DropdownMenuItem text="Deep" />
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1600.0, h=900.0)
+  shadcn_parts::run_ms(t, 300.0)
+  let tr = shadcn_parts::need(t, "Placed")
+  let tr2 = shadcn_parts::need(t, "Sized")
+  let mut placed : Option[view::Drawn] = None
+  let mut sized : Option[view::Drawn] = None
+  for p in pl_panels(t) {
+    if p.x > tr.x && p.x < tr2.x - 10.0 {
+      placed = Some(p)
+    } else if (p.x - tr2.x).abs() < 1.0 {
+      sized = Some(p)
+    }
+  }
+  match placed {
+    Some(p) => {
+      debug_assert(p.w == 300.0, "at least 300: \{p.w}")
+      debug_assert((p.x - (tr.x + tr.w + 10.0)).abs() < 0.01, "right, 10 off: \{p.x - tr.x - tr.w}")
+      debug_assert((p.y + p.h - (tr.y + tr.h - 6.0)).abs() < 0.01 || (p.y + p.h - (tr.y + tr.h + 6.0)).abs() < 0.01, "its end at the trigger's, 6 along: \{p.y + p.h - tr.y - tr.h}")
+    }
+    None => debug_assert(false, "no placed menu\n\{shadcn_parts::dump(t)}")
+  }
+  match sized {
+    Some(p) => debug_assert(p.w == 200.0, "width 200: \{p.w}")
+    None => debug_assert(false, "no sized menu")
+  }
+  debug_assert(pl_said(t, "Menu one") && pl_said(t, "Sub menu"), "the menu's and the submenu's names")
+  name.set("Menu two")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(pl_said(t, "Menu two"), "its name followed")
+  t.dispose()
+}
+
+test "a_context_menus_and_a_menubars_submenus_take_their_props" {
+  let sub = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Col pad={60.0} gap={20.0}>
+        <ContextMenu>
+          <ContextMenuTrigger>
+            <ui::Box width={300.0} height={200.0} />
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuSub open_by=>{ sub.get() }>
+              <ContextMenuSubTrigger text="Followed" />
+              <ContextMenuSubContent label="Followed sub">
+                <ContextMenuItem text="Followed deep" />
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+            <ContextMenuSub open={true}>
+              <ContextMenuSubTrigger text="Given" />
+              <ContextMenuSubContent>
+                <ContextMenuItem text="Given deep" />
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+          </ContextMenuContent>
+        </ContextMenu>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1400.0, h=900.0)
+  t.frame()
+  t.right_click(100.0, 100.0)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(pl_has(t, "Followed deep") && pl_has(t, "Given deep"), "submenus open as given and followed")
+  debug_assert(pl_said(t, "Followed sub"), "a submenu's name")
+  sub.set(false)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(!pl_has(t, "Followed deep") && pl_has(t, "Given deep"), "closed as followed")
+  t.dispose()
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Col pad={60.0} width={600.0}>
+        <Menubar label="App">
+          <MenubarMenu>
+            <MenubarTrigger text="File" />
+            <MenubarContent align={.End} align_offset={6.0}>
+              <MenubarItem text="One" />
+              <MenubarSub default_open>
+                <MenubarSubTrigger text="More" />
+                <MenubarSubContent label="Bar sub">
+                  <MenubarItem text="Deep" />
+                </MenubarSubContent>
+              </MenubarSub>
+            </MenubarContent>
+          </MenubarMenu>
+        </Menubar>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1400.0, h=900.0)
+  t2.frame()
+  t2.click(view::Role::MenuItem, label="File")
+  shadcn_parts::run_ms(t2, 300.0)
+  let tr = shadcn_parts::need(t2, "File", role=view::Role::MenuItem)
+  let ps = pl_panels(t2)
+  debug_assert(ps.length() >= 1, "open")
+  let p = ps[0]
+  // (at its end, not its start: a menu wider than its trigger reaches back past the trigger's start)
+  debug_assert(p.x < tr.x - 10.0, "lined up by its end: \{p.x - tr.x}")
+  debug_assert(pl_said(t2, "Bar sub"), "a submenu's name")
+  t2.dispose()
+}
+
+test "sheets_drawers_and_an_alert_dialog_open_as_given_and_followed" {
+  let open = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <Sheet open_by=>{ open.get() }>
+        <SheetContent>
+          <SheetHeader>
+            <SheetTitle text="Sheet in" />
+          </SheetHeader>
+        </SheetContent>
+      </Sheet>
+      <Drawer open_by=>{ open.get() }>
+        <DrawerContent>
+          <DrawerHeader>
+            <DrawerTitle text="Drawer in" />
+          </DrawerHeader>
+        </DrawerContent>
+      </Drawer>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1280.0, h=900.0)
+  shadcn_parts::run_ms(t, 700.0)
+  debug_assert(pl_has(t, "Sheet in") && pl_has(t, "Drawer in"), "open as followed")
+  open.set(false)
+  shadcn_parts::run_ms(t, 700.0)
+  debug_assert(!pl_has(t, "Sheet in") && !pl_has(t, "Drawer in"), "closed as followed")
+  t.dispose()
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <AlertDialog open={true}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle text="Alert in" />
+          </AlertDialogHeader>
+        </AlertDialogContent>
+      </AlertDialog>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1280.0, h=900.0)
+  shadcn_parts::run_ms(t2, 300.0)
+  debug_assert(pl_has(t2, "Alert in"), "an alert open as given")
+  t2.dispose()
+}
+
+test "a_palettes_and_its_dialogs_given_words_and_a_comboboxs_value_placeholder" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Col pad={40.0} width={480.0} gap={16.0}>
+        <Command label="Given palette">
+          <CommandInput />
+          <CommandList>
+            <CommandItem text="One" />
+          </CommandList>
+        </Command>
+        <Combobox>
+          <ComboboxValue placeholder="Pick one" />
+        </Combobox>
+      </ui::Col>
+      <CommandDialog title="Given title" description="Given about." open={true}>
+        <Command>
+          <CommandInput />
+          <CommandList>
+            <CommandItem text="Two" />
+          </CommandList>
+        </Command>
+      </CommandDialog>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1280.0, h=900.0)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(pl_said(t, "Given title") && pl_described(t, "Given about."), "its dialog's title and description given")
+  debug_assert(pl_has(t, "Pick one"), "a value's placeholder while nothing is chosen")
+  t.dispose()
+}
+
+test "a_palettes_label_given" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={40.0} width={480.0}>
+        <Command label="Given palette">
+          <CommandInput />
+          <CommandList>
+            <CommandItem text="One" />
+          </CommandList>
+        </Command>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.frame()
+  debug_assert(pl_said(t, "Given palette"), "a palette's label given")
+  t.dispose()
+}
+
+test "the_tooltip_providers_skip_delay_is_taken" {
+  // `delay_duration` 500 and `skip_delay_duration` 1000: half a second after one closes, the next shows at once (the
+  // default skip, 300, would have it wait).
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <TooltipProvider delay_duration={500.0} skip_delay_duration={1000.0}>
+        <ui::Row pad={200.0} gap={100.0}>
+          <Tooltip>
+            <TooltipTrigger label="First" />
+            <TooltipContent text="Tip first" />
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger label="Second" />
+            <TooltipContent text="Tip second" />
+          </Tooltip>
+        </ui::Row>
+      </TooltipProvider>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1280.0, h=900.0)
+  t.frame()
+  let over = fn(n : String) -> Unit {
+    let b = shadcn_parts::need(t, n)
+    t.move_to(b.x + b.w / 2.0, b.y + b.h / 2.0)
+  }
+  over("First")
+  shadcn_parts::run_ms(t, 700.0)
+  debug_assert(pl_has(t, "Tip first"), "shown after its delay")
+  t.move_to(4.0, 4.0)
+  shadcn_parts::run_ms(t, 500.0)
+  over("Second")
+  shadcn_parts::run_ms(t, 60.0)
+  debug_assert(pl_has(t, "Tip second"), "within the skip delay: at once")
+  t.dispose()
+}

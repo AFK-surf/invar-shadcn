@@ -1,0 +1,343 @@
+// Sheet: shadcn/ui's `<Sheet>` and its parts (`SheetTrigger`, `SheetClose`, `SheetContent`, `SheetHeader`,
+// `SheetFooter`, `SheetTitle`, `SheetDescription`). A panel on a side of the window over the dialog's overlay: on the
+// right (or left) the window's full height, 3/4 of its width and 384 points at most, on the top (or bottom) its full
+// width and as tall as what it holds; a hairline on its inner side, a large shadow, its ✕ at the top right. It fades and
+// slides 40 points in from its side over 200 ms (`ease-in-out`), the overlay fading in 100 ms (a fade alone where motion
+// is reduced). Modal while open (`headless::drawer` docked to that side): the focus goes in and back to its trigger,
+// Escape and a press on the overlay close it.
+
+import "headless"
+import "lucide"
+import "motion"
+import "paint"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// A sheet in `parent`, open as `open_by` says (controlled, `on_open_change` told) or as it keeps itself (from
+/// `default_open`); its parts find it by the tree, as a dialog's do.
+pub fn sheet_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  dialog_node(parent, content, open_by?=open_by, default_open=default_open, on_open_change=on_open_change, loc=loc)
+}
+
+/// What opens the nearest sheet (`<SheetTrigger asChild>`): as a dialog's trigger.
+pub fn sheet_trigger_node(parent : view::View, content : (view::View) -> Unit, as_child~ : Bool = false, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  dialog_trigger_node(parent, content, as_child~, label~, loc~)
+}
+
+/// What closes the nearest sheet (`<SheetClose asChild>`), `on_press` run first.
+pub fn sheet_close_node(parent : view::View, content : (view::View) -> Unit, as_child~ : Bool = false, on_press~ : () -> Unit = fn() -> Unit { () }, loc~ : String = "") -> view::View {
+  dialog_close_node(parent, content, as_child~, on_press~, loc~)
+}
+
+/// How far in `v` is, 0 to 1, over `ms` each way on `ease`: in as it is made, out as it leaves.
+fn eased_presence(v : view::View, ms : () -> Double, ease : (Double) -> Double) -> () -> Double {
+  let way = motion::NodeWay::new(0.0)
+  let spec = fn() -> motion::Spec { motion::tween_to(duration=ms(), ease=ease) }
+  way.go(v, 1.0, signals::untracked(spec))
+  v.reacts(fn() -> Bool { v.leaving() }, fn(gone : Bool) -> Unit { way.go(v, if gone { 0.0 } else { 1.0 }, spec()) }, at_start=false)
+  fn() -> Double {
+    let k = way.shown(v)
+    if k < 0.0 {
+      0.0
+    } else if k > 1.0 {
+      1.0
+    } else {
+      k
+    }
+  }
+}
+
+/// Where a sheet on `side` is drawn `k` of the way in: `slide` points out toward its side at 0.
+fn sheet_slide(side : Side, slide : Double, k : Double) -> (Double, Double) {
+  let d = slide * (1.0 - k)
+  match side {
+    Side::Top => (0.0, -d)
+    Side::Right => (d, 0.0)
+    Side::Bottom => (0.0, d)
+    Side::Left => (-d, 0.0)
+  }
+}
+
+/// The overlay and the panel of the nearest sheet on `side`, made while it is open (and its way out): `content` (a
+/// header, a body, a footer) 16 points apart, the ✕ at its top right unless `show_close_button` is false.
+pub fn sheet_content_node(parent : view::View, content : (view::View) -> Unit, side~ : Side = Side::Right, show_close_button~ : Bool = true, loc~ : String = "") -> Unit {
+  let info = dialog_ctx.untracked(parent)
+  shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
+    dialog_ctx.provide_is(layer, info)
+    let ms = shadcn_tokens::tokens_now(layer).scale.overlays.sheet.ms
+    // (the panel's way sets how long it is kept on its way out; the overlay's own is shorter)
+    shadcn_parts::overlay_show(layer, info.open, ms, fn(host : view::View, _shown : () -> Double) -> Unit {
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(host) }
+      let s = fn() -> shadcn_tokens::SheetScale { t().scale.overlays.sheet }
+      let d = fn() -> shadcn_tokens::DialogScale { t().scale.overlays.dialog }
+      let shown = eased_presence(host, fn() -> Double { s().ms }, shadcn_tokens::ease_tailwind)
+      let scrim_shown = eased_presence(host, fn() -> Double { s().overlay_ms }, shadcn_tokens::ease_css)
+      host.over(true).points(fn() -> Bool { !host.leaving() })
+      // The overlay: the dialog's `bg-black/10 backdrop-blur-xs`.
+      host.box(fn(scrim : view::View) -> Unit {
+        scrim
+        .over(true)
+        .scrim_under()
+        .glass(fn() -> Option[paint::Glass] {
+          let k = scrim_shown()
+          let o = d()
+          Some(paint::Glass::frosted(blur=o.overlay_blur, tint=shadcn_tokens::alpha(o.overlay_ink, o.overlay_alpha), solid=shadcn_tokens::alpha(o.overlay_ink, o.overlay_alpha), strength=k))
+        })
+      })
+      let across = side == Side::Right || side == Side::Left
+      host.box(fn(stage : view::View) -> Unit {
+        stage
+        .over(true)
+        .points(false)
+        .row(across)
+        .lies_along(if side == Side::Right || side == Side::Bottom { view::Lies::End } else { view::Lies::Start })
+        headless::drawer(
+          stage,
+          fn() -> String { info.title.get() },
+          info.open,
+          fn() -> Unit { (info.set_open)(false) },
+          fn(panel : view::View, _dr : headless::Drawer) -> Unit {
+            // (what its trigger controls, while it is made)
+            told_panel(panel, info.panel)
+            let reduced = fn() -> Bool { t().reduced_motion }
+            if across {
+              panel.width_share(fn() -> Double { s().share }).max_width(fn() -> Option[Double] { Some(s().max_w) }).fills_across(true)
+            } else {
+              panel.fills_across(true)
+            }
+            panel
+            .shrink(0.0)
+            .gap(fn() -> Double { s().gap })
+            .ink(fn() -> Int64 { t().palette.popover_foreground })
+            // `shadow-lg`, its larger layer (one shadow a node).
+            .shadow(fn() -> (Double, Double, Int64) {
+              let k = s().shadow[0]
+              (k.sigma, k.dy, k.ink)
+            })
+            .shadow_outside(true)
+            .group_alpha(shown)
+            .offset(fn() -> (Double, Double) { if reduced() { (0.0, 0.0) } else { sheet_slide(side, s().slide, shown()) } })
+            // `bg-clip-padding`: the ground inside the hairline on its inner side, the hairline over what is under it.
+            let b = fn() -> Double { t().scale.border }
+            panel.box(fn(fill : view::View) -> Unit {
+              fill
+              .over(true)
+              .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+                let w = b()
+                match side {
+                  Side::Right => (Some(w), Some(0.0), Some(0.0), Some(0.0))
+                  Side::Left => (Some(0.0), Some(0.0), Some(w), Some(0.0))
+                  Side::Top => (Some(0.0), Some(0.0), Some(0.0), Some(w))
+                  Side::Bottom => (Some(0.0), Some(w), Some(0.0), Some(0.0))
+                }
+              })
+              .ground(fn() -> Int64 { t().palette.popover })
+              .points(false)
+            })
+            panel.box(fn(line : view::View) -> Unit {
+              line
+              .over(true)
+              .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+                match side {
+                  Side::Right => (Some(0.0), Some(0.0), None, Some(0.0))
+                  Side::Left => (None, Some(0.0), Some(0.0), Some(0.0))
+                  Side::Top => (Some(0.0), None, Some(0.0), Some(0.0))
+                  Side::Bottom => (Some(0.0), Some(0.0), Some(0.0), None)
+                }
+              })
+              .width(fn() -> Option[Double] { if across { Some(b()) } else { None } })
+              .height(fn() -> Option[Double] { if across { None } else { Some(b()) } })
+              .ground(fn() -> Int64 { t().palette.border })
+              .points(false)
+            })
+            // (the inner side's hairline is inside the box: what it holds starts after it)
+            panel.padding(fn() -> (Double, Double, Double, Double) {
+              let w = b()
+              match side {
+                Side::Right => (w, 0.0, 0.0, 0.0)
+                Side::Left => (0.0, 0.0, w, 0.0)
+                Side::Top => (0.0, 0.0, 0.0, w)
+                Side::Bottom => (0.0, w, 0.0, 0.0)
+              }
+            })
+            shadcn_parts::provide_text_ink(panel, fn() -> Int64 { t().palette.popover_foreground })
+            content(panel)
+            if show_close_button {
+              panel.box(fn(corner : view::View) -> Unit {
+                corner
+                .over(true, edges=(None, Some(0.0), Some(0.0), None))
+                .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+                  let k = s().close_inset
+                  (None, Some(k), Some(k), None)
+                })
+                shadcn_actions::button_node(corner, fn() -> String { "Close" }, fn() -> Unit { (info.set_open)(false) }, variant=fn() -> shadcn_actions::ButtonVariant {
+                  shadcn_actions::ButtonVariant::Ghost
+                }, size=shadcn_actions::ButtonSize::IconSm, content=fn(c : view::View) -> Unit {
+                  lucide::X(c)
+                  ()
+                })
+              })
+            }
+          },
+          edge=match side {
+            Side::Top => headless::DrawerEdge::Top
+            Side::Right => headless::DrawerEdge::Right
+            Side::Bottom => headless::DrawerEdge::Bottom
+            Side::Left => headless::DrawerEdge::Left
+          },
+          description=fn() -> String { info.description.get() },
+          // (the leaf that opened it, taken: one opened otherwise has none, the framework's own)
+          loc=loc,
+        )
+        ()
+      })
+    })
+  })
+}
+
+/// The sheet's header (`flex-col gap-0.5 p-4`): its title and description.
+pub fn sheet_header_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(h : view::View) -> Unit {
+    let s = fn() -> shadcn_tokens::SheetScale { shadcn_tokens::scale(h).overlays.sheet }
+    h
+    .shrink(0.0)
+    .gap(fn() -> Double { s().header_gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let p = s().pad
+      (p, p, p, p)
+    })
+    content(h)
+  })
+}
+
+/// The sheet's footer (`mt-auto flex-col gap-2 p-4`): at its foot, its buttons one above another as wide as it.
+pub fn sheet_footer_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(f : view::View) -> Unit {
+    let s = fn() -> shadcn_tokens::SheetScale { shadcn_tokens::scale(f).overlays.sheet }
+    // (`mt-auto`: it takes the room left, its buttons at its foot)
+    f
+    .shrink(0.0)
+    .grow(1.0)
+    .lies_along(view::Lies::End)
+    .gap(fn() -> Double { s().footer_gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let p = s().pad
+      (p, p, p, p)
+    })
+    content(f)
+  })
+}
+
+/// The sheet's title (`text-foreground text-base font-medium`): it names the sheet to a screen reader too.
+pub fn sheet_title_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  let info = dialog_ctx.untracked(parent)
+  let node = shadcn_parts::words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).overlays.sheet.title },
+    fn() -> Int64 { shadcn_tokens::palette(parent).foreground },
+    weight=shadcn_parts::tokens_weight(parent),
+    loc=loc,
+  )
+  tells(node, text, info.title)
+  node.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Heading, label=text())) })
+  node
+}
+
+/// The sheet's description (`text-muted-foreground text-sm`): it describes the sheet to a screen reader too.
+pub fn sheet_description_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  let info = dialog_ctx.untracked(parent)
+  let node = shadcn_parts::words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).overlays.sheet.text },
+    fn() -> Int64 { shadcn_tokens::palette(parent).muted_foreground },
+    loc=loc,
+  )
+  tells(node, text, info.description)
+  node
+}
+
+/// `<Sheet open_by=>{…} on_open_change={…}>…</Sheet>` (or `default_open`).
+pub fn Sheet(
+  parent : view::View,
+  open? : Bool,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  sheet_node(parent, kids(children), open_by?=shadcn_parts::opt_getter(open, open_by), default_open=default_open, on_open_change=on_open_change, loc=loc)
+}
+
+/// `<SheetTrigger><Button label="Open" variant={.Outline} /></SheetTrigger>`, or the shorthand
+/// `<SheetTrigger label="Open" />` (an outline Button).
+pub fn SheetTrigger(
+  parent : view::View,
+  as_child~ : Bool = false,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = .Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = .Default,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let name = shadcn_parts::live_getter(label, label_by)
+  sheet_trigger_node(parent, shorthand(children, name, variant_getter(variant, variant_by), size), as_child=as_child || children is None, label=name, loc=loc)
+}
+
+/// `<SheetClose as_child><Button label="Cancel" variant={.Outline} /></SheetClose>`, or the shorthand `<SheetClose label="Close" />`
+/// (an outline Button); `on_press` runs before it closes.
+pub fn SheetClose(
+  parent : view::View,
+  as_child~ : Bool = false,
+  into label~ : view::Live[String] = .Is("Close"),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = .Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let name = shadcn_parts::live_getter(label, label_by)
+  sheet_close_node(parent, shorthand(children, name, variant_getter(variant, variant_by), .Default), as_child=as_child || children is None, on_press=on_press, loc=loc)
+}
+
+/// `<SheetContent side={.Left} show_close_button={false}>…</SheetContent>`
+pub fn SheetContent(parent : view::View, side~ : Side = .Right, show_close_button~ : Bool = true, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  sheet_content_node(parent, kids(children), side=side, show_close_button=show_close_button, loc=loc)
+  parent
+}
+
+/// `<SheetHeader>…</SheetHeader>`
+pub fn SheetHeader(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  sheet_header_node(parent, kids(children), loc=loc)
+}
+
+/// `<SheetFooter>…</SheetFooter>`
+pub fn SheetFooter(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  sheet_footer_node(parent, kids(children), loc=loc)
+}
+
+/// `<SheetTitle text="Edit profile" />`
+pub fn SheetTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  sheet_title_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<SheetDescription text="Make changes to your profile here." />`
+pub fn SheetDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  sheet_description_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}

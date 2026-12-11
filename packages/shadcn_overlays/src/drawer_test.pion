@@ -1,0 +1,305 @@
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn drawer_app(root : view::View, dark : Bool, side : Side, said : signals::Ref[Array[String]], snaps~ : Array[Double] = [], snapped~ : signals::Ref[Array[Int]] = ui::ref_new([]), reduced~ : Bool = false) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} reduced_motion={reduced} ground>
+    <ui::Col pad={24.0} gap={12.0}>
+      <shadcn_actions::Button label="Before" variant={.Outline} />
+      <Drawer direction={side} snap_points={snaps} on_snap_change={fn(i : Int) -> Unit { snapped.v.push(i) }} on_open_change={fn(o : Bool) -> Unit { said.v.push(if o { "open" } else { "closed" }) }}>
+        <DrawerTrigger label="Open" />
+        <DrawerContent>
+          <DrawerHeader>
+            <DrawerTitle text="Move Goal" />
+            <DrawerDescription text="Set your daily activity goal." />
+          </DrawerHeader>
+          <DrawerFooter>
+            <shadcn_actions::Button label="Submit" full />
+            <DrawerClose label="Cancel" />
+          </DrawerFooter>
+        </DrawerContent>
+      </Drawer>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+/// The drawer's panel: the popover ground with corners round on one side alone.
+fn corners_of(d : view::Drawn) -> (Double, Double, Double, Double) {
+  match d.corners {
+    Some(c) => c
+    None => (d.radius, d.radius, d.radius, d.radius)
+  }
+}
+
+fn drawer_panel(t : ui::Tester) -> Option[view::Drawn] {
+  let tk = [shadcn_tokens::ShadcnTokens::new().palette.popover, shadcn_tokens::ShadcnTokens::new(mode=.Dark).palette.popover]
+  for d in t.drawn() {
+    let (a, b, c, e) = corners_of(d)
+    let mut round = 0
+    for x in [a, b, c, e] {
+      if x > 0.0 {
+        round = round + 1
+      }
+    }
+    if tk.contains(d.ground) && round == 2 && d.w > 100.0 && d.h > 50.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+fn need_drawer(t : ui::Tester) -> view::Drawn {
+  match drawer_panel(t) {
+    Some(p) => p
+    None => {
+      debug_assert(false, "no drawer\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+fn open_drawer(t : ui::Tester) -> view::Drawn {
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 700.0)
+  need_drawer(t)
+}
+
+fn side_name(side : Side) -> String {
+  match side {
+    Right => "right"
+    Left => "left"
+    Top => "top"
+    Bottom => "bottom"
+  }
+}
+
+test "drawer_sits_at_each_edge_with_its_corners_and_handle" {
+  for dark in [false, true] {
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    for side in [Side::Bottom, Side::Top, Side::Right, Side::Left] {
+      let said : signals::Ref[Array[String]] = ui::ref_new([])
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit { drawer_app(root, dark, side, said) }, w=1024.0, h=768.0)
+      let p = open_drawer(t)
+      let what = "\{side_name(side)} dark=\{dark}"
+      let (tl, tr, br, bl) = corners_of(p)
+      match side {
+        Bottom => debug_assert(p.w == 1024.0 && p.y + p.h == 768.0 && p.h < 400.0 && tl == 14.0 && tr == 14.0 && br == 0.0 && bl == 0.0, "bottom: across, as tall as it holds, rounded-t-xl: \{p.y} \{p.h} \{tl} \{tr} \{br} \{bl}")
+        Top => debug_assert(p.w == 1024.0 && p.y == 0.0 && p.h < 400.0 && tl == 0.0 && br == 14.0 && bl == 14.0, "top: rounded-b-xl: \{p.y} \{p.h}")
+        Right => debug_assert(p.w == 384.0 && p.h == 768.0 && p.x == 640.0 && tl == 14.0 && bl == 14.0 && tr == 0.0, "right: h-full w-3/4 sm:max-w-sm rounded-l-xl: \{p.x} \{p.w}")
+        Left => debug_assert(p.w == 384.0 && p.h == 768.0 && p.x == 0.0 && tr == 14.0 && br == 14.0 && tl == 0.0, "left: rounded-r-xl: \{p.x} \{p.w}")
+      }
+      // The handle at the bottom alone: 100 by 4, muted, 16 under its top.
+      let mut handle : Option[view::Drawn] = None
+      for d in t.drawn() {
+        if d.w == 100.0 && d.h == 4.0 && d.ground == tk.palette.muted {
+          handle = Some(d)
+        }
+      }
+      if side == Bottom {
+        match handle {
+          Some(h) => debug_assert(h.y == p.y + 1.0 + 16.0 && h.x + 50.0 == p.x + p.w / 2.0 && h.radius == 2.0, "mt-4 mx-auto rounded-full: \{h.y - p.y} \{h.x}")
+          None => debug_assert(false, "no handle \{what}")
+        }
+      } else {
+        debug_assert(handle.is_none(), "a handle at the bottom alone \{what}")
+      }
+      let title = match shadcn_parts::words_node(t, "Move Goal") {
+        Some(w) => w
+        None => {
+          debug_assert(false, "no title")
+          p
+        }
+      }
+      let top_in = if side == Bottom { 1.0 + 16.0 + 4.0 } else { 0.0 }
+      let x_in = if side == Right { 1.0 } else { 0.0 }
+      debug_assert(title.y == p.y + top_in + 16.0 && title.x == p.x + x_in + 16.0 && title.h == 24.0 && title.ink == tk.palette.foreground, "p-4 text-base: \{title.x - p.x},\{title.y - p.y} \{what}")
+      match shadcn_parts::words_node(t, "Set your daily activity goal.") {
+        Some(d) => debug_assert(d.y == title.y + 26.0 && d.ink == tk.palette.muted_foreground, "gap-0.5 muted \{what}")
+        None => debug_assert(false, "no description")
+      }
+      let submit = shadcn_parts::need(t, "Submit")
+      let cancel = shadcn_parts::need(t, "Cancel")
+      debug_assert(cancel.y == submit.y + submit.h + 8.0 && cancel.w == submit.w && cancel.y + cancel.h == p.y + p.h - (if side == Top { 1.0 } else { 0.0 }) - 16.0, "the footer at its foot, gap-2 p-4: \{p.y + p.h - cancel.y - cancel.h} \{what}")
+      shadcn_parts::assert_craft(t, "drawer \{what}")
+      t.dispose()
+    }
+  }
+}
+
+test "drawer_closes_by_escape_overlay_and_close" {
+  let said : signals::Ref[Array[String]] = ui::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { drawer_app(root, false, .Bottom, said) }, w=1024.0, h=768.0)
+  debug_assert(drawer_panel(t).is_none(), "closed at first")
+  debug_assert(open_drawer(t).w > 0.0, "it opens again")
+  debug_assert(t.drawn_by_name("Move Goal", role=view::Role::Dialog).is_some(), "a dialog named by its title")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 700.0)
+  debug_assert(drawer_panel(t).is_none(), "Escape closes it")
+  debug_assert(focused_label(t) == "Open", "the focus back on the trigger: \{focused_label(t)}")
+  debug_assert(open_drawer(t).w > 0.0, "it opens again")
+  t.tap(500.0, 100.0)
+  shadcn_parts::run_ms(t, 700.0)
+  debug_assert(drawer_panel(t).is_none(), "a press on the overlay closes it")
+  debug_assert(open_drawer(t).w > 0.0, "it opens again")
+  t.click(view::Role::Button, label="Cancel")
+  shadcn_parts::run_ms(t, 700.0)
+  debug_assert(drawer_panel(t).is_none(), "DrawerClose closes it")
+  debug_assert(said_all(said.v) == "open,closed,open,closed,open,closed,", "told: \{said_all(said.v)}")
+  t.dispose()
+}
+
+test "drawer_follows_a_drag_and_closes_past_a_quarter" {
+  for side in [Side::Bottom, Side::Right] {
+    let said : signals::Ref[Array[String]] = ui::ref_new([])
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { drawer_app(root, false, side, said) }, w=1024.0, h=768.0)
+    let p = open_drawer(t)
+    let what = side_name(side)
+    let ext = if side == Bottom { p.h } else { p.w }
+    // From its title's place, slowly, 1/5 of it toward its edge: it follows the finger, then goes back.
+    let (x0, y0) = (p.x + 30.0, p.y + 40.0)
+    let step = fn(k : Double) -> (Double, Double) { if side == Bottom { (x0, y0 + k) } else { (x0 + k, y0) } }
+    t.press_at(x0, y0)
+    let n = 20
+    for i in 1..=n {
+      let (x, y) = step(ext * 0.2 * i.to_double() / n.to_double())
+      t.hold_move(x, y)
+      // (slowly: a finger resting between moves)
+      shadcn_parts::run_ms(t, 40.0)
+    }
+    let mid = need_drawer(t)
+    let moved = if side == Bottom { mid.y - p.y } else { mid.x - p.x }
+    debug_assert((moved - ext * 0.2).abs() < 2.0, "it follows the finger: \{moved} of \{ext * 0.2} \{what}")
+    let (xe, ye) = step(ext * 0.2)
+    t.release(xe, ye)
+    shadcn_parts::run_ms(t, 700.0)
+    let back = need_drawer(t)
+    debug_assert(back.x == p.x && back.y == p.y, "a fifth of the way: back to rest \{back.x},\{back.y} \{what}")
+    // A third of the way, slowly: it closes.
+    t.press_at(x0, y0)
+    for i in 1..=n {
+      let (x, y) = step(ext * 0.34 * i.to_double() / n.to_double())
+      t.hold_move(x, y)
+      shadcn_parts::run_ms(t, 40.0)
+    }
+    let (xc, yc) = step(ext * 0.34)
+    t.release(xc, yc)
+    shadcn_parts::run_ms(t, 700.0)
+    debug_assert(drawer_panel(t).is_none(), "past a quarter: it closes \{what}")
+    debug_assert(said_all(said.v) == "open,closed,", "told: \{said_all(said.v)} \{what}")
+    t.dispose()
+  }
+}
+
+test "drawer_flung_closes" {
+  let said : signals::Ref[Array[String]] = ui::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { drawer_app(root, false, .Bottom, said) }, w=1024.0, h=768.0)
+  let p = open_drawer(t)
+  // 60 points in 4 quick moves: far faster than 400 a second, though not a quarter of the way.
+  t.drag(p.x + 30.0, p.y + 40.0, p.x + 30.0, p.y + 100.0, steps=4)
+  shadcn_parts::run_ms(t, 700.0)
+  debug_assert(drawer_panel(t).is_none(), "a fling closes it")
+  t.dispose()
+}
+
+test "drawer_rests_at_its_snap_points" {
+  let said : signals::Ref[Array[String]] = ui::ref_new([])
+  let snapped : signals::Ref[Array[Int]] = ui::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { drawer_app(root, false, .Bottom, said, snaps=[0.5, 1.0], snapped=snapped) }, w=1024.0, h=768.0)
+  let p = open_drawer(t)
+  // At the first snap point: half of it showing.
+  debug_assert((768.0 - p.y - p.h / 2.0).abs() < 0.5, "half of it showing: \{768.0 - p.y} of \{p.h}")
+  // Dragged up, slowly, past the middle of the way to the next: it rests there, fully showing.
+  let (x0, y0) = (p.x + 30.0, p.y + 40.0)
+  t.press_at(x0, y0)
+  for i in 1..=20 {
+    t.hold_move(x0, y0 - p.h * 0.4 * i.to_double() / 20.0)
+    shadcn_parts::run_ms(t, 40.0)
+  }
+  t.release(x0, y0 - p.h * 0.4)
+  shadcn_parts::run_ms(t, 700.0)
+  let full = need_drawer(t)
+  debug_assert(full.y + full.h == 768.0 && (full.y - (768.0 - p.h)).abs() < 0.5 && snapped.v == [1], "at the second snap point: \{full.y} \{snapped.v.length()}")
+  t.dispose()
+}
+
+test "drawer_parts_mount_and_unmount_in_a_show" {
+  let on = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Show when=>{ on.get() } at_once>
+        <Drawer default_open>
+          <DrawerTrigger label="Open" />
+          <DrawerContent>
+            <DrawerHeader>
+              <DrawerTitle text="Title" />
+              <DrawerDescription text="Words" />
+            </DrawerHeader>
+            <DrawerFooter>
+              <DrawerClose label="Cancel" />
+            </DrawerFooter>
+          </DrawerContent>
+        </Drawer>
+      </ui::Show>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  shadcn_parts::run_ms(t, 700.0)
+  debug_assert(drawer_panel(t).is_some(), "mounted open")
+  on.set(false)
+  shadcn_parts::run_ms(t, 700.0)
+  debug_assert(drawer_panel(t).is_none(), "gone with its show")
+  on.set(true)
+  shadcn_parts::run_ms(t, 700.0)
+  debug_assert(drawer_panel(t).is_some(), "back")
+  t.dispose()
+}
+
+test "drawer_is_three_quarters_of_a_narrow_window" {
+  let said : signals::Ref[Array[String]] = ui::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { drawer_app(root, false, .Left, said) }, w=480.0, h=640.0)
+  let p = open_drawer(t)
+  debug_assert(p.w == 360.0 && p.x == 0.0, "w-3/4 under sm:max-w-sm: \{p.x} \{p.w}")
+  t.dispose()
+}
+
+test "drawer_flung_a_little_way_closes" {
+  // A right drawer (384 across) flung 60 points in four quick moves: a sixth of the way, far faster than 400 a
+  // second: the fling, not the distance, closes it.
+  let said : signals::Ref[Array[String]] = ui::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { drawer_app(root, false, .Right, said) }, w=1024.0, h=768.0)
+  let p = open_drawer(t)
+  t.drag(p.x + 40.0, p.y + 40.0, p.x + 100.0, p.y + 40.0, steps=4)
+  shadcn_parts::run_ms(t, 700.0)
+  debug_assert(drawer_panel(t).is_none(), "a fling closes it")
+  t.dispose()
+}
+
+test "drawer_let_go_short_of_closing_is_back_at_once_where_motion_is_reduced" {
+  // Reduced motion: nothing moves by itself; let go a fifth of the way, it is at rest again the next frame (it eases
+  // back over vaul's 500 ms otherwise).
+  for reduced in [false, true] {
+    let said : signals::Ref[Array[String]] = ui::ref_new([])
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { drawer_app(root, false, Side::Bottom, said, reduced~) }, w=1024.0, h=768.0)
+    let p = open_drawer(t)
+    let (x0, y0) = (p.x + 30.0, p.y + 40.0)
+    t.press_at(x0, y0)
+    for i in 1..=20 {
+      t.hold_move(x0, y0 + p.h * 0.2 * i.to_double() / 20.0)
+      shadcn_parts::run_ms(t, 40.0)
+    }
+    t.release(x0, y0 + p.h * 0.2)
+    t.frame(ms=16.0)
+    t.frame(ms=16.0)
+    let now = need_drawer(t)
+    if reduced {
+      debug_assert(now.y == p.y, "reduced: at rest at once: \{now.y - p.y}")
+    } else {
+      debug_assert(now.y > p.y + 1.0, "it eases back: \{now.y - p.y}")
+    }
+    shadcn_parts::run_ms(t, 700.0)
+    debug_assert(need_drawer(t).y == p.y, "at rest")
+    t.dispose()
+  }
+}

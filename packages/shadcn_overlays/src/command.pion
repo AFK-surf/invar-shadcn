@@ -1,0 +1,632 @@
+// Command: shadcn/ui's `<Command>` (cmdk) and its parts (`CommandInput`, `CommandList`, `CommandEmpty`,
+// `CommandGroup`, `CommandItem`, `CommandShortcut`, `CommandSeparator`, `CommandDialog`). A palette on the popover
+// ground (`rounded-xl p-1`): a search field over a list of choices in groups under muted headings, separated by rules.
+// What is written filters and orders the choices as cmdk does (`headless::cmdk_filter`: the best match first, each
+// group by its best, the rules hidden while searching), the empty part shown where none is left; the keys stay in the
+// field, ↓ ↑ move the highlighted choice (the disabled ones passed by), Enter chooses it, and the pointer coming onto
+// one highlights it (`headless::combobox`). Each part is made where it is written; a choice says itself to the palette
+// (`shadcn_parts::Registry`, kept while it is there), and what the search leaves is read in the tree's order. Choices
+// keep the order written: cmdk's ordering by score waits on a flex order in Invar (docs/parity/overlays.md).
+
+import "headless"
+import "lucide"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// A choice of a palette, as its item says it: its key, what is searched (`value`, its words by default), its
+/// keywords, its group's heading, whether it can be chosen, what choosing it does, and what it draws.
+struct CommandChoice {
+  id : Int
+  value : String
+  keywords : Array[String]
+  group : String
+  disabled : () -> Bool
+  checked : () -> Bool
+  on_select : (String) -> Unit
+  content : (view::View) -> Unit
+}
+
+/// What a palette's parts read of it.
+struct CommandInfo {
+  query : signals::Signal[String]
+  choices : shadcn_parts::Registry[CommandChoice]
+  selected : signals::Signal[Option[Int]]
+  next : signals::Ref[Int]
+  should_filter : Bool
+  loops : Bool
+  label : () -> String
+  combo : signals::Ref[Option[headless::Combobox[Int]]]
+  /// Chooses the highlighted choice (Enter in the field).
+  choose : signals::Ref[() -> Unit]
+  in_dialog : Bool
+}
+
+let command_ctx : ui::Context[Option[CommandInfo]] = ui::Context::new(fn() -> Option[CommandInfo] { None })
+
+/// The group a choice is in (none: none), what its choices say themselves to.
+let command_group_ctx : ui::Context[Option[(String, shadcn_parts::Registry[Int])]] = ui::Context::new(fn() -> Option[(String, shadcn_parts::Registry[Int])] {
+  None
+})
+
+/// Whether the choice a part is in is highlighted now.
+let command_lit_ctx : ui::Context[() -> Bool] = ui::Context::new(fn() -> () -> Bool { fn() -> Bool { false } })
+
+/// Whether a palette is made in a dialog (a CommandDialog's): its choices `rounded-lg`.
+let command_dialog_ctx : ui::Context[Bool] = ui::Context::new(fn() -> Bool { false })
+
+/// The rows the search leaves now, cmdk's (`headless::cmdk_filter`, its choices in the tree's order): the best match
+/// first, each group by its best; every choice in the order written where nothing is written or the palette does not
+/// filter.
+fn command_rows(info : CommandInfo) -> Array[headless::CmdkEntry[Int]] {
+  let items : Array[headless::CmdkItem[Int]] = []
+  for c in info.choices.in_order() {
+    items.push(headless::cmdk_item(c.id, c.value, keywords=c.keywords, group=c.group, disabled=(c.disabled)()))
+  }
+  headless::cmdk_filter(items, if info.should_filter { info.query.get() } else { "" })
+}
+
+/// The choices left, in the order cmdk shows them (what the keys go along).
+fn shown_keys(info : CommandInfo) -> Array[Int] {
+  headless::cmdk_keys(command_rows(info))
+}
+
+fn shown_choices(info : CommandInfo) -> Array[CommandChoice] {
+  let keys = shown_keys(info)
+  let out : Array[CommandChoice] = []
+  for c in info.choices.in_order() {
+    if keys.contains(c.id) {
+      out.push(c)
+    }
+  }
+  out
+}
+
+fn is_shown(info : CommandInfo, id : Int) -> Bool {
+  shown_keys(info).contains(id)
+}
+
+/// Where a choice is laid out among those left (its flex order, `View::order`: its place in cmdk's rows), and where a
+/// group is (its heading's place).
+fn command_place(info : CommandInfo, id : Int) -> Int {
+  let keys = shown_keys(info)
+  for i in 0..<keys.length() {
+    if keys[i] == id {
+      return i
+    }
+  }
+  keys.length()
+}
+
+fn command_group_place(info : CommandInfo, name : String) -> Int {
+  let rows = command_rows(info)
+  for i in 0..<rows.length() {
+    match rows[i] {
+      Heading(n) if n == name => return i
+      _ => ()
+    }
+  }
+  rows.length()
+}
+
+/// A palette in `parent`, called `label` (what a screen reader says it is): its parts made by `content`. `should_filter`
+/// false keeps every choice in the order written whatever is written (cmdk's `shouldFilter`); `loop`: ↓ past the
+/// last comes to the first.
+pub fn command_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  label~ : () -> String = fn() -> String { "Command Palette" },
+  should_filter~ : Bool = true,
+  loop~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  let in_dialog = command_dialog_ctx.untracked(parent)
+  parent.box(loc=loc, fn(root : view::View) -> Unit {
+    let info = CommandInfo::{
+      query: signals::signal(""),
+      choices: shadcn_parts::Registry::new(),
+      selected: signals::signal(None),
+      next: signals::ref_new(0),
+      should_filter,
+      loops: loop,
+      label,
+      combo: signals::ref_new(None),
+      choose: signals::ref_new(fn() -> Unit { () }),
+      in_dialog,
+    }
+    command_ctx.provide_is(root, Some(info))
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(root) }
+    let s = fn() -> shadcn_tokens::CommandScale { t().scale.overlays.command }
+    root
+    .shrink(1.0)
+    .min_height(Some(0.0))
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let p = s().pad
+      (p, p, p, p)
+    })
+    .radius(fn() -> Double { t().r(s().radius) })
+    .clips(true)
+    .ground(fn() -> Int64 { t().palette.popover })
+    .ink(fn() -> Int64 { t().palette.popover_foreground })
+    shadcn_parts::provide_text_ink(root, fn() -> Int64 { t().palette.popover_foreground })
+    let keys = fn() -> Array[Int] { shown_keys(info) }
+    let choose = fn(k : Int) -> Unit {
+      for c in info.choices.items() {
+        if c.id == k && !(c.disabled)() {
+          (c.on_select)(c.value)
+        }
+      }
+    }
+    // (what is written changed: the highlight on the first left; cmdk's)
+    root.reacts(fn() -> String { info.query.get() }, fn(_q : String) -> Unit { info.selected.set(None) }, at_start=false)
+    headless::combobox(
+      root,
+      label,
+      keys,
+      fn() -> Option[Int] { info.selected.get() },
+      fn(k : Option[Int]) -> Unit { info.selected.set(k) },
+      choose,
+      fn(_v : view::View, cb : headless::Combobox[Int]) -> Unit {
+        info.combo.v = Some(cb)
+        info.choose.v = fn() -> Unit {
+          match cb.active() {
+            Some(k) => choose(k)
+            None => ()
+          }
+        }
+      },
+      key_disabled=fn(k : Int) -> Bool {
+        let mut off = false
+        for c in info.choices.items() {
+          if c.id == k {
+            off = (c.disabled)()
+          }
+        }
+        off
+      },
+      wraps=loop,
+      field=true,
+      in_node=true,
+    )
+    content(root)
+  })
+}
+
+/// The palette's search field (`p-1 pb-0` round an `h-8 rounded-lg` box on `bg-input/30`, the search icon at its
+/// start at half opacity): what is written filters the list.
+pub fn command_input_node(parent : view::View, placeholder~ : () -> String = fn() -> String { "" }, field? : ui::Field, loc~ : String = "") -> view::View {
+  guard command_ctx.untracked(parent) is Some(info) else { return parent }
+  let field = match field {
+    Some(f) => f
+    None => ui::Field::new()
+  }
+  parent.box(loc=loc, fn(wrap : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(wrap) }
+    let s = fn() -> shadcn_tokens::CommandScale { t().scale.overlays.command }
+    // (what is written, however it is: typed, pasted, set by its caller)
+    wrap.reacts(fn() -> String { field.text() }, fn(q : String) -> Unit { info.query.set(q) })
+    wrap
+    .shrink(0.0)
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let p = s().input_wrap
+      (p, p, p, 0.0)
+    })
+    wrap.box(fn(group : view::View) -> Unit {
+      group
+      .row(true)
+      .lines_up(Some(view::Along::Middle))
+      .height(fn() -> Option[Double] { Some(s().input_h) })
+      .radius(fn() -> Double { t().r(s().input_radius) })
+      .ground(fn() -> Int64 { shadcn_tokens::alpha(t().palette.input, s().input_ground) })
+      .edge(fn() -> (Double, Int64) { (t().scale.border, shadcn_tokens::alpha(t().palette.input, s().input_edge)) })
+      .padding(fn() -> (Double, Double, Double, Double) { (t().scale.border + s().addon_pad, 0.0, t().scale.border, 0.0) })
+      group.box(fn(icon : view::View) -> Unit {
+        icon.shrink(0.0).group_alpha(fn() -> Double { s().icon_alpha })
+        // (`size-4 shrink-0 opacity-50`: a size of its own)
+        lucide::Search(icon, size=signals::untracked(s).icon, color_by=fn() -> Int64 { t().palette.muted_foreground })
+        ()
+      })
+      group.box(fn(w : view::View) -> Unit {
+        w
+        .grow(1.0)
+        .basis(Some(0.0))
+        .shrink(1.0)
+        .min_width(Some(0.0))
+        .clips(true)
+        .padding(fn() -> (Double, Double, Double, Double) { (s().input_pad, 0.0, s().input_pad, 0.0) })
+        let step = fn() -> shadcn_tokens::TextStep { s().text }
+        let typed = ui::field(
+          w,
+          field,
+          placeholder_by=placeholder,
+          max_lines=1,
+          label=signals::untracked(info.label),
+          size_by=fn() -> Double { step().size },
+          line_by=fn() -> Double { step().line },
+          // (Enter in the field chooses the highlighted choice: the field takes the key before the palette does)
+          enter_sends=true,
+          submitted=fn(_q : String) -> Unit { (info.choose.v)() },
+          colors_by=fn() -> (Int64, Int64, Int64) {
+            let p = t().palette
+            (p.foreground, p.muted_foreground, p.foreground)
+          },
+        )
+        typed.presses(true).focusable(true, keys=0)
+      })
+    })
+  })
+}
+
+/// The palette's list (`max-h-72`, scrolling): what `content` makes in it (groups, choices, rules, the empty part).
+pub fn command_list_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  guard command_ctx.untracked(parent) is Some(_info) else { return parent }
+  parent.box(loc=loc, fn(list : view::View) -> Unit {
+    let s = fn() -> shadcn_tokens::CommandScale { shadcn_tokens::scale(list).overlays.command }
+    list.shrink(1.0).min_height(Some(0.0)).max_height(fn() -> Option[Double] { Some(s().list_max_h) })
+    ui::scroll_box(list, content)
+    ()
+  })
+}
+
+/// A choice's row: `gap-2 rounded-sm px-2 py-1.5 text-sm` (`rounded-lg` in a dialog), on `bg-muted` while highlighted,
+/// half its opacity disabled; what it holds, then its check where it is checked and holds no shortcut.
+fn command_row(parent : view::View, info : CommandInfo, c : CommandChoice) -> Unit {
+  guard info.combo.v is Some(cb) else { return }
+  cb.option(
+    parent,
+    fn() -> Int { c.id },
+    fn() -> String { c.value },
+    fn(v : view::View, _o : headless::ComboOption) -> Unit {
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+      let s = fn() -> shadcn_tokens::CommandScale { t().scale.overlays.command }
+      let lit = fn() -> Bool { cb.active() == Some(c.id) }
+      v
+      .row(true)
+      .lines_up(Some(view::Along::Middle))
+      .shrink(0.0)
+      .gap(fn() -> Double { s().item_gap })
+      .padding(fn() -> (Double, Double, Double, Double) {
+        let sc = s()
+        (sc.item_pad_x, sc.item_pad_y, sc.item_pad_x, sc.item_pad_y)
+      })
+      .radius(fn() -> Double { t().r(if info.in_dialog { s().dialog_item_radius } else { s().item_radius }) })
+      .ground(fn() -> Int64 { if lit() { t().palette.muted } else { 0L } })
+      .group_alpha(fn() -> Double { if (c.disabled)() { t().scale.disabled_alpha } else { 1.0 } })
+      // (the pointer coming onto it highlights it, as cmdk's)
+      v.reacts(fn() -> Bool { v.pointed_in() }, fn(on : Bool) -> Unit {
+        if on && !(c.disabled)() {
+          info.selected.set(Some(c.id))
+        }
+      }, at_start=false)
+      let ink = fn() -> Int64 { if lit() { t().palette.foreground } else { t().palette.popover_foreground } }
+      shadcn_parts::provide_text_ink(v, ink)
+      // Its type for words among what it holds (`Span`), and an icon there given no size `size-4`
+      // (`[&_svg:not([class*='size-'])]:size-4`).
+      shadcn_parts::provide_text_style(v, fn() -> shadcn_tokens::TextStep { s().text }, 400)
+      lucide::provide_size(v, fn() -> Double { s().icon })
+      command_lit_ctx.provide_is(v, lit)
+      let shortcuts = shadcn_parts::holds(v, slot_command_shortcut)
+      (c.content)(v)
+      // (its check kept in its place, hidden while unchecked: `opacity-0`)
+      v.show(fn() -> Bool { !shortcuts.any() }, fn(m : view::View) -> Unit {
+        m.group_alpha(fn() -> Double { if (c.checked)() { 1.0 } else { 0.0 } })
+        m.row(true).grow(1.0).lies_along(view::Lies::End).shrink(0.0)
+        // (the item's icon size)
+        lucide::Check(m)
+        ()
+      })
+    },
+  )
+  ()
+}
+
+/// `data-slot="command-shortcut"`: a choice holding one draws no check.
+let slot_command_shortcut : shadcn_parts::SlotName = shadcn_parts::SlotName::slot("command-shortcut")
+
+/// The part shown where the search leaves no choice (`py-6 text-center text-sm`): `content` in it. A palette with no
+/// choices and nothing written shows nothing (cmdk shows it there too).
+pub fn command_empty_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  guard command_ctx.untracked(parent) is Some(info) else { return parent }
+  parent.box(loc=loc, fn(holder : view::View) -> Unit {
+    holder.shrink(0.0)
+    // (only while something is written: as the palette is made its choices say themselves after it, and it would show
+    // for a frame)
+    // (and not while the palette goes out: its choices, going with it, are no longer counted)
+    holder.show(fn() -> Bool { !holder.leaving() && info.query.get().trim() != "" && shown_choices(info).is_empty() }, fn(e : view::View) -> Unit {
+      let s = fn() -> shadcn_tokens::CommandScale { shadcn_tokens::scale(e).overlays.command }
+      e
+      .shrink(0.0)
+      .lines_up(Some(view::Along::Middle))
+      .padding(fn() -> (Double, Double, Double, Double) { (0.0, s().empty_pad_y, 0.0, s().empty_pad_y) })
+      content(e)
+    })
+  })
+}
+
+/// A group of choices under `heading` ("" none), `p-1`, its heading `px-2 py-1.5 text-xs font-medium` muted: shown
+/// while the search leaves one of its choices.
+pub fn command_group_node(parent : view::View, content : (view::View) -> Unit, heading~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  guard command_ctx.untracked(parent) is Some(info) else { return parent }
+  parent.box(loc=loc, fn(g : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(g) }
+    let s = fn() -> shadcn_tokens::CommandScale { t().scale.overlays.command }
+    // (its choices say themselves to it as to the palette: what of them is left decides whether it shows)
+    let mine : shadcn_parts::Registry[Int] = shadcn_parts::Registry::new()
+    command_group_ctx.provide_is(g, Some((signals::untracked(heading), mine)))
+    // (laid out where cmdk shows it: each group by its best match)
+    g.order(fn() -> Int { command_group_place(info, signals::untracked(heading)) })
+    let any = fn() -> Bool {
+      // (nothing written: every group shows, its choices said or still to be; going out with the palette, it stays as
+      // it is: its choices, going too, are no longer counted)
+      if !info.should_filter || info.query.get().trim() == "" || g.leaving() {
+        return true
+      }
+      let ids = mine.items()
+      for c in shown_choices(info) {
+        if ids.contains(c.id) {
+          return true
+        }
+      }
+      false
+    }
+    // Hidden, it takes no room and draws nothing (its choices still there, saying themselves).
+    g
+    .shrink(0.0)
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let p = s().group_pad
+      (p, p, p, p)
+    })
+    .height(fn() -> Option[Double] { if any() { None } else { Some(0.0) } })
+    .clips(true)
+    g.show(fn() -> Bool { any() && heading().length() > 0 }, fn(h : view::View) -> Unit {
+      h
+      .shrink(0.0)
+      .padding(fn() -> (Double, Double, Double, Double) {
+        let sc = s()
+        (sc.heading_pad_x, sc.heading_pad_y, sc.heading_pad_x, sc.heading_pad_y)
+      })
+      shadcn_parts::words(h, heading, fn() -> shadcn_tokens::TextStep { s().heading }, fn() -> Int64 { t().palette.muted_foreground }, weight=shadcn_parts::tokens_weight(h))
+      ()
+    })
+    content(g)
+  })
+}
+
+/// A rule between groups (`bg-border -mx-1 h-px`, across the list's padding), hidden while searching as cmdk's.
+pub fn command_separator_node(parent : view::View, loc~ : String = "") -> view::View {
+  guard command_ctx.untracked(parent) is Some(info) else { return parent }
+  parent.box(loc=loc, fn(holder : view::View) -> Unit {
+    holder.shrink(0.0)
+    holder.show(fn() -> Bool { !info.should_filter || info.query.get().trim() == "" }, fn(l : view::View) -> Unit {
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(l) }
+      l
+      .shrink(0.0)
+      .margin(fn() -> (Double, Double, Double, Double) {
+        let p = t().scale.overlays.command.pad
+        (-p, 0.0, -p, 0.0)
+      })
+      .height(fn() -> Option[Double] { Some(t().scale.border) })
+      .ground(fn() -> Int64 { t().palette.border })
+    })
+  })
+}
+
+/// A choice: `content` drawn in its row, shown while the search leaves it; `value` what is searched and given to
+/// `on_select` as it is chosen (Enter on it highlighted, a press), `keywords` searched too; `disabled` shown faded and
+/// passed by; `checked` its check at its end.
+pub fn command_item_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  value~ : String,
+  keywords~ : Array[String] = [],
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  checked~ : () -> Bool = fn() -> Bool { false },
+  on_select~ : (String) -> Unit = fn(_v : String) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  guard command_ctx.untracked(parent) is Some(info) else { return parent }
+  let id = info.next.v
+  info.next.v = id + 1
+  let group = command_group_ctx.untracked(parent)
+  let c = CommandChoice::{
+    id,
+    value,
+    keywords,
+    group: match group {
+      Some((name, _)) => name
+      None => ""
+    },
+    disabled,
+    checked,
+    on_select,
+    content,
+  }
+  parent.box(loc=loc, fn(holder : view::View) -> Unit {
+    // (laid out where cmdk shows it among those left: the best match first; drawn, read out and gone to by Tab as
+    // written, the keys going in cmdk's order themselves)
+    holder.shrink(0.0).order(fn() -> Int { command_place(info, id) })
+    info.choices.add(holder, c)
+    match group {
+      Some((_, g)) => g.add(holder, id)
+      None => ()
+    }
+    // (going out with the palette, it stays drawn as it was)
+    holder.show(fn() -> Bool { holder.leaving() || is_shown(info, id) }, fn(slot : view::View) -> Unit {
+      slot.shrink(0.0)
+      command_row(slot, info, c)
+    })
+  })
+}
+
+/// A choice's shortcut (`ml-auto text-xs tracking-widest text-muted-foreground`, the words' own while its choice is
+/// highlighted).
+pub fn command_shortcut_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  let lit = command_lit_ctx.untracked(parent)
+  parent.box(loc=loc, fn(sc : view::View) -> Unit {
+    shadcn_parts::mark(sc, slot_command_shortcut)
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(sc) }
+    let s = fn() -> shadcn_tokens::CommandScale { t().scale.overlays.command }
+    sc.grow(1.0).row(true).lies_along(view::Lies::End).shrink(0.0)
+    sc.box(fn(w : view::View) -> Unit {
+      let now = signals::untracked(s)
+      // (the last letter spaced too, as CSS's letter spacing is)
+      w.padding((0.0, 0.0, now.shortcut.size * now.shortcut_tracking, 0.0)).shrink(0.0)
+      let look = { ..shadcn_parts::text_look(now.shortcut, wrap=false), tracking: view::Spacing::Ems(now.shortcut_tracking) }
+      w.words(text, look=look).ink(fn() -> Int64 { if lit() { t().palette.foreground } else { t().palette.muted_foreground } })
+    })
+  })
+}
+
+/// A palette in a dialog (`CommandDialog`): the dialog's overlay and panel, a third of the way down the window, no
+/// padding, `title` and `description` said to a screen reader alone; its ✕ where `show_close_button`.
+pub fn command_dialog_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  title~ : () -> String = fn() -> String { "Command Palette" },
+  description~ : () -> String = fn() -> String { "Search for a command to run..." },
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  show_close_button~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  dialog_node(
+    parent,
+    fn(root : view::View) -> Unit {
+      let info = dialog_ctx.untracked(root)
+      root.reacts(title, fn(s : String) -> Unit { info.title.set(s) })
+      root.reacts(description, fn(s : String) -> Unit { info.description.set(s) })
+      command_dialog_ctx.provide_is(root, true)
+      modal_layer(root, content, show_close_button, headless::DialogKind::Dialog, true, fn(d : shadcn_tokens::DialogScale) -> Double { d.max_w }, loc, palette=true)
+    },
+    open_by?=open_by,
+    default_open=default_open,
+    on_open_change=on_open_change,
+  )
+}
+
+/// `<Command>…</Command>`
+pub fn Command(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is("Command Palette"),
+  label_by? : () -> String,
+  should_filter~ : Bool = true,
+  loop~ : Bool = false,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  command_node(parent, kids(children), label=shadcn_parts::live_getter(label, label_by), should_filter=should_filter, loop=loop, loc=loc)
+}
+
+/// `<CommandInput placeholder="Type a command or search..." />`
+pub fn CommandInput(parent : view::View, into placeholder~ : view::Live[String] = .Is(""), placeholder_by? : () -> String, field? : ui::Field, loc~ : String = "") -> view::View {
+  command_input_node(parent, placeholder=shadcn_parts::live_getter(placeholder, placeholder_by), field?=field, loc=loc)
+}
+
+/// `<CommandList>…</CommandList>`
+pub fn CommandList(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  command_list_node(parent, kids(children), loc=loc)
+}
+
+/// `<CommandEmpty text="No results found." />`, or anything as its children.
+pub fn CommandEmpty(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let words = shadcn_parts::live_getter(text, text_by)
+  let body = match children {
+    Some(c) => c
+    None =>
+    fn(e : view::View) -> Unit {
+      shadcn_parts::words(e, words, fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(e).overlays.command.text }, fn() -> Int64 { shadcn_tokens::palette(e).popover_foreground })
+      ()
+    }
+  }
+  command_empty_node(parent, body, loc=loc)
+}
+
+/// `<CommandGroup heading="Suggestions">…</CommandGroup>`
+pub fn CommandGroup(parent : view::View, into heading~ : view::Live[String] = .Is(""), heading_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  command_group_node(parent, kids(children), heading=shadcn_parts::live_getter(heading, heading_by), loc=loc)
+}
+
+/// `<CommandSeparator />`
+pub fn CommandSeparator(parent : view::View, loc~ : String = "") -> view::View {
+  command_separator_node(parent, loc=loc)
+}
+
+/// `<CommandItem text="Calendar" on_select={…} />` (words alone); children are all it holds, in the order written
+/// (`<CommandItem text="Profile"><lucide::User /><Span text="Profile" /><CommandShortcut text="⌘P" /></CommandItem>`),
+/// `text` still what it is called; `value` what is searched (its words by default).
+pub fn CommandItem(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  value~ : String = "",
+  keywords~ : Array[String] = [],
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  into checked~ : view::Live[Bool] = .Is(false),
+  checked_by? : () -> Bool,
+  on_select~ : (String) -> Unit = fn(_v : String) -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let words = shadcn_parts::live_getter(text, text_by)
+  let body = match children {
+    Some(c) => c
+    None =>
+    fn(row : view::View) -> Unit {
+      row.show(fn() -> Bool { words().length() > 0 }, fn(w : view::View) -> Unit {
+        w.shrink(0.0)
+        shadcn_parts::words(w, words, fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(w).overlays.command.text }, shadcn_parts::text_ink(w), wrap=false)
+        ()
+      })
+    }
+  }
+  // (what is searched: `value`, else its words as they are made)
+  let searched = if value.length() > 0 { value } else { signals::untracked(words) }
+  command_item_node(
+    parent,
+    body,
+    value=searched,
+    keywords=keywords,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    checked=shadcn_parts::live_getter(checked, checked_by),
+    on_select=on_select,
+    loc=loc,
+  )
+}
+
+/// `<CommandShortcut text="⌘P" />`
+pub fn CommandShortcut(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  command_shortcut_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<CommandDialog open_by=>{…} on_open_change={…}><Command>…</Command></CommandDialog>` (or `default_open`).
+pub fn CommandDialog(
+  parent : view::View,
+  into title~ : view::Live[String] = .Is("Command Palette"),
+  title_by? : () -> String,
+  into description~ : view::Live[String] = .Is("Search for a command to run..."),
+  description_by? : () -> String,
+  open? : Bool,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  show_close_button~ : Bool = false,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  command_dialog_node(
+    parent,
+    kids(children),
+    title=shadcn_parts::live_getter(title, title_by),
+    description=shadcn_parts::live_getter(description, description_by),
+    open_by?=shadcn_parts::opt_getter(open, open_by),
+    default_open=default_open,
+    on_open_change=on_open_change,
+    show_close_button=show_close_button,
+    loc=loc,
+  )
+}

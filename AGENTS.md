@@ -92,6 +92,9 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   component its own press-to-open wiring outside the slot. Known gap meanwhile (`docs/invar-gaps.md`): a trigger said
   `as_child` is still a box round its leaf, an item of what holds it; a leaf that must fill its row (`full`) goes in no
   such trigger, or the trigger's place in the row is made to fill it.
+  `ContextMenuTrigger` is no trigger of this kind unless said `as_child`, as Radix's is an area
+  and no control (no press, no key stop, not read out as a button): a box with `headless::context_menu` on it, what it
+  holds pressing on its own; said `as_child`, its slot's `on_menu` goes to the leaf.
 - **Two entry points.** A `*_node(parent, ...) -> view::View` builder taking getters (`() -> T`) and a PascalCase
   Pion-JSX tag with leading-dot enums. Run `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag, the
   package's types its signature names, and what the package marks `// @facade` on the line before it (doc lines and
@@ -125,6 +128,8 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   a text input that has the keys).
 - **Motion.** Overlays come and go as shadcn's `animate-in` / `animate-out` do (their duration, CSS's `ease`, fade and
   zoom from 95 %, the side's slide); reduced motion (`tokens.reduced_motion`) keeps the fade and drops the movement.
+  Sonner's toasts follow sonner instead: where motion is reduced they come, go and move along the stack at once (its
+  `transition: none; animation: none`).
   Every overlay is shown with `shadcn_parts::overlay_show` (its changes told as `view::transition`s: a tree that moves
   only for a cause said, as `ui::run` and the Tester make it, lets a plain `View::show` go at once). Tests take
   `ui::Tester::tree`'s defaults (never `transitions_only=false`, never `Tester::new`): a part shown or hidden at once is

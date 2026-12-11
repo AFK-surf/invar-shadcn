@@ -1,7 +1,11 @@
-// The overlays' parity twins (Dialog): every case of scripts/cases/overlays.mjs drawn as the reference draws it.
+// The overlays' parity twins (Dialog, Popover, ...): every case of scripts/cases/overlays.mjs drawn as the reference draws it.
 
 import "shadcn"
+import "shadcn_actions"
+import "headless"
+import "lucide"
 import "shadcn_forms"
+import "shadcn_overlays"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "view"
@@ -21,8 +25,1257 @@ fn FormField(parent : view::View, label~ : String, value~ : String) -> view::Vie
   })
 }
 
+/// A horizontal form field as the reference's popover has one (shadcn's `Field orientation="horizontal"`: its label
+/// `w-1/2 flex-auto` shrunk beside the input, 8 apart, as the 236 points across lay them out: 74 and 154).
+fn RowField(parent : view::View, label~ : String, value~ : String) -> view::View {
+  parent.box(fn(f : view::View) -> Unit {
+    f.row(true).gap(8.0).fills_across(true).lines_up(Some(view::Along::Middle))
+    f.box(fn(l : view::View) -> Unit {
+      l.width(Some(74.0)).shrink(0.0)
+      shadcn_parts::words(
+        l,
+        fn() -> String { label },
+        fn() -> shadcn_tokens::TextStep { shadcn_tokens::TextStep::{ size: 14.0, line: 19.25 } },
+        fn() -> Int64 { shadcn_tokens::palette(l).foreground },
+        weight=500,
+      )
+    })
+    f.box(fn(i : view::View) -> Unit {
+      i.grow(1.0).shrink(1.0)
+      <shadcn::Input in={i} label={label} default_value={value} />
+    })
+  })
+}
+
+/// A popover's content holding what `body` makes (a JSX child given as a value is not made: the builder is).
+fn PopBody(parent : view::View, align~ : shadcn_overlays::Align, width~ : Double, body~ : (view::View) -> Unit) -> view::View {
+  shadcn_overlays::popover_content_node(parent, body, align=align, width=width)
+  parent
+}
+
+/// A popover opened on its trigger, as the reference's examples have them: the trigger's top left at `at` (where the
+/// reference's is: its metrics measure the content).
+fn popover_case(id : String, w : Double, h : Double, at : (Double, Double), trigger : String, size : shadcn_actions::ButtonSize, align : shadcn_overlays::Align, width : Double, body : (view::View) -> Unit) -> ParityCase {
+  case_of("popover", id, w, h, fn(p : view::View) -> Unit {
+    <shadcn::Popover in={p} default_open>
+      <shadcn::PopoverTrigger label={trigger} size={size} />
+      <PopBody align={align} width={width} body={body} />
+    </shadcn::Popover>
+  }, place=at)
+}
+
+fn popover_cases() -> Array[ParityCase] {
+  let header = fn(p : view::View) -> Unit {
+    <shadcn::PopoverHeader in={p}>
+      <shadcn::PopoverTitle text="Dimensions" />
+      <shadcn::PopoverDescription text="Set the dimensions for the layer." />
+    </shadcn::PopoverHeader>
+    ()
+  }
+  let words = fn(s : String) -> (view::View) -> Unit {
+    fn(p : view::View) -> Unit {
+      <shadcn::PopoverText in={p} text={s} />
+      ()
+    }
+  }
+  [
+    popover_case("basic", 336.0, 140.0, (24.0, 21.0), "Open Popover", .Default, .Start, 288.0, header),
+    popover_case("form", 304.0, 236.0, (24.0, 24.0), "Open Popover", .Default, .Start, 256.0, fn(p : view::View) -> Unit {
+      header(p)
+      <ui::Col in={p} gap={16.0}>
+        <RowField label="Width" value="100%" />
+        <RowField label="Height" value="25px" />
+      </ui::Col>
+      ()
+    }),
+    popover_case("align-start", 232.0, 120.0, (36.0, 24.0), "Start", .Sm, .Start, 160.0, words("Aligned to start")),
+    popover_case("align-center", 232.0, 120.0, (84.79, 24.0), "Center", .Sm, .Center, 160.0, words("Aligned to center")),
+    popover_case("align-end", 232.0, 120.0, (151.15, 24.0), "End", .Sm, .End, 160.0, words("Aligned to end")),
+  ]
+}
+
+/// A tip shown on its trigger as the reference's examples have them, the pointer resting on the trigger: the trigger's
+/// near edge `at` from the cell's top (left where `across_y` is false), `th` across, its middle along at `mid` (the
+/// reference's tip's middle, which its trigger's is: its metrics' box and `controlAt`), the pointer on its middle.
+fn tip_case(id : String, w : Double, h : Double, at : Double, th : Double, mid : Double, across_y~ : Bool = true, slug~ : String = "tooltip", body : (view::View) -> Unit) -> ParityCase {
+  let script = if across_y { "move \{mid} \{at + th / 2.0}" } else { "move \{at + th / 2.0} \{mid}" }
+  case_of(slug, id, w, h, fn(p : view::View) -> Unit {
+    p.box(fn(band : view::View) -> Unit {
+      if across_y {
+        band.width(Some(2.0 * mid)).row(true).lies_along(view::Lies::Middle)
+      } else {
+        band.height(Some(2.0 * mid)).lies_along(view::Lies::Middle)
+      }
+      body(band)
+    })
+  }, place=if across_y { (0.0, at) } else { (at, 0.0) }, script=script)
+}
+
+fn tip_on(trigger : String, side : shadcn_overlays::Side, text : String) -> (view::View) -> Unit {
+  fn(p : view::View) -> Unit {
+    <shadcn::TooltipProvider in={p}>
+      <shadcn::Tooltip>
+        <shadcn::TooltipTrigger label={trigger} />
+        <shadcn::TooltipContent text={text} side={side} />
+      </shadcn::Tooltip>
+    </shadcn::TooltipProvider>
+    ()
+  }
+}
+
+/// Words in a tip (`text-xs`, the tip's ink), at `weight`, at `alpha` as a whole (`opacity-80`).
+fn TipWords(parent : view::View, text~ : String, weight~ : Int = 400, alpha~ : Double = 1.0) -> view::View {
+  parent.box(fn(b : view::View) -> Unit {
+    b.group_alpha(alpha)
+    shadcn_overlays::tooltip_text_node(b, fn() -> String { text }, weight=weight)
+    ()
+  })
+}
+
+/// The hover card example's `<h4 className="font-medium">`.
+fn CardTitleWords(parent : view::View, text~ : String) -> view::View {
+  shadcn_overlays::hover_card_text_node(parent, fn() -> String { text }, weight=500)
+}
+
+/// A plain link (`text-sm text-primary underline-offset-4 hover:underline`), underlined while the pointer is on it.
+fn TipLink(parent : view::View, text~ : String) -> view::View {
+  // (a link the trigger said `as_child` hands its slot to: a leaf, as the links in words are)
+  let lf = shadcn_parts::leaf(parent, kind=shadcn_parts::LeafKind::Other)
+  let press = lf.press(fn() -> Unit { () })
+  headless::link(parent, fn() -> String { text }, fn(_v : view::View) -> Unit { press() }, fn(l : view::View, _hl : headless::Link) -> Unit {
+    lf.made(l)
+    l.shrink(0.0)
+    let ink = fn() -> Int64 { shadcn_tokens::palette(l).primary }
+    l.box(fn(w : view::View) -> Unit {
+      w.words(fn() -> String { text }, look=shadcn_parts::text_look(shadcn_tokens::TextStep::{ size: 14.0, line: 20.0 })).ink(ink).shrink(0.0)
+    })
+    l.show(fn() -> Bool { l.pointed_in() }, fn(line : view::View) -> Unit {
+      line.over(true, edges=(Some(0.0), Some(10.0 + 14.0 * 0.36 + 4.0 - 1.0), Some(0.0), None)).height(Some(1.0)).ground(ink).points(false)
+    })
+  })
+}
+
+fn tooltip_cases() -> Array[ParityCase] {
+  let w = 240.0
+  [
+    tip_case("basic", w, 104.0, 55.0, 32.0, 119.75, tip_on("Show Tooltip", .Top, "Add to library")),
+    tip_case("top", w, 104.0, 55.0, 32.0, 120.08, tip_on("Top", .Top, "Add to library")),
+    tip_case("right", 280.0, 72.0, 57.83, 56.83, 36.0, across_y=false, tip_on("Right", .Right, "Add to library")),
+    tip_case("bottom", w, 104.0, 17.0, 32.0, 120.08, tip_on("Bottom", .Bottom, "Add to library")),
+    tip_case("left", 280.0, 72.0, 169.5, 48.5, 36.0, across_y=false, tip_on("Left", .Left, "Add to library")),
+    tip_case("icon", w, 104.0, 55.0, 32.0, 119.93, fn(p : view::View) -> Unit {
+      <shadcn::Tooltip in={p}>
+        <shadcn::TooltipTrigger as_child>
+          <shadcn::Button label="Info" size={.Icon} variant={.Ghost}>
+            <lucide::Info />
+          </shadcn::Button>
+        </shadcn::TooltipTrigger>
+        <shadcn::TooltipContent text="Additional information" />
+      </shadcn::Tooltip>
+      ()
+    }),
+    tip_case(
+      "long",
+      360.0,
+      140.0,
+      89.0,
+      32.0, 180.0,
+      tip_on("Show Tooltip", .Top, "To learn more about how this works, check out the docs. If you have any questions, please reach out to us."),
+    ),
+    tip_case("disabled", 300.0, 104.0, 55.0, 32.0, 150.07, fn(p : view::View) -> Unit {
+      <shadcn::Tooltip in={p}>
+        <shadcn::TooltipTrigger wraps>
+          <shadcn::Button label="Disabled" variant={.Outline} disabled />
+        </shadcn::TooltipTrigger>
+        <shadcn::TooltipContent text="This feature is currently unavailable" />
+      </shadcn::Tooltip>
+      ()
+    }),
+    tip_case("kbd", w, 104.0, 59.0, 28.0, 119.94, fn(p : view::View) -> Unit {
+      <shadcn::Tooltip in={p}>
+        <shadcn::TooltipTrigger as_child>
+          <shadcn::Button label="Save" size={.IconSm} variant={.Outline}>
+            <lucide::Save />
+          </shadcn::Button>
+        </shadcn::TooltipTrigger>
+        <shadcn::TooltipContent text="Save Changes">
+          <TipWords text="Save Changes" />
+          <shadcn::Kbd text="S" />
+        </shadcn::TooltipContent>
+      </shadcn::Tooltip>
+      ()
+    }),
+    tip_case("link", 280.0, 104.0, 61.0, 20.0, 139.99, fn(p : view::View) -> Unit {
+      <shadcn::Tooltip in={p}>
+        <shadcn::TooltipTrigger as_child label="Learn more">
+          <TipLink text="Learn more" />
+        </shadcn::TooltipTrigger>
+        <shadcn::TooltipContent text="Click to read the documentation" />
+      </shadcn::Tooltip>
+      ()
+    }),
+    tip_case("formatted", w, 120.0, 73.0, 32.0, 119.98, fn(p : view::View) -> Unit {
+      <shadcn::Tooltip in={p}>
+        <shadcn::TooltipTrigger label="Status" />
+        <shadcn::TooltipContent text="Active">
+          <ui::Col gap={4.0}>
+            <TipWords text="Active" weight={600} />
+            <TipWords text="Last updated 2 hours ago" alpha={0.8} />
+          </ui::Col>
+        </shadcn::TooltipContent>
+      </shadcn::Tooltip>
+      ()
+    }),
+  ]
+}
+
+/// The reference's hover card on the side asked (`openDelay` 100): its title and words 6 apart.
+fn card_on(trigger : String, word : String, side : shadcn_overlays::Side) -> (view::View) -> Unit {
+  fn(p : view::View) -> Unit {
+    <shadcn::HoverCard in={p} open_delay={100.0} close_delay={100.0}>
+      <shadcn::HoverCardTrigger label={trigger} />
+      <shadcn::HoverCardContent side={side} label="Hover Card">
+        <ui::Col gap={6.0}>
+          <CardTitleWords text="Hover Card" />
+          <shadcn::HoverCardText text={"This hover card appears on the " + word + " side of the trigger."} />
+        </ui::Col>
+      </shadcn::HoverCardContent>
+    </shadcn::HoverCard>
+    ()
+  }
+}
+
+fn hover_card_cases() -> Array[ParityCase] {
+  [
+    tip_case("top", 304.0, 176.0, 117.0, 32.0, 152.0, slug="hover-card", card_on("Top", "top", .Top)),
+    tip_case("right", 400.0, 120.0, 41.67, 56.67, 60.0, across_y=false, slug="hover-card", card_on("Right", "right", .Right)),
+    tip_case("bottom", 304.0, 176.0, 27.0, 32.0, 152.0, slug="hover-card", card_on("Bottom", "bottom", .Bottom)),
+    tip_case("left", 400.0, 120.0, 306.0, 48.0, 60.0, across_y=false, slug="hover-card", card_on("Left", "left", .Left)),
+  ]
+}
+
+/// A dropdown menu opened on its trigger, the trigger `at` (its top left: the reference measures the content, the
+/// trigger 4 points above it at its start), `script` what the pointer or the keys do then; `hide_trigger`: the
+/// reference's cell holds the menu alone.
+fn menu_case(id : String, w : Double, h : Double, at : (Double, Double), trigger : String, body : (view::View) -> Unit, script~ : String = "", hide_trigger~ : Bool = false, min_width? : Double, width? : Double, open~ : Bool = true) -> ParityCase {
+  case_of("dropdown-menu", id, w, h, fn(p : view::View) -> Unit {
+    p.box(fn(b : view::View) -> Unit {
+      b.row(true)
+      <shadcn::DropdownMenu in={b} default_open={open}>
+        <TriggerOf label={trigger} hidden={hide_trigger} />
+        <MenuBody body={body} min_width={min_width} width={width} />
+      </shadcn::DropdownMenu>
+      ()
+    })
+  }, place=at, script=script)
+}
+
+/// The shorthand trigger, drawn or not (made all the same: the menu goes beside it).
+fn TriggerOf(parent : view::View, label~ : String, hidden~ : Bool) -> view::View {
+  parent.box(fn(b : view::View) -> Unit {
+    if hidden {
+      b.alpha(0.0)
+    }
+    <shadcn::DropdownMenuTrigger in={b} label={label} />
+    ()
+  })
+}
+
+/// A dropdown menu's content holding what `body` makes.
+fn MenuBody(parent : view::View, body~ : (view::View) -> Unit, min_width~ : Option[Double], width~ : Option[Double]) -> view::View {
+  shadcn_overlays::dropdown_menu_content_node(parent, body, min_width?=min_width, width?=width)
+  parent
+}
+
+fn account_menu(p : view::View) -> Unit {
+  <shadcn::DropdownMenuGroup in={p}>
+    <shadcn::DropdownMenuLabel text="My Account" />
+    <shadcn::DropdownMenuItem text="Profile" />
+    <shadcn::DropdownMenuItem text="Billing" />
+    <shadcn::DropdownMenuItem text="Settings" />
+  </shadcn::DropdownMenuGroup>
+  <shadcn::DropdownMenuSeparator in={p} />
+  <shadcn::DropdownMenuGroup in={p}>
+    <shadcn::DropdownMenuItem text="GitHub" />
+    <shadcn::DropdownMenuItem text="API" disabled />
+    <shadcn::DropdownMenuItem text="Support" />
+  </shadcn::DropdownMenuGroup>
+  ()
+}
+
+fn icons_menu(p : view::View) -> Unit {
+  <shadcn::DropdownMenuGroup in={p}>
+    <shadcn::DropdownMenuItem text="Profile">
+      <lucide::User />
+      <shadcn::Span text="Profile" />
+    </shadcn::DropdownMenuItem>
+    <shadcn::DropdownMenuItem text="Billing">
+      <lucide::CreditCard />
+      <shadcn::Span text="Billing" />
+    </shadcn::DropdownMenuItem>
+    <shadcn::DropdownMenuItem text="Settings">
+      <lucide::Settings />
+      <shadcn::Span text="Settings" />
+    </shadcn::DropdownMenuItem>
+  </shadcn::DropdownMenuGroup>
+  <shadcn::DropdownMenuSeparator in={p} />
+  <shadcn::DropdownMenuGroup in={p}>
+    <shadcn::DropdownMenuItem text="Log out" variant={.Destructive}>
+      <lucide::LogOut />
+      <shadcn::Span text="Log out" />
+    </shadcn::DropdownMenuItem>
+  </shadcn::DropdownMenuGroup>
+  ()
+}
+
+fn shortcut_item(p : view::View, text : String, keys : String) -> Unit {
+  <shadcn::DropdownMenuItem in={p} text={text}>
+    <shadcn::Span text={text} />
+    <shadcn::DropdownMenuShortcut text={keys} />
+  </shadcn::DropdownMenuItem>
+  ()
+}
+
+fn shortcuts_menu(p : view::View) -> Unit {
+  p.box(fn(g : view::View) -> Unit {
+    g.fills_across(true)
+    <shadcn::DropdownMenuLabel in={g} text="My Account" />
+    shortcut_item(g, "Profile", "⇧⌘P")
+    shortcut_item(g, "Billing", "⌘B")
+    shortcut_item(g, "Settings", "⌘S")
+    shortcut_item(g, "Shortcuts", "⌘K")
+  })
+  <shadcn::DropdownMenuSeparator in={p} />
+  shortcut_item(p, "Log out", "⇧⌘Q")
+}
+
+fn submenu_menu(p : view::View) -> Unit {
+  <shadcn::DropdownMenuItem in={p} text="Team" />
+  <shadcn::DropdownMenuSub in={p}>
+    <shadcn::DropdownMenuSubTrigger text="Invite users" />
+    <shadcn::DropdownMenuSubContent>
+      <shadcn::DropdownMenuItem text="Email" />
+      <shadcn::DropdownMenuItem text="Message" />
+      <shadcn::DropdownMenuSeparator />
+      <shadcn::DropdownMenuItem text="More..." />
+    </shadcn::DropdownMenuSubContent>
+  </shadcn::DropdownMenuSub>
+  shortcut_item(p, "New Team", "⌘+T")
+}
+
+fn checks_menu(p : view::View) -> Unit {
+  <shadcn::DropdownMenuLabel in={p} text="Appearance" />
+  <shadcn::DropdownMenuCheckboxItem in={p} text="Status Bar" checked>
+    <lucide::Layout />
+    <shadcn::Span text="Status Bar" />
+  </shadcn::DropdownMenuCheckboxItem>
+  <shadcn::DropdownMenuCheckboxItem in={p} text="Activity Bar" disabled>
+    <lucide::Activity />
+    <shadcn::Span text="Activity Bar" />
+  </shadcn::DropdownMenuCheckboxItem>
+  <shadcn::DropdownMenuCheckboxItem in={p} text="Panel">
+    <lucide::PanelLeft />
+    <shadcn::Span text="Panel" />
+  </shadcn::DropdownMenuCheckboxItem>
+  ()
+}
+
+fn radio_menu(p : view::View) -> Unit {
+  <shadcn::DropdownMenuLabel in={p} text="Panel Position" />
+  <shadcn::DropdownMenuRadioGroup in={p} value="bottom">
+    <shadcn::DropdownMenuRadioItem value="top" text="Top">
+      <lucide::ArrowUp />
+      <shadcn::Span text="Top" />
+    </shadcn::DropdownMenuRadioItem>
+    <shadcn::DropdownMenuRadioItem value="bottom" text="Bottom">
+      <lucide::ArrowDown />
+      <shadcn::Span text="Bottom" />
+    </shadcn::DropdownMenuRadioItem>
+    <shadcn::DropdownMenuRadioItem value="right" text="Right" disabled>
+      <lucide::ArrowRight />
+      <shadcn::Span text="Right" />
+    </shadcn::DropdownMenuRadioItem>
+  </shadcn::DropdownMenuRadioGroup>
+  ()
+}
+
+fn notify_menu(p : view::View) -> Unit {
+  <shadcn::DropdownMenuLabel in={p} text="Notification Preferences" />
+  <shadcn::DropdownMenuCheckboxItem in={p} text="Email notifications" checked>
+    <lucide::Mail />
+    <shadcn::Span text="Email notifications" />
+  </shadcn::DropdownMenuCheckboxItem>
+  <shadcn::DropdownMenuCheckboxItem in={p} text="SMS notifications">
+    <lucide::MessageSquare />
+    <shadcn::Span text="SMS notifications" />
+  </shadcn::DropdownMenuCheckboxItem>
+  <shadcn::DropdownMenuCheckboxItem in={p} text="Push notifications" checked>
+    <lucide::Bell />
+    <shadcn::Span text="Push notifications" />
+  </shadcn::DropdownMenuCheckboxItem>
+  ()
+}
+
+fn payment_menu(p : view::View) -> Unit {
+  <shadcn::DropdownMenuLabel in={p} text="Select Payment Method" />
+  <shadcn::DropdownMenuRadioGroup in={p} value="card">
+    <shadcn::DropdownMenuRadioItem value="card" text="Credit Card">
+      <lucide::CreditCard />
+      <shadcn::Span text="Credit Card" />
+    </shadcn::DropdownMenuRadioItem>
+    <shadcn::DropdownMenuRadioItem value="paypal" text="PayPal">
+      <lucide::Wallet />
+      <shadcn::Span text="PayPal" />
+    </shadcn::DropdownMenuRadioItem>
+    <shadcn::DropdownMenuRadioItem value="bank" text="Bank Transfer">
+      <lucide::Building2 />
+      <shadcn::Span text="Bank Transfer" />
+    </shadcn::DropdownMenuRadioItem>
+  </shadcn::DropdownMenuRadioGroup>
+  ()
+}
+
+fn destructive_menu(p : view::View) -> Unit {
+  <shadcn::DropdownMenuItem in={p} text="Edit">
+    <lucide::Pencil />
+    <shadcn::Span text="Edit" />
+  </shadcn::DropdownMenuItem>
+  <shadcn::DropdownMenuItem in={p} text="Share">
+    <lucide::Share />
+    <shadcn::Span text="Share" />
+  </shadcn::DropdownMenuItem>
+  <shadcn::DropdownMenuSeparator in={p} />
+  <shadcn::DropdownMenuItem in={p} text="Archive">
+    <lucide::Archive />
+    <shadcn::Span text="Archive" />
+  </shadcn::DropdownMenuItem>
+  <shadcn::DropdownMenuItem in={p} text="Delete" variant={.Destructive}>
+    <lucide::Trash />
+    <shadcn::Span text="Delete" />
+  </shadcn::DropdownMenuItem>
+  ()
+}
+
+fn inset_menu(p : view::View) -> Unit {
+  <shadcn::DropdownMenuLabel in={p} text="Actions" />
+  <shadcn::DropdownMenuItem in={p} text="Copy">
+    <lucide::Copy />
+    <shadcn::Span text="Copy" />
+  </shadcn::DropdownMenuItem>
+  <shadcn::DropdownMenuItem in={p} text="Cut">
+    <lucide::Scissors />
+    <shadcn::Span text="Cut" />
+  </shadcn::DropdownMenuItem>
+  <shadcn::DropdownMenuItem in={p} text="Paste" inset />
+  <shadcn::DropdownMenuSeparator in={p} />
+  <shadcn::DropdownMenuLabel in={p} text="Appearance" inset />
+  <shadcn::DropdownMenuCheckboxItem in={p} text="Bookmarks" inset checked />
+  <shadcn::DropdownMenuCheckboxItem in={p} text="Full URLs" inset />
+  <shadcn::DropdownMenuSeparator in={p} />
+  <shadcn::DropdownMenuLabel in={p} text="Theme" inset />
+  <shadcn::DropdownMenuRadioGroup in={p} value="system">
+    <shadcn::DropdownMenuRadioItem value="light" text="Light" inset />
+    <shadcn::DropdownMenuRadioItem value="dark" text="Dark" inset />
+    <shadcn::DropdownMenuRadioItem value="system" text="System" inset />
+  </shadcn::DropdownMenuRadioGroup>
+  <shadcn::DropdownMenuSeparator in={p} />
+  <shadcn::DropdownMenuSub in={p}>
+    <shadcn::DropdownMenuSubTrigger text="More Options" inset />
+    <shadcn::DropdownMenuSubContent>
+      <shadcn::DropdownMenuItem text="Save Page..." />
+    </shadcn::DropdownMenuSubContent>
+  </shadcn::DropdownMenuSub>
+  ()
+}
+
+fn dropdown_menu_cases() -> Array[ParityCase] {
+  // (the reference's content top left, the trigger 36 points above it)
+  let under = fn(x : Double, y : Double) -> (Double, Double) { (x, y - 36.0) }
+  [
+    menu_case("basic", 224.0, 312.0, under(48.0, 69.33), "Open", account_menu),
+    menu_case("basic-hover", 224.0, 312.0, under(48.0, 69.33), "Open", account_menu, script="move 112 139.33"),
+    menu_case("basic-keys", 224.0, 312.0, under(48.0, 69.33), "Open", account_menu, script="key tab\nkey down", open=false),
+    menu_case("icons", 224.0, 216.0, under(48.0, 61.33), "Open", icons_menu),
+    menu_case("icons-destructive", 224.0, 216.0, under(48.0, 61.33), "Open", icons_menu, script="move 112 172.33"),
+    menu_case("shortcuts", 224.0, 272.0, under(48.0, 63.33), "Open", shortcuts_menu, script="move 112 133.33"),
+    menu_case("submenu", 368.0, 176.0, under(74.0, 21.33), "Open", submenu_menu, script="move 138 67.33", hide_trigger=true),
+    menu_case("checkboxes", 224.0, 184.0, under(32.0, 52.0), "Checkboxes", checks_menu, script="move 112 150", min_width=160.0),
+    menu_case("radio", 224.0, 184.0, under(48.0, 52.0), "Radio Group", radio_menu, script="move 112 94"),
+    menu_case("checkboxes-icons", 288.0, 184.0, under(32.0, 52.0), "Notifications", notify_menu, min_width=224.0),
+    menu_case("radio-icons", 288.0, 184.0, under(32.0, 52.0), "Payment Method", payment_menu, min_width=224.0),
+    menu_case("destructive", 224.0, 208.0, under(48.0, 57.33), "Actions", destructive_menu, script="move 112 168.33"),
+    // (opened above its trigger: no room under it in the page)
+    menu_case("inset", 240.0, 400.0, (32.0, 2.33 + 359.0 + 4.0), "Open", inset_menu, width=176.0),
+  ]
+}
+
+/// A context menu asked for by a right click in the middle of its trigger's words, its content's top left where the
+/// reference's is (`at`): the trigger (not drawn in the reference's cell: its words in the ground's colour here) is
+/// laid so that its words' middle is 2 points left of it (Radix's `sideOffset`). `then`: what the pointer does next.
+fn ctx_case(id : String, w : Double, h : Double, at : (Double, Double), body : (view::View) -> Unit, then~ : String = "") -> ParityCase {
+  let (tw, th) = (200.0, 60.0)
+  let script = "rightclick Right click here" + (if then != "" { "\n" + then } else { "" })
+  case_of("context-menu", id, w, h, fn(p : view::View) -> Unit {
+    <shadcn::ContextMenu in={p}>
+      <shadcn::ContextMenuTrigger>
+        <HiddenArea w={tw} h={th} />
+      </shadcn::ContextMenuTrigger>
+      <CtxBody body={body} />
+    </shadcn::ContextMenu>
+    ()
+  }, place=(at.0 - 2.0 - tw / 2.0, at.1 - th / 2.0), script=script)
+}
+
+/// The trigger's area: `w` by `h`, its words in the middle, drawn in the ground's colour.
+fn HiddenArea(parent : view::View, w~ : Double, h~ : Double) -> view::View {
+  parent.box(fn(b : view::View) -> Unit {
+    b.width(Some(w)).height(Some(h)).center()
+    shadcn_parts::words(b, fn() -> String { "Right click here" }, fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(b).text_sm }, fn() -> Int64 {
+      shadcn_tokens::palette(b).background
+    }, wrap=false)
+    ()
+  })
+}
+
+fn CtxBody(parent : view::View, body~ : (view::View) -> Unit) -> view::View {
+  shadcn_overlays::context_menu_content_node(parent, body)
+  parent
+}
+
+fn ctx_shortcut(p : view::View, text : String, keys : String, disabled~ : Bool = false, variant~ : shadcn_overlays::MenuItemVariant = .Default) -> Unit {
+  <shadcn::ContextMenuItem in={p} text={text} disabled={disabled} variant={variant}>
+    <shadcn::Span text={text} />
+    <shadcn::ContextMenuShortcut text={keys} />
+  </shadcn::ContextMenuItem>
+  ()
+}
+
+fn ctx_basic(p : view::View) -> Unit {
+  <shadcn::ContextMenuItem in={p} text="Back" />
+  <shadcn::ContextMenuItem in={p} text="Forward" disabled />
+  <shadcn::ContextMenuItem in={p} text="Reload" />
+  ()
+}
+
+fn ctx_icons(p : view::View) -> Unit {
+  <shadcn::ContextMenuItem in={p} text="Copy">
+    <lucide::Copy />
+    <shadcn::Span text="Copy" />
+  </shadcn::ContextMenuItem>
+  <shadcn::ContextMenuItem in={p} text="Cut">
+    <lucide::Scissors />
+    <shadcn::Span text="Cut" />
+  </shadcn::ContextMenuItem>
+  <shadcn::ContextMenuItem in={p} text="Paste">
+    <lucide::ClipboardPaste />
+    <shadcn::Span text="Paste" />
+  </shadcn::ContextMenuItem>
+  <shadcn::ContextMenuSeparator in={p} />
+  <shadcn::ContextMenuItem in={p} text="Delete" variant={.Destructive}>
+    <lucide::Trash />
+    <shadcn::Span text="Delete" />
+  </shadcn::ContextMenuItem>
+  ()
+}
+
+fn ctx_shortcuts(p : view::View) -> Unit {
+  ctx_shortcut(p, "Back", "⌘[")
+  ctx_shortcut(p, "Forward", "⌘]", disabled=true)
+  ctx_shortcut(p, "Reload", "⌘R")
+  <shadcn::ContextMenuSeparator in={p} />
+  ctx_shortcut(p, "Save", "⌘S")
+  ctx_shortcut(p, "Save As...", "⇧⌘S")
+}
+
+fn ctx_submenu(p : view::View) -> Unit {
+  ctx_shortcut(p, "Copy", "⌘C")
+  ctx_shortcut(p, "Cut", "⌘X")
+  <shadcn::ContextMenuSub in={p}>
+    <shadcn::ContextMenuSubTrigger text="More Tools" />
+    <shadcn::ContextMenuSubContent>
+      <shadcn::ContextMenuItem text="Save Page..." />
+      <shadcn::ContextMenuItem text="Create Shortcut..." />
+      <shadcn::ContextMenuItem text="Name Window..." />
+      <shadcn::ContextMenuSeparator />
+      <shadcn::ContextMenuItem text="Developer Tools" />
+      <shadcn::ContextMenuSeparator />
+      <shadcn::ContextMenuItem text="Delete" variant={.Destructive} />
+    </shadcn::ContextMenuSubContent>
+  </shadcn::ContextMenuSub>
+  ()
+}
+
+fn ctx_groups(p : view::View) -> Unit {
+  <shadcn::ContextMenuLabel in={p} text="File" />
+  ctx_shortcut(p, "New File", "⌘N")
+  ctx_shortcut(p, "Open File", "⌘O")
+  ctx_shortcut(p, "Save", "⌘S")
+  <shadcn::ContextMenuSeparator in={p} />
+  <shadcn::ContextMenuLabel in={p} text="Edit" />
+  ctx_shortcut(p, "Undo", "⌘Z")
+  ctx_shortcut(p, "Redo", "⇧⌘Z")
+  <shadcn::ContextMenuSeparator in={p} />
+  ctx_shortcut(p, "Cut", "⌘X")
+  ctx_shortcut(p, "Copy", "⌘C")
+  ctx_shortcut(p, "Paste", "⌘V")
+  <shadcn::ContextMenuSeparator in={p} />
+  ctx_shortcut(p, "Delete", "⌫", variant=.Destructive)
+}
+
+fn ctx_checks(p : view::View) -> Unit {
+  <shadcn::ContextMenuCheckboxItem in={p} text="Show Bookmarks Bar" checked />
+  <shadcn::ContextMenuCheckboxItem in={p} text="Show Full URLs" />
+  <shadcn::ContextMenuCheckboxItem in={p} text="Show Developer Tools" />
+  ()
+}
+
+fn ctx_radio(p : view::View) -> Unit {
+  <shadcn::ContextMenuLabel in={p} text="People" />
+  <shadcn::ContextMenuRadioGroup in={p} value="pedro">
+    <shadcn::ContextMenuRadioItem value="pedro" text="Pedro Duarte" />
+    <shadcn::ContextMenuRadioItem value="colm" text="Colm Tuite" />
+  </shadcn::ContextMenuRadioGroup>
+  <shadcn::ContextMenuSeparator in={p} />
+  <shadcn::ContextMenuLabel in={p} text="Theme" />
+  <shadcn::ContextMenuRadioGroup in={p} value="light">
+    <shadcn::ContextMenuRadioItem value="light" text="Light" />
+    <shadcn::ContextMenuRadioItem value="dark" text="Dark" />
+    <shadcn::ContextMenuRadioItem value="system" text="System" />
+  </shadcn::ContextMenuRadioGroup>
+  ()
+}
+
+fn context_menu_cases() -> Array[ParityCase] {
+  [
+    ctx_case("basic", 208.0, 136.0, (32.0, 22.0), ctx_basic),
+    ctx_case("basic-hover", 208.0, 136.0, (32.0, 22.0), ctx_basic, then="move 104 96"),
+    ctx_case("icons", 208.0, 168.0, (32.0, 19.33), ctx_icons, then="move 104 130.33"),
+    ctx_case("shortcuts", 224.0, 208.0, (40.0, 25.33), ctx_shortcuts, then="move 112 99.33"),
+    ctx_case("submenu", 400.0, 240.0, (64.0, 6.0), ctx_submenu, then="move 136 80"),
+    ctx_case("groups", 224.0, 368.0, (40.0, 16.33), ctx_groups),
+    ctx_case("checkboxes", 256.0, 128.0, (34.0, 18.0), ctx_checks, then="move 124 64"),
+    ctx_case("radio", 208.0, 248.0, (32.0, 21.33), ctx_radio),
+    ctx_case("destructive", 208.0, 168.0, (32.0, 19.33), destructive_menu, then="move 104 130.33"),
+  ]
+}
+
+/// A menubar of the reference's examples, as wide as their column (352), its top left at `at` (the bar measured, or
+/// 36 points above the menu measured: under its trigger by 8, the trigger 4 inside the bar); `script` opens and points;
+/// `hide_bar`: the reference's cell holds the menus alone.
+fn bar_case(id : String, w : Double, h : Double, at : Option[(Double, Double)], body : (view::View) -> Unit, script~ : String = "", hide_bar~ : Bool = false) -> ParityCase {
+  let make = fn(p : view::View) -> Unit {
+    p.box(fn(b : view::View) -> Unit {
+      b.width(Some(352.0)).shrink(0.0)
+      if hide_bar {
+        b.alpha(0.0)
+      }
+      body(b)
+    })
+  }
+  match at {
+    Some(xy) => case_of("menubar", id, w, h, make, place=xy, script=script)
+    None => case_of("menubar", id, w, h, make, script=script)
+  }
+}
+
+/// Lucide's icon `name` (a case's, by its kebab name).
+fn NamedIcon(parent : view::View, name~ : String) -> view::View {
+  icon_named(parent, name)
+}
+
+fn bar_shortcut(p : view::View, text : String, keys : String, inset~ : Bool = false, disabled~ : Bool = false, icon~ : String = "") -> Unit {
+  <shadcn::MenubarItem in={p} text={text} inset={inset} disabled={disabled}>
+    if icon.length() > 0 {
+      <NamedIcon name={icon} />
+    }
+    <shadcn::Span text={text} />
+    <shadcn::MenubarShortcut text={keys} />
+  </shadcn::MenubarItem>
+  ()
+}
+
+fn basic_bar(p : view::View) -> Unit {
+  <shadcn::Menubar in={p}>
+    <shadcn::MenubarMenu>
+      <shadcn::MenubarTrigger text="File" />
+      <BarContent body={fn(c : view::View) -> Unit {
+        bar_shortcut(c, "New Tab", "⌘T")
+        bar_shortcut(c, "New Window", "⌘N")
+        <shadcn::MenubarItem in={c} text="New Incognito Window" disabled />
+        <shadcn::MenubarSeparator in={c} />
+        bar_shortcut(c, "Print...", "⌘P")
+      }} />
+    </shadcn::MenubarMenu>
+    <shadcn::MenubarMenu>
+      <shadcn::MenubarTrigger text="Edit" />
+      <BarContent body={fn(c : view::View) -> Unit {
+        bar_shortcut(c, "Undo", "⌘Z")
+        bar_shortcut(c, "Redo", "⇧⌘Z")
+      }} />
+    </shadcn::MenubarMenu>
+  </shadcn::Menubar>
+  ()
+}
+
+fn submenu_bar(p : view::View) -> Unit {
+  <shadcn::Menubar in={p}>
+    <shadcn::MenubarMenu>
+      <shadcn::MenubarTrigger text="File" />
+      <BarContent body={fn(c : view::View) -> Unit {
+        <shadcn::MenubarSub in={c}>
+          <shadcn::MenubarSubTrigger text="Share" />
+          <shadcn::MenubarSubContent>
+            <shadcn::MenubarItem text="Email link" />
+            <shadcn::MenubarItem text="Messages" />
+            <shadcn::MenubarItem text="Notes" />
+          </shadcn::MenubarSubContent>
+        </shadcn::MenubarSub>
+        <shadcn::MenubarSeparator in={c} />
+        bar_shortcut(c, "Print...", "⌘P")
+      }} />
+    </shadcn::MenubarMenu>
+    <shadcn::MenubarMenu>
+      <shadcn::MenubarTrigger text="Edit" />
+    </shadcn::MenubarMenu>
+  </shadcn::Menubar>
+  ()
+}
+
+fn checks_bar(p : view::View) -> Unit {
+  <shadcn::Menubar in={p}>
+    <shadcn::MenubarMenu>
+      <shadcn::MenubarTrigger text="View" />
+      <BarContent min_width={256.0} body={fn(c : view::View) -> Unit {
+        <shadcn::MenubarCheckboxItem in={c} text="Always Show Bookmarks Bar" />
+        <shadcn::MenubarCheckboxItem in={c} text="Always Show Full URLs" checked />
+        <shadcn::MenubarSeparator in={c} />
+        bar_shortcut(c, "Reload", "⌘R", inset=true)
+        bar_shortcut(c, "Force Reload", "⇧⌘R", inset=true, disabled=true)
+      }} />
+    </shadcn::MenubarMenu>
+    <shadcn::MenubarMenu>
+      <shadcn::MenubarTrigger text="Format" />
+    </shadcn::MenubarMenu>
+  </shadcn::Menubar>
+  ()
+}
+
+fn radio_bar(p : view::View) -> Unit {
+  <shadcn::Menubar in={p}>
+    <shadcn::MenubarMenu>
+      <shadcn::MenubarTrigger text="Profiles" />
+      <BarContent body={fn(c : view::View) -> Unit {
+        <shadcn::MenubarRadioGroup in={c} value="benoit">
+          <shadcn::MenubarRadioItem value="andy" text="Andy" />
+          <shadcn::MenubarRadioItem value="benoit" text="Benoit" />
+          <shadcn::MenubarRadioItem value="luis" text="Luis" />
+        </shadcn::MenubarRadioGroup>
+        <shadcn::MenubarSeparator in={c} />
+        <shadcn::MenubarItem in={c} text="Edit..." inset />
+        <shadcn::MenubarItem in={c} text="Add Profile..." inset />
+      }} />
+    </shadcn::MenubarMenu>
+    <shadcn::MenubarMenu>
+      <shadcn::MenubarTrigger text="Theme" />
+    </shadcn::MenubarMenu>
+  </shadcn::Menubar>
+  ()
+}
+
+fn icons_bar(p : view::View) -> Unit {
+  <shadcn::Menubar in={p}>
+    <shadcn::MenubarMenu>
+      <shadcn::MenubarTrigger text="File" />
+      <BarContent body={fn(c : view::View) -> Unit {
+        bar_shortcut(c, "New File", "⌘N", icon="file")
+        <shadcn::MenubarItem in={c} text="Open Folder">
+          <lucide::Folder />
+          <shadcn::Span text="Open Folder" />
+        </shadcn::MenubarItem>
+        <shadcn::MenubarSeparator in={c} />
+        bar_shortcut(c, "Save", "⌘S", icon="save")
+      }} />
+    </shadcn::MenubarMenu>
+    <shadcn::MenubarMenu>
+      <shadcn::MenubarTrigger text="More" />
+    </shadcn::MenubarMenu>
+  </shadcn::Menubar>
+  ()
+}
+
+/// A menubar menu's content holding what `body` makes.
+fn BarContent(parent : view::View, body~ : (view::View) -> Unit, min_width? : Double) -> view::View {
+  shadcn_overlays::menubar_content_node(parent, body, min_width?=min_width)
+  parent
+}
+
+fn menubar_cases() -> Array[ParityCase] {
+  let w = 400.0
+  // (the menu measured: the bar 36 points above it, at its start)
+  let over = fn(x : Double, y : Double) -> Option[(Double, Double)] { Some((x, y - 36.0)) }
+  [
+    bar_case("bar", w, 56.0, None, basic_bar),
+    bar_case("bar-hover", w, 56.0, None, basic_bar, script="hover Edit"),
+    bar_case("open", w, 200.0, over(24.0, 53.33), basic_bar, script="tap File"),
+    bar_case("open-hover", w, 200.0, over(24.0, 53.33), basic_bar, script="tap File\nhover New Window"),
+    bar_case("submenu", 376.0, 176.0, over(54.0, 40.0), submenu_bar, script="tap File\nhover Share"),
+    bar_case("checkboxes", w, 200.0, over(24.0, 53.33), checks_bar, script="tap View\nhover Always Show Full URLs"),
+    bar_case("radio", w, 232.0, over(24.0, 55.33), radio_bar, script="tap Profiles"),
+    bar_case("icons", w, 200.0, over(24.0, 67.33), icons_bar, script="tap File"),
+  ]
+}
+
 /// The overlays' cases.
 fn overlays_cases() -> Array[ParityCase] {
+  let all = dialog_cases()
+  for c in popover_cases() {
+    all.push(c)
+  }
+  for c in tooltip_cases() {
+    all.push(c)
+  }
+  for c in hover_card_cases() {
+    all.push(c)
+  }
+  for c in dropdown_menu_cases() {
+    all.push(c)
+  }
+  for c in context_menu_cases() {
+    all.push(c)
+  }
+  for c in menubar_cases() {
+    all.push(c)
+  }
+  for c in alert_dialog_cases() {
+    all.push(c)
+  }
+  for c in sheet_cases() {
+    all.push(c)
+  }
+  for c in drawer_cases() {
+    all.push(c)
+  }
+  for c in command_cases() {
+    all.push(c)
+  }
+  for c in sonner_cases() {
+    all.push(c)
+  }
+  for c in combobox_cases() {
+    all.push(c)
+  }
+  all
+}
+
+let frameworks_list : Array[String] = ["Next.js", "SvelteKit", "Nuxt.js", "Remix", "Astro"]
+
+let timezones_list : Array[(String, Array[String])] = [
+  ("Americas", ["(GMT-5) New York", "(GMT-8) Los Angeles", "(GMT-6) Chicago", "(GMT-5) Toronto", "(GMT-8) Vancouver", "(GMT-3) São Paulo"]),
+  ("Europe", ["(GMT+0) London", "(GMT+1) Paris", "(GMT+1) Berlin", "(GMT+1) Rome", "(GMT+1) Madrid", "(GMT+1) Amsterdam"]),
+  ("Asia/Pacific", ["(GMT+9) Tokyo", "(GMT+8) Shanghai", "(GMT+8) Singapore", "(GMT+4) Dubai", "(GMT+11) Sydney", "(GMT+9) Seoul"]),
+]
+
+/// The examples' frameworks, each an item.
+fn FrameworkItems(parent : view::View) -> view::View {
+  for f in frameworks_list {
+    <shadcn::ComboboxItem in={parent} value={f} />
+  }
+  parent
+}
+
+/// The examples' timezones, a group each under its label.
+fn TimezoneGroups(parent : view::View) -> view::View {
+  for zone in timezones_list {
+    <shadcn::ComboboxGroup in={parent}>
+      <shadcn::ComboboxLabel text={zone.0} />
+      <ZoneItems items={zone.1} />
+    </shadcn::ComboboxGroup>
+  }
+  parent
+}
+
+fn ZoneItems(parent : view::View, items~ : Array[String]) -> view::View {
+  for z in items {
+    <shadcn::ComboboxItem in={parent} value={z} />
+  }
+  parent
+}
+
+/// A combobox of the examples (352 wide), `open` from its chevron.
+fn combo_case(id : String, w : Double, h : Double, placeholder : String, groups~ : Bool = false, disabled~ : Bool = false, invalid~ : Bool = false, open~ : Bool = false) -> ParityCase {
+  case_of("combobox", id, w, h, fn(p : view::View) -> Unit {
+    // (the invalid example's column stretches its combobox to 352; the others' hold it at its input's own width; an
+    // open one opened as the case is made, its list as the chevron opens it)
+    <ComboHolder in={p} stretch={invalid}>
+      <shadcn::Combobox disabled={disabled} invalid={invalid} open_by=>{ open }>
+        <shadcn::ComboboxInput placeholder={placeholder} />
+        <shadcn::ComboboxContent>
+          <shadcn::ComboboxEmpty text="No items found." />
+          <shadcn::ComboboxList>
+            <ComboItems groups={groups} />
+          </shadcn::ComboboxList>
+        </shadcn::ComboboxContent>
+      </shadcn::Combobox>
+    </ComboHolder>
+    ()
+  }, script=if open { "tap " + placeholder } else { "" })
+}
+
+/// A column 352 wide that stretches what it holds, or a row that holds it at its own width.
+fn ComboHolder(parent : view::View, stretch~ : Bool, children? : (view::View) -> Unit) -> view::View {
+  parent.box(fn(b : view::View) -> Unit {
+    if stretch {
+      b.width(Some(352.0))
+    } else {
+      b.row(true)
+    }
+    match children {
+      Some(c) => c(b)
+      None => ()
+    }
+  })
+}
+
+fn ComboItems(parent : view::View, groups~ : Bool) -> view::View {
+  if groups {
+    <TimezoneGroups in={parent} />
+  } else {
+    <FrameworkItems in={parent} />
+  }
+  parent
+}
+
+fn combobox_cases() -> Array[ParityCase] {
+  [
+    combo_case("basic", 400.0, 64.0, "Select a framework"),
+    combo_case("disabled", 400.0, 64.0, "Select a framework", disabled=true),
+    combo_case("invalid", 400.0, 64.0, "Select a framework", invalid=true),
+    combo_case("basic-open", 440.0, 280.0, "Select a framework", open=true),
+    combo_case("groups-open", 440.0, 400.0, "Select a timezone", groups=true, open=true),
+    case_of("combobox", "multiple", 400.0, 64.0, fn(p : view::View) -> Unit {
+      <ui::Col in={p} width={352.0}>
+        <shadcn::Combobox multiple default_value={["Next.js"]}>
+          <shadcn::ComboboxChips>
+            <shadcn::ComboboxValue />
+            <shadcn::ComboboxChipsInput />
+          </shadcn::ComboboxChips>
+          <shadcn::ComboboxContent>
+            <shadcn::ComboboxList>
+              <FrameworkItems />
+            </shadcn::ComboboxList>
+          </shadcn::ComboboxContent>
+        </shadcn::Combobox>
+      </ui::Col>
+      ()
+    }),
+  ]
+}
+
+/// Toasts at the cell's bottom right, the front one where the reference's is in its cell (its offset from the cell's
+/// right and bottom edges); `given` the toasts, oldest first.
+fn sonner_case(id : String, w : Double, h : Double, front_h : Double, given : Array[(String, String)]) -> ParityCase {
+  let (x, y) = match ref_place("sonner", "light", id) {
+    Some(at) => at
+    None => (32.0, 33.0)
+  }
+  case_of("sonner", id, w, h, fn(p : view::View) -> Unit {
+    shadcn::toast_dismiss()
+    for g in given {
+      shadcn::toast(g.0, description=g.1)
+    }
+    <shadcn::Toaster in={p} offset={(w - x - 356.0, h - y - front_h)} />
+    ()
+  }, centred=true)
+}
+
+fn sonner_cases() -> Array[ParityCase] {
+  let made = "Event has been created"
+  [
+    sonner_case("basic", 420.0, 120.0, 53.5, [(made, "")]),
+    sonner_case("description", 420.0, 120.0, 73.7, [(made, "Monday, January 3rd at 6:00pm")]),
+    sonner_case("stack", 420.0, 160.0, 53.5, [(made, ""), (made, ""), (made, "")]),
+  ]
+}
+
+/// What `body` makes, here (a function's parts, as a tag's children are).
+fn Made(parent : view::View, body~ : (view::View) -> Unit) -> view::View {
+  body(parent)
+  parent
+}
+
+/// The examples' Suggestions group, with icons or without.
+fn CmdSuggestions(parent : view::View, icons~ : Bool) -> view::View {
+  <shadcn::CommandGroup in={parent} heading="Suggestions">
+    if icons {
+      <shadcn::CommandItem text="Calendar">
+        <lucide::Calendar />
+        <shadcn::Span text="Calendar" />
+      </shadcn::CommandItem>
+      <shadcn::CommandItem text="Search Emoji">
+        <lucide::Smile />
+        <shadcn::Span text="Search Emoji" />
+      </shadcn::CommandItem>
+      <shadcn::CommandItem text="Calculator">
+        <lucide::Calculator />
+        <shadcn::Span text="Calculator" />
+      </shadcn::CommandItem>
+    } else {
+      <shadcn::CommandItem text="Calendar" />
+      <shadcn::CommandItem text="Search Emoji" />
+      <shadcn::CommandItem text="Calculator" />
+    }
+  </shadcn::CommandGroup>
+}
+
+/// The examples' Settings group, each with its shortcut.
+fn CmdSettings(parent : view::View) -> view::View {
+  <shadcn::CommandGroup in={parent} heading="Settings">
+    <shadcn::CommandItem text="Profile">
+      <lucide::User />
+      <shadcn::Span text="Profile" />
+      <shadcn::CommandShortcut text="⌘P" />
+    </shadcn::CommandItem>
+    <shadcn::CommandItem text="Billing">
+      <lucide::CreditCard />
+      <shadcn::Span text="Billing" />
+      <shadcn::CommandShortcut text="⌘B" />
+    </shadcn::CommandItem>
+    <shadcn::CommandItem text="Settings">
+      <lucide::Settings />
+      <shadcn::Span text="Settings" />
+      <shadcn::CommandShortcut text="⌘S" />
+    </shadcn::CommandItem>
+  </shadcn::CommandGroup>
+}
+
+/// The inline palette (352 wide, as the example's column), `typed` written in its field (the keys in it).
+fn inline_palette(id : String, h : Double, typed : String) -> ParityCase {
+  case_of("command", id, 560.0, h, fn(p : view::View) -> Unit {
+    let field = ui::Field::new(text=typed)
+    <ui::Col in={p} width={352.0}>
+      <shadcn::Command>
+        <shadcn::CommandInput placeholder="Type a command or search..." field={field} />
+        <shadcn::CommandList>
+          <shadcn::CommandEmpty text="No results found." />
+          <CmdSuggestions icons />
+          <shadcn::CommandSeparator />
+          <CmdSettings />
+        </shadcn::CommandList>
+      </shadcn::Command>
+    </ui::Col>
+    ()
+  })
+}
+
+/// A palette in its dialog, in a window 900 high (its top a third of the way down, as the reference's page has it).
+fn dialog_palette(id : String, body : (view::View) -> Unit) -> ParityCase {
+  case_of("command", id, 448.0, 900.0, fn(p : view::View) -> Unit {
+    <shadcn::CommandDialog in={p} default_open>
+      <shadcn::Command>
+        <shadcn::CommandInput placeholder="Type a command or search..." />
+        <shadcn::CommandList>
+          <shadcn::CommandEmpty text="No results found." />
+          <Made body={body} />
+        </shadcn::CommandList>
+      </shadcn::Command>
+    </shadcn::CommandDialog>
+  }, centred=true)
+}
+
+fn command_cases() -> Array[ParityCase] {
+  [
+    inline_palette("inline", 400.0, ""),
+    inline_palette("inline-search", 400.0, "ca"),
+    inline_palette("inline-empty", 200.0, "xyz"),
+    dialog_palette("dialog", fn(l : view::View) -> Unit {
+      <CmdSuggestions in={l} icons={false} />
+      ()
+    }),
+    dialog_palette("dialog-shortcuts", fn(l : view::View) -> Unit {
+      <CmdSettings in={l} />
+      ()
+    }),
+    dialog_palette("dialog-groups", fn(l : view::View) -> Unit {
+      <CmdSuggestions in={l} icons />
+      <shadcn::CommandSeparator in={l} />
+      <CmdSettings in={l} />
+      ()
+    }),
+  ]
+}
+
+/// A drawer of the reference's examples at `side`, open over the whole window: its body the examples' ten paragraphs,
+/// `h` tall where given (top and bottom: the example's `max-h-[50vh]`).
+fn drawer_case(id : String, side : shadcn::Side, h : Double) -> ParityCase {
+  case_of("drawer", id, 1280.0, 900.0, fn(p : view::View) -> Unit {
+    <shadcn::Drawer in={p} direction={side} default_open>
+      <shadcn::DrawerContent>
+        <shadcn::DrawerHeader>
+          <shadcn::DrawerTitle text="Move Goal" />
+          <shadcn::DrawerDescription text="Set your daily activity goal." />
+        </shadcn::DrawerHeader>
+        <SheetLorem h={h} />
+        <shadcn::DrawerFooter>
+          <shadcn::Button label="Submit" full />
+          <shadcn::DrawerClose as_child label="Cancel">
+            <shadcn::Button label="Cancel" variant={.Outline} full />
+          </shadcn::DrawerClose>
+        </shadcn::DrawerFooter>
+      </shadcn::DrawerContent>
+    </shadcn::Drawer>
+  }, centred=true)
+}
+
+fn drawer_cases() -> Array[ParityCase] {
+  // A top or bottom drawer `max-h-[50vh]`, 450: its border 1, header 78, footer 104 (no gaps between), and at the
+  // bottom its handle 20 (mt-4 h-1): its body what is left.
+  [
+    drawer_case("scrollable", .Right, 0.0),
+    drawer_case("top", .Top, 450.0 - 1.0 - 78.0 - 104.0),
+    drawer_case("right", .Right, 0.0),
+    drawer_case("bottom", .Bottom, 450.0 - 1.0 - 20.0 - 78.0 - 104.0),
+    drawer_case("left", .Left, 0.0),
+  ]
+}
+
+let lorem : String = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum."
+
+/// The examples' sheet body: ten paragraphs (`mb-4 leading-normal`: 14 on 21 lines, 16 under each) in `px-4`, cut where
+/// the sheet ends (`overflow-y-auto`, at rest at its top); `h` tall where given (a top or bottom sheet: the example's
+/// `max-h-[50vh]` leaves it that much).
+fn SheetLorem(parent : view::View, h~ : Double = 0.0) -> view::View {
+  parent.box(fn(b : view::View) -> Unit {
+    b.padding((16.0, 0.0, 16.0, 0.0)).clips(true).min_height(Some(0.0))
+    if h > 0.0 {
+      b.height(Some(h)).shrink(0.0)
+    } else {
+      b.shrink(1.0)
+    }
+    for _i in 0..<10 {
+      b.box(fn(para : view::View) -> Unit {
+        para.margin((0.0, 0.0, 0.0, 16.0)).shrink(0.0)
+        shadcn_parts::words(para, fn() -> String { lorem }, fn() -> shadcn_tokens::TextStep { shadcn_tokens::TextStep::{ size: 14.0, line: 21.0 } }, fn() -> Int64 { shadcn_tokens::palette(para).popover_foreground })
+        ()
+      })
+    }
+  })
+}
+
+/// A sheet's content made by `body` (a function's parts, as a tag's children are).
+fn SheetBody(parent : view::View, side~ : shadcn::Side, close~ : Bool, body~ : (view::View) -> Unit) -> view::View {
+  shadcn_overlays::sheet_content_node(parent, body, side=side, show_close_button=close)
+  parent
+}
+
+/// A sheet of the reference's examples, open over the whole window (1280 by 900, as the reference's page is).
+fn sheet_case(id : String, side : shadcn::Side, body : (view::View) -> Unit, close~ : Bool = true) -> ParityCase {
+  case_of("sheet", id, 1280.0, 900.0, fn(p : view::View) -> Unit {
+    <shadcn::Sheet in={p} default_open>
+      <SheetBody side={side} close={close} body={body} />
+    </shadcn::Sheet>
+  }, centred=true)
+}
+
+fn sheet_sides(p : view::View, h : Double) -> Unit {
+  <shadcn::SheetHeader in={p}>
+    <shadcn::SheetTitle text="Edit profile" />
+    <shadcn::SheetDescription text="Make changes to your profile here. Click save when you're done." />
+  </shadcn::SheetHeader>
+  <SheetLorem in={p} h={h} />
+  <shadcn::SheetFooter in={p}>
+    <shadcn::Button label="Save changes" full />
+    <shadcn::SheetClose as_child label="Cancel">
+      <shadcn::Button label="Cancel" variant={.Outline} full />
+    </shadcn::SheetClose>
+  </shadcn::SheetFooter>
+  ()
+}
+
+fn sheet_cases() -> Array[ParityCase] {
+  // A top or bottom sheet `max-h-[50vh]`, 450: its border 1, header 78 (p-4, a 24 title, 2, a 20 line), footer 104
+  // (p-4, two 32 buttons 8 apart), 16 between each: its body 450 - 1 - 78 - 104 - 32.
+  let half = 235.0
+  [
+    sheet_case("form", .Right, fn(p : view::View) -> Unit {
+      <shadcn::SheetHeader in={p}>
+        <shadcn::SheetTitle text="Edit profile" />
+        <shadcn::SheetDescription text="Make changes to your profile here. Click save when you're done." />
+      </shadcn::SheetHeader>
+      <ui::Col in={p} pad_x={16.0} gap={20.0}>
+        <FormField label="Name" value="Pedro Duarte" />
+        <FormField label="Username" value="@peduarte" />
+      </ui::Col>
+      <shadcn::SheetFooter in={p}>
+        <shadcn::Button label="Save changes" full />
+        <shadcn::SheetClose as_child label="Close">
+          <shadcn::Button label="Close" variant={.Outline} full />
+        </shadcn::SheetClose>
+      </shadcn::SheetFooter>
+      ()
+    }),
+    sheet_case("no-close", .Right, fn(p : view::View) -> Unit {
+      <shadcn::SheetHeader in={p}>
+        <shadcn::SheetTitle text="No Close Button" />
+        <shadcn::SheetDescription text="This sheet doesn't have a close button in the top-right corner. You can only close it using the button below." />
+      </shadcn::SheetHeader>
+      ()
+    }, close=false),
+    sheet_case("top", .Top, fn(p : view::View) -> Unit { sheet_sides(p, half) }),
+    sheet_case("right", .Right, fn(p : view::View) -> Unit { sheet_sides(p, 0.0) }),
+    sheet_case("bottom", .Bottom, fn(p : view::View) -> Unit { sheet_sides(p, half) }),
+    sheet_case("left", .Left, fn(p : view::View) -> Unit { sheet_sides(p, 0.0) }),
+  ]
+}
+
+/// An alert dialog of the reference's examples, open: `media` its media's icon ("" none), `description` its words.
+fn alert_case(id : String, w : Double, h : Double, size : shadcn::AlertDialogSize, title : String, description : String, cancel : String, action : String, media~ : String = "", destructive~ : Bool = false) -> ParityCase {
+  case_of("alert-dialog", id, w, h, fn(p : view::View) -> Unit {
+    <shadcn::AlertDialog in={p} default_open>
+      <shadcn::AlertDialogContent size={size}>
+        <shadcn::AlertDialogHeader>
+          if media.length() > 0 {
+            if destructive {
+              // (the example's `bg-destructive/10 text-destructive dark:bg-destructive/20`)
+              <shadcn::AlertDialogMedia ground={fn(t : shadcn::ShadcnTokens) -> Int64 { shadcn_tokens::alpha(t.palette.destructive, t.pick((0.1, 0.2))) }} ink={fn(t : shadcn::ShadcnTokens) -> Int64 { t.palette.destructive }}>
+                <NamedIcon name={media} />
+              </shadcn::AlertDialogMedia>
+            } else {
+              <shadcn::AlertDialogMedia>
+                <NamedIcon name={media} />
+              </shadcn::AlertDialogMedia>
+            }
+          }
+          <shadcn::AlertDialogTitle text={title} />
+          if destructive {
+            // (its words hold a link: `<a href="#">Settings</a>`)
+            <shadcn::AlertDialogDescription pieces={[shadcn::text_piece("This will permanently delete this chat conversation. View "), shadcn::link_piece("Settings", href="#"), shadcn::text_piece(" delete any memories saved during this chat.")]} />
+          } else {
+            <shadcn::AlertDialogDescription text={description} />
+          }
+        </shadcn::AlertDialogHeader>
+        <shadcn::AlertDialogFooter>
+          <shadcn::AlertDialogCancel label={cancel} variant={if destructive { .Ghost } else { .Outline }} />
+          <shadcn::AlertDialogAction label={action} variant={if destructive { .Destructive } else { .Default }} />
+        </shadcn::AlertDialogFooter>
+      </shadcn::AlertDialogContent>
+    </shadcn::AlertDialog>
+  }, centred=true)
+}
+
+fn alert_dialog_cases() -> Array[ParityCase] {
+  let sure = "Are you absolutely sure?"
+  let allow = "Allow accessory to connect?"
+  let usb = "Do you want to allow the USB accessory to connect to this device?"
+  [
+    alert_case("basic", 448.0, 240.0, .Default, sure, "This action cannot be undone. This will permanently delete your account and remove your data from our servers.", "Cancel", "Continue"),
+    alert_case("small", 400.0, 280.0, .Sm, allow, usb, "Don't allow", "Allow"),
+    alert_case("media", 448.0, 240.0, .Default, sure, "This will permanently delete your account and remove your data from our servers.", "Cancel", "Continue", media="bluetooth"),
+    alert_case("small-media", 400.0, 320.0, .Sm, allow, usb, "Don't allow", "Allow", media="bluetooth"),
+    alert_case("destructive", 400.0, 320.0, .Sm, "Delete chat?", "This will permanently delete this chat conversation. View Settings delete any memories saved during this chat.", "Cancel", "Delete", media="trash-2", destructive=true),
+  ]
+}
+
+fn dialog_cases() -> Array[ParityCase] {
   [
     case_of("dialog", "form", 448.0, 440.0, fn(p : view::View) -> Unit {
       <shadcn::Dialog in={p} default_open>

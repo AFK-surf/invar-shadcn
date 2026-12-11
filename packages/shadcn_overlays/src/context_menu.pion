@@ -1,0 +1,345 @@
+// ContextMenu: shadcn/ui's `<ContextMenu>` and its parts (`ContextMenuTrigger`, `ContextMenuContent`, and the menu's
+// parts as DropdownMenu's: menu_parts.pion). The menu opens where it is asked for in its trigger's area: the pointer's
+// secondary button (a right click) where it is pressed, a finger held still on it, the ContextMenu key or Shift+F10 on
+// what has the keys in it (`headless::context_menu`, the framework's own). It goes 2 points off that point on its side
+// (to the right unless asked), lined up with it, at least 144 points wide, kept in the window; the keys go to it.
+// Escape, a press outside and choosing an item close it.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// What a context menu's parts read of the menu they are in.
+struct ContextInfo {
+  open : () -> Bool
+  set_open : (Bool) -> Unit
+  /// Where it was asked for, in the window.
+  at : signals::Signal[(Double, Double)]
+  disabled : () -> Bool
+}
+
+fn no_context() -> ContextInfo {
+  ContextInfo::{ open: fn() -> Bool { false }, set_open: fn(_o : Bool) -> Unit { () }, at: signals::signal((0.0, 0.0)), disabled: fn() -> Bool { true } }
+}
+
+fn same_context(a : ContextInfo, b : ContextInfo) -> Bool {
+  physical_equal(a.at, b.at)
+}
+
+let context_ctx : ui::Context[ContextInfo] = ui::Context::new(no_context, same=same_context)
+
+/// A context menu in `parent`, its trigger and content made by `content`; `on_open_change` told as it opens and
+/// closes; `disabled`: its trigger asks for nothing.
+pub fn context_menu_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(root : view::View) -> Unit {
+    let own = signals::signal(false)
+    let set_open = fn(o : Bool) -> Unit {
+      let was = own.untracked()
+      own.set(o)
+      if was != o {
+        on_open_change(o)
+      }
+    }
+    context_ctx.provide_is(root, ContextInfo::{ open: fn() -> Bool { own.get() }, set_open, at: signals::signal((0.0, 0.0)), disabled })
+    root.shrink(0.0)
+    content(root)
+  })
+}
+
+/// The area that asks for the nearest context menu (`<ContextMenuTrigger>…</ContextMenuTrigger>`): a box holding what
+/// `content` makes, a right click (a long press) anywhere in it asking for the menu where it is. As Radix's, it is an
+/// area and no control: no press, no key stop, nothing read out of its own; what it holds presses on its own. Said
+/// `as_child` (`<ContextMenuTrigger as_child><Button …/></ContextMenuTrigger>`), it hands that to the leaf made in it
+/// (`on_menu` on its slot), with the triggers round it.
+pub fn context_menu_trigger_node(parent : view::View, content : (view::View) -> Unit, as_child~ : Bool = false, loc~ : String = "") -> view::View {
+  let info = context_ctx.untracked(parent)
+  let ask = fn(m : view::Menu) -> Unit {
+    info.at.set((m.wx, m.wy))
+    (info.set_open)(true)
+  }
+  if as_child {
+    let slot = shadcn_parts::TriggerSlot::new(on_menu=ask, disabled=info.disabled)
+    return shadcn_parts::trigger_node(parent, slot, content, as_child=true, loc~)
+  }
+  headless::context_menu(
+    parent,
+    ask,
+    fn(v : view::View) -> Unit {
+      v.shrink(0.0)
+      content(v)
+    },
+    disabled=info.disabled,
+    loc=loc,
+  )
+}
+
+/// The nearest context menu's content, made while it is open (and its 100 ms way out): its parts made by `content`, on
+/// `side` of the point it was asked for, 2 points off (`side_offset`), lined up by `align` (its start).
+pub fn context_menu_content_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  side~ : Side = Right,
+  align~ : Align = Start,
+  side_offset? : Double,
+  align_offset~ : Double = 0.0,
+  label~ : () -> String = fn() -> String { "" },
+  loop~ : Bool = false,
+  loc~ : String = "",
+) -> Unit {
+  let info = context_ctx.untracked(parent)
+  shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
+    context_ctx.provide_is(layer, info)
+    let ms = shadcn_tokens::tokens_now(layer).scale.overlays.menu.motion.ms
+    shadcn_parts::overlay_show(layer, info.open, ms, fn(host : view::View, shown : () -> Double) -> Unit {
+      let entering = fn() -> Bool { !host.leaving() }
+      let close = fn() -> Unit { (info.set_open)(false) }
+      host.over(true).points(false)
+      // The point it was asked for: what it goes beside.
+      let point = host.box(fn(p : view::View) -> Unit {
+        let (x, y) = info.at.untracked()
+        p.over(true, edges=(Some(x), Some(y), None, None)).size(0.0, 0.0).points(false)
+      })
+      let kept : shadcn_parts::Registry[view::View] = shadcn_parts::Registry::new()
+      headless::overlay(
+        host,
+        fn(_how : headless::OverlayDismiss) -> Unit { close() },
+        fn(place : view::View, _o : headless::Overlay) -> Unit {
+          let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
+          let sc = fn() -> shadcn_tokens::MenuScale { t().scale.overlays.menu }
+          let now = signals::untracked(sc)
+          place.beside(
+            point.id(),
+            side=view_side(side),
+            along=view_along(align),
+            offset=match side_offset {
+              Some(o) => o
+              None => now.context_side_offset
+            },
+            along_offset=align_offset,
+            padding=now.collision_pad,
+          )
+          menu_panel(
+            place,
+            content,
+            label,
+            close,
+            kept,
+            fn() -> Double { sc().context_min_w },
+            fn() -> Option[Double] { None },
+            fn() -> shadcn_tokens::Shadow { sc().shadow[0] },
+            shown,
+            fn() -> (Double, Double) { if entering() { slide_from(side, sc().motion.slide, shown()) } else { (0.0, 0.0) } },
+            kind=Context,
+            loops=loop,
+          )
+        },
+        auto_focus=true,
+        keeps=fn() -> Array[view::View] { kept.items() },
+        loc=loc,
+      )
+      ()
+    })
+  })
+}
+
+/// `<ContextMenu on_open_change={…}>…</ContextMenu>`
+pub fn ContextMenu(
+  parent : view::View,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  context_menu_node(parent, kids(children), on_open_change=on_open_change, disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
+}
+
+/// `<ContextMenuTrigger><Card>…</Card></ContextMenuTrigger>`: the area a right click asks for the menu in.
+pub fn ContextMenuTrigger(parent : view::View, as_child~ : Bool = false, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  context_menu_trigger_node(parent, kids(children), as_child~, loc~)
+}
+
+/// `<ContextMenuContent side={.Top}>…</ContextMenuContent>`
+pub fn ContextMenuContent(
+  parent : view::View,
+  side~ : Side = .Right,
+  align~ : Align = .Start,
+  side_offset? : Double,
+  align_offset~ : Double = 0.0,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loop~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  context_menu_content_node(
+    parent,
+    kids(children),
+    side=side,
+    align=align,
+    side_offset?=side_offset,
+    align_offset=align_offset,
+    label=shadcn_parts::live_getter(label, label_by),
+    loop=loop,
+    loc=loc,
+  )
+  parent
+}
+
+/// `<ContextMenuGroup>…</ContextMenuGroup>`
+pub fn ContextMenuGroup(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  menu_group_node(parent, kids(children), loc=loc)
+}
+
+/// `<ContextMenuItem text="Back" on_select=>{…} />` (words alone); children are all it holds, in the order written,
+/// `text` still what it is called: `<ContextMenuItem text="Back"><Span text="Back" /><ContextMenuShortcut text="⌘[" /></ContextMenuItem>`
+pub fn ContextMenuItem(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  inset~ : Bool = false,
+  inset_by? : () -> Bool,
+  variant~ : MenuItemVariant = .Default,
+  variant_by? : () -> MenuItemVariant,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  on_select~ : () -> Unit = fn() -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_item_node(
+    parent,
+    shadcn_parts::live_getter(text, text_by),
+    content?=children,
+    inset=value_or(inset, inset_by),
+    variant=value_or(variant, variant_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    on_select=on_select,
+    loc=loc,
+  )
+  parent
+}
+
+/// `<ContextMenuCheckboxItem text="Show Full URLs" checked_by=>{…} on_checked_change={…} />`
+pub fn ContextMenuCheckboxItem(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  into checked~ : view::Live[Bool] = .Is(false),
+  checked_by? : () -> Bool,
+  on_checked_change~ : (Bool) -> Unit = fn(_c : Bool) -> Unit { () },
+  inset~ : Bool = false,
+  inset_by? : () -> Bool,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_check_item_node(
+    parent,
+    shadcn_parts::live_getter(text, text_by),
+    shadcn_parts::live_getter(checked, checked_by),
+    on_checked_change=on_checked_change,
+    content?=children,
+    inset=value_or(inset, inset_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    loc=loc,
+  )
+  parent
+}
+
+/// `<ContextMenuRadioGroup value_by=>{…} on_value_change={…}>…</ContextMenuRadioGroup>`
+pub fn ContextMenuRadioGroup(
+  parent : view::View,
+  into value~ : view::Live[String] = .Is(""),
+  value_by? : () -> String,
+  on_value_change~ : (String) -> Unit = fn(_v : String) -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_radio_group_node(parent, kids(children), shadcn_parts::live_getter(value, value_by), on_value_change=on_value_change, loc=loc)
+}
+
+/// `<ContextMenuRadioItem value="pedro" text="Pedro Duarte" />`
+pub fn ContextMenuRadioItem(
+  parent : view::View,
+  value~ : String,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  inset~ : Bool = false,
+  inset_by? : () -> Bool,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_radio_item_node(
+    parent,
+    shadcn_parts::live_getter(text, text_by),
+    value,
+    content?=children,
+    inset=value_or(inset, inset_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    loc=loc,
+  )
+  parent
+}
+
+/// `<ContextMenuLabel text="People" />`
+pub fn ContextMenuLabel(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, inset~ : Bool = false, inset_by? : () -> Bool, loc~ : String = "") -> view::View {
+  menu_label_node(parent, shadcn_parts::live_getter(text, text_by), inset=value_or(inset, inset_by), loc=loc)
+}
+
+/// `<ContextMenuSeparator />`
+pub fn ContextMenuSeparator(parent : view::View, loc~ : String = "") -> view::View {
+  menu_separator_node(parent, loc=loc)
+}
+
+/// `<ContextMenuShortcut text="⌘R" />`, in an item.
+pub fn ContextMenuShortcut(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  menu_shortcut_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<ContextMenuSub>…</ContextMenuSub>`
+pub fn ContextMenuSub(
+  parent : view::View,
+  open? : Bool,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_sub_node(parent, kids(children), open_by?=shadcn_parts::opt_getter(open, open_by), default_open=default_open, on_open_change=on_open_change, loc=loc)
+}
+
+/// `<ContextMenuSubTrigger text="More Tools" />`, or its children before its chevron
+pub fn ContextMenuSubTrigger(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  inset~ : Bool = false,
+  inset_by? : () -> Bool,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_sub_trigger_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, inset=value_or(inset, inset_by), disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
+  parent
+}
+
+/// `<ContextMenuSubContent>…</ContextMenuSubContent>`
+pub fn ContextMenuSubContent(parent : view::View, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  menu_sub_content_node(parent, kids(children), label=shadcn_parts::live_getter(label, label_by), loc=loc)
+  parent
+}

@@ -1,0 +1,407 @@
+// Tooltip: shadcn/ui's `<TooltipProvider>`, `<Tooltip>` and its parts (`TooltipTrigger`, `TooltipContent`). A few
+// words in the background's ink on the foreground, `rounded-md px-3 py-1.5 text-xs`, at most 320 points wide, beside
+// its trigger (above it unless asked) with a little square turned to a point at the trigger (Radix's arrow, the
+// content's colour). It shows as the mouse comes to rest on the trigger (at once: the provider's `delay_duration` is
+// shadcn's 0) and as the keyboard's focus comes to it, and goes as either leaves, as the trigger is pressed and on
+// Escape; within 300 ms of one closing the next shows at once (`skip_delay_duration`). It fades and zooms in from 95 %
+// as it slides in 8 points from its side, and fades and zooms back out (a fade alone where motion is reduced). One tip
+// of a provider shows at a time (`headless::TooltipGroup`); it never takes the pointer from what it is over.
+
+import "headless"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// A provider's tips: the one shown, the group that decides it, and how the next tip is keyed.
+struct TipsInfo {
+  shown : signals::Signal[Option[Int]]
+  group : headless::TooltipGroup[Int]
+  next : signals::Ref[Int]
+}
+
+fn new_tips(delay_ms : Double, skip_ms : Double) -> TipsInfo {
+  let shown : signals::Signal[Option[Int]] = signals::signal(None)
+  TipsInfo::{
+    shown,
+    group: headless::TooltipGroup::new(fn() -> Option[Int] { shown.get() }, fn(k : Option[Int]) -> Unit { shown.set(k) }, open_delay_ms=delay_ms, warmup_ms=skip_ms),
+    next: signals::ref_new(0),
+  }
+}
+
+fn no_tips() -> Option[TipsInfo] {
+  None
+}
+
+fn same_tips(a : Option[TipsInfo], b : Option[TipsInfo]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.shown, y.shown)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let tips_ctx : ui::Context[Option[TipsInfo]] = ui::Context::new(no_tips, same=same_tips)
+
+/// What a tooltip's parts read of the tooltip they are in.
+struct TipInfo {
+  key : Int
+  tips : TipsInfo
+  open : () -> Bool
+  disabled : () -> Bool
+  // (the box round a control that takes no pointer, where it `wraps`; else its trigger's slot, its leaf read as it is
+  // used)
+  trigger : signals::Signal[Option[view::View]]
+  slot : signals::Ref[Option[shadcn_parts::TriggerSlot]]
+  says : signals::Signal[String]
+}
+
+fn same_node(a : Option[view::View], b : Option[view::View]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => x.id() == y.id()
+    (None, None) => true
+    _ => false
+  }
+}
+
+fn no_tip() -> TipInfo {
+  let tips = new_tips(0.0, 0.0)
+  TipInfo::{
+    key: -1,
+    tips,
+    open: fn() -> Bool { false },
+    disabled: fn() -> Bool { true },
+    trigger: signals::signal_by(None, same=same_node),
+    slot: signals::ref_new(None),
+    says: signals::signal(""),
+  }
+}
+
+fn same_tip(a : TipInfo, b : TipInfo) -> Bool {
+  physical_equal(a.says, b.says)
+}
+
+let tip_ctx : ui::Context[TipInfo] = ui::Context::new(no_tip, same=same_tip)
+
+/// The tips of what `content` makes: one shows at a time, `delay_duration` ms after the mouse came to rest on its
+/// trigger (shadcn's 0), at once within `skip_delay_duration` ms of another closing (Radix's 300). Escape closes the one
+/// shown wherever the focus is.
+pub fn tooltip_provider_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  delay_duration? : Double,
+  skip_delay_duration? : Double,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(root : view::View) -> Unit {
+    let sc = shadcn_tokens::tokens_now(root).scale.overlays.tooltip
+    let tips = new_tips(
+      match delay_duration {
+        Some(d) => d
+        None => sc.delay_ms
+      },
+      match skip_delay_duration {
+        Some(d) => d
+        None => sc.skip_ms
+      },
+    )
+    tips_ctx.provide_is(root, Some(tips))
+    root.keymap(view::Keymap::new(headless::tooltip_keys))
+    content(root)
+  })
+}
+
+/// A tooltip in `parent`: its trigger and content made by `content`. Shown as its provider's group says (a group of
+/// its own where it is in none), or as `open_by` says (controlled: `on_open_change` told what the group would have
+/// it be); `default_open` shows it as it is made; `disabled` shows nothing.
+pub fn tooltip_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(root : view::View) -> Unit {
+    let tips = match tips_ctx.untracked(root) {
+      Some(t) => t
+      None => {
+        let sc = shadcn_tokens::tokens_now(root).scale.overlays.tooltip
+        root.keymap(view::Keymap::new(headless::tooltip_keys))
+        new_tips(sc.delay_ms, sc.skip_ms)
+      }
+    }
+    let key = tips.next.v
+    tips.next.v = key + 1
+    if default_open {
+      tips.shown.set(Some(key))
+    }
+    let grouped = fn() -> Bool { tips.group.is_open(key) }
+    root.reacts(grouped, fn(o : Bool) -> Unit { on_open_change(o) }, at_start=false)
+    let open = match open_by {
+      Some(f) => f
+      None => grouped
+    }
+    tip_ctx.provide_is(root, TipInfo::{
+      key,
+      tips,
+      open: fn() -> Bool { open() && !disabled() },
+      disabled,
+      trigger: signals::signal_by(None, same=same_node),
+      slot: signals::ref_new(None),
+      says: signals::signal(""),
+    })
+    root.shrink(0.0)
+    content(root)
+  })
+}
+
+/// What shows the nearest tooltip (`<TooltipTrigger asChild>…</TooltipTrigger>`): a trigger holding what `content`
+/// makes, which shows the tip as the mouse rests on it or the keyboard's focus comes to it. `wraps`: the box round `content` is the trigger, whatever it holds (shadcn's `<span>`
+/// round a disabled control, which takes no pointer itself).
+pub fn tooltip_trigger_node(parent : view::View, content : (view::View) -> Unit, wraps~ : Bool = false, as_child~ : Bool = false, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  let info = tip_ctx.untracked(parent)
+  // (`within`: the pointer anywhere over what the box holds, the box itself taking no press; a trigger is the control
+  // that takes the presses over all it holds)
+  let watch = fn(v : view::View, within : Bool) -> Unit {
+    info.tips.group.trigger(v, info.key, disabled=info.disabled, within=within, says=fn() -> String { info.says.get() })
+  }
+  if wraps {
+    parent.box(loc=loc, fn(b : view::View) -> Unit {
+      b.shrink(0.0)
+      content(b)
+      info.trigger.set(Some(b))
+      watch(b, true)
+    })
+  } else {
+    // (the group watches the leaf as it is made: its pointer, its press, its focus; the tip goes beside it)
+    // (`held`: the slots hold the leaf now; while they do not, as two leaves leave the chain unclear, it shows nothing)
+    let slot = shadcn_parts::TriggerSlot::new(attach=fn(v : view::View, held : () -> Bool) -> Unit {
+      info.tips.group.trigger(v, info.key, disabled=fn() -> Bool { (info.disabled)() || !held() }, within=false, says=fn() -> String { info.says.get() })
+    })
+    info.slot.v = Some(slot)
+    shadcn_parts::trigger_node(parent, slot, content, as_child~, label~, loc~)
+  }
+}
+
+/// The nearest tooltip's tip, made while it shows (and its 100 ms way out): what `content` makes, on `side` of its
+/// trigger (above where none is said) `side_offset` points past its arrow, lined up by `align`.
+pub fn tooltip_content_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  side~ : Side = Top,
+  align~ : Align = Center,
+  side_offset? : Double,
+  align_offset~ : Double = 0.0,
+  label~ : () -> String = fn() -> String { "" },
+  loc~ : String = "",
+) -> Unit {
+  let info = tip_ctx.untracked(parent)
+  parent.reacts(label, fn(s : String) -> Unit { info.says.set(s) })
+  shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
+    tip_ctx.provide_is(layer, info)
+    let ms = shadcn_tokens::tokens_now(layer).scale.overlays.tooltip.motion.ms
+    shadcn_parts::overlay_show(layer, info.open, ms, fn(host : view::View, shown : () -> Double) -> Unit {
+      let entering = fn() -> Bool { !host.leaving() }
+      host.over(true).points(false)
+      headless::tooltip_bubble(host, fn() -> String { info.says.get() }, fn(place : view::View) -> Unit {
+        let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
+        let sc = fn() -> shadcn_tokens::TooltipScale { t().scale.overlays.tooltip }
+        let now = signals::untracked(sc)
+        let reduced = fn() -> Bool { t().reduced_motion }
+        let trigger = match info.slot.v {
+          Some(_) => leaf_now(info.slot)
+          None => info.trigger.untracked()
+        }
+        match trigger {
+          Some(a) => {
+            place.beside(
+              a.id(),
+              side=view_side(side),
+              along=view_along(align),
+              offset=match side_offset {
+                Some(o) => o
+                None => now.side_offset
+              } +
+              now.arrow,
+              along_offset=align_offset,
+              padding=now.collision_pad,
+            )
+            ()
+          }
+          None => ()
+        }
+        place.box(fn(panel : view::View) -> Unit {
+          let ink = fn() -> Int64 { t().palette.background }
+          // `data-slot="tooltip-content"` (a Kbd in it takes the tip's look), and `has-data-[slot=kbd]:pr-1.5`.
+          shadcn_parts::slot(panel, shadcn_parts::slot_tooltip_content)
+          let kbds = shadcn_parts::holds(panel, shadcn_parts::slot_kbd)
+          panel
+          .row(true)
+          .lines_up(Some(view::Along::Middle))
+          .gap(fn() -> Double { sc().gap })
+          .max_width(Some(now.max_w))
+          .padding(fn() -> (Double, Double, Double, Double) { (sc().pad_x, sc().pad_y, if kbds.any() { sc().pad_r_kbd } else { sc().pad_x }, sc().pad_y) })
+          .radius(fn() -> Double { t().r(sc().radius) })
+          .ground(fn() -> Int64 { t().palette.foreground })
+          .ink(ink)
+          .group_alpha(shown)
+          .scale(fn() -> Double { if reduced() { 1.0 } else { sc().motion.zoom + (1.0 - sc().motion.zoom) * shown() } }, about=view::Pivot::FromBeside)
+          .offset(fn() -> (Double, Double) {
+            if reduced() || !entering() { (0.0, 0.0) } else { slide_from(side, sc().motion.slide, shown()) }
+          })
+          shadcn_parts::provide_text_ink(panel, ink)
+          tip_arrow(panel, side, align, trigger)
+          content(panel)
+        })
+      })
+    })
+  })
+}
+
+/// The tip's arrow: a 10 point square of the tip's colour, corners rounded 2, turned to a point at the trigger
+/// (`size-2.5 rotate-45 rounded-[2px]`), its middle 2 points inside the tip's edge toward the trigger
+/// (`translate-y-[calc(-50%-2px)]` of a square set just past that edge), across from the trigger's middle.
+fn tip_arrow(panel : view::View, side : Side, align : Align, trigger : Option[view::View]) -> Unit {
+  panel.box(fn(a : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(a) }
+    let sc = fn() -> shadcn_tokens::TooltipScale { t().scale.overlays.tooltip }
+    let s = signals::untracked(sc).arrow
+    // (where along the tip's edge the trigger's middle is: the tip is lined up with the trigger by `align`)
+    let along = fn() -> Double {
+      let (pw, ph) = match panel.laid_size_told() {
+        Some(z) => z
+        None => (0.0, 0.0)
+      }
+      let (tw, th) = match trigger {
+        Some(tr) =>
+        match tr.laid_size_told() {
+          Some(z) => z
+          None => (0.0, 0.0)
+        }
+        None => (0.0, 0.0)
+      }
+      let (p, q) = match side {
+        Top | Bottom => (pw, tw)
+        _ => (ph, th)
+      }
+      let mid = match align {
+        Start => q / 2.0
+        Center => p / 2.0
+        End => p - q / 2.0
+      }
+      mid - s / 2.0
+    }
+    // Its middle `lift` inside the edge: its own edge toward the trigger `s / 2 - lift` past the tip's.
+    let past = fn() -> Double { sc().arrow_lift - s / 2.0 }
+    a
+    .width(Some(s))
+    .height(Some(s))
+    .points(false)
+    .over(true, edges=(None, None, None, None))
+    .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+      let k = along()
+      let e = past()
+      match side {
+        Top => (Some(k), None, None, Some(e))
+        Bottom => (Some(k), Some(e), None, None)
+        Left => (None, Some(k), Some(e), None)
+        Right => (Some(e), Some(k), None, None)
+      }
+    })
+    .turn(fn() -> Double { 0.25 * 3.141592653589793 })
+    .radius(fn() -> Double { sc().arrow_radius })
+    .ground(fn() -> Int64 { t().palette.foreground })
+  })
+}
+
+/// Words set as a tip sets them (`text-xs`, the background's ink): a tip's words.
+pub fn tooltip_text_node(parent : view::View, text : () -> String, weight~ : Int = 400, loc~ : String = "") -> view::View {
+  shadcn_parts::words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).overlays.tooltip.text },
+    shadcn_parts::text_ink(parent),
+    weight=weight,
+    loc=loc,
+  )
+}
+
+/// `<TooltipProvider>…</TooltipProvider>` (`delay_duration`, `skip_delay_duration` in ms).
+pub fn TooltipProvider(parent : view::View, delay_duration? : Double, skip_delay_duration? : Double, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  tooltip_provider_node(parent, kids(children), delay_duration?=delay_duration, skip_delay_duration?=skip_delay_duration, loc=loc)
+}
+
+/// `<Tooltip>…</Tooltip>` (or `open_by` / `default_open`, `disabled`).
+pub fn Tooltip(
+  parent : view::View,
+  open? : Bool,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  tooltip_node(
+    parent,
+    kids(children),
+    open_by?=shadcn_parts::opt_getter(open, open_by),
+    default_open=default_open,
+    on_open_change=on_open_change,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    loc=loc,
+  )
+}
+
+/// `<TooltipTrigger><Button label="Hover" variant={.Outline} /></TooltipTrigger>`, or the shorthand
+/// `<TooltipTrigger label="Hover" />` (an outline Button); `wraps`: the box round what it holds is the trigger.
+pub fn TooltipTrigger(
+  parent : view::View,
+  as_child~ : Bool = false,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = .Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = .Default,
+  wraps~ : Bool = false,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let name = shadcn_parts::live_getter(label, label_by)
+  tooltip_trigger_node(parent, shorthand(children, name, variant_getter(variant, variant_by), size), as_child=as_child || children is None, wraps=wraps, label=name, loc=loc)
+}
+
+/// `<TooltipContent text="Add to library" side={.Right} />`, or anything inside (`<TooltipText>`, a `Kbd`).
+pub fn TooltipContent(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  side~ : Side = .Top,
+  align~ : Align = .Center,
+  side_offset? : Double,
+  align_offset~ : Double = 0.0,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let words = shadcn_parts::live_getter(text, text_by)
+  let body = match children {
+    Some(c) => c
+    None =>
+    fn(p : view::View) -> Unit {
+      tooltip_text_node(p, words)
+      ()
+    }
+  }
+  tooltip_content_node(parent, body, side=side, align=align, side_offset?=side_offset, align_offset=align_offset, label=words, loc=loc)
+  parent
+}
+
+/// `<TooltipText text="Active" />`: words as a tip sets them (`tooltip_text_node` with a `weight` for others).
+pub fn TooltipText(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  tooltip_text_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}

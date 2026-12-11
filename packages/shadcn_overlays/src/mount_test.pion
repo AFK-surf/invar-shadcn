@@ -1,0 +1,60 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// Every part of each floating component, made under a `ui::Show` that comes and goes (open, so its content is made
+/// too): none reads a binding's way while it is made (`[STRICT_READ_UNTRACKED]`), and each is let go with what holds it.
+test "floating_parts_mount_and_unmount_under_a_show" {
+  let shown = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={160.0} gap={60.0} height={500.0}>
+        <ui::Show when=>{ shown.get() } at_once>
+          <ui::Row gap={120.0}>
+            <Popover default_open>
+              <PopoverTrigger label="Pop" />
+              <PopoverAnchor>
+                <ui::Text text="Anchor" />
+              </PopoverAnchor>
+              <PopoverContent side={.Right}>
+                <PopoverHeader>
+                  <PopoverTitle text="Title" />
+                  <PopoverDescription text="Words" />
+                </PopoverHeader>
+                <PopoverText text="More" />
+              </PopoverContent>
+            </Popover>
+            <TooltipProvider>
+              <Tooltip default_open>
+                <TooltipTrigger label="Tip" />
+                <TooltipContent text="Tip words" />
+              </Tooltip>
+            </TooltipProvider>
+            <HoverCard default_open>
+              <HoverCardTrigger label="Card" />
+              <HoverCardContent label="Card">
+                <HoverCardText text="Card words" />
+              </HoverCardContent>
+            </HoverCard>
+          </ui::Row>
+        </ui::Show>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1200.0, h=700.0)
+  for round in 0..<2 {
+    shadcn_parts::run_ms(t, 200.0)
+    for w in ["Words", "Tip words", "Card words"] {
+      debug_assert(shadcn_parts::words_node(t, w).is_some(), "round \{round}: \{w} made")
+    }
+    shadcn_parts::assert_craft(t, "all open, round \{round}")
+    shown.set(false)
+    shadcn_parts::run_ms(t, 200.0)
+    for w in ["Pop", "Words", "Tip words", "Card words"] {
+      debug_assert(shadcn_parts::words_node(t, w).is_none(), "round \{round}: \{w} let go")
+    }
+    shown.set(true)
+  }
+  t.dispose()
+}

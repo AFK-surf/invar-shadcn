@@ -1,0 +1,201 @@
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn cards(root : view::View, dark : Bool, side : Side, changes : signals::Ref[Int]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={200.0} gap={12.0}>
+      <ui::Row gap={8.0}>
+        <shadcn_actions::Button label="Before" variant={.Outline} />
+        <HoverCard open_delay={100.0} close_delay={100.0} on_open_change={fn(_o : Bool) -> Unit { changes.v = changes.v + 1 }}>
+          <HoverCardTrigger label="Hover me" />
+          <HoverCardContent side={side} label="Hover Card">
+            <ui::Col gap={6.0}>
+              <HoverCardTitle text="Hover Card" />
+              <HoverCardText text="This hover card appears on the side of the trigger." />
+            </ui::Col>
+          </HoverCardContent>
+        </HoverCard>
+      </ui::Row>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+/// The card's panel: 256 wide with a 1 pt ring and a shadow.
+fn card_panel(t : ui::Tester) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.ring.0 == 1.0 && d.radius == 10.0 && d.shadow.0 > 0.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+fn rest_on(t : ui::Tester, name : String) -> Unit {
+  let b = shadcn_parts::need(t, name)
+  t.move_to(b.x + b.w / 2.0, b.y + b.h / 2.0)
+}
+
+test "hover_card_opens_after_its_delay_and_closes_after_the_pointer_leaves" {
+  for dark in [false, true] {
+    let changes = signals::ref_new(0)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { cards(root, dark, .Bottom, changes) }, w=1024.0, h=768.0)
+    rest_on(t, "Hover me")
+    shadcn_parts::run_ms(t, 64.0)
+    debug_assert(card_panel(t).is_none(), "not before its open delay")
+    shadcn_parts::run_ms(t, 200.0)
+    let p = match card_panel(t) {
+      Some(d) => d
+      None => {
+        debug_assert(false, "open after 100 ms of resting changes=\{changes.v}")
+        t.drawn()[0]
+      }
+    }
+    debug_assert(changes.v == 1, "on_open_change told")
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    debug_assert(p.w == 256.0 && p.ground == tk.palette.popover && p.alpha == 1.0, "w-64 bg-popover")
+    debug_assert(p.ring.2 == shadcn_tokens::alpha(tk.palette.foreground, 0.1) && p.shadow.1 == 4.0, "ring-1 shadow-md")
+    let tr = shadcn_parts::need(t, "Hover me")
+    debug_assert(p.y == tr.y + tr.h + 4.0 && (p.x + p.w / 2.0 - tr.x - tr.w / 2.0).abs() < 0.01, "4 below, centred")
+    match shadcn_parts::words_node(t, "Hover Card") {
+      Some(w) => debug_assert(w.x == p.x + 10.0 && w.y == p.y + 10.0 && w.words_look.weight == 500, "p-2.5, font-medium")
+      None => debug_assert(false, "no title")
+    }
+    debug_assert(t.drawn_by_name("Hover Card", role=view::Role::Group).is_some(), "read out as a group named by its label")
+    shadcn_parts::assert_craft(t, "hover card open dark=\{dark}")
+    // Leaving both closes it after the close delay.
+    t.move_to(4.0, 4.0)
+    shadcn_parts::run_ms(t, 32.0)
+    match card_panel(t) {
+      Some(c) => debug_assert(shadcn_parts::group_alpha_over(t, c) == 1.0, "not before its close delay: not yet on its way out")
+      None => debug_assert(false, "not before its close delay")
+    }
+    shadcn_parts::run_ms(t, 300.0)
+    debug_assert(card_panel(t).is_none() && changes.v == 2, "closed after it")
+    shadcn_parts::assert_craft(t, "hover card closed dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "hover_card_opens_on_keyboard_focus_and_escape_closes_it" {
+  let changes = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { cards(root, false, .Bottom, changes) }, w=1024.0, h=768.0)
+  t.tab()
+  t.tab()
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(card_panel(t).is_some(), "the keys' focus opens it at once")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(card_panel(t).is_none(), "Escape closes it")
+  t.dispose()
+}
+
+test "hover_card_goes_on_each_side" {
+  for side in [Side::Top, Side::Right, Side::Bottom, Side::Left] {
+    let changes = signals::ref_new(0)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { cards(root, false, side, changes) }, w=1024.0, h=768.0)
+    rest_on(t, "Hover me")
+    shadcn_parts::run_ms(t, 300.0)
+    let tr = shadcn_parts::need(t, "Hover me")
+    match card_panel(t) {
+      Some(p) => {
+        let ok = match side {
+          Top => p.y + p.h + 4.0 == tr.y
+          Bottom => p.y == tr.y + tr.h + 4.0
+          Right => p.x == tr.x + tr.w + 4.0
+          Left => p.x + p.w + 4.0 == tr.x
+        }
+        debug_assert(ok, "4 off its side: \{p.x},\{p.y} \{p.w}x\{p.h} by \{tr.x},\{tr.y}")
+      }
+      None => debug_assert(false, "open")
+    }
+    t.dispose()
+  }
+}
+
+test "hover_card_pointer_on_the_card_keeps_it" {
+  // The pointer crossing from the trigger onto the card keeps it open (Radix's pointer bridge), the card taking no
+  // pointer of its own.
+  let changes = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { cards(root, false, .Bottom, changes) }, w=1024.0, h=768.0)
+  rest_on(t, "Hover me")
+  shadcn_parts::run_ms(t, 300.0)
+  match card_panel(t) {
+    Some(p) => {
+      t.move_to(p.x + 20.0, p.y + 20.0)
+      shadcn_parts::run_ms(t, 400.0)
+      debug_assert(card_panel(t).is_some(), "the pointer on the card keeps it")
+    }
+    None => debug_assert(false, "open")
+  }
+  t.dispose()
+}
+
+test "hover_card_on_words_opens_from_the_words" {
+  // A trigger of nothing pressable (a name in words) is the trigger's own box.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={100.0}>
+      <ui::Row>
+        <HoverCard open_delay={100.0}>
+          <HoverCardTrigger label="@nextjs">
+            <ui::Text text="@nextjs" />
+          </HoverCardTrigger>
+          <HoverCardContent>
+            <HoverCardText text="The React Framework" />
+          </HoverCardContent>
+        </HoverCard>
+      </ui::Row>
+    </ui::Col>
+  }, w=800.0, h=600.0)
+  match shadcn_parts::words_node(t, "@nextjs") {
+    Some(w) => t.move_to(w.x + w.w / 2.0, w.y + w.h / 2.0)
+    None => debug_assert(false, "no words")
+  }
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(shadcn_parts::words_node(t, "The React Framework").is_some(), "words alone open it")
+  // A press on the card's own ground keeps it.
+  match card_panel(t) {
+    Some(p) => {
+      t.press_at(p.x + p.w - 4.0, p.y + p.h - 4.0)
+      shadcn_parts::run_ms(t, 200.0)
+      debug_assert(card_panel(t).is_some(), "a press on its blank ground keeps it")
+    }
+    None => ()
+  }
+  t.dispose()
+}
+
+test "hover_card_measures_are_the_styles_data" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    let base = shadcn_tokens::ShadcnTokens::new()
+    let o = base.scale.overlays
+    let other = { ..base.scale, overlays: { ..o, hover_card: { ..o.hover_card, w: 300.0, pad: 6.0, side_offset: 12.0 } } }
+    <shadcn_tokens::ShadcnProvider in={root} tokens={base.with_scale(other)} ground>
+      <ui::Col pad={100.0}>
+        <ui::Row>
+          <HoverCard default_open>
+            <HoverCardTrigger label="Open" />
+            <HoverCardContent>
+              <HoverCardText text="Words" />
+            </HoverCardContent>
+          </HoverCard>
+        </ui::Row>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  shadcn_parts::run_ms(t, 200.0)
+  let tr = shadcn_parts::need(t, "Open")
+  match (card_panel(t), shadcn_parts::words_node(t, "Words")) {
+    (Some(p), Some(w)) => debug_assert(p.w == 300.0 && w.x == p.x + 6.0 && p.y == tr.y + tr.h + 12.0, "the scale's")
+    _ => debug_assert(false, "open\n\{shadcn_parts::dump(t)}")
+  }
+  t.dispose()
+}
+
+/// The example's `<h4 className="font-medium">`: the card's words at medium weight.
+fn HoverCardTitle(parent : view::View, text~ : String) -> view::View {
+  hover_card_text_node(parent, fn() -> String { text }, weight=500)
+}

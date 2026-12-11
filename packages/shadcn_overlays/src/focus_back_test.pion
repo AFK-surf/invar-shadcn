@@ -1,0 +1,137 @@
+// Opened by a pointer's press (which gives a button no focus), an overlay that gives the focus back on closing gives it
+// to what the person pressed to open it (the framework's rule, `headless::overlay` / `headless::dialog`): a popover, a
+// dropdown menu and a command dialog; a combobox's list leaves the keys in its field. A context menu opened by a right
+// press: not yet (the last test).
+
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn keys_at(t : ui::Tester) -> String {
+  match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+}
+
+/// Pressed open by the pointer on `opener` (a button of that name), closed by Escape: where the focus is then, and
+/// whether it was on `opener` before.
+fn pressed_open_then_escape(t : ui::Tester, opener : String) -> (String, String) {
+  t.frame()
+  t.click(view::Role::Button, label=opener)
+  shadcn_parts::run_ms(t, 400.0)
+  let before = keys_at(t)
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 400.0)
+  (before, keys_at(t))
+}
+
+test "a_popover_and_a_dropdown_menu_pressed_open_give_the_focus_back_to_their_trigger" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+      <ui::Row pad={24.0} gap={12.0}>
+        <Popover>
+          <PopoverTrigger as_child>
+            <shadcn_actions::Button label="P" variant={.Outline} />
+          </PopoverTrigger>
+          <PopoverContent>
+            <PopoverHeader>
+              <PopoverTitle text="Dimensions" />
+            </PopoverHeader>
+          </PopoverContent>
+        </Popover>
+        <DropdownMenu>
+          <DropdownMenuTrigger as_child>
+            <shadcn_actions::Button label="D" variant={.Outline} />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem text="Profile" />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  let (_b, p) = pressed_open_then_escape(t, "P")
+  debug_assert(p == "P", "the popover's trigger: \{p}")
+  let (_c, d) = pressed_open_then_escape(t, "D")
+  debug_assert(d == "D", "the dropdown menu's trigger: \{d}")
+  t.dispose()
+}
+
+test "a_command_dialog_pressed_open_gives_the_focus_back_to_what_was_pressed" {
+  let open = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+      <ui::Col pad={24.0}>
+        <shadcn_actions::Button label="Search" variant={.Outline} on_press={fn() -> Unit { open.set(true) }} />
+        <CommandDialog open_by=>{ open.get() } on_open_change={fn(o : Bool) -> Unit { open.set(o) }}>
+          <Command>
+            <CommandInput placeholder="Type a command or search..." />
+            <CommandList>
+              <CommandItem text="Calendar" />
+            </CommandList>
+          </Command>
+        </CommandDialog>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  let (inside, after) = pressed_open_then_escape(t, "Search")
+  debug_assert(inside != "Search", "the keys in the palette while it is open: \{inside}")
+  debug_assert(after == "Search", "back on what was pressed: \{after}")
+  t.dispose()
+}
+
+test "a_combobox_opened_by_its_chevron_keeps_the_keys_in_its_field" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+      <ui::Col pad={40.0} width={360.0}>
+        <Combobox>
+          <ComboboxInput placeholder="Select a framework" />
+          <ComboboxContent>
+            <ComboboxList>
+              <ComboboxItem value="Astro" />
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  let (before, after) = pressed_open_then_escape(t, "Open")
+  // (base-ui's: its trigger sends the keys to its input, where they stay as the list closes)
+  debug_assert(before == "Combobox" && after == "Combobox", "the field's, open and closed: \{before} \{after}")
+  t.dispose()
+}
+
+/// Pinned as it is (docs/invar-gaps.md): a right press is no act the framework keeps (`Tree::acted`: a press let go, a
+/// key, an Activate), so nothing had the focus as the menu opened and nothing is acted on: the focus goes back to
+/// nothing. A browser's right press focuses the button first, and Radix gives it back there. An upstream ticket: a node
+/// a context press hands the menu to counts as acted on; then this turns round.
+test "known_gap_a_context_menu_opened_by_a_right_press_on_a_button_gives_the_focus_back_to_nothing" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+      <ui::Col pad={40.0}>
+        <ContextMenu>
+          <ContextMenuTrigger as_child>
+            <shadcn_actions::Button label="Target" variant={.Outline} />
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem text="Back" />
+          </ContextMenuContent>
+        </ContextMenu>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.frame()
+  match t.drawn_by_name("Target", role=view::Role::Button) {
+    Some(b) => t.right_click(b.x + 8.0, b.y + 8.0)
+    None => debug_assert(false, "no button")
+  }
+  shadcn_parts::run_ms(t, 400.0)
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(keys_at(t) == "", "back on nothing, for now: \{keys_at(t)}")
+  t.dispose()
+}

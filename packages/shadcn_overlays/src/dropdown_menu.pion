@@ -1,0 +1,419 @@
+// DropdownMenu: shadcn/ui's `<DropdownMenu>` and its parts (`DropdownMenuTrigger`, `DropdownMenuContent`,
+// `DropdownMenuGroup`, `DropdownMenuItem`, `DropdownMenuCheckboxItem`, `DropdownMenuRadioGroup`,
+// `DropdownMenuRadioItem`, `DropdownMenuLabel`, `DropdownMenuSeparator`, `DropdownMenuShortcut`, `DropdownMenuSub`,
+// `DropdownMenuSubTrigger`, `DropdownMenuSubContent`). Its menu floats 4 points under its trigger lined up at its start,
+// as wide as the trigger and at least 128 points, `rounded-lg p-1 shadow-md ring-1` on the popover colour (the parts:
+// menu_parts.pion). A press on the trigger opens it with the keys on the menu (nothing highlighted); Enter, Space and ↓
+// open it with the keys on its first item. Escape, a press outside and choosing an item close it, the keys back on the
+// trigger. It fades and zooms in from 95 % as it slides down 8 points, and fades and zooms back out.
+
+import "headless"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// What a dropdown menu's parts read of the menu they are in.
+struct DropdownInfo {
+  open : () -> Bool
+  set_open : (Bool) -> Unit
+  // (its trigger's slot: its leaf read as it is used)
+  trigger : signals::Ref[Option[shadcn_parts::TriggerSlot]]
+  by_keys : signals::Ref[Bool]
+  // (its content's panel while it is made: what the trigger controls)
+  panel : signals::Signal[Option[view::NodeId]]
+}
+
+fn no_dropdown() -> DropdownInfo {
+  DropdownInfo::{ open: fn() -> Bool { false }, set_open: fn(_o : Bool) -> Unit { () }, trigger: signals::ref_new(None), by_keys: signals::ref_new(false), panel: signals::signal(None) }
+}
+
+fn same_dropdown(a : DropdownInfo, b : DropdownInfo) -> Bool {
+  physical_equal(a.trigger, b.trigger)
+}
+
+let dropdown_ctx : ui::Context[DropdownInfo] = ui::Context::new(no_dropdown, same=same_dropdown)
+
+/// A dropdown menu in `parent`: open as `open_by` says (controlled, `on_open_change` told what it is to be) or as it
+/// keeps itself (from `default_open`). Its trigger and content are made by `content`.
+pub fn dropdown_menu_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(root : view::View) -> Unit {
+    let own = signals::signal(default_open)
+    let open = match open_by {
+      Some(f) => f
+      None => fn() -> Bool { own.get() }
+    }
+    let set_open = fn(o : Bool) -> Unit {
+      let was = signals::untracked(open)
+      if open_by is None {
+        own.set(o)
+      }
+      if was != o {
+        on_open_change(o)
+      }
+    }
+    dropdown_ctx.provide_is(root, DropdownInfo::{ open, set_open, trigger: signals::ref_new(None), by_keys: signals::ref_new(false), panel: signals::signal(None) })
+    root.shrink(0.0)
+    content(root)
+  })
+}
+
+/// What opens the nearest dropdown menu (`<DropdownMenuTrigger asChild>…</DropdownMenuTrigger>`): a trigger
+/// (`shadcn_parts::trigger_node`) holding what `content` makes, which toggles it (a press by the keys, and ↓, open it
+/// with the keys on its first item) and is read out as a disclosure open while it is.
+pub fn dropdown_menu_trigger_node(parent : view::View, content : (view::View) -> Unit, as_child~ : Bool = false, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  let info = dropdown_ctx.untracked(parent)
+  let made : signals::Ref[Option[shadcn_parts::TriggerSlot]] = signals::ref_new(None)
+  let slot = shadcn_parts::TriggerSlot::new(
+    // ↓ on it, the menu closed: opened with the keys on its first item
+    on_key=fn(k : view::Key) -> Bool {
+      if k.mods == 0 && k.code == ui::key_code_down && !signals::untracked(info.open) {
+        info.by_keys.v = true
+        (info.set_open)(true)
+        true
+      } else {
+        false
+      }
+    },
+    on_press=fn() -> Unit {
+      let opening = !signals::untracked(info.open)
+      // (pressed by the keys: they go to its first item)
+      info.by_keys.v = opening &&
+      (match made.v {
+        Some(s) => signals::untracked(fn() -> Bool { s.focus_shown() })
+        None => false
+      })
+      (info.set_open)(opening)
+    },
+    expanded=info.open,
+    controls=fn() -> Option[view::NodeId] { info.panel.get() },
+    haspopup=true,
+  )
+  made.v = Some(slot)
+  info.trigger.v = Some(slot)
+  shadcn_parts::trigger_node(parent, slot, content, as_child~, label~, loc~)
+}
+
+/// The nearest dropdown menu's content, made while it is open (and its 100 ms way out): its parts made by `content`,
+/// on `side` of the trigger `side_offset` away (4), lined up by `align` (its start), at least `min_width` wide (128) and
+/// as wide as the trigger unless `width` says.
+pub fn dropdown_menu_content_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  side~ : Side = Bottom,
+  align~ : Align = Start,
+  side_offset? : Double,
+  align_offset~ : Double = 0.0,
+  min_width? : Double,
+  width? : Double,
+  label~ : () -> String = fn() -> String { "" },
+  loop~ : Bool = false,
+  loc~ : String = "",
+) -> Unit {
+  let info = dropdown_ctx.untracked(parent)
+  shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
+    dropdown_ctx.provide_is(layer, info)
+    let ms = shadcn_tokens::tokens_now(layer).scale.overlays.menu.motion.ms
+    shadcn_parts::overlay_show(layer, info.open, ms, fn(host : view::View, shown : () -> Double) -> Unit {
+      let entering = fn() -> Bool { !host.leaving() }
+      let close = fn() -> Unit { (info.set_open)(false) }
+      host.over(true).points(false)
+      let trigger = leaf_now(info.trigger)
+      let kept : shadcn_parts::Registry[view::View] = shadcn_parts::Registry::new()
+      headless::overlay(
+        host,
+        fn(_how : headless::OverlayDismiss) -> Unit { close() },
+        fn(place : view::View, _o : headless::Overlay) -> Unit {
+          told_panel(place, info.panel)
+          let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
+          let sc = fn() -> shadcn_tokens::MenuScale { t().scale.overlays.menu }
+          let now = signals::untracked(sc)
+          match trigger {
+            Some(a) => {
+              place.beside(
+                a.id(),
+                side=view_side(side),
+                along=view_along(align),
+                offset=match side_offset {
+                  Some(o) => o
+                  None => now.side_offset
+                },
+                along_offset=align_offset,
+                padding=now.collision_pad,
+              )
+              ()
+            }
+            None => ()
+          }
+          menu_panel(
+            place,
+            content,
+            label,
+            close,
+            kept,
+            fn() -> Double {
+              match min_width {
+                Some(w) => w
+                None => sc().min_w
+              }
+            },
+            fn() -> Option[Double] {
+              match width {
+                Some(w) => Some(w)
+                None =>
+                // `w-(--radix-dropdown-menu-trigger-width)`: as wide as its trigger, held to its least width.
+                match trigger {
+                  Some(a) =>
+                  match a.laid_size_told() {
+                    Some((w, _)) => Some(w)
+                    None => None
+                  }
+                  None => None
+                }
+              }
+            },
+            fn() -> shadcn_tokens::Shadow { sc().shadow[0] },
+            shown,
+            fn() -> (Double, Double) { if entering() { slide_from(side, sc().motion.slide, shown()) } else { (0.0, 0.0) } },
+            keys_first=info.by_keys.v,
+            loops=loop,
+          )
+        },
+        anchor?=trigger,
+        auto_focus=true,
+        keeps=fn() -> Array[view::View] {
+          let all = match trigger {
+            Some(a) => [a]
+            None => []
+          }
+          for k in kept.items() {
+            all.push(k)
+          }
+          all
+        },
+        loc=loc,
+      )
+      ()
+    })
+  })
+}
+
+/// `<DropdownMenu>…</DropdownMenu>` (or `open_by` / `default_open`).
+pub fn DropdownMenu(
+  parent : view::View,
+  open? : Bool,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  dropdown_menu_node(parent, kids(children), open_by?=shadcn_parts::opt_getter(open, open_by), default_open=default_open, on_open_change=on_open_change, loc=loc)
+}
+
+/// `<DropdownMenuTrigger><Button label="Open" variant={.Outline} /></DropdownMenuTrigger>`, or the shorthand
+/// `<DropdownMenuTrigger label="Open" />` (an outline Button).
+pub fn DropdownMenuTrigger(
+  parent : view::View,
+  as_child~ : Bool = false,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = .Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = .Default,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let name = shadcn_parts::live_getter(label, label_by)
+  dropdown_menu_trigger_node(parent, shorthand(children, name, variant_getter(variant, variant_by), size), as_child=as_child || children is None, label=name, loc=loc)
+}
+
+/// `<DropdownMenuContent min_width={160.0}>…</DropdownMenuContent>`
+pub fn DropdownMenuContent(
+  parent : view::View,
+  side~ : Side = .Bottom,
+  align~ : Align = .Start,
+  side_offset? : Double,
+  align_offset~ : Double = 0.0,
+  min_width? : Double,
+  width? : Double,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loop~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  dropdown_menu_content_node(
+    parent,
+    kids(children),
+    side=side,
+    align=align,
+    side_offset?=side_offset,
+    align_offset=align_offset,
+    min_width?=min_width,
+    width?=width,
+    label=shadcn_parts::live_getter(label, label_by),
+    loop=loop,
+    loc=loc,
+  )
+  parent
+}
+
+/// `<DropdownMenuGroup>…</DropdownMenuGroup>`
+pub fn DropdownMenuGroup(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  menu_group_node(parent, kids(children), loc=loc)
+}
+
+/// `<DropdownMenuItem text="Profile" on_select=>{…} />` (words alone); children are all it holds, in the order written,
+/// `text` still what it is called and found by typing: `<DropdownMenuItem text="Profile"><lucide::User /><Span
+/// text="Profile" /><DropdownMenuShortcut text="⇧⌘P" /></DropdownMenuItem>`
+pub fn DropdownMenuItem(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  inset~ : Bool = false,
+  inset_by? : () -> Bool,
+  variant~ : MenuItemVariant = .Default,
+  variant_by? : () -> MenuItemVariant,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  on_select~ : () -> Unit = fn() -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_item_node(
+    parent,
+    shadcn_parts::live_getter(text, text_by),
+    content?=children,
+    inset=value_or(inset, inset_by),
+    variant=value_or(variant, variant_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    on_select=on_select,
+    loc=loc,
+  )
+  parent
+}
+
+/// `<DropdownMenuCheckboxItem text="Status Bar" checked_by=>{…} on_checked_change={…} />`
+pub fn DropdownMenuCheckboxItem(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  into checked~ : view::Live[Bool] = .Is(false),
+  checked_by? : () -> Bool,
+  on_checked_change~ : (Bool) -> Unit = fn(_c : Bool) -> Unit { () },
+  inset~ : Bool = false,
+  inset_by? : () -> Bool,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_check_item_node(
+    parent,
+    shadcn_parts::live_getter(text, text_by),
+    shadcn_parts::live_getter(checked, checked_by),
+    on_checked_change=on_checked_change,
+    content?=children,
+    inset=value_or(inset, inset_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    loc=loc,
+  )
+  parent
+}
+
+/// `<DropdownMenuRadioGroup value_by=>{…} on_value_change={…}>…</DropdownMenuRadioGroup>`
+pub fn DropdownMenuRadioGroup(
+  parent : view::View,
+  into value~ : view::Live[String] = .Is(""),
+  value_by? : () -> String,
+  on_value_change~ : (String) -> Unit = fn(_v : String) -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_radio_group_node(parent, kids(children), shadcn_parts::live_getter(value, value_by), on_value_change=on_value_change, loc=loc)
+}
+
+/// `<DropdownMenuRadioItem value="top" text="Top" />`, or its children (`<lucide::ArrowUp /><Span text="Top" />`)
+pub fn DropdownMenuRadioItem(
+  parent : view::View,
+  value~ : String,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  inset~ : Bool = false,
+  inset_by? : () -> Bool,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_radio_item_node(
+    parent,
+    shadcn_parts::live_getter(text, text_by),
+    value,
+    content?=children,
+    inset=value_or(inset, inset_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    loc=loc,
+  )
+  parent
+}
+
+/// `<DropdownMenuLabel text="My Account" />`
+pub fn DropdownMenuLabel(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, inset~ : Bool = false, inset_by? : () -> Bool, loc~ : String = "") -> view::View {
+  menu_label_node(parent, shadcn_parts::live_getter(text, text_by), inset=value_or(inset, inset_by), loc=loc)
+}
+
+/// `<DropdownMenuSeparator />`
+pub fn DropdownMenuSeparator(parent : view::View, loc~ : String = "") -> view::View {
+  menu_separator_node(parent, loc=loc)
+}
+
+/// `<DropdownMenuShortcut text="⌘B" />`, in an item.
+pub fn DropdownMenuShortcut(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  menu_shortcut_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<DropdownMenuSub>…</DropdownMenuSub>`
+pub fn DropdownMenuSub(
+  parent : view::View,
+  open? : Bool,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_sub_node(parent, kids(children), open_by?=shadcn_parts::opt_getter(open, open_by), default_open=default_open, on_open_change=on_open_change, loc=loc)
+}
+
+/// `<DropdownMenuSubTrigger text="Invite users" />`, or its children before its chevron
+pub fn DropdownMenuSubTrigger(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  inset~ : Bool = false,
+  inset_by? : () -> Bool,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_sub_trigger_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, inset=value_or(inset, inset_by), disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
+  parent
+}
+
+/// `<DropdownMenuSubContent>…</DropdownMenuSubContent>`
+pub fn DropdownMenuSubContent(parent : view::View, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  menu_sub_content_node(parent, kids(children), label=shadcn_parts::live_getter(label, label_by), loc=loc)
+  parent
+}
