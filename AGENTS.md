@@ -78,16 +78,16 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   says all of that on the slot and reads the leaf through it (`node()`: an anchor, read as it is used; `hovered()`,
   `pressed()`, `focus_shown()`), following them on a node of its own; `attach` hangs on the leaf only what a `headless`
   function asking for a node needs (`TooltipGroup::trigger`, disabled by the judgement it is given), never a key or
-  context press handler. Where the focus goes back is `shadcn_parts::Opener`'s: the leaf whose press opened it, none
-  where it was opened otherwise. Everything goes with the leaf. **Leaves** are every part a person can put in a trigger:
-  Button, a Badge or an Item that presses (`shadcn_parts::pressable`), BreadcrumbLink and the links in words
-  (`shadcn_parts::leaf`, `Leaf::made` and `Leaf::wire` round a `headless` control), Toggle and ToggleGroupItem
-  (`toggle_leaf_test.pion`). Anything else under a trigger said `as_child` that can be
-  pressed or take the focus (an Input, a Checkbox, a bare `headless` control) is a fault, found in the tree: no list of
-  controls is kept. The faults are told by `assert_craft`; a slot's `on_press` cannot call off an outer one's (no
+  context press handler. Where the focus goes back is the framework's (`headless::dialog`): what had it as the overlay
+  opened, else what the person acted on to open it (the leaf pressed). Everything goes with the leaf. **Leaves** are
+  every part a person can put in a trigger: Button, a Badge or an Item that presses (`shadcn_parts::pressable`),
+  BreadcrumbLink and the links in words (`shadcn_parts::leaf`, `Leaf::made` and `Leaf::wire` round a `headless`
+  control), Toggle and ToggleGroupItem (`toggle_leaf_test.pion`). Anything else under a trigger said `as_child` that can
+  be pressed or take the focus (an Input, a Checkbox, a bare `headless` control) is a fault, found in the tree: no list
+  of controls is kept. The faults are told by `assert_craft`; a slot's `on_press` cannot call off an outer one's (no
   `preventDefault`). Never give a component its own press-to-open wiring outside the slot. Known gap meanwhile
-  (`docs/invar-gaps.md`): a trigger said `as_child` is still a box round its leaf, an item of what holds it; a leaf
-  that must fill its row (`full`) goes in no such trigger, or the trigger's place in the row is made to fill it.
+  (`docs/invar-gaps.md`): a trigger said `as_child` is still a box round its leaf, an item of what holds it; a leaf that
+  must fill its row (`full`) goes in no such trigger, or the trigger's place in the row is made to fill it.
 - **Two entry points.** A `*_node(parent, ...) -> view::View` builder taking getters (`() -> T`) and a PascalCase
   Pion-JSX tag with leading-dot enums. Run `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag, the
   package's types its signature names, and what the package marks `// @facade` on the line before it (doc lines and
