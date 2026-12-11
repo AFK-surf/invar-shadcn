@@ -139,6 +139,176 @@ fn ring_tone(t : shadcn_tokens::ShadcnTokens, variant : ButtonVariant) -> Option
 /// tighter one. `measures`: other measures than `size`'s (a part drawn as a Button with its own height,
 /// padding or radius), `size` still saying whether it is an icon-only square. Made by `shadcn_parts::pressable`: inside a trigger (`DialogTrigger`, ...) it is the
 /// trigger.
+/// How a button of `variant` and `size` is drawn on `v`, given what its control reads (`hb`): its frame, ground, edge,
+/// rings, padding and the type, colour and icon size it gives what it holds; its `words` drawn where given. A Button's
+/// own control draws with it, and a Button said `as_child` hands it to the link it holds (`TriggerSlot`'s `look`).
+fn button_look(
+  parent : view::View,
+  variant : () -> ButtonVariant,
+  size : ButtonSize,
+  invalid : () -> Bool,
+  full : Bool,
+  measures? : () -> shadcn_tokens::ButtonSize,
+  words? : () -> String,
+) -> (view::View, shadcn_parts::Press) -> Unit {
+  fn(v : view::View, hb : shadcn_parts::Press) -> Unit {
+    // The size's measures, or a part's own (`measures`: InputGroupButton's h-6 px-1.5, drawn as a Button).
+    let m = fn() -> shadcn_tokens::ButtonSize {
+      match measures {
+        Some(f) => f()
+        None => button_size_of(shadcn_tokens::scale(v).actions.button, size)
+      }
+    }
+    let radius = fn() -> Double { shadcn_tokens::tokens(v).r(m().radius) }
+    let border = fn() -> Double { shadcn_tokens::scale(v).border }
+    // Its own `disabled`, or (in a trigger) the trigger's.
+    let live = fn() -> Bool { !hb.disabled() }
+    // `data-slot="button"`, for what counts the buttons it holds (`has-[>button]`).
+    shadcn_parts::mark(v, shadcn_parts::slot_button)
+    // The words' colour round it, before it gives its own (`currentColor`: what outline and ghost keep).
+    let round = shadcn_parts::text_ink(v)
+    let paint = fn() -> ButtonPaint {
+      button_paint(
+        shadcn_tokens::tokens(v),
+        variant(),
+        hb.hovered() && live(),
+        hb.focus_shown(),
+        invalid(),
+        expanded=hb.expanded(),
+        inherited=round(),
+      )
+    }
+    let ground = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().ground }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
+    let ink = fn() -> Int64 { paint().ink }
+    let icon_only = size.icon_only()
+    // Its words' colour for what it holds (`currentColor`), and the icons beside its words, its own shorthand's or
+    // any part made in it that says so (`ref_view={shadcn::inline_start}`: `data-icon="inline-start"`).
+    shadcn_parts::provide_text_ink(v, ink)
+    // Its type for words among its children (`Span`: the size's step, `font-medium`), and the size of an icon among
+    // them given none (`[&_svg:not([class*='size-'])]:size-*`).
+    shadcn_parts::provide_text_style(v, fn() -> shadcn_tokens::TextStep { m().text }, shadcn_parts::tokens_weight(v), underline=fn() -> Bool { paint().underline })
+    lucide::provide_size(v, fn() -> Double { m().icon })
+    let icons = shadcn_parts::inline_icons(v)
+    let pad = fn() -> (Double, Double) {
+      let s = m()
+      if icon_only {
+        (0.0, 0.0)
+      } else {
+        (
+          if icons.start() { s.pad_icon } else { s.pad_x },
+          if icons.end() { s.pad_icon } else { s.pad_x },
+        )
+      }
+    }
+    // `active:not-aria-[haspopup]:translate-y-px`: a trigger of a popup is not nudged.
+    shadcn_parts::press_nudge(v, fn() -> Bool { live() && !hb.haspopup() }, pressed=fn() -> Bool { hb.pressed() })
+    // In a button group (a seam, seam.pion): square inside it, and after its first part drawn back over the edge
+    // before it (`border-l-0`: its box one edge narrower, its drawn edge over its neighbour's), what is drawn of it a
+    // layer over its box.
+    // Its keys' ring (and an `aria-invalid` one), drawn by the group over its neighbours where the seam joins its
+    // parts (`focus-visible:z-10`).
+    let sring = seam_ring(
+      shown=fn() -> Bool { hb.focus_shown() || invalid() },
+      radius~,
+      edge=fn() -> (Double, Int64) { (border(), paint().edge) },
+      ring=fn() -> (Double, Int64) {
+        let tk = shadcn_tokens::tokens(v)
+        ring_values(tk, invalid(), tone?=ring_tone(tk, variant()))
+      },
+      height=fn() -> Double { m().height },
+    )
+    let seated = seat(parent, v, ring=sring)
+    let lead = fn() -> (Double, Double) { seated_lead(seated, border()) }
+    let corners = fn() -> (Double, Double, Double, Double) { seated_corners(seated, radius()) }
+    v
+    .row(true)
+    .center()
+    .shrink(0.0)
+    .height(fn() -> Option[Double] { Some(m().height - lead().1) })
+    .min_width(fn() -> Option[Double] { if icon_only { Some(m().height - lead().0) } else { None } })
+    .width(fn() -> Option[Double] { if icon_only { Some(m().height - lead().0) } else { None } })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let (l, r) = pad()
+      (border() - lead().0 + l, 0.0, border() + r, 0.0)
+    })
+    .gap(fn() -> Double { m().gap })
+    .group_alpha(fn() -> Double { if hb.disabled() { shadcn_tokens::scale(v).disabled_alpha } else { 1.0 } })
+    if full {
+      // `w-full`: `width: 100%` of what holds it, whichever way that lays it out; its height its size's (never grown
+      // down a column), and, `shrink-0` as shadcn's, not shrunk beside others in a row.
+      v.width_share(1.0)
+    }
+    let draw = fn(frame : view::View) -> Unit {
+      if seated is Some(_) {
+        frame.corners(fn() -> Option[(Double, Double, Double, Double)] { Some(corners()) })
+      }
+      frame.edge(fn() -> (Double, Int64) {
+        if seated_by_group(seated) {
+          (border(), button_paint(shadcn_tokens::tokens(v), variant(), hb.hovered() && live(), false, false, expanded=hb.expanded(), inherited=round()).edge)
+        } else {
+          (border(), paint().edge)
+        }
+      })
+      // `bg-clip-padding`: the ground fills inside the (transparent unless said) edge, its corners one edge in.
+      frame.box(fn(fill : view::View) -> Unit {
+        fill
+        .over(true)
+        .points(false)
+        .margin(fn() -> (Double, Double, Double, Double) {
+          let k = border()
+          (k, k, k, k)
+        })
+        .ground(ground)
+        if seated is Some(_) {
+          fill.corners(fn() -> Option[(Double, Double, Double, Double)] {
+            let (a, b, c, d) = corners()
+            let k = border()
+            Some((shadcn_parts::dmax(0.0, a - k), shadcn_parts::dmax(0.0, b - k), shadcn_parts::dmax(0.0, c - k), shadcn_parts::dmax(0.0, d - k)))
+          })
+        } else {
+          fill.radius(fn() -> Double { shadcn_parts::dmax(0.0, radius() - border()) })
+        }
+      })
+    }
+    let ring = fn(r : view::View) -> Unit {
+      if seated is Some(_) {
+        r.corners(fn() -> Option[(Double, Double, Double, Double)] { Some(corners()) })
+      }
+      shadcn_parts::focus_ring(
+        r,
+        fn() -> Bool { hb.focus_shown() },
+        tone=fn() -> Option[(Int64, Double)] { ring_tone(shadcn_tokens::tokens(v), variant()) },
+        invalid=invalid,
+      )
+    }
+    match seated {
+      Some(st) => seated_frame(v, st, border, draw, ring, ring_of=sring)
+      None => {
+        v.radius(radius)
+        draw(v)
+        ring(v)
+      }
+    }
+    match words {
+      Some(label) =>
+      if !icon_only {
+        // The words, underlined while the link is hovered (`hover:underline`): the words' own decoration. Where it
+        // sits is the text's (`underline-offset-4` cannot be said: docs/invar-gaps.md).
+        v.box(fn(text : view::View) -> Unit {
+          let step = signals::untracked(fn() -> shadcn_tokens::TextStep { m().text })
+          let weight = shadcn_parts::tokens_weight(text)
+          text
+          .words_runs(fn() -> Array[text::Run] { [text::span(label(), underline=paint().underline)] }, look=shadcn_parts::text_look(step, weight=weight))
+          .ink(ink)
+          .shrink(0.0)
+        })
+        ()
+      }
+      None => ()
+    }
+  }
+}
+
 pub fn button_node(
   parent : view::View,
   label : () -> String,
@@ -152,165 +322,18 @@ pub fn button_node(
   measures? : () -> shadcn_tokens::ButtonSize,
   loc~ : String = "",
 ) -> view::View {
+  // (its words drawn where it holds nothing else: the label's)
+  let look = button_look(parent, variant, size, invalid, full, measures?=measures, words?=if content is None { Some(label) } else { None })
   shadcn_parts::pressable(
     parent,
     label,
     on_press,
     fn(v : view::View, hb : shadcn_parts::Press) -> Unit {
-      // The size's measures, or a part's own (`measures`: InputGroupButton's h-6 px-1.5, drawn as a Button).
-      let m = fn() -> shadcn_tokens::ButtonSize {
-        match measures {
-          Some(f) => f()
-          None => button_size_of(shadcn_tokens::scale(v).actions.button, size)
-        }
-      }
-      let radius = fn() -> Double { shadcn_tokens::tokens(v).r(m().radius) }
-      let border = fn() -> Double { shadcn_tokens::scale(v).border }
-      // Its own `disabled`, or (in a trigger) the trigger's.
-      let live = fn() -> Bool { !hb.disabled() }
-      // `data-slot="button"`, for what counts the buttons it holds (`has-[>button]`).
-      shadcn_parts::mark(v, shadcn_parts::slot_button)
-      // The words' colour round it, before it gives its own (`currentColor`: what outline and ghost keep).
-      let round = shadcn_parts::text_ink(v)
-      let paint = fn() -> ButtonPaint {
-        button_paint(
-          shadcn_tokens::tokens(v),
-          variant(),
-          hb.hovered() && live(),
-          hb.focus_shown(),
-          invalid(),
-          expanded=hb.expanded(),
-          inherited=round(),
-        )
-      }
-      let ground = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().ground }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
-      let ink = fn() -> Int64 { paint().ink }
-      let icon_only = size.icon_only()
-      // Its words' colour for what it holds (`currentColor`), and the icons beside its words, its own shorthand's or
-      // any part made in it that says so (`ref_view={shadcn::inline_start}`: `data-icon="inline-start"`).
-      shadcn_parts::provide_text_ink(v, ink)
-      // Its type for words among its children (`Span`: the size's step, `font-medium`), and the size of an icon among
-      // them given none (`[&_svg:not([class*='size-'])]:size-*`).
-      shadcn_parts::provide_text_style(v, fn() -> shadcn_tokens::TextStep { m().text }, shadcn_parts::tokens_weight(v), underline=fn() -> Bool { paint().underline })
-      lucide::provide_size(v, fn() -> Double { m().icon })
-      let icons = shadcn_parts::inline_icons(v)
-      let pad = fn() -> (Double, Double) {
-        let s = m()
-        if icon_only {
-          (0.0, 0.0)
-        } else {
-          (
-            if icons.start() { s.pad_icon } else { s.pad_x },
-            if icons.end() { s.pad_icon } else { s.pad_x },
-          )
-        }
-      }
-      // `active:not-aria-[haspopup]:translate-y-px`: a trigger of a popup is not nudged.
-      shadcn_parts::press_nudge(v, fn() -> Bool { live() && !hb.haspopup() }, pressed=fn() -> Bool { hb.pressed() })
-      // In a button group (a seam, seam.pion): square inside it, and after its first part drawn back over the edge
-      // before it (`border-l-0`: its box one edge narrower, its drawn edge over its neighbour's), what is drawn of it a
-      // layer over its box.
-      // Its keys' ring (and an `aria-invalid` one), drawn by the group over its neighbours where the seam joins its
-      // parts (`focus-visible:z-10`).
-      let sring = seam_ring(
-        shown=fn() -> Bool { hb.focus_shown() || invalid() },
-        radius~,
-        edge=fn() -> (Double, Int64) { (border(), paint().edge) },
-        ring=fn() -> (Double, Int64) {
-          let tk = shadcn_tokens::tokens(v)
-          ring_values(tk, invalid(), tone?=ring_tone(tk, variant()))
-        },
-        height=fn() -> Double { m().height },
-      )
-      let seated = seat(parent, v, ring=sring)
-      let lead = fn() -> (Double, Double) { seated_lead(seated, border()) }
-      let corners = fn() -> (Double, Double, Double, Double) { seated_corners(seated, radius()) }
-      v
-      .row(true)
-      .center()
-      .shrink(0.0)
-      .height(fn() -> Option[Double] { Some(m().height - lead().1) })
-      .min_width(fn() -> Option[Double] { if icon_only { Some(m().height - lead().0) } else { None } })
-      .width(fn() -> Option[Double] { if icon_only { Some(m().height - lead().0) } else { None } })
-      .padding(fn() -> (Double, Double, Double, Double) {
-        let (l, r) = pad()
-        (border() - lead().0 + l, 0.0, border() + r, 0.0)
-      })
-      .gap(fn() -> Double { m().gap })
-      .group_alpha(fn() -> Double { if hb.disabled() { shadcn_tokens::scale(v).disabled_alpha } else { 1.0 } })
-      if full {
-        // `w-full`: `width: 100%` of what holds it, whichever way that lays it out; its height its size's (never grown
-        // down a column), and, `shrink-0` as shadcn's, not shrunk beside others in a row.
-        v.width_share(1.0)
-      }
-      let draw = fn(frame : view::View) -> Unit {
-        if seated is Some(_) {
-          frame.corners(fn() -> Option[(Double, Double, Double, Double)] { Some(corners()) })
-        }
-        frame.edge(fn() -> (Double, Int64) {
-          if seated_by_group(seated) {
-            (border(), button_paint(shadcn_tokens::tokens(v), variant(), hb.hovered() && live(), false, false, expanded=hb.expanded(), inherited=round()).edge)
-          } else {
-            (border(), paint().edge)
-          }
-        })
-        // `bg-clip-padding`: the ground fills inside the (transparent unless said) edge, its corners one edge in.
-        frame.box(fn(fill : view::View) -> Unit {
-          fill
-          .over(true)
-          .points(false)
-          .margin(fn() -> (Double, Double, Double, Double) {
-            let k = border()
-            (k, k, k, k)
-          })
-          .ground(ground)
-          if seated is Some(_) {
-            fill.corners(fn() -> Option[(Double, Double, Double, Double)] {
-              let (a, b, c, d) = corners()
-              let k = border()
-              Some((shadcn_parts::dmax(0.0, a - k), shadcn_parts::dmax(0.0, b - k), shadcn_parts::dmax(0.0, c - k), shadcn_parts::dmax(0.0, d - k)))
-            })
-          } else {
-            fill.radius(fn() -> Double { shadcn_parts::dmax(0.0, radius() - border()) })
-          }
-        })
-      }
-      let ring = fn(r : view::View) -> Unit {
-        if seated is Some(_) {
-          r.corners(fn() -> Option[(Double, Double, Double, Double)] { Some(corners()) })
-        }
-        shadcn_parts::focus_ring(
-          r,
-          fn() -> Bool { hb.focus_shown() },
-          tone=fn() -> Option[(Int64, Double)] { ring_tone(shadcn_tokens::tokens(v), variant()) },
-          invalid=invalid,
-        )
-      }
-      match seated {
-        Some(st) => seated_frame(v, st, border, draw, ring, ring_of=sring)
-        None => {
-          v.radius(radius)
-          draw(v)
-          ring(v)
-        }
-      }
+      look(v, hb)
+      // All it holds, in the order made (an icon, words in `Span`s, a spinner, a key); `label` still names it.
       match content {
-        // All it holds, in the order made (an icon, words in `Span`s, a spinner, a key); `label` still names it.
         Some(make) => make(v)
-        None =>
-        if !icon_only {
-          // The words, underlined while the link is hovered (`hover:underline`): the words' own decoration. Where it
-          // sits is the text's (`underline-offset-4` cannot be said: docs/invar-gaps.md).
-          v.box(fn(text : view::View) -> Unit {
-            let step = signals::untracked(fn() -> shadcn_tokens::TextStep { m().text })
-            let weight = shadcn_parts::tokens_weight(text)
-            text
-            .words_runs(fn() -> Array[text::Run] { [text::span(label(), underline=paint().underline)] }, look=shadcn_parts::text_look(step, weight=weight))
-            .ink(ink)
-            .shrink(0.0)
-          })
-          ()
-        }
+        None => ()
       }
     },
     disabled=disabled,
@@ -321,7 +344,9 @@ pub fn button_node(
 /// `<Button label="Save" variant={.Outline} size={.Sm} on_press=>{save()} />` (words alone); children are all it holds,
 /// in the order written, as shadcn's: `<Button><lucide::Plus ref_view={shadcn::inline_start} /><Span text="Add" />
 /// </Button>` (named by its words), icon-only `<Button label="Close" size={.Icon}><lucide::X /></Button>`; `full`: as
-/// wide as what holds it (`w-full`).
+/// wide as what holds it (`w-full`). `as_child`: the link it holds drawn as this Button, a link still (shadcn's
+/// `<Button asChild><a href="/login">Login</a></Button>`): `<Button as_child><Link href="/login"><Span text="Login" />
+/// </Link></Button>`, named by the link.
 pub fn Button(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
@@ -335,20 +360,39 @@ pub fn Button(
   into invalid~ : view::Live[Bool] = .Is(false),
   invalid_by? : () -> Bool,
   full~ : Bool = false,
+  as_child~ : Bool = false,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
+  let variant = match variant_by {
+    Some(f) => f
+    None => fn() -> ButtonVariant { variant }
+  }
+  let disabled = shadcn_parts::live_getter(disabled, disabled_by)
+  let invalid = shadcn_parts::live_getter(invalid, invalid_by)
+  if as_child {
+    // (Radix's Slot: the link it holds drawn as this Button, its own role and name kept)
+    return shadcn_parts::look_child(
+      parent,
+      button_look(parent, variant, size, invalid, full),
+      match children {
+        Some(c) => c
+        None => fn(_v : view::View) -> Unit { () }
+      },
+      on_press~,
+      disabled~,
+      label=shadcn_parts::live_getter(label, label_by),
+      loc~,
+    )
+  }
   button_node(
     parent,
     shadcn_parts::live_getter(label, label_by),
     on_press,
-    variant=match variant_by {
-      Some(f) => f
-      None => fn() -> ButtonVariant { variant }
-    },
+    variant~,
     size=size,
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
-    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    disabled~,
+    invalid~,
     full=full,
     content?=children,
     loc=loc,

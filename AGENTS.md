@@ -82,12 +82,16 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   opened, else what the person acted on to open it (the leaf pressed). Everything goes with the leaf. **Leaves** are
   every part a person can put in a trigger: Button, a Badge or an Item that presses (`shadcn_parts::pressable`),
   BreadcrumbLink and the links in words (`shadcn_parts::leaf`, `Leaf::made` and `Leaf::wire` round a `headless`
-  control), Toggle and ToggleGroupItem (`toggle_leaf_test.pion`). Anything else under a trigger said `as_child` that can
-  be pressed or take the focus (an Input, a Checkbox, a bare `headless` control) is a fault, found in the tree: no list
-  of controls is kept. The faults are told by `assert_craft`; a slot's `on_press` cannot call off an outer one's (no
-  `preventDefault`). Never give a component its own press-to-open wiring outside the slot. Known gap meanwhile
-  (`docs/invar-gaps.md`): a trigger said `as_child` is still a box round its leaf, an item of what holds it; a leaf that
-  must fill its row (`full`) goes in no such trigger, or the trigger's place in the row is made to fill it.
+  control), Toggle and ToggleGroupItem (`toggle_leaf_test.pion`), and `Link` (HTML's `<a>`: no look of its own, the
+  words of where it is). A part said `as_child` that is no trigger (`<Button as_child>`, `<Badge as_child>`: Radix's
+  Slot, `shadcn_parts::look_child`) hands its leaf its look too, with its press and `disabled`: only a `Link` takes a
+  look, from one part; `Leaf::made` is the one place a leaf is drawn, by the look handed to it or by its own
+  (`as_child_look_test.pion`). Anything else under a trigger said `as_child` that can be pressed or take the focus (an
+  Input, a Checkbox, a bare `headless` control) is a fault, found in the tree: no list of controls is kept. The faults
+  are told by `assert_craft`; a slot's `on_press` cannot call off an outer one's (no `preventDefault`). Never give a
+  component its own press-to-open wiring outside the slot. Known gap meanwhile (`docs/invar-gaps.md`): a trigger said
+  `as_child` is still a box round its leaf, an item of what holds it; a leaf that must fill its row (`full`) goes in no
+  such trigger, or the trigger's place in the row is made to fill it.
 - **Two entry points.** A `*_node(parent, ...) -> view::View` builder taking getters (`() -> T`) and a PascalCase
   Pion-JSX tag with leading-dot enums. Run `python3 scripts/gen_facade.py` so the `shadcn` facade carries the tag, the
   package's types its signature names, and what the package marks `// @facade` on the line before it (doc lines and
