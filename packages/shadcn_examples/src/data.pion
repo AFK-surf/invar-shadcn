@@ -1,9 +1,25 @@
 // The data components' documentation examples: written once as Pion-JSX tags between `// @example <name>` and
 // `// @end`. The showcase renders them live with their source, and the parity twins draw the same functions.
 
+import "lucide"
 import "shadcn"
+import "signals"
 import "ui"
 import "view"
+
+/// Stage heights for tall data examples.
+fn data_stage(name : String) -> Option[Stage] {
+  if name == "calendar-demo" || name == "calendar-range" {
+    return Some(Stage::{ pad: 24.0, align: Middle, height: 360.0 })
+  }
+  if name == "date-picker-demo" {
+    return Some(Stage::{ pad: 24.0, align: Top, height: 340.0 })
+  }
+  if name == "chart-demo" {
+    return Some(Stage::{ pad: 24.0, align: Middle, height: 340.0 })
+  }
+  None
+}
 
 // @example carousel-demo
 pub fn CarouselDemo(parent : view::View) -> view::View {
@@ -63,5 +79,124 @@ pub fn CarouselSizes(parent : view::View) -> view::View {
       <shadcn::CarouselNext />
     </shadcn::Carousel>
   </ui::Col>
+}
+// @end
+
+// @example calendar-demo
+pub fn CalendarDemo(parent : view::View) -> view::View {
+  let selected = signals::signal(Some(shadcn::cal_date(2026, 6, 12)))
+  <ui::Col in={parent} align={.Middle} gap={12.0}>
+    <shadcn::Calendar
+      mode={.Single}
+      today={shadcn::cal_date(2026, 6, 12)}
+      default_month={shadcn::cal_date(2026, 6, 1)}
+      selected={fn() { selected.get() }}
+      on_selected={fn(d) { selected.set(d) }}
+    />
+    <shadcn::Span
+      text_by=>{
+        match selected.get() {
+          Some(d) => "Selected: " + shadcn::format_date(d)
+          None => "Selected: None"
+        }
+      }
+    />
+  </ui::Col>
+}
+// @end
+
+// @example calendar-range
+pub fn CalendarRangeDemo(parent : view::View) -> view::View {
+  let range = signals::signal(Some(shadcn::date_range(shadcn::cal_date(2026, 6, 12), shadcn::cal_date(2026, 6, 18))))
+  <ui::Col in={parent} align={.Middle} gap={12.0}>
+    <shadcn::Calendar
+      mode={.Range}
+      number_of_months={2}
+      today={shadcn::cal_date(2026, 6, 12)}
+      default_month={shadcn::cal_date(2026, 6, 1)}
+      range={fn() { range.get() }}
+      on_range={fn(r) { range.set(r) }}
+    />
+    <shadcn::Span
+      text_by=>{
+        match range.get() {
+          Some(r) => "Range: " + shadcn::format_date(r.start) + " – " + shadcn::format_date(r.end)
+          None => "Range: None"
+        }
+      }
+    />
+  </ui::Col>
+}
+// @end
+
+// @example date-picker-demo
+pub fn DatePickerDemo(parent : view::View) -> view::View {
+  let date = signals::signal(if false { Some(shadcn::cal_date(2026, 6, 12)) } else { None })
+  let open = signals::signal(false)
+  <shadcn::Popover in={parent} open_by=>{ open.get() } on_open_change={fn(v : Bool) { open.set(v) }}>
+    <shadcn::PopoverTrigger as_child>
+      <shadcn::Button variant={.Outline}>
+        <lucide::Calendar ref_view={shadcn::inline_start} />
+        <shadcn::Span
+          text_by=>{
+            match date.get() {
+              Some(d) => shadcn::format_date(d)
+              None => "Pick a date"
+            }
+          }
+        />
+      </shadcn::Button>
+    </shadcn::PopoverTrigger>
+    <shadcn::PopoverContent align={.Start}>
+      <shadcn::Calendar
+        mode={.Single}
+        today={shadcn::cal_date(2026, 6, 12)}
+        default_month={shadcn::cal_date(2026, 6, 1)}
+        selected={fn() { date.get() }}
+        on_selected={fn(d) {
+          date.set(d)
+          open.set(false)
+        }}
+      />
+    </shadcn::PopoverContent>
+  </shadcn::Popover>
+}
+// @end
+
+// @example chart-demo
+pub fn ChartDemo(parent : view::View) -> view::View {
+  <shadcn::ChartContainer
+    in={parent}
+    config={[
+      shadcn::chart_series("desktop", label="Desktop", color=.Own(0x2563EBFFL)),
+      shadcn::chart_series("mobile", label="Mobile", color=.Own(0x60A5FAFFL)),
+    ]}
+    width={520.0}
+    height={240.0}>
+    <shadcn::BarChart
+      data={[
+        shadcn::chart_datum("January", [("desktop", 186.0), ("mobile", 80.0)], meta=[("month", "January")]),
+        shadcn::chart_datum("February", [("desktop", 305.0), ("mobile", 200.0)], meta=[("month", "February")]),
+        shadcn::chart_datum("March", [("desktop", 237.0), ("mobile", 120.0)], meta=[("month", "March")]),
+        shadcn::chart_datum("April", [("desktop", 73.0), ("mobile", 190.0)], meta=[("month", "April")]),
+        shadcn::chart_datum("May", [("desktop", 209.0), ("mobile", 130.0)], meta=[("month", "May")]),
+        shadcn::chart_datum("June", [("desktop", 214.0), ("mobile", 140.0)], meta=[("month", "June")]),
+      ]}
+      accessibility_layer={true}
+    >
+      <shadcn::CartesianGrid vertical={false} />
+      <shadcn::XAxis
+        data_key="month"
+        tick_line={false}
+        axis_line={false}
+        tick_margin={10.0}
+        tick_formatter={fn(v : String) -> String { if v.length() > 3 { v.slice(0, 3) } else { v } }}
+      />
+      <shadcn::ChartTooltip default_index={1} />
+      <shadcn::ChartLegend />
+      <shadcn::Bar data_key="desktop" radius={4.0} />
+      <shadcn::Bar data_key="mobile" radius={4.0} />
+    </shadcn::BarChart>
+  </shadcn::ChartContainer>
 }
 // @end

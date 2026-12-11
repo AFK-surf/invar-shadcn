@@ -126,6 +126,10 @@ export const CASES = {
     docs: { order: ['button-group-demo', 'button-group-orientation'], skip: [] },
     cases: buttonGroupCases,
   },
+  direction: {
+    docs: { order: ['card-rtl'], skip: ['card-rtl'] },
+    cases: [],
+  },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its

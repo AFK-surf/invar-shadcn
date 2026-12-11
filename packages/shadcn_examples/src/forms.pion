@@ -3,8 +3,20 @@
 
 import "lucide"
 import "shadcn"
+import "signals"
 import "ui"
 import "view"
+
+/// Stage heights for tall form examples.
+fn forms_stage(name : String) -> Option[Stage] {
+  if name == "questionnaire-demo" {
+    return Some(Stage::{ pad: 24.0, align: Middle, height: 460.0 })
+  }
+  if name == "form-rhf-demo" {
+    return Some(Stage::{ pad: 40.0, align: Middle, height: 700.0 })
+  }
+  None
+}
 
 // @example input-demo
 pub fn InputDemo(parent : view::View) -> view::View {
@@ -176,5 +188,127 @@ pub fn NativeSelectDemo(parent : view::View) -> view::View {
       <shadcn::NativeSelectOption value="done" text="Done" />
     </shadcn::NativeSelect>
   </ui::Col>
+}
+// @end
+
+// @example questionnaire-demo
+pub fn QuestionnaireDemo(parent : view::View) -> view::View {
+  let submitted = signals::signal(false)
+  <ui::Col in={parent} width={512.0} gap={12.0}>
+    <shadcn::Questionnaire default_item="direction" shortcuts={.Letters} on_submit={fn(_ans) { submitted.set(true) }}>
+      <shadcn::QuestionnaireProgress />
+      <shadcn::QuestionnaireItem name="direction" required>
+        <shadcn::QuestionnaireTitle text="What should we prototype next?" />
+        <shadcn::QuestionnaireDescription text="Choose one direction to continue." />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="delegation" label="Sub-agent delegation">
+            <shadcn::QuestionnaireChoiceDescription text="Show when work is delegated and what comes back." />
+          </shadcn::QuestionnaireChoice>
+          <shadcn::QuestionnaireChoice value="questions" label="Question prompts">
+            <shadcn::QuestionnaireChoiceDescription text="Show choices while the agent waits for input." />
+          </shadcn::QuestionnaireChoice>
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireItem name="signals" multiple>
+        <shadcn::QuestionnaireTitle text="What should every update include?" />
+        <shadcn::QuestionnaireDescription text="Select all that apply, or add another item." />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="progress" label="Progress" />
+          <shadcn::QuestionnaireChoice value="decisions" label="Decisions" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireInput label="Other update item" placeholder="Add another item..." />
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireActions>
+        <shadcn::QuestionnairePrevious />
+        <shadcn::QuestionnaireSkip />
+        <shadcn::QuestionnaireNext label="Next" />
+        <shadcn::QuestionnaireSubmit label="Save answers" />
+      </shadcn::QuestionnaireActions>
+    </shadcn::Questionnaire>
+    <shadcn::Span text_by=>{ if submitted.get() { "Status: Submitted" } else { "Status: In progress" } } />
+  </ui::Col>
+}
+// @end
+
+// @example form-rhf-demo
+pub fn FormRhfDemo(parent : view::View) -> view::View {
+  let submitted = signals::signal("")
+  let form = shadcn::FormState::new(on_submit=fn(vals) { submitted.set("Submitted: " + vals.get("title").unwrap_or("") + " — " + vals.get("description").unwrap_or("")) })
+  <shadcn::Card in={parent} width={448.0}>
+    <shadcn::CardHeader>
+      <shadcn::CardTitle text="Bug Report" />
+      <shadcn::CardDescription text="Help us improve by reporting bugs you encounter." />
+    </shadcn::CardHeader>
+    <shadcn::CardContent>
+      <shadcn::Form form={form} label="Bug Report" gap={28.0}>
+        <shadcn::FormField
+          name="title"
+          validate={fn(v : String) -> Option[String] {
+            let n = shadcn::FormState::char_count(v)
+            if n < 5 {
+              Some("Bug title must be at least 5 characters.")
+            } else if n > 32 {
+              Some("Bug title must be at most 32 characters.")
+            } else {
+              None
+            }
+          }}
+        >
+          <shadcn::FormItem>
+            <shadcn::FormLabel text="Bug Title" />
+            <shadcn::FormControl>
+              <shadcn::Input label="Bug Title" placeholder="Login button not working on mobile" />
+            </shadcn::FormControl>
+            <shadcn::FormMessage />
+          </shadcn::FormItem>
+        </shadcn::FormField>
+        <shadcn::FormField
+          name="description"
+          validate={fn(v : String) -> Option[String] {
+            let n = shadcn::FormState::char_count(v)
+            if n < 20 {
+              Some("Description must be at least 20 characters.")
+            } else if n > 100 {
+              Some("Description must be at most 100 characters.")
+            } else {
+              None
+            }
+          }}
+        >
+          <shadcn::FormItem>
+            <shadcn::FormLabel text="Description" />
+            <shadcn::FormControl>
+              <shadcn::InputGroup>
+                <shadcn::InputGroupTextarea label="Description" placeholder="I'm having an issue with the login button on mobile." />
+                <shadcn::InputGroupAddon align={.BlockEnd}>
+                  <shadcn::InputGroupText text_by=>{ shadcn::FormState::char_count(form.value("description")).to_string() + "/100 characters" } />
+                </shadcn::InputGroupAddon>
+              </shadcn::InputGroup>
+            </shadcn::FormControl>
+            <shadcn::FormDescription text="Include steps to reproduce, expected behavior, and what actually happened." />
+            <shadcn::FormMessage />
+          </shadcn::FormItem>
+        </shadcn::FormField>
+      </shadcn::Form>
+    </shadcn::CardContent>
+    <shadcn::CardFooter column gap={8.0}>
+      <shadcn::Field orientation={.Horizontal}>
+        <shadcn::Button
+          variant={.Outline}
+          label="Reset"
+          on_press={fn() -> Unit {
+            form.reset()
+            submitted.set("")
+          }}
+        />
+        <shadcn::Button label="Submit" on_press={fn() -> Unit { form.request_submit() }} />
+      </shadcn::Field>
+      <ui::Show when={fn() -> Bool { submitted.get() != "" }} at_once>
+        <shadcn::Span text_by=>{ submitted.get() } />
+      </ui::Show>
+    </shadcn::CardFooter>
+  </shadcn::Card>
 }
 // @end
