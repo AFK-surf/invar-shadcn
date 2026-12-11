@@ -1,0 +1,244 @@
+// HoverCard: shadcn/ui's `<HoverCard>` and its parts (`HoverCardTrigger`, `HoverCardContent`). What the mouse resting
+// on a trigger (a link, a name, a button) shows more of: a card 256 points wide, `rounded-lg p-2.5 text-sm shadow-md
+// ring-1 ring-foreground/10` on the popover colour, 4 points beside its trigger (below it unless asked). It opens
+// `open_delay` ms after the mouse came onto the trigger (Radix's 700) and closes `close_delay` ms after it left both
+// the trigger and the card (Radix's 300), so the mouse crossing from one to the other keeps it; the keyboard's focus
+// coming to the trigger opens it at once, Escape closes it. It fades and zooms in from 95 % as it slides in 8 points
+// from its side, and fades and zooms back out (a fade alone where motion is reduced). Behaviour is
+// `headless::HoverCard`'s: a finger opens none.
+
+import "headless"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// What a hover card's parts read of the card they are in.
+struct HoverCardInfo {
+  card : headless::HoverCard
+  open : () -> Bool
+}
+
+fn no_hover_card() -> HoverCardInfo {
+  let off = signals::signal(false)
+  HoverCardInfo::{ card: headless::HoverCard::new(fn() -> Bool { off.get() }, fn(o : Bool) -> Unit { off.set(o) }), open: fn() -> Bool { false } }
+}
+
+fn same_hover_card(a : HoverCardInfo, b : HoverCardInfo) -> Bool {
+  physical_equal(a.card, b.card)
+}
+
+let hover_card_ctx : ui::Context[HoverCardInfo] = ui::Context::new(no_hover_card, same=same_hover_card)
+
+/// A hover card in `parent`: open as `open_by` says (controlled, `on_open_change` told what it is to be) or as it keeps
+/// itself (from `default_open`); opening `open_delay` ms after the mouse came onto its trigger (the style's 700 where
+/// none), closing `close_delay` ms after it left the trigger and the card (300). Its parts are made by `content`.
+pub fn hover_card_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  open_delay? : Double,
+  close_delay? : Double,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(root : view::View) -> Unit {
+    let sc = shadcn_tokens::tokens_now(root).scale.overlays.hover_card
+    let own = signals::signal(default_open)
+    let open = match open_by {
+      Some(f) => f
+      None => fn() -> Bool { own.get() }
+    }
+    let set_open = fn(o : Bool) -> Unit {
+      let was = signals::untracked(open)
+      if open_by is None {
+        own.set(o)
+      }
+      if was != o {
+        on_open_change(o)
+      }
+    }
+    let card = headless::HoverCard::new(
+      open,
+      set_open,
+      open_delay_ms=match open_delay {
+        Some(d) => d
+        None => sc.open_delay_ms
+      },
+      close_delay_ms=match close_delay {
+        Some(d) => d
+        None => sc.close_delay_ms
+      },
+    )
+    hover_card_ctx.provide_is(root, HoverCardInfo::{ card, open })
+    root.shrink(0.0)
+    content(root)
+  })
+}
+
+/// What shows the nearest hover card (`<HoverCardTrigger asChild>…</HoverCardTrigger>`): a trigger holding what
+/// `content` makes (a name, words), which opens it as the mouse rests on it or the keyboard's focus comes to it.
+pub fn hover_card_trigger_node(parent : view::View, content : (view::View) -> Unit, as_child~ : Bool = false, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  let info = hover_card_ctx.untracked(parent)
+  // (the card watches the leaf as it is made: its pointer, its focus; it goes beside it)
+  shadcn_parts::trigger_node(parent, shadcn_parts::TriggerSlot::new(attach=fn(v : view::View, held : () -> Bool) -> Unit {
+    info.card.trigger(v, disabled=fn() -> Bool { !held() })
+  }), content, as_child~, label~, loc~)
+}
+
+/// The nearest hover card's card, made while it is open (and its 100 ms way out): what `content` makes, on `side` of
+/// its trigger `side_offset` points away (the style's 4), lined up by `align`, `width` points wide (the style's 256).
+pub fn hover_card_content_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  side~ : Side = Bottom,
+  align~ : Align = Center,
+  side_offset? : Double,
+  align_offset~ : Double = 0.0,
+  width? : Double,
+  label~ : () -> String = fn() -> String { "" },
+  loc~ : String = "",
+) -> Unit {
+  let info = hover_card_ctx.untracked(parent)
+  shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
+    hover_card_ctx.provide_is(layer, info)
+    let ms = shadcn_tokens::tokens_now(layer).scale.overlays.hover_card.motion.ms
+    shadcn_parts::overlay_show(layer, info.open, ms, fn(host : view::View, shown : () -> Double) -> Unit {
+      let entering = fn() -> Bool { !host.leaving() }
+      // (the layer over the window takes no pointer: the card alone does, and none from the first frame it leaves)
+      host.over(true).points(false)
+      info.card.card(host, label, fn(place : view::View) -> Unit {
+        let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
+        let sc = fn() -> shadcn_tokens::HoverCardScale { t().scale.overlays.hover_card }
+        let now = signals::untracked(sc)
+        // (what it goes beside: what opened it, chosen at each open it takes)
+        shadcn_parts::each_open(place, fn() -> Unit {
+          match signals::untracked(fn() -> Option[view::View] { info.card.opener() }) {
+            Some(a) => {
+              place.beside(
+                a.id(),
+                side=view_side(side),
+                along=view_along(align),
+                offset=match side_offset {
+                  Some(o) => o
+                  None => now.side_offset
+                },
+                along_offset=align_offset,
+                padding=now.collision_pad,
+              )
+              ()
+            }
+            None => shadcn_parts::no_anchor(place, "HoverCardContent")
+          }
+        })
+        place.box(fn(panel : view::View) -> Unit {
+          panel
+          .width(Some(
+            match width {
+              Some(w) => w
+              None => now.w
+            },
+          ))
+          .padding(fn() -> (Double, Double, Double, Double) {
+            let p = sc().pad
+            (p, p, p, p)
+          })
+          // `shadow-md`, its larger layer.
+          popover_panel_look(panel, fn() -> shadcn_tokens::Radius { sc().radius }, fn() -> Double { sc().ring_alpha }, fn() -> shadcn_tokens::Shadow { sc().shadow[0] })
+          panel_motion(panel, shown, fn() -> Double { sc().motion.zoom }, fn() -> (Double, Double) { if entering() { slide_from(side, sc().motion.slide, shown()) } else { (0.0, 0.0) } })
+          shadcn_parts::provide_text_ink(panel, fn() -> Int64 { t().palette.popover_foreground })
+          content(panel)
+        })
+      }, loc=loc)
+      ()
+    })
+  })
+}
+
+/// Words set as the card sets them (`text-sm`, its ink), at `weight` (a heading's `font-medium`: 500).
+pub fn hover_card_text_node(parent : view::View, text : () -> String, weight~ : Int = 400, loc~ : String = "") -> view::View {
+  shadcn_parts::words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).overlays.hover_card.text },
+    shadcn_parts::text_ink(parent),
+    weight=weight,
+    loc=loc,
+  )
+}
+
+/// `<HoverCard open_delay={100.0} close_delay={100.0}>…</HoverCard>` (or `open_by` / `default_open`).
+pub fn HoverCard(
+  parent : view::View,
+  open? : Bool,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  open_delay? : Double,
+  close_delay? : Double,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  hover_card_node(
+    parent,
+    kids(children),
+    open_by?=shadcn_parts::opt_getter(open, open_by),
+    default_open=default_open,
+    on_open_change=on_open_change,
+    open_delay?=open_delay,
+    close_delay?=close_delay,
+    loc=loc,
+  )
+}
+
+/// `<HoverCardTrigger as_child><Button label="@nextjs" variant={.Link} /></HoverCardTrigger>`, or the shorthand
+/// `<HoverCardTrigger label="Hover" />` (an outline Button).
+pub fn HoverCardTrigger(
+  parent : view::View,
+  as_child~ : Bool = false,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = .Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = .Default,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let m = trigger_made(children, as_child, label, label_by, variant_getter(variant, variant_by), size)
+  hover_card_trigger_node(parent, m.content, as_child=m.as_child, label=m.label, loc=loc)
+}
+
+/// `<HoverCardContent side={.Top} width={256.0}>…</HoverCardContent>`
+pub fn HoverCardContent(
+  parent : view::View,
+  side~ : Side = .Bottom,
+  align~ : Align = .Center,
+  side_offset? : Double,
+  align_offset~ : Double = 0.0,
+  width? : Double,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  hover_card_content_node(
+    parent,
+    kids(children),
+    side=side,
+    align=align,
+    side_offset?=side_offset,
+    align_offset=align_offset,
+    width?=width,
+    label=shadcn_parts::live_getter(label, label_by),
+    loc=loc,
+  )
+  parent
+}
+
+/// `<HoverCardText text="Hover Card" />`: words as the card sets them.
+pub fn HoverCardText(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  hover_card_text_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}

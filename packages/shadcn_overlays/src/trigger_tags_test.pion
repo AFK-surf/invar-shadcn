@@ -1,0 +1,142 @@
+// Every trigger and close tag of the category, each way it can be written, decided in one place
+// (`shadcn_parts::tag_made`): said `as_child` with nothing held, no control and no Button; the shorthand, one Button
+// named by its label (a close's or an alert's button by its own word where none is said); holding an icon with a
+// label, its own control called that; holding words alone, its own control called by them.
+
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+/// How a tag is written: 0 `as_child`, nothing held; 1 the shorthand `label="Go"`; 2 an icon held, `label="Named"`;
+/// 3 words held, no label; 4 nothing at all (a close's or an alert's own word).
+fn written(c : Int) -> (Bool, String, Option[(view::View) -> Unit]) {
+  match c {
+    0 => (true, "", None)
+    1 => (false, "Go", None)
+    2 => (false, "Named", Some(fn(p : view::View) -> Unit { lucide::X(p) }))
+    3 => (false, "", Some(fn(p : view::View) -> Unit { shadcn_parts::Span(p, text="Words") }))
+    _ => (false, "", None)
+  }
+}
+
+fn TagCase(parent : view::View, tag~ : String, c~ : Int) -> view::View {
+  let (as_child, label, kids) = written(c)
+  match tag {
+    "DialogTrigger" => Dialog(parent, children=fn(r : view::View) -> Unit { DialogTrigger(r, as_child~, label~, children?=kids) })
+    "AlertDialogTrigger" => AlertDialog(parent, children=fn(r : view::View) -> Unit { AlertDialogTrigger(r, as_child~, label~, children?=kids) })
+    "SheetTrigger" => Sheet(parent, children=fn(r : view::View) -> Unit { SheetTrigger(r, as_child~, label~, children?=kids) })
+    "DrawerTrigger" => Drawer(parent, children=fn(r : view::View) -> Unit { DrawerTrigger(r, as_child~, label~, children?=kids) })
+    "PopoverTrigger" => Popover(parent, children=fn(r : view::View) -> Unit { PopoverTrigger(r, as_child~, label~, children?=kids) })
+    "HoverCardTrigger" => HoverCard(parent, children=fn(r : view::View) -> Unit { HoverCardTrigger(r, as_child~, label~, children?=kids) })
+    "DropdownMenuTrigger" => DropdownMenu(parent, children=fn(r : view::View) -> Unit { DropdownMenuTrigger(r, as_child~, label~, children?=kids) })
+    "TooltipTrigger" =>
+    TooltipProvider(parent, children=fn(q : view::View) -> Unit {
+      Tooltip(q, children=fn(r : view::View) -> Unit { TooltipTrigger(r, as_child~, label~, children?=kids) })
+    })
+
+    "DialogClose" =>
+    Dialog(parent, open=true, children=fn(r : view::View) -> Unit {
+      DialogContent(r, show_close_button=false, children=fn(b : view::View) -> Unit {
+        DialogTitle(b, text="T")
+        DialogClose(b, as_child~, label~, children?=kids)
+      })
+
+    })
+
+    "SheetClose" =>
+    Sheet(parent, open=true, children=fn(r : view::View) -> Unit {
+      SheetContent(r, show_close_button=false, children=fn(b : view::View) -> Unit {
+        SheetTitle(b, text="T")
+        SheetClose(b, as_child~, label~, children?=kids)
+      })
+
+    })
+
+    "DrawerClose" =>
+    Drawer(parent, open=true, children=fn(r : view::View) -> Unit {
+      DrawerContent(r, children=fn(b : view::View) -> Unit {
+        DrawerTitle(b, text="T")
+        DrawerClose(b, as_child~, label~, children?=kids)
+      })
+
+    })
+
+    "AlertDialogAction" | "AlertDialogCancel" =>
+    AlertDialog(parent, open=true, children=fn(r : view::View) -> Unit {
+      AlertDialogContent(r, children=fn(b : view::View) -> Unit {
+        AlertDialogTitle(b, text="T")
+        // (no `as_child` of their own: always the leaf, a Button of the caller's or the shorthand's)
+        match kids {
+          Some(_) if c == 2 || c == 3 => ()
+          _ =>
+          if tag == "AlertDialogAction" {
+            AlertDialogAction(b, label~)
+          } else {
+            AlertDialogCancel(b, label~)
+          }
+        }
+      })
+
+    })
+
+    _ => parent
+  }
+}
+
+fn tt_controls(t : ui::Tester) -> Array[String] {
+  let out : Array[String] = []
+  for n in t.all(view::Role::Button) {
+    out.push(n.label)
+  }
+  out
+}
+
+fn tt_joined(a : Array[String]) -> String {
+  let mut s = ""
+  for x in a {
+    s = s + "[" + x + "]"
+  }
+  s
+}
+
+test "every_trigger_and_close_tag_makes_what_it_is_written_as" {
+  let triggers = ["DialogTrigger", "AlertDialogTrigger", "SheetTrigger", "DrawerTrigger", "PopoverTrigger", "HoverCardTrigger", "DropdownMenuTrigger", "TooltipTrigger"]
+  let closes = [("DialogClose", "Close"), ("SheetClose", "Close"), ("DrawerClose", "Close")]
+  let alerts = [("AlertDialogAction", "Continue"), ("AlertDialogCancel", "Cancel")]
+  let run = fn(tag : String, c : Int, want : Array[String]) -> Unit {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+        <ui::Col pad={40.0}>
+          <TagCase tag={tag} c={c} />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=1024.0, h=768.0)
+    shadcn_parts::run_ms(t, 600.0)
+    let got = tt_controls(t)
+    debug_assert(tt_joined(got) == tt_joined(want), "\{tag} written \{c}: buttons \{tt_joined(got)}, want \{tt_joined(want)}\n\{t.semantics_dump()}")
+    shadcn_parts::assert_craft(t, "\{tag} written \{c}")
+    t.dispose()
+  }
+  for tag in triggers {
+    run(tag, 0, [])
+    run(tag, 1, ["Go"])
+    run(tag, 2, ["Named"])
+    run(tag, 3, ["Words"])
+    run(tag, 4, [])
+  }
+  for cw in closes {
+    let (tag, word) = cw
+    run(tag, 0, [])
+    run(tag, 1, ["Go"])
+    run(tag, 2, ["Named"])
+    run(tag, 3, ["Words"])
+    run(tag, 4, [word])
+  }
+  for aw in alerts {
+    let (tag, word) = aw
+    run(tag, 1, ["Go"])
+    run(tag, 4, [word])
+  }
+}

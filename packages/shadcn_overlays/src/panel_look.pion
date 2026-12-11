@@ -1,0 +1,42 @@
+// What the category's floating panels share, said once: the popover's ground (Popover, HoverCard, the menus,
+// Combobox's list) and the way in and out every floating panel takes (those and Tooltip).
+
+import "shadcn_tokens"
+import "view"
+
+/// A panel on the popover's ground (`bg-popover text-popover-foreground rounded-* ring-1 ring-foreground/10 shadow-*`):
+/// its radius step, its ring's alpha and its shadow as its style says (one shadow a node: the style's larger layer),
+/// the shadow drawn outside it alone. `bordered` while it has a `border` instead of the ring (a context menu's
+/// submenu).
+fn popover_panel_look(panel : view::View, radius : () -> shadcn_tokens::Radius, ring_alpha : () -> Double, shadow : () -> shadcn_tokens::Shadow, bordered? : () -> Bool) -> Unit {
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(panel) }
+  let ring = fn() -> (Double, Double, Int64) { (t().scale.border, 0.0, shadcn_tokens::alpha(t().palette.foreground, ring_alpha())) }
+  panel
+  .radius(fn() -> Double { t().r(radius()) })
+  .ground(fn() -> Int64 { t().palette.popover })
+  .ink(fn() -> Int64 { t().palette.popover_foreground })
+  match bordered {
+    Some(b) => {
+      panel.ring(fn() -> (Double, Double, Int64) { if b() { (0.0, 0.0, 0L) } else { ring() } })
+      panel.edge(fn() -> (Double, Int64) { if b() { (t().scale.border, t().palette.border) } else { (0.0, 0L) } })
+    }
+    None => panel.ring(ring)
+  }
+  panel
+  .shadow(fn() -> (Double, Double, Int64) {
+    let k = shadow()
+    (k.sigma, k.dy, k.ink)
+  })
+  .shadow_outside(true)
+}
+
+/// A floating panel's way in and out (`animate-in` / `animate-out`, `fade-in-0 zoom-in-95 slide-in-from-*`): faded as
+/// one picture by `shown` (`View::group_alpha`), zoomed from `zoom` about `about` (what it goes beside), moved by
+/// `slide` (its way in only: the caller's); where motion is reduced, the fade alone.
+fn panel_motion(panel : view::View, shown : () -> Double, zoom : () -> Double, slide : () -> (Double, Double), about~ : view::Pivot = view::Pivot::FromBeside) -> Unit {
+  let reduced = fn() -> Bool { shadcn_tokens::tokens(panel).reduced_motion }
+  panel
+  .group_alpha(shown)
+  .scale(fn() -> Double { if reduced() { 1.0 } else { zoom() + (1.0 - zoom()) * shown() } }, about=about)
+  .offset(fn() -> (Double, Double) { if reduced() { (0.0, 0.0) } else { slide() } })
+}

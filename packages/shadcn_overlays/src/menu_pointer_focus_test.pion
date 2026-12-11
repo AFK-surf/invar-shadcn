@@ -1,0 +1,101 @@
+// The keys follow the pointer in a menu (Radix's: an item the pointer moves onto takes the focus, unshown; leaving it
+// gives it back to the menu): onto a disabled item, from an item into its submenu, the keys moving while the pointer
+// rests, and the menu on its way out (`item_look`; `docs/invar-gaps.md`: no such option in `headless::menu` yet).
+
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+fn mpf_open(t : ui::Tester) -> Unit {
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 200.0)
+}
+
+fn mpf_at(t : ui::Tester, name : String, role~ : view::Role = view::Role::MenuItem) -> Unit {
+  let d = item(t, name, role=role)
+  t.move_to(d.x + 10.0, d.y + 10.0)
+  t.frame()
+}
+
+test "a_menu_item_under_the_pointer_takes_the_keys_and_a_disabled_one_gives_them_to_the_menu" {
+  let p = picks()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { account(root, false, p) }, w=1024.0, h=768.0)
+  mpf_open(t)
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  mpf_at(t, "Billing")
+  debug_assert(keys_on(t) == "Billing" && item(t, "Billing").ground == tk.palette.accent, "the item under the pointer has the keys: \{keys_on(t)}")
+  mpf_at(t, "API")
+  debug_assert(keys_on(t) == "Account", "a disabled item takes none: the menu has them: \{keys_on(t)}")
+  debug_assert(item(t, "API").ground == 0L && item(t, "Billing").ground == 0L, "nothing lit")
+  // ↓ from the menu goes on from nowhere: the first enabled item.
+  t.key(ui::key_code_down)
+  t.frame()
+  debug_assert(keys_on(t) == "Profile", "↓ from the menu: \{keys_on(t)}")
+  t.dispose()
+}
+
+test "a_menu_item_hands_the_keys_to_its_submenus_item_and_its_trigger_stays_lit" {
+  let p = picks()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { account(root, false, p) }, w=1024.0, h=768.0)
+  mpf_open(t)
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  mpf_at(t, "Invite users")
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(keys_on(t) == "Invite users" && menu_panel_drawn(t, nth=1).is_some(), "resting on the trigger opens its submenu: \{keys_on(t)}")
+  // Into the submenu's panel, on its edge first (no item), then onto an item.
+  let sub = match menu_panel_drawn(t, nth=1) {
+    Some(d) => d
+    None => t.drawn()[0]
+  }
+  t.move_to(sub.x + sub.w / 2.0, sub.y + 2.0)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(menu_panel_drawn(t, nth=1).is_some() && item(t, "Invite users").ground == tk.palette.accent, "on the submenu's edge: it stays open, its trigger lit")
+  mpf_at(t, "Message")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(keys_on(t) == "Message", "the submenu's item has the keys: \{keys_on(t)}")
+  debug_assert(item(t, "Message").ground == tk.palette.accent && item(t, "Invite users").ground == tk.palette.accent, "both lit: the item and the open trigger")
+  debug_assert(menu_panel_drawn(t, nth=1).is_some(), "still open")
+  t.dispose()
+}
+
+test "a_resting_pointer_takes_nothing_from_the_keys" {
+  let p = picks()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { account(root, false, p) }, w=1024.0, h=768.0)
+  mpf_open(t)
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  mpf_at(t, "Billing")
+  t.key(ui::key_code_down)
+  t.frame()
+  debug_assert(keys_on(t) == "Status Bar", "↓ passes the disabled item: \{keys_on(t)}")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(keys_on(t) == "Status Bar", "the pointer resting on Billing takes nothing back: \{keys_on(t)}")
+  debug_assert(item(t, "Billing").ground == 0L, "Billing is not lit under the resting pointer")
+  debug_assert(item(t, "Status Bar", role=view::Role::MenuItemCheckbox).ground == tk.palette.accent, "the keys' item lit")
+  t.key(ui::key_code_up)
+  t.key(ui::key_code_up)
+  t.frame()
+  debug_assert(keys_on(t) == "Profile", "↑↑ to Profile: \{keys_on(t)}")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(keys_on(t) == "Profile", "still the keys': \{keys_on(t)}")
+  t.dispose()
+}
+
+test "a_menu_on_its_way_out_takes_no_keys_as_the_pointer_sweeps_it" {
+  let p = picks()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { account(root, false, p) }, w=1024.0, h=768.0)
+  mpf_open(t)
+  let rows = [item(t, "Profile"), item(t, "Billing"), item(t, "Log out")]
+  t.key(ui::key_escape)
+  t.frame()
+  debug_assert(keys_on(t) == "Open", "Escape gives the keys back to the trigger: \{keys_on(t)}")
+  let mut k = 0
+  for r in rows {
+    t.move_to(r.x + 10.0, r.y + 10.0)
+    t.frame(ms=16.0)
+    debug_assert(keys_on(t) == "Open", "sweeping the leaving menu (\{k}): \{keys_on(t)}")
+    k = k + 1
+  }
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(menu_panel_drawn(t).is_none() && keys_on(t) == "Open", "gone, the keys on its trigger: \{keys_on(t)}")
+  t.dispose()
+}

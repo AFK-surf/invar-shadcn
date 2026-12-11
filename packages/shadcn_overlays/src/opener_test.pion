@@ -1,0 +1,245 @@
+// Where the focus goes back as an AlertDialog, a Sheet or a Drawer closes (the framework's, `headless::dialog` /
+// `headless::drawer`): to what had it as it opened, else to the leaf whose press opened it, this time only. A press the
+// caller refused opens nothing, and a later opening of the program's own does not send the focus to that leaf; one
+// opened while its content was not made, closed, leaves nothing behind for the next.
+
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+enum Kind {
+  KAlert
+  KSheet
+  KDrawer
+}
+
+fn op_focus(t : ui::Tester) -> String {
+  match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+}
+
+fn Owner(parent : view::View, kind~ : Kind, open~ : signals::Signal[Bool], accept~ : signals::Ref[Bool], content~ : signals::Signal[Bool]) -> view::View {
+  let told = fn(o : Bool) -> Unit { if accept.v || !o { open.set(o) } }
+  match kind {
+    KAlert => {
+      <AlertDialog in={parent} open_by=>{ open.get() } on_open_change={told}>
+        <AlertDialogTrigger label="A" />
+        <ui::Show when=>{ content.get() } at_once>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle text="Title" />
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel />
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </ui::Show>
+      </AlertDialog>
+      ()
+    }
+    KSheet => {
+      <Sheet in={parent} open_by=>{ open.get() } on_open_change={told}>
+        <SheetTrigger label="A" />
+        <ui::Show when=>{ content.get() } at_once>
+          <SheetContent>
+            <SheetHeader>
+              <SheetTitle text="Title" />
+            </SheetHeader>
+          </SheetContent>
+        </ui::Show>
+      </Sheet>
+      ()
+    }
+    KDrawer => {
+      <Drawer in={parent} open_by=>{ open.get() } on_open_change={told}>
+        <DrawerTrigger label="A" />
+        <ui::Show when=>{ content.get() } at_once>
+          <DrawerContent>
+            <DrawerHeader>
+              <DrawerTitle text="Title" />
+            </DrawerHeader>
+          </DrawerContent>
+        </ui::Show>
+      </Drawer>
+      ()
+    }
+  }
+  parent
+}
+
+fn opener_case(name : String, kind : Kind) -> Unit {
+  let open = signals::signal(false)
+  let accept = signals::ref_new(false)
+  let content = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Col pad={60.0} gap={12.0}>
+        <shadcn_actions::Button label="Elsewhere" />
+        <ui::Row>
+          <Owner kind={kind} open={open} accept={accept} content={content} />
+        </ui::Row>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1280.0, h=900.0)
+  t.frame()
+  // 1. A press the caller refuses; then the program opens it and it closes: the focus does not go to A.
+  t.click(view::Role::Button, label="A")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(!open.get(), "\{name}: refused: not open")
+  t.click(view::Role::Button, label="Elsewhere")
+  open.set(true)
+  shadcn_parts::run_ms(t, 700.0)
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 700.0)
+  debug_assert(!open.get() && op_focus(t) != "A", "\{name}: opened by the program after a refused press: the focus not on A: \{op_focus(t)}")
+  // 2. Opened by A while its content is not made, closed; then opened by the program with its content: not A either.
+  accept.v = true
+  content.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  t.click(view::Role::Button, label="A")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(open.get(), "\{name}: opened by A")
+  open.set(false)
+  shadcn_parts::run_ms(t, 300.0)
+  content.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  t.click(view::Role::Button, label="Elsewhere")
+  open.set(true)
+  shadcn_parts::run_ms(t, 700.0)
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 700.0)
+  debug_assert(op_focus(t) != "A", "\{name}: an opening of A's that made no content leaves nothing for the next: \{op_focus(t)}")
+  // 3. A's own press, its content made: closed, the focus back on A.
+  t.click(view::Role::Button, label="A")
+  shadcn_parts::run_ms(t, 700.0)
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 700.0)
+  debug_assert(op_focus(t) == "A", "\{name}: opened by A: back on A: \{op_focus(t)}")
+  t.dispose()
+}
+
+test "an_alert_dialogs_focus_goes_back_to_what_opened_it_this_time" {
+  opener_case("alert", KAlert)
+}
+
+test "a_sheets_focus_goes_back_to_what_opened_it_this_time" {
+  opener_case("sheet", KSheet)
+}
+
+test "a_drawers_focus_goes_back_to_what_opened_it_this_time" {
+  opener_case("drawer", KDrawer)
+}
+
+fn TwoTriggers(parent : view::View, kind~ : Kind, opened~ : signals::Signal[Bool], first~ : String, second~ : String) -> view::View {
+  let told = fn(o : Bool) -> Unit { opened.set(o) }
+  match kind {
+    KAlert => {
+      <AlertDialog in={parent} open_by=>{ opened.get() } on_open_change={told}>
+        <AlertDialogTrigger as_child>
+          <shadcn_actions::Button label={first} />
+        </AlertDialogTrigger>
+        <AlertDialogTrigger as_child>
+          <shadcn_actions::Button label={second} />
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle text="Edit" />
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel />
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      ()
+    }
+    KSheet => {
+      <Sheet in={parent} open_by=>{ opened.get() } on_open_change={told}>
+        <SheetTrigger as_child>
+          <shadcn_actions::Button label={first} />
+        </SheetTrigger>
+        <SheetTrigger as_child>
+          <shadcn_actions::Button label={second} />
+        </SheetTrigger>
+        <SheetContent>
+          <SheetHeader>
+            <SheetTitle text="Edit" />
+          </SheetHeader>
+        </SheetContent>
+      </Sheet>
+      ()
+    }
+    KDrawer => {
+      <Drawer in={parent} open_by=>{ opened.get() } on_open_change={told}>
+        <DrawerTrigger as_child>
+          <shadcn_actions::Button label={first} />
+        </DrawerTrigger>
+        <DrawerTrigger as_child>
+          <shadcn_actions::Button label={second} />
+        </DrawerTrigger>
+        <DrawerContent>
+          <DrawerHeader>
+            <DrawerTitle text="Edit" />
+          </DrawerHeader>
+        </DrawerContent>
+      </Drawer>
+      ()
+    }
+  }
+  parent
+}
+
+/// `first` opens it, Escape, 16 ms on (on its way out) `second` opens it again (or, `focus_on` given, the keys go
+/// there, or nowhere where it is "none", and its caller opens it again); Escape: where the focus is.
+fn reopened_k(kind : Kind, first : String, second : String, focus_on~ : String = "") -> String {
+  let opened = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+      <ui::Col pad={24.0} gap={12.0}>
+        <TwoTriggers kind={kind} opened={opened} first={first} second={second} />
+        <shadcn_actions::Button label="C" />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1280.0, h=900.0)
+  t.click(view::Role::Button, label=first)
+  shadcn_parts::run_ms(t, 700.0)
+  t.key(ui::key_escape)
+  t.frame(ms=16.0)
+  if focus_on == "" {
+    t.click(view::Role::Button, label=second)
+  } else if focus_on == "none" {
+    // (a press on nothing: the keys on nothing)
+    t.touch(0, 1200.0, 880.0)
+    t.touch(2, 1200.0, 880.0)
+    t.frame(ms=16.0)
+    opened.set(true)
+  } else {
+    for _i in 0..<5 {
+      if op_focus(t) != focus_on {
+        t.tab()
+        t.frame(ms=16.0)
+      }
+    }
+    opened.set(true)
+  }
+  shadcn_parts::run_ms(t, 700.0)
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 700.0)
+  let at = op_focus(t)
+  t.dispose()
+  at
+}
+
+test "alert_sheet_and_drawer_opened_again_on_their_way_out_give_the_focus_back_to_what_opened_them_then" {
+  for k in [(KAlert, "alert"), (KSheet, "sheet"), (KDrawer, "drawer")] {
+    debug_assert(reopened_k(k.0, "A", "B") == "B", "\{k.1}: A then B: back on B: \{reopened_k(k.0, "A", "B")}")
+    debug_assert(reopened_k(k.0, "B", "A") == "A", "\{k.1}: made the other way round: back on A")
+    debug_assert(reopened_k(k.0, "A", "B", focus_on="C") == "C", "\{k.1}: its caller, the keys on C: back on C: \{reopened_k(k.0, "A", "B", focus_on="C")}")
+    // (its caller, nothing having the focus: nothing had it as it opened and no one acted to open it)
+    debug_assert(reopened_k(k.0, "A", "B", focus_on="none") == "", "\{k.1}: its caller, the keys on nothing: back on nothing: \{reopened_k(k.0, "A", "B", focus_on="none")}")
+  }
+}

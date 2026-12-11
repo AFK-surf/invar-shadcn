@@ -1,0 +1,270 @@
+// A tooltip's trigger round another overlay's trigger round a Button (`as_child` both, shadcn's
+// `<TooltipTrigger asChild><DialogTrigger asChild><Button/></DialogTrigger></TooltipTrigger>`): one control (the
+// Button), one key stop, the tip shown as the pointer rests on it, a press opening the inner overlay, its focus ring
+// drawn as the keys come to it; for a dialog, a dropdown menu, a popover and a context menu's area.
+
+import "lucide"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+enum Inner {
+  InDialog
+  InMenu
+  InPopover
+  InContext
+}
+
+fn Wrapped(parent : view::View, inner~ : Inner, open~ : signals::Ref[Bool]) -> view::View {
+  let told = fn(o : Bool) -> Unit { open.v = o }
+  <TooltipProvider in={parent}>
+    <Tooltip>
+      <TooltipTrigger as_child>
+        <InnerTrigger inner={inner} told={told} />
+      </TooltipTrigger>
+      <TooltipContent text="The tip" />
+    </Tooltip>
+  </TooltipProvider>
+  parent
+}
+
+fn InnerTrigger(parent : view::View, inner~ : Inner, told~ : (Bool) -> Unit) -> view::View {
+  match inner {
+    InDialog => {
+      <Dialog in={parent} on_open_change={told}>
+        <DialogTrigger as_child>
+          <shadcn_actions::Button label="Go" variant={.Outline} />
+        </DialogTrigger>
+        <DialogContent>
+          <DialogTitle text="Opened" />
+        </DialogContent>
+      </Dialog>
+      ()
+    }
+    InMenu => {
+      <DropdownMenu in={parent} on_open_change={told}>
+        <DropdownMenuTrigger as_child>
+          <shadcn_actions::Button label="Go" variant={.Outline} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem text="One" />
+        </DropdownMenuContent>
+      </DropdownMenu>
+      ()
+    }
+    InPopover => {
+      <Popover in={parent} on_open_change={told}>
+        <PopoverTrigger as_child>
+          <shadcn_actions::Button label="Go" variant={.Outline} />
+        </PopoverTrigger>
+        <PopoverContent>
+          <PopoverText text="Opened" />
+        </PopoverContent>
+      </Popover>
+      ()
+    }
+    InContext => {
+      <ContextMenu in={parent} on_open_change={told}>
+        <ContextMenuTrigger as_child>
+          <shadcn_actions::Button label="Go" variant={.Outline} />
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <ContextMenuItem text="One" />
+        </ContextMenuContent>
+      </ContextMenu>
+      ()
+    }
+  }
+  parent
+}
+
+fn nested_one(name : String, inner : Inner) -> Unit {
+  let open = signals::ref_new(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={200.0} gap={12.0}>
+        <shadcn_actions::Button label="Before" />
+        <ui::Row>
+          <Wrapped inner={inner} open={open} />
+        </ui::Row>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1280.0, h=900.0)
+  t.frame()
+  let mut gos = 0
+  for s in t.semantics() {
+    if s.role == view::Role::Button && s.label == "Go" && !s.hidden {
+      gos = gos + 1
+    }
+  }
+  debug_assert(gos == 1, "\{name}: one control read out: \{gos}")
+  // The pointer resting on it: the tip.
+  let b = shadcn_parts::need(t, "Go")
+  t.move_to(b.x + b.w / 2.0, b.y + b.h / 2.0)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(shadcn_parts::words_node(t, "The tip").is_some(), "\{name}: the tip as the pointer rests on it")
+  t.move_to(4.0, 4.0)
+  shadcn_parts::run_ms(t, 300.0)
+  // The keys: Before, then it (its ring drawn), then round again.
+  t.tab()
+  t.frame()
+  t.tab()
+  shadcn_parts::run_ms(t, 100.0)
+  let on = match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+  debug_assert(on == "Go", "\{name}: the keys on it: \{on}")
+  debug_assert(shadcn_parts::ring_on(t, shadcn_parts::need(t, "Go")).is_some(), "\{name}: its focus ring")
+  if inner is InMenu {
+    // ↓ on it (the menu's `on_key`, the tooltip round it saying none): the menu opens, the keys on its first item.
+    t.key(ui::key_code_down)
+    shadcn_parts::run_ms(t, 300.0)
+    let first = match t.focused() {
+      Some(n) => n.label
+      None => ""
+    }
+    debug_assert(open.v && first == "One", "\{name}: ↓ opens it on its first item: \{first}")
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 300.0)
+    open.v = false
+  }
+  t.tab()
+  t.frame()
+  let next = match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+  debug_assert(next == "Before", "\{name}: one key stop: \{next}")
+  // Pressed (a right click for a context menu): the inner overlay opens.
+  match inner {
+    InContext => t.right_click(b.x + b.w / 2.0, b.y + b.h / 2.0)
+    _ => t.click(view::Role::Button, label="Go")
+  }
+  shadcn_parts::run_ms(t, 600.0)
+  debug_assert(open.v, "\{name}: it opens")
+  shadcn_parts::assert_craft(t, "tooltip round \{name}")
+  t.dispose()
+}
+
+test "a_tooltip_round_a_dialogs_trigger_round_a_button" {
+  nested_one("dialog", InDialog)
+}
+
+test "a_tooltip_round_a_dropdown_menus_trigger_round_a_button" {
+  nested_one("dropdown", InMenu)
+}
+
+test "a_tooltip_round_a_popovers_trigger_round_a_button" {
+  nested_one("popover", InPopover)
+}
+
+test "a_tooltip_round_a_context_menus_area_round_a_button" {
+  nested_one("context", InContext)
+}
+
+test "a_tooltip_or_hover_card_round_two_leaves_shows_nothing" {
+  // A second leaf shown in a trigger said `as_child` that held one: the chain is unclear, its slots hold neither, and
+  // what was attached to the first goes still (the tip, the card stay away as the pointer rests on it); the fault is told
+  // (taken here). The second gone again, the first shows them again.
+  let two = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Row pad={200.0} gap={200.0}>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger as_child>
+              <shadcn_actions::Button label="One" />
+              <ui::Box width={80.0} height={32.0}>
+                <ui::Show when=>{ two.get() } at_once>
+                  <shadcn_actions::Button label="Two" />
+                </ui::Show>
+              </ui::Box>
+            </TooltipTrigger>
+            <TooltipContent text="The tip" />
+          </Tooltip>
+        </TooltipProvider>
+        <HoverCard open_delay={100.0} close_delay={100.0}>
+          <HoverCardTrigger as_child>
+            <shadcn_actions::Button label="Three" />
+            <ui::Box width={80.0} height={32.0}>
+              <ui::Show when=>{ two.get() } at_once>
+                <shadcn_actions::Button label="Four" />
+              </ui::Show>
+            </ui::Box>
+          </HoverCardTrigger>
+          <HoverCardContent>
+            <HoverCardText text="The card" />
+          </HoverCardContent>
+        </HoverCard>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1280.0, h=900.0)
+  t.frame()
+  let shows = fn(n : String, w : String) -> Bool {
+    let b = shadcn_parts::need(t, n)
+    t.move_to(b.x + b.w / 2.0, b.y + b.h / 2.0)
+    shadcn_parts::run_ms(t, 600.0)
+    let s = shadcn_parts::words_node(t, w).is_some()
+    t.move_to(4.0, 4.0)
+    shadcn_parts::run_ms(t, 600.0)
+    s
+  }
+  debug_assert(shows("One", "The tip") && shows("Three", "The card"), "one leaf: shown")
+  two.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(!shows("One", "The tip") && !shows("Three", "The card"), "two leaves, unclear: nothing shown")
+  debug_assert(shadcn_parts::take_trigger_faults().length() > 0, "the fault told")
+  two.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  let tip_again = shows("One", "The tip")
+  let card_again = shows("Three", "The card")
+  debug_assert(tip_again && card_again, "one again: shown again: tip \{tip_again} card \{card_again}")
+  t.dispose()
+}
+
+test "a_tooltip_round_a_toggle" {
+  // `<TooltipTrigger as_child><Toggle …/></TooltipTrigger>`: one control (the Toggle), read out pressed as it is, the
+  // tip as the pointer rests on it, a press turning it.
+  let on = signals::ref_new(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Row pad={200.0}>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger as_child>
+              <shadcn_actions::Toggle label="Bold" on_pressed_change={fn(p : Bool) -> Unit { on.v = p }}>
+                <lucide::Bold />
+              </shadcn_actions::Toggle>
+            </TooltipTrigger>
+            <TooltipContent text="Toggle bold" />
+          </Tooltip>
+        </TooltipProvider>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.frame()
+  let pressed_said = fn() -> (Int, Bool) {
+    let mut n = 0
+    let mut p = false
+    for s in t.semantics() {
+      if s.label == "Bold" && !s.hidden {
+        n = n + 1
+        p = s.pressed == Some(true)
+      }
+    }
+    (n, p)
+  }
+  debug_assert(pressed_said().0 == 1 && !pressed_said().1, "one control, not pressed")
+  let b = shadcn_parts::need(t, "Bold")
+  t.move_to(b.x + b.w / 2.0, b.y + b.h / 2.0)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(shadcn_parts::words_node(t, "Toggle bold").is_some(), "the tip as the pointer rests on it")
+  t.click(view::Role::Button, label="Bold")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(on.v && pressed_said().1, "a press turns it, read out pressed")
+  t.dispose()
+}

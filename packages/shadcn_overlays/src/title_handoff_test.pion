@@ -1,0 +1,107 @@
+// A title and description replaced while the old ones go out (`ui::Show`'s leave): the overlay is named and described
+// by the new ones while the old are on their way out and once they are gone (each told by identity: one going takes
+// only its own words away). Every overlay that is named by its title: Dialog, AlertDialog, Sheet, Drawer, Popover.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn th_title(kind : String, p : view::View, text : String) -> Unit {
+  let f = fn() -> String { text }
+  match kind {
+    "alert" => alert_dialog_title_node(p, f)
+    "sheet" => sheet_title_node(p, f)
+    "drawer" => drawer_title_node(p, f)
+    "popover" => popover_title_node(p, f)
+    _ => dialog_title_node(p, f)
+  }
+}
+
+fn th_description(kind : String, p : view::View, text : String) -> Unit {
+  let f = fn() -> String { text }
+  match kind {
+    "alert" => alert_dialog_description_node(p, f)
+    "sheet" => sheet_description_node(p, f)
+    "drawer" => drawer_description_node(p, f)
+    "popover" => popover_description_node(p, f)
+    _ => dialog_description_node(p, f)
+  }
+}
+
+fn th_body(kind : String, second : signals::Signal[Bool]) -> (view::View) -> Unit {
+  fn(b : view::View) -> Unit {
+    b.box(fn(box : view::View) -> Unit {
+      box.height(Some(120.0))
+      box.show(fn() -> Bool { !second.get() }, fn(slot : view::View) -> Unit {
+        th_title(kind, slot, "First")
+        th_description(kind, slot, "Old body")
+      }, leave=500.0)
+      box.show(fn() -> Bool { second.get() }, fn(slot : view::View) -> Unit {
+        th_title(kind, slot, "Second")
+        th_description(kind, slot, "New body")
+      }, at_once=true)
+    })
+
+  }
+}
+
+fn Handoff(parent : view::View, kind~ : String, second~ : signals::Signal[Bool]) -> view::View {
+  let body = th_body(kind, second)
+  match kind {
+    "alert" => AlertDialog(parent, default_open=true, children=fn(r : view::View) -> Unit { AlertDialogContent(r, children=body) })
+    "sheet" => Sheet(parent, default_open=true, children=fn(r : view::View) -> Unit { SheetContent(r, children=body) })
+    "drawer" => Drawer(parent, default_open=true, children=fn(r : view::View) -> Unit { DrawerContent(r, children=body) })
+    "popover" =>
+    Popover(parent, default_open=true, children=fn(r : view::View) -> Unit {
+      PopoverTrigger(r, label="Open")
+      PopoverContent(r, children=body)
+    })
+
+    _ => Dialog(parent, default_open=true, children=fn(r : view::View) -> Unit { DialogContent(r, children=body) })
+  }
+  parent
+}
+
+fn th_named(t : ui::Tester) -> Option[ui::SemNode] {
+  for role in [view::Role::Dialog, view::Role::AlertDialog] {
+    match t.query(role) {
+      Some(n) => return Some(n)
+      None => ()
+    }
+  }
+  None
+}
+
+test "a_title_replaced_while_the_old_goes_out_names_its_overlay_then_and_after" {
+  for kind in ["dialog", "alert", "sheet", "drawer", "popover"] {
+    let second = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+        <ui::Col pad={40.0}>
+          <Handoff kind={kind} second={second} />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=1024.0, h=768.0)
+    shadcn_parts::run_ms(t, 300.0)
+    match th_named(t) {
+      Some(n) => debug_assert(n.label == "First", "\{kind}: named by its first title: [\{n.label}]")
+      None => debug_assert(false, "\{kind}: no overlay\n\{t.semantics_dump()}")
+    }
+    view::transition(fn() -> Unit { second.set(true) })
+    for ms in [32.0, 700.0] {
+      shadcn_parts::run_ms(t, ms)
+      match th_named(t) {
+        Some(n) => {
+          debug_assert(n.label == "Second", "\{kind} after \{ms} ms: named [\{n.label}]")
+          if kind != "popover" {
+            debug_assert(n.description == "New body", "\{kind} after \{ms} ms: described [\{n.description}]")
+          }
+        }
+        None => debug_assert(false, "\{kind}: no overlay after \{ms} ms")
+      }
+    }
+    t.dispose()
+  }
+}

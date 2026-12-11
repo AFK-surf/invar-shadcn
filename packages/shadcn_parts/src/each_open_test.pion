@@ -1,0 +1,35 @@
+// `each_open`: done as a part is made in an overlay and each time the overlay is taken back on its way out, for the
+// parts there then alone: one made, let go and made again three times registers once, the three gone with their nodes.
+
+import "signals"
+import "ui"
+import "view"
+
+test "each_open_is_done_for_the_parts_there_now_not_those_let_go" {
+  let open = signals::signal(true)
+  let part = signals::signal(true)
+  let calls = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    overlay_show(root, fn() -> Bool { open.get() }, 100.0, fn(host : view::View, _shown : () -> Double) -> Unit {
+      host.show(fn() -> Bool { part.get() }, fn(p : view::View) -> Unit {
+        p.height(Some(10.0))
+        each_open(p, fn() -> Unit { calls.v = calls.v + 1 })
+      }, at_once=true)
+    })
+  }, w=200.0, h=200.0)
+  t.frame()
+  debug_assert(calls.v == 1, "made: once: \{calls.v}")
+  for _ in 0..<3 {
+    part.set(false)
+    t.frame()
+    part.set(true)
+    t.frame()
+  }
+  debug_assert(calls.v == 4, "made four times: \{calls.v}")
+  view::transition(fn() -> Unit { open.set(false) })
+  t.frame(ms=16.0)
+  open.set(true)
+  t.frame(ms=16.0)
+  debug_assert(calls.v == 5, "taken back: done for the one part there now: \{calls.v}")
+  t.dispose()
+}

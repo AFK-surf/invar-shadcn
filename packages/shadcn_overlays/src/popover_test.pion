@@ -1,0 +1,341 @@
+import "lucide"
+import "shadcn_actions"
+import "shadcn_forms"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn dimensions(root : view::View, dark : Bool, reduced : Bool, side : Side, align : Align, closed : signals::Ref[Int]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} reduced_motion={reduced} ground>
+    <ui::Col pad={300.0} gap={12.0}>
+      <shadcn_actions::Button label="Before" variant={.Outline} />
+      <ui::Row>
+        <Popover on_open_change={fn(o : Bool) -> Unit { if !o { closed.v = closed.v + 1 } }}>
+          <PopoverTrigger label="Open Popover" />
+          <PopoverContent side={side} align={align}>
+            <PopoverHeader>
+              <PopoverTitle text="Dimensions" />
+              <PopoverDescription text="Set the dimensions for the layer." />
+            </PopoverHeader>
+            <shadcn_forms::Input label="Width" default_value="100%" />
+          </PopoverContent>
+        </Popover>
+      </ui::Row>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+/// The content's panel: the drawn node 288 wide with a 1 pt ring and the lg radius.
+fn pop_panel(t : ui::Tester) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.ring.0 == 1.0 && d.radius == 10.0 && d.shadow.0 > 0.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+fn focus_name(t : ui::Tester) -> String {
+  match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+}
+
+test "popover_opens_beside_its_trigger_and_closes_every_way" {
+  for dark in [false, true] {
+    let closed = ui::ref_new(0)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { dimensions(root, dark, false, .Bottom, .Start, closed) }, w=1024.0, h=768.0)
+    debug_assert(pop_panel(t).is_none(), "closed at first")
+    t.click(view::Role::Button, label="Open Popover")
+    shadcn_parts::run_ms(t, 200.0)
+    let p = match pop_panel(t) {
+      Some(d) => d
+      None => {
+        debug_assert(false, "the trigger opens it\n\{shadcn_parts::dump(t)}")
+        t.drawn()[0]
+      }
+    }
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    debug_assert(p.w == 288.0 && p.ground == tk.palette.popover && p.alpha == 1.0, "w-72 bg-popover, settled: \{p.w} \{p.alpha}")
+    debug_assert(p.ring.2 == shadcn_tokens::alpha(tk.palette.foreground, 0.1), "ring-1 ring-foreground/10")
+    debug_assert(p.shadow.1 == 4.0 && p.shadow.2 == 0x0000001AL, "shadow-md (its larger layer): \{p.shadow.0} \{p.shadow.1}")
+    // Under the trigger, 4 points off, lined up at its start.
+    let tr = shadcn_parts::need(t, "Open Popover")
+    debug_assert(p.x == tr.x && p.y == tr.y + tr.h + 4.0, "sideOffset 4, align start: \{p.x - tr.x},\{p.y - tr.y - tr.h}")
+    // The title 10 in from its corner; the description 2 under it.
+    match (shadcn_parts::words_node(t, "Dimensions"), shadcn_parts::words_node(t, "Set the dimensions for the layer.")) {
+      (Some(a), Some(b)) => {
+        debug_assert(a.x == p.x + 10.0 && a.y == p.y + 10.0, "p-2.5: \{a.x - p.x},\{a.y - p.y}")
+        debug_assert(b.y == a.y + a.h + 2.0, "gap-0.5: \{b.y - a.y - a.h}")
+        debug_assert(b.ink == tk.palette.muted_foreground, "the description is muted")
+      }
+      _ => debug_assert(false, "no header\n\{shadcn_parts::dump(t)}")
+    }
+    debug_assert(t.drawn_by_name("Dimensions", role=view::Role::Dialog).is_some(), "the content is a dialog named by its title")
+    t.click(view::Role::Button, label="Open Popover")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(pop_panel(t).is_none() && closed.v == 1, "the trigger reads out expanded and closes it")
+    t.click(view::Role::Button, label="Open Popover")
+    shadcn_parts::run_ms(t, 200.0)
+    shadcn_parts::assert_craft(t, "popover open dark=\{dark}")
+    // The focus went in, to the first of what it holds.
+    debug_assert(focus_name(t) == "Width", "the focus goes in: \{focus_name(t)}")
+    // Escape closes it; the focus goes back to the trigger.
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(pop_panel(t).is_none() && closed.v == 2, "Escape closes it")
+    debug_assert(focus_name(t) == "Open Popover", "the focus returns to the trigger: \{focus_name(t)}")
+    shadcn_parts::assert_craft(t, "popover closed dark=\{dark}")
+    // The trigger toggles it.
+    t.click(view::Role::Button, label="Open Popover")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(pop_panel(t).is_some(), "opened again")
+    t.click(view::Role::Button, label="Open Popover")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(pop_panel(t).is_none() && closed.v == 3, "a press on the open trigger closes it")
+    // A press outside closes it; a press on it does not.
+    t.click(view::Role::Button, label="Open Popover")
+    shadcn_parts::run_ms(t, 200.0)
+    let q = match pop_panel(t) {
+      Some(d) => d
+      None => t.drawn()[0]
+    }
+    t.press_at(q.x + q.w - 4.0, q.y + 4.0)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(pop_panel(t).is_some(), "a press on its own ground keeps it")
+    t.press_at(4.0, 4.0)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(pop_panel(t).is_none() && closed.v == 4, "a press outside closes it")
+    t.dispose()
+  }
+}
+
+test "popover_goes_on_each_side_lined_up_as_asked" {
+  for side in [Side::Bottom, Side::Top, Side::Right, Side::Left] {
+    for align in [Align::Start, Align::Center, Align::End] {
+      let closed = ui::ref_new(0)
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit { dimensions(root, false, false, side, align, closed) }, w=1024.0, h=768.0)
+      t.click(view::Role::Button, label="Open Popover")
+      shadcn_parts::run_ms(t, 200.0)
+      let tr = shadcn_parts::need(t, "Open Popover")
+      match pop_panel(t) {
+        Some(p) => {
+          let across_ok = match side {
+            Bottom => p.y == tr.y + tr.h + 4.0
+            Top => p.y + p.h == tr.y - 4.0
+            Right => p.x == tr.x + tr.w + 4.0
+            Left => p.x + p.w == tr.x - 4.0
+          }
+          debug_assert(across_ok, "4 points off its side: \{p.x},\{p.y} \{p.w}x\{p.h} by \{tr.x},\{tr.y} \{tr.w}x\{tr.h}")
+          let (a0, a1, b0, b1) = match side {
+            Bottom | Top => (p.x, p.x + p.w, tr.x, tr.x + tr.w)
+            _ => (p.y, p.y + p.h, tr.y, tr.y + tr.h)
+          }
+          let along_ok = match align {
+            Start => (a0 - b0).abs() < 0.01
+            Center => ((a0 + a1) / 2.0 - (b0 + b1) / 2.0).abs() < 0.01
+            End => (a1 - b1).abs() < 0.01
+          }
+          debug_assert(along_ok, "lined up as asked: \{a0}..\{a1} by \{b0}..\{b1}")
+        }
+        None => debug_assert(false, "open")
+      }
+      t.dispose()
+    }
+  }
+}
+
+fn pop_fr(t : ui::Tester) -> (Double, Double, Double, Double, Double) {
+  match pop_panel(t) {
+    Some(d) => (d.alpha, d.x, d.y, d.w, d.h)
+    None => (0.0, 0.0, 0.0, 0.0, 0.0)
+  }
+}
+
+test "popover_trigger_takes_any_child_and_a_trigger_of_nothing_pressable" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0} gap={12.0}>
+      <Popover>
+        <PopoverTrigger as_child>
+          <shadcn_actions::Button label="Settings" size={.Icon} variant={.Ghost}>
+            <lucide::Settings />
+          </shadcn_actions::Button>
+        </PopoverTrigger>
+        <PopoverContent>
+          <PopoverText text="Inside" />
+        </PopoverContent>
+      </Popover>
+      <Popover>
+        <PopoverTrigger label="A card">
+          <ui::Text text="Some words that open it" />
+        </PopoverTrigger>
+        <PopoverContent>
+          <PopoverText text="Opened by words" />
+        </PopoverContent>
+      </Popover>
+    </ui::Col>
+  }, w=1024.0, h=768.0)
+  // (the trigger is the one control, named by what it holds: the icon Button's name)
+  t.click(view::Role::Button, label="Settings")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::words_node(t, "Inside").is_some(), "the trigger holding a Button opens it")
+  shadcn_parts::assert_craft(t, "opened by an icon button")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(focus_name(t) == "Settings", "the focus returns to the trigger: \{focus_name(t)}")
+  t.click(view::Role::Button, label="A card")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::words_node(t, "Opened by words").is_some(), "a trigger of words presses all the same")
+  t.dispose()
+}
+
+test "popover_opens_from_the_keyboard" {
+  let closed = ui::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { dimensions(root, false, false, .Bottom, .Center, closed) }, w=1024.0, h=768.0)
+  t.tab()
+  t.tab()
+  t.frame()
+  debug_assert(focus_name(t) == "Open Popover", "Tab reaches the trigger: \{focus_name(t)}")
+  t.key(ui::key_enter)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(pop_panel(t).is_some() && focus_name(t) == "Width", "Enter opens it, the focus in it")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 200.0)
+  t.key(ui::key_space)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(pop_panel(t).is_some(), "Space opens it")
+  t.dispose()
+}
+
+test "popover_measures_are_the_styles_data" {
+  // Another style is another scale: the content reads its width, padding and offset from it.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    let base = shadcn_tokens::ShadcnTokens::new()
+    let o = base.scale.overlays
+    let other = { ..base.scale, overlays: { ..o, popover: { ..o.popover, w: 200.0, pad: 6.0, side_offset: 12.0 } } }
+    <shadcn_tokens::ShadcnProvider in={root} tokens={base.with_scale(other)} ground>
+      <ui::Col pad={100.0}>
+        <Popover default_open>
+          <PopoverTrigger label="Open" />
+          <PopoverContent align={.Start}>
+            <PopoverText text="Words" />
+          </PopoverContent>
+        </Popover>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  shadcn_parts::run_ms(t, 200.0)
+  let tr = shadcn_parts::need(t, "Open")
+  match (pop_panel(t), shadcn_parts::words_node(t, "Words")) {
+    (Some(p), Some(w)) => {
+      debug_assert(p.w == 200.0 && p.y == tr.y + tr.h + 12.0 && w.x == p.x + 6.0, "the scale's: \{p.w} \{p.y - tr.y - tr.h} \{w.x - p.x}")
+    }
+    _ => debug_assert(false, "open\n\{shadcn_parts::dump(t)}")
+  }
+  t.dispose()
+}
+
+test "popover_flipped_slides_in_from_the_side_asked_a_known_gap" {
+  // Asked for the trigger's foot with no room there, the content flips above it (Radix's flip). Radix then slides it
+  // in from below (`data-side=top`: `slide-in-from-bottom-2`); here it still slides as the side asked says (from
+  // above), since `View::beside` tells nobody the side it went on (an `invar` gap, docs/parity/overlays.md). This pins
+  // what is drawn now, so the fix shows up as this test failing.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={60.0}>
+        <ui::Row>
+          <Popover>
+            <PopoverTrigger label="Open Popover" />
+            <PopoverContent>
+              <PopoverText text="Flipped" />
+            </PopoverContent>
+          </Popover>
+        </ui::Row>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0, h=124.0)
+  t.click(view::Role::Button, label="Open Popover")
+  t.frame(ms=16.0)
+  let first = pop_fr(t)
+  shadcn_parts::run_ms(t, 200.0)
+  let settled = pop_fr(t)
+  let tr = shadcn_parts::need(t, "Open Popover")
+  debug_assert(settled.2 + settled.4 <= tr.y, "flipped above its trigger: \{settled.2}+\{settled.4} by \{tr.y}")
+  debug_assert(first.0 > 0.0 && first.2 < settled.2, "slides in from above (the asked side's way), not from below as Radix: \{first.2} -> \{settled.2}")
+  t.dispose()
+}
+
+test "popover_is_not_modal_a_press_outside_reaches_what_is_under_it" {
+  let hits = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={60.0} gap={12.0}>
+      <shadcn_actions::Button label="Under" variant={.Outline} on_press={fn() -> Unit { hits.v = hits.v + 1 }} />
+      <ui::Row>
+        <Popover default_open>
+          <PopoverTrigger label="Open" />
+          <PopoverContent>
+            <PopoverText text="Words" />
+          </PopoverContent>
+        </Popover>
+      </ui::Row>
+    </ui::Col>
+  }, w=800.0, h=600.0)
+  shadcn_parts::run_ms(t, 200.0)
+  t.click(view::Role::Button, label="Under")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(hits.v == 1 && pop_panel(t).is_none(), "the press closes it and presses what is under it: \{hits.v}")
+  t.dispose()
+}
+
+test "popover_goes_beside_its_anchor_while_it_is_there_else_its_trigger" {
+  // An anchor said (a box 200 wide and as tall as it, far right of the trigger) takes the content beside it; hidden, the content goes
+  // beside the trigger again; shown again, beside the anchor.
+  let there = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={200.0}>
+        <Popover>
+          <ui::Row gap={300.0}>
+            <PopoverTrigger label="Open" />
+            <ui::Show when=>{ there.get() } at_once>
+              <PopoverAnchor>
+                <ui::Box width={200.0} height={32.0} />
+              </PopoverAnchor>
+            </ui::Show>
+          </ui::Row>
+          <PopoverContent>
+            <PopoverText text="Words" />
+          </PopoverContent>
+        </Popover>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1280.0, h=800.0)
+  t.frame()
+  let trig = shadcn_parts::need(t, "Open")
+  let centre_x = fn() -> Double {
+    t.click(view::Role::Button, label="Open")
+    shadcn_parts::run_ms(t, 400.0)
+    let x = match pop_panel(t) {
+      Some(p) => p.x + p.w / 2.0
+      None => {
+        debug_assert(false, "no panel\n\{shadcn_parts::dump(t)}")
+        0.0
+      }
+    }
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 400.0)
+    x
+  }
+  let anchor_mid = trig.x + trig.w + 300.0 + 100.0
+  debug_assert((centre_x() - anchor_mid).abs() < 0.5, "beside the anchor")
+  there.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert((centre_x() - (trig.x + trig.w / 2.0)).abs() < 0.5, "the anchor gone: beside the trigger")
+  there.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert((centre_x() - anchor_mid).abs() < 0.5, "the anchor back: beside it again")
+  t.dispose()
+}

@@ -1,0 +1,548 @@
+// The floating panels' way in and out, frame by frame: each fades (a group's opacity, read with
+// `shadcn_parts::group_alpha_over`) with frames part of the way both ways, zooms from 95 % and slides in from its side
+// (none of the two where motion is reduced: the fade alone), moves no more than a few points a frame, stays drawn on its
+// way out and is let go once out.
+
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// A panel as drawn on one frame: its opacity as a group, and its box.
+struct Frame {
+  a : Double
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+}
+
+fn frame_s(f : Frame) -> String {
+  "a\{f.a} \{f.x},\{f.y} \{f.w}x\{f.h}"
+}
+
+fn frames_s(fs : Array[Frame]) -> String {
+  let mut s = ""
+  for f in fs {
+    s = s + frame_s(f) + "; "
+  }
+  s
+}
+
+/// The opacity `d` is drawn at: `shadcn_parts::group_alpha_over`, but 0 where nothing of its own is drawn in the scene
+/// (its ground or shadow, as large as it): a group too faint to draw is dropped with all it holds while the tree still
+/// lists it, and what shows in its box then is what is under it (a trigger, an overlay).
+fn alpha_of(t : ui::Tester, d : view::Drawn) -> Double {
+  let sc = t.scene()
+  let mut own = false
+  for i in 0..<sc.ninst {
+    let b = i * ui::inst_size
+    let kind = sc.inst[b + 5].to_double()
+    if (kind - 14.0).abs() >= 1.0e-5 && (kind - 15.0).abs() >= 1.0e-5 {
+      let x = sc.inst[b].to_double()
+      let y = sc.inst[b + 1].to_double()
+      let w = sc.inst[b + 2].to_double()
+      let h = sc.inst[b + 3].to_double()
+      if (x - d.x).abs() <= 1.5 && (w - d.w).abs() <= 1.0 && (h - d.h).abs() <= 1.0 && (y - d.y).abs() <= 16.0 {
+        own = true
+      }
+    }
+  }
+  if own { shadcn_parts::group_alpha_over(t, d) } else { 0.0 }
+}
+
+/// The panel `find` finds, each 16 ms frame, `n` frames.
+fn run_frames(t : ui::Tester, n : Int, find : (ui::Tester) -> Option[view::Drawn]) -> Array[Frame] {
+  let out : Array[Frame] = []
+  for _i in 0..<n {
+    t.frame(ms=16.0)
+    match find(t) {
+      Some(d) => out.push(Frame::{ a: alpha_of(t, d), x: d.x, y: d.y, w: d.w, h: d.h })
+      None => out.push(Frame::{ a: 0.0, x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
+    }
+  }
+  out
+}
+
+fn part_way(fs : Array[Frame]) -> Bool {
+  for f in fs {
+    if f.a > 0.0 && f.a < 1.0 {
+      return true
+    }
+  }
+  false
+}
+
+/// The first frame it is drawn on.
+fn first_drawn(fs : Array[Frame]) -> Frame {
+  for f in fs {
+    if f.a > 0.0 {
+      return f
+    }
+  }
+  fs[0]
+}
+
+/// Opens it (`open`), checks its way in, closes it (`close`), checks its way out. `side`: where it slides in from
+/// (its own side of what it is beside: under it, it comes down from above); `centred`: it zooms about its middle and
+/// slides from nowhere (a dialog's); `step`: the most it moves in a frame (a jump is more); `zooms` false: it slides alone, as large all the way (a sheet's).
+fn check_motion(label : String, t : ui::Tester, open : () -> Unit, close : () -> Unit, find : (ui::Tester) -> Option[view::Drawn], side : Side, reduced : Bool, centred~ : Bool = false, zooms~ : Bool = true, frames~ : Int = 14, step~ : Double = 6.0, slides_at_least~ : Double = 0.0) -> Unit {
+  open()
+  let opening = run_frames(t, frames, find)
+  let last = opening[opening.length() - 1]
+  debug_assert(last.a == 1.0, "\{label}: in within \{frames} frames: \{frames_s(opening)}")
+  debug_assert(part_way(opening), "\{label}: fades in, some frame part of the way: \{frames_s(opening)}")
+  let first = first_drawn(opening)
+  if reduced {
+    debug_assert(first.w == last.w && first.x == last.x && first.y == last.y, "\{label}: reduced motion: a fade alone: \{frame_s(first)} -> \{frame_s(last)}")
+  } else {
+    if zooms {
+      // zoom-in-95
+      debug_assert(first.w < last.w && first.w >= last.w * 0.95 - 0.01, "\{label}: zooms in from 95 %: \{frame_s(first)} -> \{frame_s(last)}")
+    } else {
+      debug_assert(first.w == last.w && first.h == last.h, "\{label}: no zoom: \{frame_s(first)} -> \{frame_s(last)}")
+    }
+    // slide-in-from-<side>-2: the middle of it comes in from that side (the zoom keeps its edge on the trigger).
+    let (fx, fy) = (first.x + first.w / 2.0, first.y + first.h / 2.0)
+    let (lx, ly) = (last.x + last.w / 2.0, last.y + last.h / 2.0)
+    if centred {
+      debug_assert((fx - lx).abs() < 0.01 && (fy - ly).abs() < 0.01, "\{label}: zooms about its middle: \{frame_s(first)} -> \{frame_s(last)}")
+    } else {
+      let from_side = match side {
+        Bottom => fy < ly
+        Top => fy > ly
+        Right => fx < lx
+        Left => fx > lx
+      }
+      debug_assert(from_side, "\{label}: slides in from its side: \{frame_s(first)} -> \{frame_s(last)}")
+      let moved = (fx - lx).abs() + (fy - ly).abs()
+      debug_assert(moved >= slides_at_least, "\{label}: slides in from \{slides_at_least} away at least: \{moved}")
+    }
+  }
+  for i in 1..<opening.length() {
+    let a = opening[i - 1]
+    let b = opening[i]
+    debug_assert(b.a >= a.a - 0.0001 && b.a - a.a <= 0.5, "\{label}: fade in frame \{i}: \{a.a} -> \{b.a}")
+    if a.a > 0.0 {
+      debug_assert((b.w - a.w).abs() <= 10.0 && (b.x - a.x).abs() <= step && (b.y - a.y).abs() <= step, "\{label}: no jump at frame \{i}: \{frame_s(a)} -> \{frame_s(b)}")
+    }
+  }
+  close()
+  let closing = run_frames(t, frames, find)
+  debug_assert(closing[0].a > 0.0 && part_way(closing), "\{label}: fades out, drawn on its way: \{frames_s(closing)}")
+  debug_assert(closing[closing.length() - 1].a == 0.0 && find(t).is_none(), "\{label}: let go once out: \{frames_s(closing)}")
+  for i in 1..<closing.length() {
+    let a = closing[i - 1]
+    let b = closing[i]
+    debug_assert(b.a <= a.a + 0.0001 && a.a - b.a <= 0.5, "\{label}: fade out frame \{i}: \{a.a} -> \{b.a}: \{frames_s(closing)}")
+    if b.a > 0.0 {
+      debug_assert((b.w - a.w).abs() <= 10.0 && (b.x - a.x).abs() <= step && (b.y - a.y).abs() <= step, "\{label}: no jump closing at frame \{i}: \{frame_s(a)} -> \{frame_s(b)}")
+    }
+  }
+}
+
+/// The panel with a 1 pt ring and the lg radius (a popover's, a hover card's, a menu's).
+fn ringed(t : ui::Tester) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.ring.0 == 1.0 && d.radius == 10.0 && d.shadow.0 > 0.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+/// The tooltip's panel.
+fn tip(t : ui::Tester) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.radius == 8.0 && d.turn == 0.0 && d.ground == shadcn_tokens::ShadcnTokens::new().palette.foreground {
+      return Some(d)
+    }
+  }
+  None
+}
+
+fn Stage(parent : view::View, reduced~ : Bool, body~ : (view::View) -> Unit) -> view::View {
+  <shadcn_tokens::ShadcnProvider in={parent} reduced_motion={reduced} ground>
+    <ui::Col pad={200.0}>
+      <StageRow body={body} />
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+  parent
+}
+
+fn StageRow(parent : view::View, body~ : (view::View) -> Unit) -> view::View {
+  parent.box(fn(r : view::View) -> Unit {
+    r.row(true)
+    body(r)
+  })
+}
+
+fn press_name(t : ui::Tester, name : String) -> () -> Unit {
+  fn() -> Unit { t.click(view::Role::Button, label=name) }
+}
+
+fn escape(t : ui::Tester) -> () -> Unit {
+  fn() -> Unit { t.key(ui::key_escape) }
+}
+
+test "popover_motion_in_and_out_frame_by_frame" {
+  for reduced in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <Stage in={root} reduced={reduced} body={fn(p : view::View) -> Unit {
+        <Popover in={p}>
+          <PopoverTrigger label="Open" />
+          <PopoverContent>
+            <PopoverText text="Words" />
+          </PopoverContent>
+        </Popover>
+        ()
+      }} />
+      ()
+    }, w=1024.0, h=768.0)
+    check_motion("popover reduced=\{reduced}", t, press_name(t, "Open"), escape(t), ringed, .Bottom, reduced)
+    // From the first frame of its way out a press reaches what is under it.
+    t.click(view::Role::Button, label="Open")
+    shadcn_parts::run_ms(t, 200.0)
+    let p = match ringed(t) {
+      Some(d) => d
+      None => t.drawn()[0]
+    }
+    t.key(ui::key_escape)
+    t.frame(ms=16.0)
+    debug_assert(ringed(t).is_some() && t.press_lands_at(p.x + 10.0, p.y + 10.0) != "Words", "a leaving popover takes no press")
+    t.dispose()
+  }
+}
+
+test "tooltip_motion_in_and_out_frame_by_frame" {
+  for reduced in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <Stage in={root} reduced={reduced} body={fn(p : view::View) -> Unit {
+        <Tooltip in={p}>
+          <TooltipTrigger label="Hover" />
+          <TooltipContent text="Tip" />
+        </Tooltip>
+        ()
+      }} />
+      ()
+    }, w=1024.0, h=768.0)
+    let over = fn() -> Unit {
+      let b = shadcn_parts::need(t, "Hover")
+      t.move_to(b.x + b.w / 2.0, b.y + b.h / 2.0)
+    }
+    check_motion("tooltip reduced=\{reduced}", t, over, fn() -> Unit { t.move_to(4.0, 4.0) }, tip, .Top, reduced)
+    t.dispose()
+  }
+}
+
+test "hover_card_motion_in_and_out_frame_by_frame" {
+  for reduced in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <Stage in={root} reduced={reduced} body={fn(p : view::View) -> Unit {
+        <HoverCard in={p} open_delay={0.0} close_delay={0.0}>
+          <HoverCardTrigger label="Hover" />
+          <HoverCardContent>
+            <HoverCardText text="Card" />
+          </HoverCardContent>
+        </HoverCard>
+        ()
+      }} />
+      ()
+    }, w=1024.0, h=768.0)
+    let over = fn() -> Unit {
+      let b = shadcn_parts::need(t, "Hover")
+      t.move_to(b.x + b.w / 2.0, b.y + b.h / 2.0)
+    }
+    check_motion("hover card reduced=\{reduced}", t, over, escape(t), ringed, .Bottom, reduced)
+    t.dispose()
+  }
+}
+
+test "dropdown_menu_motion_in_and_out_frame_by_frame" {
+  for reduced in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <Stage in={root} reduced={reduced} body={fn(p : view::View) -> Unit {
+        <DropdownMenu in={p}>
+          <DropdownMenuTrigger label="Open" />
+          <DropdownMenuContent>
+            <DropdownMenuItem text="One" />
+            <DropdownMenuItem text="Two" />
+          </DropdownMenuContent>
+        </DropdownMenu>
+        ()
+      }} />
+      ()
+    }, w=1024.0, h=768.0)
+    check_motion("dropdown reduced=\{reduced}", t, press_name(t, "Open"), escape(t), ringed, .Bottom, reduced)
+    t.dispose()
+  }
+}
+
+test "context_menu_motion_in_and_out_frame_by_frame" {
+  for reduced in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <Stage in={root} reduced={reduced} body={fn(p : view::View) -> Unit {
+        <ContextMenu in={p}>
+          <ContextMenuTrigger>
+            <ui::Box width={200.0} height={80.0} />
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem text="One" />
+          </ContextMenuContent>
+        </ContextMenu>
+        ()
+      }} />
+      ()
+    }, w=1024.0, h=768.0)
+    // (to the right of the point: it slides in from the left)
+    check_motion("context reduced=\{reduced}", t, fn() -> Unit { t.right_click(260.0, 230.0) }, escape(t), ringed, .Right, reduced)
+    t.dispose()
+  }
+}
+
+test "menubar_motion_in_and_out_frame_by_frame" {
+  for reduced in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <Stage in={root} reduced={reduced} body={fn(p : view::View) -> Unit {
+        <Menubar in={p}>
+          <MenubarMenu>
+            <MenubarTrigger text="File" />
+            <MenubarContent>
+              <MenubarItem text="New Tab" />
+            </MenubarContent>
+          </MenubarMenu>
+        </Menubar>
+        ()
+      }} />
+      ()
+    }, w=1024.0, h=768.0)
+    check_motion("menubar reduced=\{reduced}", t, fn() -> Unit { t.click(view::Role::MenuItem, label="File") }, escape(t), ringed, .Bottom, reduced)
+    t.dispose()
+  }
+}
+
+/// A dialog's panel: a 1 pt ring and the xl radius.
+fn dialog_panel(t : ui::Tester) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.ring.0 == 1.0 && d.radius == 14.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+test "alert_dialog_motion_in_and_out_frame_by_frame" {
+  for reduced in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <Stage in={root} reduced={reduced} body={fn(p : view::View) -> Unit {
+        <AlertDialog in={p}>
+          <AlertDialogTrigger label="Show Dialog" />
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle text="Are you absolutely sure?" />
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel />
+              <AlertDialogAction />
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+        ()
+      }} />
+      ()
+    }, w=1024.0, h=768.0)
+    check_motion("alert reduced=\{reduced}", t, press_name(t, "Show Dialog"), press_name(t, "Cancel"), dialog_panel, .Bottom, reduced, centred=true)
+    t.dispose()
+  }
+}
+
+test "sheet_motion_in_and_out_frame_by_frame" {
+  for reduced in [false, true] {
+    for side in [Side::Right, Side::Left, Side::Top, Side::Bottom] {
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+        <Stage in={root} reduced={reduced} body={fn(p : view::View) -> Unit {
+          <Sheet in={p}>
+            <SheetTrigger label="Open" />
+            <SheetContent side={side}>
+              <SheetHeader>
+                <SheetTitle text="Edit profile" />
+              </SheetHeader>
+            </SheetContent>
+          </Sheet>
+          ()
+        }} />
+        ()
+      }, w=1024.0, h=768.0)
+      // (it comes in from the side it is on: a sheet on the right slides in leftward, from its right, 40 points
+      // (`slide-in-from-right-10`), its first frame drawn most of that away; 40 points in
+      // 200 ms on `ease-in-out` move some 8 a frame at the fastest, a jump would be the whole 40)
+      let from = match side {
+        Right => Side::Left
+        Left => Side::Right
+        Top => Side::Bottom
+        Bottom => Side::Top
+      }
+      check_motion("sheet reduced=\{reduced}", t, press_name(t, "Open"), escape(t), sheet_panel, from, reduced, zooms=false, frames=20, step=12.0, slides_at_least=30.0)
+      t.dispose()
+    }
+  }
+}
+
+// A drawer at `side`, its frames opening and closing: no fade (vaul slides alone), from off its edge to rest over
+// 500 ms, no frame moving more than the curve's fastest step; with motion reduced a fade in place.
+test "drawer_motion_in_and_out_frame_by_frame" {
+  for reduced in [false, true] {
+    for side in [Side::Bottom, Side::Right] {
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+        <Stage in={root} reduced={reduced} body={fn(p : view::View) -> Unit {
+          <Drawer in={p} direction={side}>
+            <DrawerTrigger label="Open" />
+            <DrawerContent>
+              <DrawerHeader>
+                <DrawerTitle text="Move Goal" />
+              </DrawerHeader>
+            </DrawerContent>
+          </Drawer>
+          ()
+        }} />
+        ()
+      }, w=1024.0, h=768.0)
+      let label = "drawer \{if side == Bottom { "bottom" } else { "right" }} reduced=\{reduced}"
+      let along = fn(f : Frame) -> Double { if side == Bottom { f.y } else { f.x } }
+      press_name(t, "Open")()
+      let opening = run_frames(t, 40, drawer_panel)
+      let last = opening[opening.length() - 1]
+      let first = first_drawn(opening)
+      let ext = if side == Bottom { last.h } else { last.w }
+      debug_assert(last.a == 1.0, "\{label}: in: \{frames_s(opening)}")
+      if reduced {
+        debug_assert(along(first) == along(last) && part_way(opening), "\{label}: a fade in place: \{frames_s(opening)}")
+      } else {
+        // (from off its edge: its first frame nearly all of it out)
+        debug_assert(along(first) - along(last) > ext * 0.5 && first.a == 1.0, "\{label}: slides in from off its edge, unfaded: \{frame_s(first)} -> \{frame_s(last)}")
+      }
+      for i in 1..<opening.length() {
+        let a = opening[i - 1]
+        let b = opening[i]
+        if a.a > 0.0 {
+          // (vaul's curve at its fastest moves 0.133 of the way in a 16 ms frame of 500: a jump would be all of it)
+          debug_assert((along(b) - along(a)).abs() <= ext * 0.14 && along(b) <= along(a) + 0.01, "\{label}: no jump, never back, frame \{i}: \{frame_s(a)} -> \{frame_s(b)}")
+        }
+      }
+      escape(t)()
+      let closing = run_frames(t, 40, drawer_panel)
+      debug_assert(closing[0].a > 0.0 && closing[closing.length() - 1].a == 0.0, "\{label}: out and let go: \{frames_s(closing)}")
+      for i in 1..<closing.length() {
+        let a = closing[i - 1]
+        let b = closing[i]
+        if b.a > 0.0 && !reduced {
+          debug_assert(along(b) >= along(a) - 0.01 && (along(b) - along(a)).abs() <= ext * 0.14, "\{label}: slides out, no jump, frame \{i}: \{frame_s(a)} -> \{frame_s(b)}")
+        }
+      }
+      t.dispose()
+    }
+  }
+}
+
+/// The front toast's card.
+fn toast_card(t : ui::Tester) -> Option[view::Drawn] {
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  for d in t.drawn() {
+    if d.ground == tk.palette.popover && d.edge.1 == tk.palette.border && d.w == 356.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+test "sonner_motion_in_and_out_frame_by_frame" {
+  for reduced in [false, true] {
+    toast_dismiss()
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <Stage in={root} reduced={reduced} body={fn(p : view::View) -> Unit {
+        <Toaster in={p} />
+        ()
+      }} />
+      ()
+    }, w=1024.0, h=768.0)
+    t.frame()
+    let id = ui::ref_new("")
+    if reduced {
+      // (sonner's `transition: none; animation: none` where motion is reduced: there at once, gone at once)
+      id.v = toast("Event has been created")
+      let opening = run_frames(t, 3, toast_card)
+      debug_assert(opening[0].a == 1.0, "reduced: there whole in the first frame: \{frames_s(opening)}")
+      toast_dismiss(id=id.v)
+      let closing = run_frames(t, 3, toast_card)
+      debug_assert(closing[0].a == 0.0, "reduced: gone in the first frame: \{frames_s(closing)}")
+    } else {
+      // (it comes up from under its place, a whole of itself, over 400 ms; and goes back down)
+      check_motion("toast", t, fn() -> Unit { id.v = toast("Event has been created") }, fn() -> Unit { toast_dismiss(id=id.v) }, toast_card, .Top, reduced, zooms=false, frames=30)
+    }
+    t.dispose()
+  }
+  toast_dismiss()
+}
+
+/// A combobox's list: the popover ground in a 1 pt ring, the lg radius, a shadow.
+fn combo_ringed(t : ui::Tester) -> Option[view::Drawn] {
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  for d in t.drawn() {
+    if d.ground == tk.palette.popover && d.ring.0 == 1.0 && d.radius == 10.0 && d.shadow.0 > 0.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+test "combobox_motion_in_and_out_frame_by_frame" {
+  for reduced in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <Stage in={root} reduced={reduced} body={fn(p : view::View) -> Unit {
+        <ui::Col in={p} width={300.0}>
+          <Combobox>
+            <ComboboxInput placeholder="Pick" />
+            <ComboboxContent>
+              <ComboboxList>
+                <ComboboxItem value="One" />
+              </ComboboxList>
+            </ComboboxContent>
+          </Combobox>
+        </ui::Col>
+        ()
+      }} />
+      ()
+    }, w=1024.0, h=768.0)
+    // (under its input: it comes down from above)
+    check_motion("combobox reduced=\{reduced}", t, press_name(t, "Open"), escape(t), combo_ringed, .Bottom, reduced)
+    t.dispose()
+  }
+}
+
+test "command_dialog_motion_in_and_out_frame_by_frame" {
+  for reduced in [false, true] {
+    let open = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <Stage in={root} reduced={reduced} body={fn(p : view::View) -> Unit {
+        <CommandDialog in={p} open_by=>{ open.get() } on_open_change={fn(o : Bool) -> Unit { open.set(o) }}>
+          <Command>
+            <CommandInput placeholder="Type a command or search..." />
+            <CommandList>
+              <CommandItem text="Calendar">
+                <lucide::Calendar />
+                <shadcn_parts::Span text="Calendar" />
+              </CommandItem>
+            </CommandList>
+          </Command>
+        </CommandDialog>
+        ()
+      }} />
+      ()
+    }, w=1024.0, h=768.0)
+    t.frame()
+    check_motion("command dialog reduced=\{reduced}", t, fn() -> Unit { open.set(true) }, escape(t), dialog_panel, .Bottom, reduced, centred=true)
+    t.dispose()
+  }
+}

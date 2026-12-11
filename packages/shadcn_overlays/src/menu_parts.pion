@@ -1,0 +1,618 @@
+// What DropdownMenu, ContextMenu and Menubar share: the menu's panel and every part of a menu (an item, a check, a
+// radio group and its items, a label, a separator, a shortcut, a group, a submenu and its trigger and content), drawn
+// as shadcn draws them and acting as `headless::menu` / `headless::Submenu` say. Each component's own file holds what
+// opens its menu and where (a trigger, a right click, a menubar) and its tags; its parts are these.
+//
+// An item is highlighted while it has the keys (Radix moves the keys to the item the pointer comes onto, and off it to
+// the menu as the pointer leaves): the accent wash and words (`focus:bg-accent focus:text-accent-foreground`), the
+// destructive one's own wash and words. Choosing an item (a press, Enter, Space) does what it does and closes the menu.
+
+import "headless"
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's menu item `variant`.
+#derive(Eq)
+pub enum MenuItemVariant {
+  Default
+  Destructive
+}
+
+/// Which component's menu it is: what its parts draw a little differently (a menubar's label, where its marks go, its
+/// submenus' least width).
+#derive(Eq)
+enum MenuKind {
+  Dropdown
+  Context
+  Bar
+}
+
+/// What a menu's parts read of the menu they are in: its `headless::Menu`, what closes the whole menu (a submenu's
+/// item closes all), and the radio group they are in.
+struct MenuCtx {
+  menu : headless::Menu
+  close : () -> Unit
+  radio : Option[RadioCtx]
+  /// The submenus' panels open now: what a press on is no press outside the menu.
+  kept : shadcn_parts::Registry[view::View]
+  kind : MenuKind
+}
+
+/// A radio group's value and what is told as one of its items is chosen.
+struct RadioCtx {
+  value : () -> String
+  set : (String) -> Unit
+}
+
+fn no_menu() -> Option[MenuCtx] {
+  None
+}
+
+fn same_menu(a : Option[MenuCtx], b : Option[MenuCtx]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.close, y.close) && x.radio is None == (y.radio is None)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let menu_ctx : ui::Context[Option[MenuCtx]] = ui::Context::new(no_menu, same=same_menu)
+
+/// Whether the item a part is in is highlighted now (a shortcut's words turn to the accent's then).
+let item_lit_ctx : ui::Context[Option[() -> Bool]] = ui::Context::new(fn() -> Option[() -> Bool] { None }, same=fn(
+  a : Option[() -> Bool],
+  b : Option[() -> Bool],
+) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x, y)
+    (None, None) => true
+    _ => false
+  }
+})
+
+/// The menu's panel in `place` (what goes beside its trigger), its items made by `content` in a `headless::menu` that
+/// takes the keys as it is given them (`takes_focus`: a menu in a floating layer). `min_w` its least width, `width` its
+/// width where it is set (a dropdown's, as wide as its trigger), `shadow` the style's for it, `shown` how far in it is
+/// (its fade and zoom), `slide` where it slides in from. `on_close`: Escape and the arrow back. `keys_first`: its first
+/// item takes the keys as it opens (opened by the keys), read at each open it takes (one taken back on its way out
+/// too: `shadcn_parts::each_open`). Its `headless::Menu`'s node.
+fn menu_panel(
+  place : view::View,
+  content : (view::View) -> Unit,
+  label : () -> String,
+  close : () -> Unit,
+  kept : shadcn_parts::Registry[view::View],
+  min_w : () -> Double,
+  width : () -> Option[Double],
+  shadow : () -> shadcn_tokens::Shadow,
+  shown : () -> Double,
+  slide : () -> (Double, Double),
+  keys_first~ : () -> Bool = fn() -> Bool { false },
+  close_key? : Int,
+  sub? : headless::Submenu,
+  kind~ : MenuKind = Dropdown,
+  loops~ : Bool = false,
+) -> Unit {
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
+  let sc = fn() -> shadcn_tokens::MenuScale { t().scale.overlays.menu }
+  let bordered = sub is Some(_) && kind == Context
+  place.box(fn(panel : view::View) -> Unit {
+    panel
+    .min_width(fn() -> Option[Double] { Some(min_w()) })
+    .width(width)
+    .padding(fn() -> (Double, Double, Double, Double) {
+      // (a border is inside the box, its padding inside the border: CSS's)
+      let p = sc().pad + (if bordered { t().scale.border } else { 0.0 })
+      (p, p, p, p)
+    })
+    // (a context menu's submenu: `border`, where every other menu has `ring-1 ring-foreground/10`)
+    popover_panel_look(panel, fn() -> shadcn_tokens::Radius { sc().radius }, fn() -> Double { sc().ring_alpha }, shadow, bordered=fn() -> Bool { bordered })
+    panel_motion(panel, shown, fn() -> Double { sc().motion.zoom }, slide)
+    shadcn_parts::provide_text_ink(panel, fn() -> Int64 { t().palette.popover_foreground })
+    let look = fn(list : view::View, m : headless::Menu) -> Unit {
+      list.fills_across(true)
+      menu_ctx.provide_is(list, Some(MenuCtx::{ menu: m, close, radio: None, kept, kind }))
+      content(list)
+      shadcn_parts::each_open(list, fn() -> Unit {
+        if keys_first() {
+          // (opened by the keys: they go to its first item once what it holds is made, at this cause's moment)
+          list.at_moment(list.cause_at(), fn() -> Unit {
+            m.focus_first(visible=true)
+            ()
+          })
+          ()
+        }
+      })
+    }
+    match sub {
+      Some(s) => {
+        s.menu(panel, look, label?=Some(label))
+        ()
+      }
+      None => {
+        headless::menu(panel, look, label=label, on_close=close, close_key?=close_key, wraps=loops, takes_focus=true)
+        ()
+      }
+    }
+  })
+}
+
+/// The look every item shares: its row (`gap-1.5 rounded-md px-1.5 py-1`, `pl-7` where `inset`, `pr` as `pad_r`
+/// says), its wash and words as it is highlighted (the accent's, or the destructive one's), half its opacity disabled;
+/// the keys moved onto it as the pointer comes onto it and back to the menu as it leaves.
+fn item_look(v : view::View, it : headless::MenuItem, m : headless::Menu, variant : () -> MenuItemVariant, inset : () -> Bool, pad_l : () -> Double, pad_r : () -> Double, open? : () -> Bool) -> () -> Bool {
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+  let sc = fn() -> shadcn_tokens::MenuScale { t().scale.overlays.menu }
+  let lit = fn() -> Bool {
+    it.focused() ||
+    (match open {
+      Some(o) => o()
+      None => false
+    })
+  }
+  let ink = fn() -> Int64 {
+    let p = t().palette
+    match variant() {
+      Destructive => p.destructive
+      Default => if lit() { p.accent_foreground } else { p.popover_foreground }
+    }
+  }
+  v.reacts(fn() -> Bool { it.hovered() }, at_start=false, fn(over : Bool) -> Unit {
+    if over {
+      if !it.disabled() {
+        v.ask_focus(visible=false)
+        ()
+      }
+    } else if v.focused() {
+      m.node().ask_focus(visible=false)
+      ()
+    }
+  })
+  v
+  .row(true)
+  .lines_up(Some(view::Along::Middle))
+  .fills_across(true)
+  .gap(fn() -> Double { sc().item_gap })
+  .padding(fn() -> (Double, Double, Double, Double) {
+    let s = sc()
+    (if inset() { s.inset } else { pad_l() }, s.item_pad_y, pad_r(), s.item_pad_y)
+  })
+  .radius(fn() -> Double { t().r(sc().item_radius) })
+  .ground(fn() -> Int64 {
+    if !lit() {
+      0L
+    } else {
+      let tk = t()
+      match variant() {
+        Destructive => shadcn_tokens::alpha(tk.palette.destructive, tk.pick(sc().destructive_wash))
+        Default => tk.palette.accent
+      }
+    }
+  })
+  .group_alpha(fn() -> Double { if it.disabled() { t().scale.disabled_alpha } else { 1.0 } })
+  shadcn_parts::provide_text_ink(v, ink)
+  item_lit_ctx.provide_is(v, Some(lit))
+  lit
+}
+
+/// What an item holds: what `content` makes where given (all it holds, in the order made: an icon, its words in a
+/// `Span`, a shortcut), else its words `text`. An icon among them given no size is `size-4`
+/// (`[&_svg:not([class*='size-'])]:size-4`), words among them in its type (`text-sm`).
+fn item_body(v : view::View, text : () -> String, content : Option[(view::View) -> Unit]) -> Unit {
+  let sc = fn() -> shadcn_tokens::MenuScale { shadcn_tokens::scale(v).overlays.menu }
+  lucide::provide_size(v, fn() -> Double { sc().icon })
+  shadcn_parts::provide_text_style(v, fn() -> shadcn_tokens::TextStep { sc().text }, 400)
+  match content {
+    Some(make) => make(v)
+    None => {
+      menu_words(v, text, fn() -> shadcn_tokens::TextStep { sc().text }, shadcn_parts::text_ink(v))
+      ()
+    }
+  }
+}
+
+/// Words on one line in a menu.
+fn menu_words(parent : view::View, text : () -> String, step : () -> shadcn_tokens::TextStep, ink : () -> Int64, weight~ : Int = 400) -> view::View {
+  shadcn_parts::words(parent, text, step, ink, weight=weight, wrap=false)
+}
+
+/// The nearest menu, as its parts find it.
+fn menu_of(parent : view::View) -> Option[MenuCtx] {
+  menu_ctx.untracked(parent)
+}
+
+/// An item of the nearest menu: its words `text` (what it is called and found by typing), drawn unless `content` is
+/// given (then what it makes is all it holds: an icon, its words in a `Span`, a shortcut); `on_select` done as it is
+/// chosen, the menu closed then.
+pub fn menu_item_node(
+  parent : view::View,
+  text : () -> String,
+  content? : (view::View) -> Unit,
+  inset~ : () -> Bool = fn() -> Bool { false },
+  variant~ : () -> MenuItemVariant = fn() -> MenuItemVariant { Default },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  on_select~ : () -> Unit = fn() -> Unit { () },
+  loc~ : String = "",
+) -> Unit {
+  guard menu_of(parent) is Some(mc) else { return }
+  mc.menu.item(
+    parent,
+    text,
+    fn(_v : view::View) -> Unit {
+      on_select()
+      (mc.close)()
+    },
+    fn(v : view::View, it : headless::MenuItem) -> Unit {
+      let sc = fn() -> shadcn_tokens::MenuScale { shadcn_tokens::scale(v).overlays.menu }
+      item_look(v, it, mc.menu, variant, inset, fn() -> Double { sc().item_pad_x }, fn() -> Double { sc().item_pad_x })
+      item_body(v, text, content)
+    },
+    disabled=disabled,
+    loc=loc,
+  )
+  ()
+}
+
+/// The check (`check` from Lucide) a checked check or radio carries `right-2` (`left-1.5` where `at_start`: a
+/// menubar's).
+fn item_indicator(v : view::View, on : () -> Bool, at_start : Bool) -> Unit {
+  let t = fn() -> shadcn_tokens::ShadcnScale { shadcn_tokens::scale(v) }
+  v.show(on, fn(mark : view::View) -> Unit {
+    mark
+    .over(true, edges=(None, Some(0.0), None, Some(0.0)))
+    .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+      let s = t()
+      if at_start { (Some(s.overlays.menubar.indicator_inset), Some(0.0), None, Some(0.0)) } else { (None, Some(0.0), Some(s.overlays.menu.indicator_inset), Some(0.0)) }
+    })
+    .center()
+    .points(false)
+    // (the item's icon size: `[&_svg:not([class*='size-'])]:size-4`)
+    lucide::Check(mark)
+    ()
+  })
+}
+
+/// A check of the nearest menu: checked as `checked` says, `on_checked_change` told the other as it is chosen.
+pub fn menu_check_item_node(
+  parent : view::View,
+  text : () -> String,
+  checked : () -> Bool,
+  on_checked_change~ : (Bool) -> Unit = fn(_c : Bool) -> Unit { () },
+  content? : (view::View) -> Unit,
+  inset~ : () -> Bool = fn() -> Bool { false },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> Unit {
+  guard menu_of(parent) is Some(mc) else { return }
+  // (a menubar's carries its mark at the start: `pl-7 pr-1.5`, `left-1.5`)
+  let mark_at_start = mc.kind == Bar
+  mc.menu.check_item(
+    parent,
+    text,
+    checked,
+    fn(_v : view::View) -> Unit {
+      on_checked_change(!checked())
+      (mc.close)()
+    },
+    fn(v : view::View, it : headless::MenuItem) -> Unit {
+      let sc = fn() -> shadcn_tokens::MenuScale { shadcn_tokens::scale(v).overlays.menu }
+      let pad_l = fn() -> Double { if mark_at_start { shadcn_tokens::scale(v).overlays.menubar.check_pad_l } else { sc().item_pad_x } }
+      let pad_r = fn() -> Double { if mark_at_start { sc().item_pad_x } else { sc().check_pad_r } }
+      item_look(v, it, mc.menu, fn() -> MenuItemVariant { Default }, inset, pad_l, pad_r)
+      item_body(v, text, content)
+      item_indicator(v, checked, mark_at_start)
+    },
+    disabled=disabled,
+    loc=loc,
+  )
+  ()
+}
+
+/// A radio group of the nearest menu: its value as `value` says, `on_value_change` told the item chosen.
+pub fn menu_radio_group_node(parent : view::View, content : (view::View) -> Unit, value : () -> String, on_value_change~ : (String) -> Unit = fn(_v : String) -> Unit { () }, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(g : view::View) -> Unit {
+    g.fills_across(true)
+    match menu_of(g) {
+      Some(mc) => menu_ctx.provide_is(g, Some({ ..mc, radio: Some(RadioCtx::{ value, set: on_value_change }) }))
+      None => ()
+    }
+    content(g)
+  })
+}
+
+/// A radio of the nearest radio group, `value` its own: checked while the group's value is it, chosen by it.
+pub fn menu_radio_item_node(
+  parent : view::View,
+  text : () -> String,
+  value : String,
+  content? : (view::View) -> Unit,
+  inset~ : () -> Bool = fn() -> Bool { false },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> Unit {
+  guard menu_of(parent) is Some(mc) else { return }
+  let (now, set) = match mc.radio {
+    Some(r) => (r.value, r.set)
+    None => (fn() -> String { "" }, fn(_v : String) -> Unit { () })
+  }
+  let checked = fn() -> Bool { now() == value }
+  let mark_at_start = mc.kind == Bar
+  mc.menu.radio_item(
+    parent,
+    text,
+    checked,
+    fn(_v : view::View) -> Unit {
+      set(value)
+      (mc.close)()
+    },
+    fn(v : view::View, it : headless::MenuItem) -> Unit {
+      let sc = fn() -> shadcn_tokens::MenuScale { shadcn_tokens::scale(v).overlays.menu }
+      let pad_l = fn() -> Double { if mark_at_start { shadcn_tokens::scale(v).overlays.menubar.check_pad_l } else { sc().item_pad_x } }
+      let pad_r = fn() -> Double { if mark_at_start { sc().item_pad_x } else { sc().check_pad_r } }
+      item_look(v, it, mc.menu, fn() -> MenuItemVariant { Default }, inset, pad_l, pad_r)
+      item_body(v, text, content)
+      item_indicator(v, checked, mark_at_start)
+    },
+    disabled=disabled,
+    loc=loc,
+  )
+  ()
+}
+
+/// A label of the nearest menu (`text-muted-foreground px-1.5 py-1 text-xs font-medium`, `pl-7` where `inset`).
+pub fn menu_label_node(parent : view::View, text : () -> String, inset~ : () -> Bool = fn() -> Bool { false }, loc~ : String = "") -> view::View {
+  let bar = match menu_of(parent) {
+    Some(mc) => mc.kind == Bar
+    None => false
+  }
+  parent.box(loc=loc, fn(l : view::View) -> Unit {
+    let sc = fn() -> shadcn_tokens::MenuScale { shadcn_tokens::scale(l).overlays.menu }
+    l
+    .fills_across(true)
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let s = sc()
+      (if inset() { s.inset } else { s.item_pad_x }, s.item_pad_y, s.item_pad_x, s.item_pad_y)
+    })
+    // (a menubar's: `text-sm font-medium` in the menu's ink)
+    menu_words(
+      l,
+      text,
+      fn() -> shadcn_tokens::TextStep {
+        let s = shadcn_tokens::scale(l).overlays
+        if bar { s.menubar.label } else { s.menu.label }
+      },
+      fn() -> Int64 {
+        let p = shadcn_tokens::palette(l)
+        if bar { p.popover_foreground } else { p.muted_foreground }
+      },
+      weight=shadcn_parts::tokens_weight(l),
+    )
+    ()
+  })
+}
+
+/// A hairline between a menu's groups (`bg-border -mx-1 my-1 h-px`).
+pub fn menu_separator_node(parent : view::View, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(l : view::View) -> Unit {
+    let sc = fn() -> shadcn_tokens::MenuScale { shadcn_tokens::scale(l).overlays.menu }
+    l
+    .height(fn() -> Option[Double] { Some(shadcn_tokens::scale(l).border) })
+    .fills_across(true)
+    .margin(fn() -> (Double, Double, Double, Double) {
+      let s = sc()
+      (-s.pad, s.separator_my, -s.pad, s.separator_my)
+    })
+    .ground(fn() -> Int64 { shadcn_tokens::palette(l).border })
+    .points(false)
+  })
+}
+
+/// A group of a menu's items.
+pub fn menu_group_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(g : view::View) -> Unit {
+    g.fills_across(true)
+    content(g)
+  })
+}
+
+/// A shortcut at the end of its item (`ml-auto text-xs tracking-widest text-muted-foreground`), in the accent's words
+/// while its item is highlighted.
+pub fn menu_shortcut_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  let lit = match item_lit_ctx.untracked(parent) {
+    Some(f) => f
+    None => fn() -> Bool { false }
+  }
+  parent.box(loc=loc, fn(s : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(s) }
+    let now = shadcn_tokens::tokens_now(s).scale.overlays.menu
+    s.grow(1.0).shrink(0.0).row(true).lies_along(view::Lies::End)
+    // (CSS spaces letters after the last one too: its words end that much before the item's padding)
+    s.padding((0.0, 0.0, now.shortcut.size * now.shortcut_tracking, 0.0))
+    s.box(fn(w : view::View) -> Unit {
+      let look = { ..shadcn_parts::text_look(now.shortcut), tracking: view::Spacing::Ems(now.shortcut_tracking) }
+      w.words(text, look=look).ink(fn() -> Int64 { if lit() { t().palette.accent_foreground } else { t().palette.muted_foreground } }).shrink(0.0)
+    })
+  })
+}
+
+/// A submenu's state, what its trigger and content read.
+struct SubCtx {
+  sub : headless::Submenu
+  open : () -> Bool
+  trigger : signals::Ref[Option[view::View]]
+}
+
+let sub_ctx : ui::Context[Option[SubCtx]] = ui::Context::new(fn() -> Option[SubCtx] { None }, same=fn(a : Option[SubCtx], b : Option[SubCtx]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.trigger, y.trigger)
+    (None, None) => true
+    _ => false
+  }
+})
+
+/// A submenu of the nearest menu: open as `open_by` says (or its own, from `default_open`), its trigger and content
+/// made by `content`.
+pub fn menu_sub_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(root : view::View) -> Unit {
+    root.fills_across(true)
+    let own = signals::signal(default_open)
+    let open = match open_by {
+      Some(f) => f
+      None => fn() -> Bool { own.get() }
+    }
+    let set_open = fn(o : Bool) -> Unit {
+      let was = signals::untracked(open)
+      if open_by is None {
+        own.set(o)
+      }
+      if was != o {
+        on_open_change(o)
+      }
+    }
+    sub_ctx.provide_is(root, Some(SubCtx::{ sub: headless::Submenu::new(open, set_open), open, trigger: signals::ref_new(None) }))
+    content(root)
+  })
+}
+
+/// The item that opens the nearest submenu: an item with a chevron at its end, washed while its submenu is open.
+pub fn menu_sub_trigger_node(parent : view::View, text : () -> String, content? : (view::View) -> Unit, inset~ : () -> Bool = fn() -> Bool { false }, disabled~ : () -> Bool = fn() -> Bool { false }, loc~ : String = "") -> Unit {
+  guard menu_of(parent) is Some(mc) else { return }
+  guard sub_ctx.untracked(parent) is Some(sc_) else { return }
+  let node = mc.menu.sub_trigger(
+    parent,
+    sc_.sub,
+    text,
+    fn(v : view::View, it : headless::MenuItem) -> Unit {
+      let sc = fn() -> shadcn_tokens::MenuScale { shadcn_tokens::scale(v).overlays.menu }
+      item_look(v, it, mc.menu, fn() -> MenuItemVariant { Default }, inset, fn() -> Double { sc().item_pad_x }, fn() -> Double { sc().item_pad_x }, open=fn() -> Bool { it.open() })
+      item_body(v, text, content)
+      // (`<ChevronRightIcon className="ml-auto" />`: the item's icon size)
+      v.box(fn(end : view::View) -> Unit {
+        end.grow(1.0).row(true).lies_along(view::Lies::End)
+        lucide::ChevronRight(end)
+        ()
+      })
+    },
+    disabled=disabled,
+    loc=loc,
+  )
+  sc_.trigger.v = Some(node)
+}
+
+/// The nearest submenu's menu, made while it is open (and its 100 ms way out), beside its trigger's end, lined up with
+/// its top, `min-w-[96px] shadow-lg`.
+pub fn menu_sub_content_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> Unit {
+  guard menu_of(parent) is Some(mc) else { return }
+  guard sub_ctx.untracked(parent) is Some(s) else { return }
+  shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
+    menu_ctx.provide_is(layer, Some(mc))
+    let ms = shadcn_tokens::tokens_now(layer).scale.overlays.menu.motion.ms
+    shadcn_parts::overlay_show(layer, s.open, ms, fn(host : view::View, shown : () -> Double) -> Unit {
+      let entering = fn() -> Bool { !host.leaving() }
+      host.over(true).points(false)
+      host.box(loc=loc, fn(place : view::View) -> Unit {
+        let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
+        let sc = fn() -> shadcn_tokens::MenuScale { t().scale.overlays.menu }
+        let now = signals::untracked(sc)
+        // (a press on it is no press outside the menu it opened from)
+        mc.kept.add(place, place)
+        // (what it goes beside: its trigger, at each open it takes)
+        shadcn_parts::each_open(place, fn() -> Unit {
+          match s.trigger.v {
+            Some(tr) => {
+              place.beside(tr.id(), side=view::Side::Right, along=view::Along::Start, offset=0.0, along_offset=now.sub_align_offset, padding=now.collision_pad)
+              ()
+            }
+            None => ()
+          }
+        })
+        menu_panel(
+          place,
+          content,
+          label,
+          mc.close,
+          mc.kept,
+          fn() -> Double {
+            match mc.kind {
+              Dropdown => sc().sub_min_w
+              Context => sc().context_sub_min_w
+              Bar => t().scale.overlays.menubar.sub_min_w
+            }
+          },
+          fn() -> Option[Double] { None },
+          fn() -> shadcn_tokens::Shadow { sc().sub_shadow[0] },
+          shown,
+          fn() -> (Double, Double) { if entering() { slide_from(Right, sc().motion.slide, shown()) } else { (0.0, 0.0) } },
+          // (opened by the keys, `headless::Submenu` gives its first item the keys as it is made; one taken back on
+          // its way out gets none: docs/invar-gaps.md)
+          sub=s.sub,
+          kind=mc.kind,
+        )
+      })
+    })
+  })
+}
+
+/// A value said as it is, or followed (`x_by`).
+fn value_or[T](v : T, by : Option[() -> T]) -> () -> T {
+  match by {
+    Some(f) => f
+    None => fn() -> T { v }
+  }
+}
+
+/// Words the parts of an overlay tell it (its title, its description): each part's kept while it lives and is not on
+/// its way out, the first of those there now, in the tree's order, the one (a title on its way out leaves the name to
+/// the one replacing it, gone it takes only its own words away).
+struct Told {
+  parts : shadcn_parts::Registry[() -> String]
+}
+
+fn Told::new() -> Told {
+  Told::{ parts: shadcn_parts::Registry::new() }
+}
+
+/// The words told now ("" none; followed).
+fn Told::now(self : Told) -> String {
+  let told = self.parts.in_order()
+  if told.is_empty() {
+    ""
+  } else {
+    (told[0])()
+  }
+}
+
+/// `said` told to `to` while `v` lives: a part that names its owner (a dialog's title, its description), hidden in a
+/// `ui::Show` or on its way out, names it no more.
+fn tells(v : view::View, said : () -> String, to : Told) -> Unit {
+  to.parts.add(v, said)
+}
+
+/// `panel`'s id told to `to` while it lives (what a trigger's `controls` says).
+fn told_panel(panel : view::View, to : signals::Signal[Option[view::NodeId]]) -> Unit {
+  to.set(Some(panel.id()))
+  panel.owns(fn() -> Unit {
+    if to.untracked() == Some(panel.id()) {
+      to.set(None)
+    }
+  })
+}
+
+/// The leaf of the trigger whose slot `r` holds, now (read as it is used: an anchor, a width, where the focus goes).
+fn leaf_now(r : signals::Ref[Option[shadcn_parts::TriggerSlot]]) -> Option[view::View] {
+  match r.v {
+    Some(s) => signals::untracked(fn() -> Option[view::View] { s.node() })
+    None => None
+  }
+}

@@ -1,0 +1,427 @@
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn tips(root : view::View, dark : Bool, reduced : Bool, opened : signals::Ref[Int]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} reduced_motion={reduced} ground>
+    <TooltipProvider>
+      <ui::Col pad={120.0} gap={12.0}>
+        <ui::Row gap={8.0}>
+          <Tooltip on_open_change={fn(o : Bool) -> Unit { if o { opened.v = opened.v + 1 } }}>
+            <TooltipTrigger label="Top" />
+            <TooltipContent text="Add to library" />
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger label="Right" />
+            <TooltipContent text="To the right" side={.Right} />
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger label="Bottom" />
+            <TooltipContent text="Below" side={.Bottom} />
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger label="Left" />
+            <TooltipContent text="To the left" side={.Left} />
+          </Tooltip>
+        </ui::Row>
+        <ui::Row>
+          <Tooltip>
+            <TooltipTrigger wraps>
+              <shadcn_actions::Button label="Disabled" variant={.Outline} disabled />
+            </TooltipTrigger>
+            <TooltipContent text="This feature is currently unavailable" />
+          </Tooltip>
+        </ui::Row>
+      </ui::Col>
+    </TooltipProvider>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+/// The tip's panel: the drawn node on the foreground with the md radius (8).
+fn tip_panel(t : ui::Tester) -> Option[view::Drawn] {
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let tk_dark = tk.with_mode(.Dark)
+  for d in t.drawn() {
+    if d.radius == 8.0 && (d.ground == tk.palette.foreground || d.ground == tk_dark.palette.foreground) && d.turn == 0.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+/// The tip's arrow: the turned square.
+fn tip_arrow_drawn(t : ui::Tester) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.turn != 0.0 && d.w == 10.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+fn hover_over(t : ui::Tester, name : String) -> Unit {
+  let b = shadcn_parts::need(t, name)
+  t.move_to(b.x + b.w / 2.0, b.y + b.h / 2.0)
+}
+
+test "tooltip_shows_on_hover_at_once_and_goes_as_the_pointer_leaves" {
+  for dark in [false, true] {
+    let opened = signals::ref_new(0)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { tips(root, dark, false, opened) }, w=1024.0, h=600.0)
+    debug_assert(tip_panel(t).is_none(), "none at first")
+    hover_over(t, "Top")
+    shadcn_parts::run_ms(t, 200.0)
+    let p = match tip_panel(t) {
+      Some(d) => d
+      None => {
+        debug_assert(false, "the pointer resting shows it\n\{shadcn_parts::dump(t)}")
+        t.drawn()[0]
+      }
+    }
+    debug_assert(opened.v == 1, "on_open_change told")
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    debug_assert(p.ground == tk.palette.foreground && p.alpha == 1.0, "bg-foreground, settled")
+    match shadcn_parts::words_node(t, "Add to library") {
+      Some(w) => {
+        debug_assert(w.x == p.x + 12.0 && w.y == p.y + 6.0, "px-3 py-1.5: \{w.x - p.x},\{w.y - p.y}")
+        debug_assert(w.ink == tk.palette.background && w.words_look.size == 12.0, "text-xs text-background")
+        debug_assert(p.h == 28.0, "a 16 pt line and 6 above and below: \{p.h}")
+      }
+      None => debug_assert(false, "no words\n\{shadcn_parts::dump(t)}")
+    }
+    // Above the trigger, centred, 10 points off (its arrow's room); the arrow's middle 2 inside the tip's foot.
+    let tr = shadcn_parts::need(t, "Top")
+    debug_assert(p.y + p.h + 10.0 == tr.y, "sideOffset 0 past the arrow: \{tr.y - p.y - p.h}")
+    debug_assert((p.x + p.w / 2.0 - tr.x - tr.w / 2.0).abs() < 0.01, "centred on it")
+    match tip_arrow_drawn(t) {
+      Some(a) => {
+        debug_assert((a.y + a.h / 2.0 - (p.y + p.h - 2.0)).abs() < 0.01, "the arrow's middle 2 inside: \{a.y + a.h / 2.0 - p.y - p.h}")
+        debug_assert((a.x + a.w / 2.0 - tr.x - tr.w / 2.0).abs() < 0.01 && a.ground == p.ground, "at the trigger's middle, the tip's colour")
+      }
+      None => debug_assert(false, "no arrow")
+    }
+    debug_assert(t.drawn_by_name("Add to library", role=view::Role::Tooltip).is_some(), "read out as a tooltip")
+    shadcn_parts::assert_craft(t, "tooltip shown dark=\{dark}")
+    // The pointer leaving takes it away.
+    t.move_to(4.0, 4.0)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(tip_panel(t).is_none(), "the pointer leaving hides it")
+    shadcn_parts::assert_craft(t, "tooltip hidden dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "tooltip_goes_on_each_side" {
+  let opened = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { tips(root, false, false, opened) }, w=1024.0, h=600.0)
+  for name in ["Top", "Right", "Bottom", "Left"] {
+    hover_over(t, name)
+    shadcn_parts::run_ms(t, 200.0)
+    let tr = shadcn_parts::need(t, name)
+    match tip_panel(t) {
+      Some(p) => {
+        let ok = match name {
+          "Top" => p.y + p.h + 10.0 == tr.y
+          "Bottom" => p.y == tr.y + tr.h + 10.0
+          "Right" => p.x == tr.x + tr.w + 10.0
+          _ => p.x + p.w + 10.0 == tr.x
+        }
+        debug_assert(ok, "\{name}: \{p.x},\{p.y} \{p.w}x\{p.h} by \{tr.x},\{tr.y} \{tr.w}x\{tr.h}")
+      }
+      None => debug_assert(false, "\{name} shows")
+    }
+    t.move_to(4.0, 4.0)
+    shadcn_parts::run_ms(t, 400.0)
+  }
+  t.dispose()
+}
+
+test "tooltip_shows_on_keyboard_focus_and_escape_and_a_press_hide_it" {
+  let opened = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { tips(root, false, false, opened) }, w=1024.0, h=600.0)
+  t.tab()
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(shadcn_parts::words_node(t, "Add to library").is_some(), "the keys' focus shows it at once")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(tip_panel(t).is_none(), "Escape hides it")
+  t.tab()
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(shadcn_parts::words_node(t, "To the right").is_some(), "the next trigger's shows as the focus moves on")
+  t.tab()
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(shadcn_parts::words_node(t, "To the right").is_none() && shadcn_parts::words_node(t, "Below").is_some(), "one at a time")
+  // A press on the trigger hides it.
+  hover_over(t, "Top")
+  shadcn_parts::run_ms(t, 200.0)
+  let b = shadcn_parts::need(t, "Top")
+  t.press_at(b.x + 4.0, b.y + 4.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::words_node(t, "Add to library").is_none(), "a press hides it")
+  t.dispose()
+}
+
+test "tooltip_on_a_disabled_control_shows_from_the_box_round_it" {
+  let opened = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { tips(root, false, false, opened) }, w=1024.0, h=600.0)
+  hover_over(t, "Disabled")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::words_node(t, "This feature is currently unavailable").is_some(), "the box round the disabled button shows it")
+  shadcn_parts::assert_craft(t, "disabled trigger")
+  t.dispose()
+}
+
+test "tooltip_disabled_and_controlled" {
+  let shown = signals::signal(true)
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={100.0}>
+      <ui::Row>
+        <Tooltip open_by=>{ shown.get() } disabled_by=>{ off.get() }>
+          <TooltipTrigger label="Held" />
+          <TooltipContent text="Kept open" />
+        </Tooltip>
+      </ui::Row>
+    </ui::Col>
+  }, w=800.0, h=400.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::words_node(t, "Kept open").is_some(), "open as its caller says")
+  off.set(true)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::words_node(t, "Kept open").is_none(), "disabled shows nothing")
+  t.dispose()
+}
+
+test "tooltip_measures_are_the_styles_data" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    let base = shadcn_tokens::ShadcnTokens::new()
+    let o = base.scale.overlays
+    let other = { ..base.scale, overlays: { ..o, tooltip: { ..o.tooltip, pad_x: 20.0, arrow: 6.0, side_offset: 4.0 } } }
+    <shadcn_tokens::ShadcnProvider in={root} tokens={base.with_scale(other)} ground>
+      <ui::Col pad={100.0}>
+        <ui::Row>
+          <Tooltip default_open>
+            <TooltipTrigger label="Open" />
+            <TooltipContent text="Words" />
+          </Tooltip>
+        </ui::Row>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  shadcn_parts::run_ms(t, 200.0)
+  let tr = shadcn_parts::need(t, "Open")
+  match (tip_panel(t), shadcn_parts::words_node(t, "Words")) {
+    (Some(p), Some(w)) => debug_assert(w.x == p.x + 20.0 && p.y + p.h + 10.0 == tr.y, "the scale's: \{w.x - p.x} \{tr.y - p.y - p.h}")
+    _ => debug_assert(false, "open\n\{shadcn_parts::dump(t)}")
+  }
+  t.dispose()
+}
+
+test "tooltip_wrapping_trigger_shows_over_what_it_holds" {
+  // `wraps`: the box is the trigger, the pointer over a control it holds (which takes the pointer itself) included.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={100.0}>
+      <ui::Row>
+        <Tooltip>
+          <TooltipTrigger wraps>
+            <shadcn_actions::Button label="Inside" variant={.Outline} />
+          </TooltipTrigger>
+          <TooltipContent text="Over the box" />
+        </Tooltip>
+      </ui::Row>
+    </ui::Col>
+  }, w=800.0, h=400.0)
+  hover_over(t, "Inside")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::words_node(t, "Over the box").is_some(), "the pointer over the held button is over the trigger")
+  t.dispose()
+}
+
+test "tooltip_holding_a_kbd_tightens_its_end_and_says_its_slot" {
+  // `has-data-[slot=kbd]:pr-1.5`; a part in it reads `in-data-[slot=tooltip-content]`.
+  let inside = signals::ref_new(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={100.0}>
+      <ui::Row>
+        <Tooltip default_open>
+          <TooltipTrigger label="Save" />
+          <TooltipContent text="Save Changes">
+            <TooltipText text="Save Changes" />
+            <KbdLike inside={inside} />
+          </TooltipContent>
+        </Tooltip>
+      </ui::Row>
+    </ui::Col>
+  }, w=800.0, h=400.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(inside.v, "a part in the tip is in its slot")
+  match (tip_panel(t), shadcn_parts::words_node(t, "S")) {
+    (Some(p), Some(k)) => debug_assert((p.x + p.w - (k.x + k.w) - 6.0).abs() < 0.01, "pr-1.5 beside a Kbd: \{p.x + p.w - k.x - k.w}")
+    _ => debug_assert(false, "open\n\{shadcn_parts::dump(t)}")
+  }
+  t.dispose()
+}
+
+/// A part that says it is a Kbd (as shadcn's `Kbd` does) and reads whether it is in a tip.
+fn KbdLike(parent : view::View, inside~ : signals::Ref[Bool]) -> view::View {
+  parent.box(fn(k : view::View) -> Unit {
+    shadcn_parts::mark(k, shadcn_parts::slot_kbd)
+    inside.v = shadcn_parts::in_slot(k, shadcn_parts::slot_tooltip_content)
+    shadcn_parts::words(k, fn() -> String { "S" }, fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(k).text_xs }, fn() -> Int64 { 0xFFFFFFFFL }, wrap=false)
+    ()
+  })
+}
+
+test "tooltip_waits_its_delay_but_not_just_after_another" {
+  // A provider with Radix's own 700 ms wait: the first tip waits it; the next trigger come to within
+  // `skip_delay_duration` (300) of one closing shows at once, later it waits again.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <TooltipProvider delay_duration={700.0} skip_delay_duration={300.0}>
+        <ui::Row pad={120.0} gap={8.0}>
+          <Tooltip>
+            <TooltipTrigger label="One" />
+            <TooltipContent text="First tip" />
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger label="Two" />
+            <TooltipContent text="Second tip" />
+          </Tooltip>
+        </ui::Row>
+      </TooltipProvider>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  hover_over(t, "One")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(shadcn_parts::words_node(t, "First tip").is_none(), "not before its 700 ms")
+  shadcn_parts::run_ms(t, 600.0)
+  debug_assert(shadcn_parts::words_node(t, "First tip").is_some(), "after its 700 ms")
+  // Away (the tip closes), then onto the next within 300 ms: it shows at once.
+  t.move_to(4.0, 4.0)
+  shadcn_parts::run_ms(t, 150.0)
+  debug_assert(shadcn_parts::words_node(t, "First tip").is_none(), "closed as the pointer left")
+  hover_over(t, "Two")
+  shadcn_parts::run_ms(t, 120.0)
+  debug_assert(shadcn_parts::words_node(t, "Second tip").is_some(), "the next at once, within the skip")
+  // Away for longer than the skip: the next waits its 700 ms again.
+  t.move_to(4.0, 4.0)
+  shadcn_parts::run_ms(t, 600.0)
+  hover_over(t, "One")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(shadcn_parts::words_node(t, "First tip").is_none(), "past the skip: it waits again")
+  t.dispose()
+}
+
+/// A controlled tip opened by its caller alone (never hovered) is the tip shown: Escape asks to close it (its
+/// `on_open_change` told false, once), as it does a hovered one.
+test "a_controlled_tooltip_opened_by_its_caller_is_what_escape_closes" {
+  let tip = signals::signal(false)
+  let asked = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+      <ui::Col pad={60.0}>
+        <Tooltip
+          open_by=>{ tip.get() }
+          on_open_change={fn(o : Bool) -> Unit {
+            asked.v = asked.v + 1
+            tip.set(o)
+          }}>
+          <TooltipTrigger label="Target" />
+          <TooltipContent text="Hint" />
+        </Tooltip>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 300.0)
+  tip.set(true)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(tip_panel(t).is_some() && asked.v == 0, "shown by its caller, nothing asked: \{asked.v}")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 350.0)
+  debug_assert(asked.v == 1 && !tip.get() && tip_panel(t).is_none(), "Escape asked it closed once: \{asked.v}")
+  t.dispose()
+}
+
+/// Known gap (`docs/invar-gaps.md`): a tip over an open dialog, shown by its caller or by the pointer, is no layer of
+/// the dialog's overlay stack, so Escape closes the tip and the dialog under it together (Radix's closes the tip
+/// alone). Pinned as it is; turned round when the stack holds tips.
+test "known_gap_escape_over_a_tip_in_a_dialog_closes_the_dialog_too" {
+  for by_pointer in [false, true] {
+    let dlg = signals::signal(true)
+    let tip = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+        <Dialog open_by=>{ dlg.get() } on_open_change={fn(o : Bool) -> Unit { dlg.set(o) }}>
+          <DialogContent>
+            <DialogTitle text="Outer" />
+            <ui::Show when=>{ by_pointer } at_once>
+              <Tooltip>
+                <TooltipTrigger label="Hovered target" />
+                <TooltipContent text="Hint" />
+              </Tooltip>
+            </ui::Show>
+            <ui::Show when=>{ !by_pointer } at_once>
+              <Tooltip open_by=>{ tip.get() } on_open_change={fn(o : Bool) -> Unit { tip.set(o) }}>
+                <TooltipTrigger label="Target" />
+                <TooltipContent text="Hint" />
+              </Tooltip>
+            </ui::Show>
+          </DialogContent>
+        </Dialog>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=1024.0, h=768.0)
+    shadcn_parts::run_ms(t, 300.0)
+    if by_pointer {
+      let b = shadcn_parts::need(t, "Hovered target")
+      t.move_to(b.x + 5.0, b.y + 5.0)
+      shadcn_parts::run_ms(t, 1000.0)
+    } else {
+      tip.set(true)
+      shadcn_parts::run_ms(t, 300.0)
+    }
+    debug_assert(tip_panel(t).is_some() && dlg.get(), "by pointer \{by_pointer}: a tip over the dialog")
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 350.0)
+    debug_assert(tip_panel(t).is_none(), "by pointer \{by_pointer}: the tip closed")
+    debug_assert(!dlg.get(), "by pointer \{by_pointer}: known gap: the dialog closed with it")
+    t.dispose()
+  }
+}
+
+/// A controlled tip whose caller refuses the first Escape and takes the second: each is asked (two asks), the tip
+/// open after the first and closed after the second (a controlled part asks its caller every time and changes nothing
+/// of its own first).
+test "a_controlled_tooltip_asks_its_caller_at_each_escape" {
+  let tip = signals::signal(false)
+  let asked = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+      <ui::Col pad={60.0}>
+        <Tooltip
+          open_by=>{ tip.get() }
+          on_open_change={fn(o : Bool) -> Unit {
+            asked.v = asked.v + 1
+            if asked.v >= 2 {
+              tip.set(o)
+            }
+          }}>
+          <TooltipTrigger label="Target" />
+          <TooltipContent text="Hint" />
+        </Tooltip>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 300.0)
+  tip.set(true)
+  shadcn_parts::run_ms(t, 300.0)
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(asked.v == 1 && tip.get() && tip_panel(t).is_some(), "refused: asked once, still open: \{asked.v}")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 350.0)
+  debug_assert(asked.v == 2 && !tip.get() && tip_panel(t).is_none(), "taken: asked again, closed: \{asked.v}")
+  t.dispose()
+}

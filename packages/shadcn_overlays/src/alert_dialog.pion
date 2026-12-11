@@ -1,0 +1,332 @@
+// AlertDialog: shadcn/ui's `<AlertDialog>` and its parts (`AlertDialogTrigger`, `AlertDialogContent`,
+// `AlertDialogHeader`, `AlertDialogMedia`, `AlertDialogTitle`, `AlertDialogDescription`, `AlertDialogFooter`,
+// `AlertDialogAction`, `AlertDialogCancel`). A dialog that asks to confirm: the dialog's overlay, panel, footer and
+// motion (dialog.pion), read out as an alert dialog, with no ✕, and a press on the overlay does not close it (Escape,
+// its cancel and its action do). Size default: 384 points wide at most, its words at the start, a media beside them;
+// size sm: 320, its words and media in the middle, its two buttons sharing the footer's width.
+
+import "headless"
+import "lucide"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+// @facade
+/// An alert dialog's size (`size="default" | "sm"`).
+#derive(Eq)
+pub enum AlertDialogSize {
+  Default
+  Sm
+}
+
+/// What an alert dialog's content tells its parts.
+struct AlertInfo {
+  size : AlertDialogSize
+}
+
+fn no_alert() -> AlertInfo {
+  AlertInfo::{ size: AlertDialogSize::Default }
+}
+
+let alert_ctx : ui::Context[AlertInfo] = ui::Context::new(no_alert)
+
+/// `data-slot="alert-dialog-media"`: what a header holding one lays out round it.
+let slot_alert_dialog_media : shadcn_parts::SlotName = shadcn_parts::SlotName::slot("alert-dialog-media")
+
+/// An alert dialog in `parent`, open as `open_by` says (controlled, `on_open_change` told) or as it keeps itself (from
+/// `default_open`): a dialog (`dialog_node`) whose content is an alert's.
+pub fn alert_dialog_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  dialog_node(parent, content, open_by?=open_by, default_open=default_open, on_open_change=on_open_change, loc=loc)
+}
+
+/// What opens the nearest alert dialog (`<AlertDialogTrigger asChild>`): as a dialog's trigger.
+pub fn alert_dialog_trigger_node(parent : view::View, content : (view::View) -> Unit, as_child~ : Bool = false, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  dialog_trigger_node(parent, content, as_child~, label~, loc~)
+}
+
+/// The overlay and the panel of the nearest alert dialog, made while it is open (and its way out): `content` (a
+/// header, a footer) 16 points apart in a panel `size` wide at most, no ✕; a press on the overlay leaves it open.
+pub fn alert_dialog_content_node(parent : view::View, content : (view::View) -> Unit, size~ : AlertDialogSize = AlertDialogSize::Default, loc~ : String = "") -> Unit {
+  let info = AlertInfo::{ size, }
+  modal_layer(
+    parent,
+    fn(panel : view::View) -> Unit {
+      alert_ctx.provide_is(panel, info)
+      content(panel)
+    },
+    false,
+    headless::DialogKind::AlertDialog,
+    false,
+    fn(_d : shadcn_tokens::DialogScale) -> Double {
+      let a = shadcn_tokens::scale(parent).overlays.alert_dialog
+      match size {
+        AlertDialogSize::Default => a.max_w
+        AlertDialogSize::Sm => a.sm_max_w
+      }
+    },
+    loc,
+  )
+}
+
+/// The alert's header: its title and description 6 points apart, at the start (size default) or in the middle (sm); a
+/// media in it goes above them (sm) or before them, 16 points off, over both (default).
+pub fn alert_dialog_header_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let info = alert_ctx.untracked(parent)
+  parent.box(loc=loc, fn(h : view::View) -> Unit {
+    let a = fn() -> shadcn_tokens::AlertDialogScale { shadcn_tokens::scale(h).overlays.alert_dialog }
+    let media = shadcn_parts::holds(h, slot_alert_dialog_media)
+    let beside = fn() -> Bool { info.size == AlertDialogSize::Default && media.any() }
+    h
+    .shrink(0.0)
+    .gap(fn() -> Double { a().header_gap })
+    .lines_up(Some(if info.size == AlertDialogSize::Sm { view::Along::Middle } else { view::Along::Start }))
+    // (`row-span-2` of `grid-rows-[auto_1fr]`, `col-start-2`: the words in the second column, the media over both rows)
+    .padding(fn() -> (Double, Double, Double, Double) { if beside() { (a().media + a().media_gap, 0.0, 0.0, 0.0) } else { (0.0, 0.0, 0.0, 0.0) } })
+    .min_height(fn() -> Option[Double] { if beside() { Some(a().media + a().media_below) } else { None } })
+    content(h)
+  })
+}
+
+/// The alert's media (`size-10 rounded-md bg-muted mb-2`): `content` (an icon, `size-6` given none) in the
+/// middle of a muted square; `ground` and `ink` given from the theme replace its ground and its icon's ink (the
+/// examples' `bg-destructive/10 text-destructive`).
+pub fn alert_dialog_media_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  ground? : (shadcn_tokens::ShadcnTokens) -> Int64,
+  ink? : (shadcn_tokens::ShadcnTokens) -> Int64,
+  loc~ : String = "",
+) -> view::View {
+  let info = alert_ctx.untracked(parent)
+  parent.box(loc=loc, fn(m : view::View) -> Unit {
+    shadcn_parts::mark(m, slot_alert_dialog_media)
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(m) }
+    let a = fn() -> shadcn_tokens::AlertDialogScale { t().scale.overlays.alert_dialog }
+    if info.size == AlertDialogSize::Default {
+      m.over(true, edges=(Some(0.0), Some(0.0), None, None))
+    } else {
+      m.margin(fn() -> (Double, Double, Double, Double) { (0.0, 0.0, 0.0, a().media_below) })
+    }
+    m
+    .shrink(0.0)
+    .width(fn() -> Option[Double] { Some(a().media) })
+    .height(fn() -> Option[Double] { Some(a().media) })
+    .center()
+    .radius(fn() -> Double { t().r(a().media_radius) })
+    .ground(fn() -> Int64 {
+      match ground {
+        Some(f) => f(t())
+        None => t().palette.muted
+      }
+    })
+    shadcn_parts::provide_text_ink(m, fn() -> Int64 {
+      match ink {
+        Some(f) => f(t())
+        None => t().palette.popover_foreground
+      }
+    })
+    // (`*:[svg:not([class*='size-'])]:size-6`: an icon it holds given no size)
+    lucide::provide_size(m, fn() -> Double { a().media_icon })
+    content(m)
+  })
+}
+
+/// The alert's title (`text-base font-medium`): it names the alert dialog to a screen reader too.
+pub fn alert_dialog_title_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  let info = dialog_ctx.untracked(parent)
+  let alert = alert_ctx.untracked(parent)
+  let node = shadcn_parts::words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).overlays.alert_dialog.title },
+    fn() -> Int64 { shadcn_tokens::palette(parent).popover_foreground },
+    weight=shadcn_parts::tokens_weight(parent),
+    loc=loc,
+  )
+  tells(node, text, info.title)
+  if alert.size == AlertDialogSize::Sm {
+    node.words_centered(true)
+  }
+  node.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Heading, label=text())) })
+  node
+}
+
+/// The alert's description (`text-muted-foreground text-sm`): it describes the alert dialog to a screen reader too;
+/// `pieces` (`text_piece` / `link_piece`) for words with links in them (`*:[a]:underline`).
+pub fn alert_dialog_description_node(parent : view::View, text : () -> String, pieces? : () -> Array[shadcn_parts::WordsPiece], loc~ : String = "") -> view::View {
+  let info = dialog_ctx.untracked(parent)
+  let alert = alert_ctx.untracked(parent)
+  let said = fn() -> String {
+    match pieces {
+      Some(ps) => shadcn_parts::pieces_words(ps())
+      None => text()
+    }
+  }
+  let node = shadcn_parts::rich_words(
+    parent,
+    text,
+    fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).overlays.alert_dialog.text },
+    fn() -> Int64 { shadcn_tokens::palette(parent).muted_foreground },
+    pieces?=pieces,
+    center=alert.size == AlertDialogSize::Sm,
+    loc=loc,
+  )
+  tells(node, said, info.description)
+  node
+}
+
+/// The alert's footer: the dialog's (its buttons at the end, 8 points apart, on the muted wash under a hairline); at
+/// size sm its buttons share its width (`grid-cols-2`).
+pub fn alert_dialog_footer_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  dialog_footer_node(parent, content, loc=loc)
+}
+
+/// What closes the nearest alert dialog as it is pressed, `on_press` run first: its action and its cancel. At size sm it
+/// takes its share of the footer's width.
+fn alert_closer(parent : view::View, content : (view::View) -> Unit, on_press : () -> Unit, loc : String) -> view::View {
+  let alert = alert_ctx.untracked(parent)
+  // (its Button, the shorthand's or the one given, is the leaf)
+  let node = dialog_close_node(parent, content, as_child=true, on_press=on_press, loc=loc)
+  if alert.size == AlertDialogSize::Sm {
+    node.grow(1.0).basis(Some(0.0))
+  }
+  node
+}
+
+/// The alert's action (`<AlertDialogAction>`: a Button, variant default): runs `on_press` and closes it.
+pub fn alert_dialog_action_node(parent : view::View, content : (view::View) -> Unit, on_press~ : () -> Unit = fn() -> Unit { () }, loc~ : String = "") -> view::View {
+  alert_closer(parent, content, on_press, loc)
+}
+
+/// The alert's cancel (`<AlertDialogCancel>`: a Button, variant outline): runs `on_press` and closes it.
+pub fn alert_dialog_cancel_node(parent : view::View, content : (view::View) -> Unit, on_press~ : () -> Unit = fn() -> Unit { () }, loc~ : String = "") -> view::View {
+  alert_closer(parent, content, on_press, loc)
+}
+
+/// `<AlertDialog open_by=>{…} on_open_change={…}>…</AlertDialog>` (or `default_open`).
+pub fn AlertDialog(
+  parent : view::View,
+  open? : Bool,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  alert_dialog_node(parent, kids(children), open_by?=shadcn_parts::opt_getter(open, open_by), default_open=default_open, on_open_change=on_open_change, loc=loc)
+}
+
+/// `<AlertDialogTrigger as_child><Button label="Delete" variant={.Destructive} /></AlertDialogTrigger>`, or the shorthand
+/// `<AlertDialogTrigger label="Show Dialog" />` (an outline Button).
+pub fn AlertDialogTrigger(
+  parent : view::View,
+  as_child~ : Bool = false,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = .Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = .Default,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let m = trigger_made(children, as_child, label, label_by, variant_getter(variant, variant_by), size)
+  alert_dialog_trigger_node(parent, m.content, as_child=m.as_child, label=m.label, loc=loc)
+}
+
+/// `<AlertDialogContent size={.Sm}>…</AlertDialogContent>`
+pub fn AlertDialogContent(parent : view::View, size~ : AlertDialogSize = .Default, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  alert_dialog_content_node(parent, kids(children), size=size, loc=loc)
+  parent
+}
+
+/// `<AlertDialogHeader>…</AlertDialogHeader>`
+pub fn AlertDialogHeader(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  alert_dialog_header_node(parent, kids(children), loc=loc)
+}
+
+/// `<AlertDialogMedia><lucide::Bluetooth /></AlertDialogMedia>` (an icon given no size `size-6`), or anything as its
+/// children; `ground` and `ink` from the theme replace its colours.
+pub fn AlertDialogMedia(
+  parent : view::View,
+  ground? : (shadcn_tokens::ShadcnTokens) -> Int64,
+  ink? : (shadcn_tokens::ShadcnTokens) -> Int64,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  alert_dialog_media_node(parent, kids(children), ground?=ground, ink?=ink, loc=loc)
+}
+
+/// `<AlertDialogTitle text="Are you absolutely sure?" />`
+pub fn AlertDialogTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  alert_dialog_title_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<AlertDialogDescription text="This action cannot be undone." />`, or with a link in its words
+/// `pieces={[text_piece("View "), link_piece("Settings", href="#"), text_piece(" to ...")]}`.
+pub fn AlertDialogDescription(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  pieces? : Array[shadcn_parts::WordsPiece],
+  pieces_by? : () -> Array[shadcn_parts::WordsPiece],
+  loc~ : String = "",
+) -> view::View {
+  alert_dialog_description_node(parent, shadcn_parts::live_getter(text, text_by), pieces?=shadcn_parts::opt_getter(pieces, pieces_by), loc=loc)
+}
+
+/// `<AlertDialogFooter>…</AlertDialogFooter>`
+pub fn AlertDialogFooter(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  alert_dialog_footer_node(parent, kids(children), loc=loc)
+}
+
+/// The children, or a Button named `name` (`full` where its alert is size sm: as wide as its share).
+fn alert_button(parent : view::View, children : Option[(view::View) -> Unit], label : view::Live[String], label_by : Option[() -> String], fallback : String, variant : () -> shadcn_actions::ButtonVariant, size : shadcn_actions::ButtonSize) -> (view::View) -> Unit {
+  let full = alert_ctx.untracked(parent).size == AlertDialogSize::Sm
+  // (always the leaf: a Button of the caller's, or the shorthand's)
+  shadcn_parts::tag_made(children, children is Some(_), label, label_by, fn(p : view::View, name : () -> String) -> Unit {
+    shadcn_actions::button_node(p, name, fn() -> Unit { () }, variant=variant, size=size, full=full)
+    ()
+  }, fallback=fallback).content
+}
+
+/// `<AlertDialogAction label="Continue" on_press={…} />` (a Button, variant default), or a Button of yours as its
+/// child; it closes the alert dialog after `on_press`.
+pub fn AlertDialogAction(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = .Default,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = .Default,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  alert_dialog_action_node(parent, alert_button(parent, children, label, label_by, "Continue", variant_getter(variant, variant_by), size), on_press=on_press, loc=loc)
+}
+
+/// `<AlertDialogCancel label="Cancel" />` (a Button, variant outline), or a Button of yours as its child; it closes the
+/// alert dialog after `on_press`.
+pub fn AlertDialogCancel(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = .Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = .Default,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  alert_dialog_cancel_node(parent, alert_button(parent, children, label, label_by, "Cancel", variant_getter(variant, variant_by), size), on_press=on_press, loc=loc)
+}

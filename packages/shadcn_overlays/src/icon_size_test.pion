@@ -1,0 +1,267 @@
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+// An icon a part holds, given no size, is as big as the part says (Nova's `[&_svg:not([class*='size-'])]:size-4`, the
+// alert media's `size-6`), not Lucide's 24; a part's own icon (a check, a chevron, a search glass, a status) is too.
+
+fn outlines_alike(a : Array[(Array[Double], Bool)], b : Array[(Array[Double], Bool)]) -> Bool {
+  if a.length() != b.length() {
+    return false
+  }
+  for i in 0..<a.length() {
+    if a[i].0.length() != b[i].0.length() || a[i].1 != b[i].1 {
+      return false
+    }
+    for j in 0..<a[i].0.length() {
+      if (a[i].0[j] - b[i].0[j]).abs() > 1.0e-6 {
+        return false
+      }
+    }
+  }
+  true
+}
+
+/// The sizes the icon of path data `paths` is drawn at now, in the order drawn.
+fn sizes_of(t : ui::Tester, paths : Array[String]) -> Array[Double] {
+  let out : Array[Double] = []
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.w == d.h && outlines_alike(d.shapes[d.shapes.length() - 1].outlines, lucide::shapes(paths, d.w, 0L)[0].outlines) {
+      out.push(d.w)
+    }
+  }
+  out
+}
+
+fn shown(sizes : Array[Double]) -> String {
+  let parts : Array[String] = []
+  for s in sizes {
+    parts.push("\{s}")
+  }
+  "[" + parts.join(", ") + "]"
+}
+
+fn every_is(sizes : Array[Double], size : Double) -> Bool {
+  for s in sizes {
+    if s != size {
+      return false
+    }
+  }
+  true
+}
+
+fn all_are(sizes : Array[Double], n : Int, size : Double) -> Bool {
+  if sizes.length() != n {
+    return false
+  }
+  for s in sizes {
+    if s != size {
+      return false
+    }
+  }
+  true
+}
+
+test "a_menus_items_hold_icons_at_size_4_their_checks_and_chevrons_too" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Row pad={24.0}>
+        <DropdownMenu default_open>
+          <DropdownMenuTrigger label="Open" />
+          <DropdownMenuContent>
+            <DropdownMenuItem text="Item">
+              <lucide::User />
+              <shadcn_parts::Span text="Item" />
+            </DropdownMenuItem>
+            <DropdownMenuItem text="Sized">
+              <lucide::User size={20.0} />
+              <shadcn_parts::Span text="Sized" />
+            </DropdownMenuItem>
+            <DropdownMenuCheckboxItem text="Check" checked>
+              <lucide::User />
+              <shadcn_parts::Span text="Check" />
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuRadioGroup value="r">
+              <DropdownMenuRadioItem value="r" text="Radio">
+                <lucide::User />
+                <shadcn_parts::Span text="Radio" />
+              </DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger text="More">
+                <lucide::User />
+                <shadcn_parts::Span text="More" />
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <DropdownMenuItem text="Inner" />
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  shadcn_parts::run_ms(t, 300.0)
+  let users = sizes_of(t, lucide::user_paths())
+  debug_assert(users == [16.0, 20.0, 16.0, 16.0, 16.0], "an icon given no size is size-4, one given its own keeps it: \{shown(users)}")
+  let checks = sizes_of(t, lucide::check_paths())
+  debug_assert(all_are(checks, 2, 16.0), "the check and the radio's mark, size-4: \{shown(checks)}")
+  let chevrons = sizes_of(t, lucide::chevron_right_paths())
+  debug_assert(all_are(chevrons, 1, 16.0), "the submenu's chevron, size-4: \{shown(chevrons)}")
+  t.dispose()
+}
+
+test "a_context_menus_and_a_menubars_items_hold_icons_at_size_4" {
+  let s = menu_sigs()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Row pad={24.0}>
+        <ContextAll s={s} />
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=1600.0)
+  t.frame()
+  t.right_click(60.0, 40.0)
+  shadcn_parts::run_ms(t, 300.0)
+  let icons = sizes_of(t, lucide::settings_paths())
+  debug_assert(all_are(icons, 4, 16.0), "an item, a check, a radio and a submenu's trigger: \{shown(icons)}")
+  debug_assert(every_is(sizes_of(t, lucide::chevron_right_paths()), 16.0), "its chevrons")
+  t.dispose()
+  let b = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Col pad={24.0} width={480.0}>
+        <BarAll s={s} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=1600.0)
+  b.frame()
+  b.click(view::Role::MenuItem, label="File")
+  shadcn_parts::run_ms(b, 300.0)
+  let bar = sizes_of(b, lucide::settings_paths())
+  debug_assert(all_are(bar, 4, 16.0), "a menubar's: \{shown(bar)}")
+  let marks = sizes_of(b, lucide::check_paths())
+  debug_assert(marks.length() > 0 && every_is(marks, 16.0), "a menubar's checks, at their start: \{shown(marks)}")
+  b.dispose()
+}
+
+test "a_commands_items_search_glass_and_check_are_size_4" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={40.0} width={480.0}>
+        <Command>
+          <CommandInput placeholder="Search..." />
+          <CommandList>
+            <CommandItem text="Profile">
+              <lucide::User />
+              <shadcn_parts::Span text="Profile" />
+            </CommandItem>
+            <CommandItem text="Chosen" checked />
+          </CommandList>
+        </Command>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  debug_assert(sizes_of(t, lucide::user_paths()) == [16.0], "an item's icon: \{shown(sizes_of(t, lucide::user_paths()))}")
+  debug_assert(sizes_of(t, lucide::search_paths()) == [16.0], "the search glass: \{shown(sizes_of(t, lucide::search_paths()))}")
+  let checks = sizes_of(t, lucide::check_paths())
+  debug_assert(all_are(checks, 2, 16.0), "each item's check (hidden while unchecked): \{shown(checks)}")
+  t.dispose()
+}
+
+test "an_alert_dialogs_media_holds_its_icon_at_size_6" {
+  // (the style's measure, not Lucide's own 24 that happens to equal it: another style's media holds 20)
+  for want in [24.0, 20.0] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      let base = shadcn_tokens::ShadcnTokens::new()
+      let o = base.scale.overlays
+      let other = { ..base.scale, overlays: { ..o, alert_dialog: { ..o.alert_dialog, media_icon: want } } }
+      <shadcn_tokens::ShadcnProvider in={root} tokens={base.with_scale(other)} ground>
+        <AlertDialog default_open>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogMedia>
+                <lucide::Bluetooth />
+              </AlertDialogMedia>
+              <AlertDialogTitle text="Allow?" />
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel />
+              <AlertDialogAction />
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=800.0, h=600.0)
+    shadcn_parts::run_ms(t, 300.0)
+    let got = sizes_of(t, lucide::bluetooth_paths())
+    debug_assert(got == [want], "*:[svg:not([class*='size-'])]:size-6, the style's: \{shown(got)}")
+    t.dispose()
+  }
+}
+
+test "a_dialogs_and_a_sheets_close_button_draw_their_x_at_size_4" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <Sheet default_open>
+        <SheetContent>
+          <SheetHeader>
+            <SheetTitle text="Edit" />
+          </SheetHeader>
+        </SheetContent>
+      </Sheet>
+      <Dialog default_open>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle text="Edit" />
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 600.0)
+  let xs = sizes_of(t, lucide::x_paths())
+  debug_assert(all_are(xs, 2, 16.0), "an icon-sm button's icon: \{shown(xs)}")
+  t.dispose()
+}
+
+test "a_comboboxs_chevron_clear_and_check_are_size_4_its_chevron_muted" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={40.0} width={360.0}>
+        <Combobox default_value={["Astro"]}>
+          <ComboboxInput placeholder="Select" />
+          <ComboboxContent>
+            <ComboboxList>
+              <ComboboxItem value="Remix" />
+              <ComboboxItem value="Astro" />
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+        <Combobox default_value={["Astro"]}>
+          <ComboboxInput placeholder="Select" show_clear />
+        </Combobox>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.frame()
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let mut muted = 0
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && outlines_alike(d.shapes[0].outlines, lucide::shapes(lucide::chevron_down_paths(), d.w, 0L)[0].outlines) {
+      debug_assert(d.w == 16.0, "the chevron, size-4: \{d.w}")
+      if d.tint == tk.palette.muted_foreground {
+        muted = muted + 1
+      }
+    }
+  }
+  debug_assert(muted == 1, "the chevron in the muted ink (`text-muted-foreground`), the clear one's gone for its x: \{muted}")
+  debug_assert(sizes_of(t, lucide::x_paths()) == [16.0], "the clear button's x: \{shown(sizes_of(t, lucide::x_paths()))}")
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(sizes_of(t, lucide::check_paths()) == [16.0], "the chosen item's check: \{shown(sizes_of(t, lucide::check_paths()))}")
+  t.dispose()
+}

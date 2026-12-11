@@ -1,0 +1,371 @@
+// The rest of the per-prop round: each content's placement and name, a menu's `loop`, the menubar's trigger, its
+// submenus' `open`, the palette's and its dialog's props, a combobox's value, chip and chips' input.
+
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn pr_panel(t : ui::Tester) -> view::Drawn {
+  for d in t.drawn() {
+    if d.ring.0 == 1.0 && (d.radius == 10.0 || d.radius == 14.0) && d.shadow.0 > 0.0 {
+      return d
+    }
+  }
+  debug_assert(false, "no panel\n\{shadcn_parts::dump(t)}")
+  t.drawn()[0]
+}
+
+fn pr_said(t : ui::Tester, name : String) -> Bool {
+  for s in t.semantics() {
+    if s.label == name && !s.hidden {
+      return true
+    }
+  }
+  false
+}
+
+fn pr_keys(t : ui::Tester) -> String {
+  match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+}
+
+test "a_hover_cards_content_and_trigger_take_their_props" {
+  let name = signals::signal("Card one")
+  let tip = signals::signal("Plain")
+  let strong = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Row pad={200.0}>
+        <HoverCard default_open>
+          <HoverCardTrigger label="Who" variant_by=>{ if strong.get() { .Default } else { .Outline } } />
+          <HoverCardContent side={.Right} align={.Start} side_offset={10.0} align_offset={6.0} width={200.0} label_by=>{ name.get() }>
+            <HoverCardText text="Inside" />
+          </HoverCardContent>
+        </HoverCard>
+        <HoverCard>
+          <HoverCardTrigger label_by=>{ tip.get() } variant={.Default} />
+        </HoverCard>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 300.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let tr = shadcn_parts::need(t, "Who")
+  let c = pr_panel(t)
+  debug_assert(c.w == 200.0, "width: \{c.w}")
+  debug_assert((c.x - (tr.x + tr.w + 10.0)).abs() < 0.01, "right, 10 off: \{c.x - tr.x - tr.w}")
+  debug_assert((c.y - (tr.y + 6.0)).abs() < 0.01, "at its start, 6 along: \{c.y - tr.y}")
+  debug_assert(pr_said(t, "Card one"), "its label")
+  let ink = fn(w : String) -> Int64 {
+    match shadcn_parts::words_node(t, w) {
+      Some(d) => d.ink
+      None => 0L
+    }
+  }
+  debug_assert(ink("Who") == p.foreground && ink("Plain") == p.primary_foreground, "the trigger's variant")
+  name.set("Card two")
+  tip.set("Plainer")
+  strong.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(pr_said(t, "Card two") && shadcn_parts::words_node(t, "Plainer").is_some() && ink("Who") == p.primary_foreground, "followed")
+  t.dispose()
+}
+
+test "a_menubars_trigger_content_and_submenu_take_their_props" {
+  let words = signals::signal("File")
+  let off = signals::signal(false)
+  let name = signals::signal("File menu")
+  let sub = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Col pad={100.0} width={600.0}>
+        <Menubar label="App">
+          <MenubarMenu>
+            <MenubarTrigger text_by=>{ words.get() } />
+            <MenubarContent side={.Right} align={.Start} side_offset={10.0} align_offset={6.0} min_width={300.0} label_by=>{ name.get() } loop>
+              <MenubarItem text="One" />
+              <MenubarItem text="Two" />
+              <MenubarSub open_by=>{ sub.get() }>
+                <MenubarSubTrigger text="More" />
+                <MenubarSubContent>
+                  <MenubarItem text="Deep" />
+                </MenubarSubContent>
+              </MenubarSub>
+            </MenubarContent>
+          </MenubarMenu>
+          <MenubarMenu>
+            <MenubarTrigger text="Off" disabled />
+          </MenubarMenu>
+          <MenubarMenu>
+            <MenubarTrigger text="OffBy" disabled_by=>{ off.get() } />
+          </MenubarMenu>
+          <MenubarMenu>
+            <MenubarTrigger text="Given" />
+            <MenubarContent label="Given menu">
+              <MenubarSub open={true}>
+                <MenubarSubTrigger text="Sub given" />
+                <MenubarSubContent>
+                  <MenubarItem text="Given deep" />
+                </MenubarSubContent>
+              </MenubarSub>
+              <MenubarSub default_open>
+                <MenubarSubTrigger text="Sub default" />
+                <MenubarSubContent>
+                  <MenubarItem text="Default deep" />
+                </MenubarSubContent>
+              </MenubarSub>
+            </MenubarContent>
+          </MenubarMenu>
+        </Menubar>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1280.0, h=800.0)
+  t.frame()
+  let alpha = fn(w : String) -> Double {
+    match shadcn_parts::words_node(t, w) {
+      Some(d) => shadcn_parts::group_alpha_over(t, d)
+      None => -1.0
+    }
+  }
+  debug_assert(alpha("Off") == 0.5 && alpha("OffBy") == 1.0, "a trigger disabled")
+  t.tab()
+  t.key(ui::key_code_down)
+  shadcn_parts::run_ms(t, 300.0)
+  let tr = shadcn_parts::need(t, "File", role=view::Role::MenuItem)
+  let c = pr_panel(t)
+  debug_assert(c.w == 300.0, "at least 300 wide: \{c.w}")
+  debug_assert((c.x - (tr.x + tr.w + 10.0)).abs() < 0.01, "right of its trigger, 10 off: \{c.x - tr.x - tr.w}")
+  debug_assert((c.y - (tr.y + 6.0)).abs() < 0.01, "at its start, 6 along: \{c.y - tr.y}")
+  debug_assert(pr_said(t, "File menu"), "its label")
+  debug_assert(shadcn_parts::words_node(t, "Deep").is_some(), "its submenu open as followed")
+  // `loop`: ↑ on the first item goes round to the last.
+  debug_assert(pr_keys(t) == "One", "the keys on its first item: \{pr_keys(t)}")
+  t.key(ui::key_code_up)
+  t.frame()
+  debug_assert(pr_keys(t) == "More", "loop: round to the last: \{pr_keys(t)}")
+  sub.set(false)
+  name.set("Files")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(shadcn_parts::words_node(t, "Deep").is_none() && pr_said(t, "Files"), "submenu closed and label followed")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 300.0)
+  words.set("Document")
+  off.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(shadcn_parts::words_node(t, "Document").is_some() && alpha("OffBy") == 0.5, "a trigger's words and disabled followed")
+  t.click(view::Role::MenuItem, label="Given")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(pr_said(t, "Given menu"), "a label given")
+  debug_assert(shadcn_parts::words_node(t, "Given deep").is_some() && shadcn_parts::words_node(t, "Default deep").is_some(), "submenus open as given")
+  t.dispose()
+}
+
+test "a_context_menus_content_takes_its_props" {
+  let name = signals::signal("Page")
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Col pad={60.0}>
+        <ContextMenu disabled_by=>{ off.get() }>
+          <ContextMenuTrigger>
+            <ui::Box width={400.0} height={300.0} />
+          </ContextMenuTrigger>
+          <ContextMenuContent align={.End} side_offset={10.0} align_offset={6.0} label_by=>{ name.get() } loop>
+            <ContextMenuItem text="Back" />
+            <ContextMenuItem text="Forward" />
+          </ContextMenuContent>
+        </ContextMenu>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1280.0, h=800.0)
+  t.frame()
+  t.right_click(300.0, 300.0)
+  shadcn_parts::run_ms(t, 300.0)
+  let c = pr_panel(t)
+  debug_assert((c.x - 310.0).abs() < 0.01, "right of the click, 10 off: \{c.x}")
+  debug_assert((c.y + c.h - 300.0).abs() <= 6.01 && (c.y + c.h - 300.0).abs() >= 5.99, "its end at the click, 6 along: \{c.y + c.h - 300.0}")
+  debug_assert(pr_said(t, "Page"), "its label")
+  t.key(ui::key_code_down)
+  t.frame()
+  let first = pr_keys(t)
+  t.key(ui::key_code_up)
+  t.frame()
+  debug_assert(first == "Back" && pr_keys(t) == "Forward", "loop: round: \{first} \{pr_keys(t)}")
+  name.set("Pages")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(pr_said(t, "Pages"), "its label followed")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 300.0)
+  off.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  t.right_click(300.0, 300.0)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(shadcn_parts::words_node(t, "Back").is_none(), "disabled followed: asks for nothing")
+  t.dispose()
+}
+
+test "a_palettes_props_are_taken_and_followed" {
+  // Its label, `should_filter` off (every choice whatever is written), `loop`, its input's placeholder and a field of
+  // the caller's, a choice checked as given.
+  let name = signals::signal("Palette one")
+  let f = ui::Field::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Col pad={40.0} width={480.0} gap={16.0}>
+        <Command label_by=>{ name.get() } should_filter={false} loop>
+          <CommandInput placeholder="Search here" field={f} />
+          <CommandList>
+            <CommandItem text="Calendar" checked />
+            <CommandItem text="Billing" />
+          </CommandList>
+        </Command>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.frame()
+  debug_assert(pr_said(t, "Palette one"), "its label")
+  debug_assert(t.find("Search here") is Some(_) || shadcn_parts::words_node(t, "Search here").is_some(), "its placeholder")
+  match t.drawn_by_name("Calendar", role=view::Role::Option) {
+    Some(r) => {
+      let mut checks = 0
+      for d in t.drawn() {
+        if d.shapes.length() > 0 && d.w == 16.0 && d.x > r.x + r.w / 2.0 && d.y >= r.y && d.y < r.y + r.h && shadcn_parts::group_alpha_over(t, d) > 0.0 {
+          checks = checks + 1
+        }
+      }
+      debug_assert(checks == 1, "checked as given: \{checks}")
+    }
+    None => debug_assert(false, "no row")
+  }
+  t.tab()
+  t.frame()
+  t.type_text("zzz")
+  t.frame()
+  debug_assert(f.text() == "zzz", "typed into the caller's field")
+  debug_assert(t.drawn_by_name("Billing", role=view::Role::Option).is_some(), "not filtered: every choice")
+  name.set("Palette two")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(pr_said(t, "Palette two"), "its label followed")
+  t.dispose()
+}
+
+test "a_palettes_loop_goes_round" {
+  let lit = fn(t : ui::Tester) -> String {
+    let muted = shadcn_tokens::ShadcnTokens::new().palette.muted
+    for n in ["One", "Two"] {
+      match t.drawn_by_name(n, role=view::Role::Option) {
+        Some(d) => if d.ground == muted { return n }
+        None => ()
+      }
+    }
+    ""
+  }
+  for looped in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} ground>
+        <ui::Col pad={40.0} width={480.0}>
+          <Command loop={looped}>
+            <CommandInput />
+            <CommandList>
+              <CommandItem text="One" />
+              <CommandItem text="Two" />
+            </CommandList>
+          </Command>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=1024.0, h=768.0)
+    t.tab()
+    t.frame()
+    t.key(ui::key_code_down)
+    t.frame()
+    t.key(ui::key_code_down)
+    t.frame()
+    debug_assert(lit(t) == (if looped { "One" } else { "Two" }), "loop=\{looped}: ↓ past the last: \{lit(t)}")
+    t.dispose()
+  }
+}
+
+test "a_palettes_dialog_props_are_taken_and_followed" {
+  let title = signals::signal("Find")
+  let about = signals::signal("Look for things.")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <CommandDialog title_by=>{ title.get() } description_by=>{ about.get() } open={true} show_close_button>
+        <Command>
+          <CommandInput />
+          <CommandList>
+            <CommandItem text="One" />
+          </CommandList>
+        </Command>
+      </CommandDialog>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 300.0)
+  let described = fn(d : String) -> Bool {
+    for s in t.semantics() {
+      if s.description == d && !s.hidden {
+        return true
+      }
+    }
+    false
+  }
+  debug_assert(pr_said(t, "Find") && described("Look for things."), "its title and description read out")
+  debug_assert(t.drawn_by_name("Close", role=view::Role::Button).is_some(), "its close button shown")
+  title.set("Search")
+  about.set("Look again.")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(pr_said(t, "Search") && described("Look again."), "followed")
+  t.dispose()
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <CommandDialog title="Given" description="Given words." default_open>
+        <Command>
+          <CommandInput />
+          <CommandList>
+            <CommandItem text="One" />
+          </CommandList>
+        </Command>
+      </CommandDialog>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t2, 300.0)
+  debug_assert(pr_said(t2, "Given") && t2.drawn_by_name("Close", role=view::Role::Button).is_none(), "open as made, its title given, no close by default")
+  t2.dispose()
+}
+
+test "a_comboboxs_value_chip_and_chips_input_take_their_props" {
+  let chosen : signals::Ref[Array[String]] = signals::ref_new(["Astro"])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Col pad={40.0} width={400.0} gap={16.0}>
+        <Combobox multiple default_value={["Next.js"]}>
+          <ComboboxChips>
+            <ComboboxValue show_remove={false} />
+            <ComboboxChipsInput placeholder="Add more" />
+          </ComboboxChips>
+        </Combobox>
+        <Combobox multiple default_value={["Astro"]} on_value_change={fn(v : Array[String]) -> Unit { chosen.v = v }}>
+          <ComboboxChips>
+            <ComboboxChip text="Astro" value="Astro" />
+            <ComboboxChip text="Fixed" show_remove={false} />
+            <ComboboxChipsInput />
+          </ComboboxChips>
+        </Combobox>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.frame()
+  let removes = fn(n : String) -> Bool { t.drawn_by_name("Remove " + n, role=view::Role::Button).is_some() }
+  debug_assert(!removes("Next.js"), "the value's chips without their ✕")
+  debug_assert(t.find("Add more") is Some(_) || shadcn_parts::words_node(t, "Add more").is_some(), "the chips' input's placeholder")
+  debug_assert(removes("Astro") && !removes("Fixed"), "a chip's ✕ as given")
+  t.click(view::Role::Button, label="Remove Astro")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(chosen.v.is_empty(), "its ✕ takes its value out: \{chosen.v.length()}")
+  t.dispose()
+}

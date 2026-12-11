@@ -1,0 +1,198 @@
+import "lucide"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn area(root : view::View, dark : Bool, chosen : signals::Ref[Array[String]], side : Side) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={200.0}>
+      <ContextMenu>
+        <ContextMenuTrigger>
+          <ui::Box width={300.0} height={80.0}>
+            <ui::Text text="Right click here" />
+          </ui::Box>
+        </ContextMenuTrigger>
+        <ContextMenuContent side={side} label="Page">
+          <ContextMenuItem text="Back" on_select={fn() -> Unit { chosen.v.push("Back") }}>
+            <shadcn_parts::Span text="Back" />
+            <ContextMenuShortcut text="⌘[" />
+          </ContextMenuItem>
+          <ContextMenuItem text="Forward" disabled />
+          <ContextMenuItem text="Reload" on_select={fn() -> Unit { chosen.v.push("Reload") }} />
+          <ContextMenuSeparator />
+          <ContextMenuItem text="Delete" variant={.Destructive}>
+            <lucide::Trash />
+            <shadcn_parts::Span text="Delete" />
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn ctx_panel(t : ui::Tester) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.ring.0 == 1.0 && d.radius == 10.0 && d.shadow.0 > 0.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+fn keys_now(t : ui::Tester) -> String {
+  match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+}
+
+test "context_menu_opens_where_the_right_click_is" {
+  for dark in [false, true] {
+    let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { area(root, dark, chosen, .Right) }, w=1024.0, h=768.0)
+    t.press_at(250.0, 230.0)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(ctx_panel(t).is_none(), "a primary press asks for nothing")
+    t.right_click(250.0, 230.0)
+    shadcn_parts::run_ms(t, 200.0)
+    let m = match ctx_panel(t) {
+      Some(d) => d
+      None => {
+        debug_assert(false, "a right click opens it\n\{shadcn_parts::dump(t)}")
+        t.drawn()[0]
+      }
+    }
+    debug_assert(m.x == 252.0 && m.y == 230.0, "2 to the right of the point, lined up with it: \{m.x},\{m.y}")
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    debug_assert(m.w == 144.0 && m.ground == tk.palette.popover, "min-w-36 bg-popover: \{m.w}")
+    debug_assert(t.drawn_by_name("Page", role=view::Role::Menu).is_some(), "read out as a menu")
+    shadcn_parts::assert_craft(t, "context menu open dark=\{dark}")
+    // The keys are in it: ↓ goes to the first item, the disabled one passed by.
+    t.key(ui::key_code_down)
+    t.frame()
+    debug_assert(keys_now(t) == "Back", "↓ to the first item: \{keys_now(t)}")
+    t.key(ui::key_code_down)
+    t.frame()
+    debug_assert(keys_now(t) == "Reload", "the disabled one passed by: \{keys_now(t)}")
+    t.key(ui::key_enter)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(chosen.v.length() == 1 && chosen.v[0] == "Reload" && ctx_panel(t).is_none(), "Enter chooses it and closes the menu")
+    // Escape and a press outside close it.
+    t.right_click(300.0, 250.0)
+    shadcn_parts::run_ms(t, 200.0)
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(ctx_panel(t).is_none(), "Escape closes it")
+    t.right_click(300.0, 250.0)
+    shadcn_parts::run_ms(t, 200.0)
+    t.press_at(900.0, 700.0)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(ctx_panel(t).is_none(), "a press outside closes it")
+    t.dispose()
+  }
+}
+
+test "context_menu_goes_on_the_side_asked" {
+  for side in [Side::Top, Side::Bottom, Side::Left] {
+    let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { area(root, false, chosen, side) }, w=1024.0, h=768.0)
+    t.right_click(350.0, 240.0)
+    shadcn_parts::run_ms(t, 200.0)
+    match ctx_panel(t) {
+      Some(m) => {
+        let ok = match side {
+          Top => m.y + m.h == 238.0 && m.x == 350.0
+          Bottom => m.y == 242.0 && m.x == 350.0
+          Left => m.x + m.w == 348.0 && m.y == 240.0
+          Right => m.x == 352.0
+        }
+        debug_assert(ok, "2 off the point on its side: \{m.x},\{m.y} \{m.w}x\{m.h}")
+      }
+      None => debug_assert(false, "open")
+    }
+    t.dispose()
+  }
+}
+
+test "context_menu_key_and_shift_f10_ask_for_it" {
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={100.0}>
+      <ContextMenu>
+        <ContextMenuTrigger>
+          <ui::Col>
+            <shadcn_actions::Button label="Row" />
+          </ui::Col>
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <ContextMenuItem text="Copy" on_select={fn() -> Unit { chosen.v.push("Copy") }} />
+        </ContextMenuContent>
+      </ContextMenu>
+    </ui::Col>
+  }, w=800.0, h=600.0)
+  t.tab()
+  t.frame()
+  t.key(ui::key_code_context_menu)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(ctx_panel(t).is_some(), "the ContextMenu key on what has the keys in it opens it")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 200.0)
+  t.key(ui::key_code_f10, mods=ui::mod_shift_key)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(ctx_panel(t).is_some(), "Shift+F10 opens it")
+  t.dispose()
+}
+
+test "context_menu_disabled_asks_for_nothing" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={100.0}>
+      <ContextMenu disabled>
+        <ContextMenuTrigger>
+          <ui::Box width={200.0} height={80.0} />
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <ContextMenuItem text="Copy" />
+        </ContextMenuContent>
+      </ContextMenu>
+    </ui::Col>
+  }, w=800.0, h=600.0)
+  t.right_click(150.0, 130.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(ctx_panel(t).is_none(), "disabled")
+  t.dispose()
+}
+
+test "context_menu_submenu_has_a_border_not_a_ring" {
+  // `.cn-context-menu-sub-content`: `border` (the border colour), where every other menu has `ring-1 ring-foreground/10`.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={100.0}>
+      <ContextMenu>
+        <ContextMenuTrigger>
+          <ui::Box width={300.0} height={80.0} />
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <ContextMenuSub default_open>
+            <ContextMenuSubTrigger text="More Tools" />
+            <ContextMenuSubContent>
+              <ContextMenuItem text="Save Page..." />
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        </ContextMenuContent>
+      </ContextMenu>
+    </ui::Col>
+  }, w=1024.0, h=768.0)
+  t.right_click(150.0, 130.0)
+  shadcn_parts::run_ms(t, 300.0)
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let mut sub_ok = false
+  for d in t.drawn() {
+    if d.radius == 10.0 && d.shadow.0 > 0.0 && d.edge.0 == 1.0 && d.edge.1 == tk.palette.border && d.ring.0 == 0.0 && d.w >= 128.0 {
+      sub_ok = true
+    }
+  }
+  debug_assert(sub_ok, "the submenu: border, no ring, min-w-32\n\{shadcn_parts::dump(t)}")
+  t.dispose()
+}
