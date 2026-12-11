@@ -196,3 +196,92 @@ test "context_menu_submenu_has_a_border_not_a_ring" {
   debug_assert(sub_ok, "the submenu: border, no ring, min-w-32\n\{shadcn_parts::dump(t)}")
   t.dispose()
 }
+
+test "context_menu_trigger: cls sets size, aspect, radius, and border without breaking defaults or accepting unsupported fields" {
+  let trig_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let col_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={500.0} gap={8.0}>
+        <ContextMenu>
+          {
+            let tr = <ContextMenuTrigger cls={[tw::w(80.0), tw::aspect_video, tw::rounded_xl, tw::border_1, tw::border_border]}>
+              <ui::Col fill center>
+                <shadcn_parts::Span text="Right click here" />
+              </ui::Col>
+            </ContextMenuTrigger>
+            trig_ref.v = Some(tr)
+          }
+          <ContextMenuContent>
+            <ContextMenuItem text="Back" />
+          </ContextMenuContent>
+        </ContextMenu>
+        <ContextMenu>
+          {
+            let tr2 = <ContextMenuTrigger cls={[tw::border(0xFF0000FFL)]}>
+              <shadcn_parts::Span text="Colour only" />
+            </ContextMenuTrigger>
+            col_ref.v = Some(tr2)
+          }
+          <ContextMenuContent>
+            <ContextMenuItem text="Reload" />
+          </ContextMenuContent>
+        </ContextMenu>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0, h=400.0)
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let mut saw_styled = false
+  let mut saw_col = false
+  for d in t.drawn() {
+    match trig_ref.v {
+      Some(v) if d.id == v.id() => {
+        saw_styled = true
+        debug_assert((d.w - 320.0).abs() < 1.0 && (d.h - 180.0).abs() < 1.0, "320x180 trigger: \{d.w}x\{d.h}")
+        debug_assert((d.radius - tw::radius_xl).abs() < 0.5, "rounded-xl radius: \{d.radius}")
+        debug_assert(d.edge.0 == 1.0 && d.edge.1 == tk.palette.border, "1pt border: \{d.edge.0}")
+      }
+      _ => ()
+    }
+    match col_ref.v {
+      Some(v) if d.id == v.id() => {
+        saw_col = true
+        debug_assert(d.edge.0 == 0.0, "border colour alone adds no border width: \{d.edge.0}")
+      }
+      _ => ()
+    }
+  }
+  debug_assert(saw_styled && saw_col, "saw styled and colour-only triggers")
+  shadcn_parts::assert_craft(t, "context menu trigger cls")
+  t.dispose()
+
+  let t_bad = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ContextMenu>
+        <ContextMenuTrigger cls={[tw::mt(2.0)]}>
+          <shadcn_parts::Span text="Bad" />
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <ContextMenuItem text="X" />
+        </ContextMenuContent>
+      </ContextMenu>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=200.0)
+  debug_assert(!shadcn_parts::take_trigger_faults().is_empty(), "unsupported cls field reported on ContextMenuTrigger")
+  t_bad.dispose()
+
+  let t_as_child = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ContextMenu>
+        <ContextMenuTrigger as_child cls={[tw::w(48.0)]}>
+          <shadcn_actions::Button label="Target" />
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <ContextMenuItem text="Copy" />
+        </ContextMenuContent>
+      </ContextMenu>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=200.0)
+  debug_assert(!shadcn_parts::take_trigger_faults().is_empty(), "as_child with cls reports fault on ContextMenuTrigger")
+  t_as_child.dispose()
+}

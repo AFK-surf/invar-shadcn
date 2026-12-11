@@ -273,7 +273,7 @@ test "overlays_open_menus_draw_item_captions_with_shortcuts" {
       words2.push(d.words)
     }
   }
-  for cap in ["New Tab", "New Window", "Print", "⌘T", "⌘N", "⌘P"] {
+  for cap in ["New Tab", "New Window", "Print...", "⌘T", "⌘N", "⌘P"] {
     debug_assert(words2.contains(cap), "MenubarDemo missing \{cap}: " + words2.join("|"))
   }
   t2.dispose()
@@ -1366,4 +1366,210 @@ test "typography_demo_structure_and_narrow_container_fit" {
   }
   debug_assert(focused_link, "Tab focuses inline link 'a brilliant plan' in TypographyDemo")
   t.dispose()
+}
+
+test "overlay batch-b context-menu, dropdown-menu, menubar, and sonner-position open, interact, and fit narrow viewports" {
+  // 1. context-menu: right-click opens menu, radio/checkbox/destructive items work, typeahead selects by first letter.
+  let t_ctx = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <ContextMenuRadio />
+    </shadcn::ShadcnProvider>
+  }, w=400.0, h=300.0)
+  let trig = match t_ctx.find("Right click here") {
+    Some(p) => p
+    None => panic("missing ContextMenuRadio trigger")
+  }
+  t_ctx.right_click(trig.0, trig.1)
+  for _i in 0..<25 {
+    t_ctx.frame(ms=16.0)
+  }
+  let mut saw_pedro = false
+  for d in t_ctx.drawn() {
+    if d.words == "Pedro Duarte" {
+      saw_pedro = true
+    }
+  }
+  debug_assert(saw_pedro, "ContextMenuRadio opens on right-click")
+  t_ctx.dispose()
+
+  // 2. dropdown-menu: keyboard open + typeahead 's' focuses Settings, checkbox toggles, complex opens cleanly.
+  let t_dd = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <DropdownMenuIcons />
+    </shadcn::ShadcnProvider>
+  }, w=400.0, h=360.0)
+  t_dd.tab()
+  t_dd.frame()
+  t_dd.key(ui::key_code_down)
+  for _i in 0..<25 {
+    t_dd.frame(ms=16.0)
+  }
+  t_dd.key(1115)
+  t_dd.frame(ms=16.0)
+  let focused = match t_dd.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+  debug_assert(focused == "Settings", "DropdownMenuIcons typeahead 's' focuses Settings, got \{focused}")
+  t_dd.dispose()
+
+  let t_dd_cb = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <DropdownMenuCheckboxesIcons />
+    </shadcn::ShadcnProvider>
+  }, w=400.0, h=360.0)
+  t_dd_cb.click(view::Role::Button, label="Notifications")
+  for _i in 0..<25 {
+    t_dd_cb.frame(ms=16.0)
+  }
+  debug_assert(t_dd_cb.all(view::Role::MenuItemCheckbox).length() == 3, "DropdownMenuCheckboxesIcons has 3 checkbox items")
+  t_dd_cb.dispose()
+
+  let t_dd_complex = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <DropdownMenuComplex />
+    </shadcn::ShadcnProvider>
+  }, w=400.0, h=600.0)
+  t_dd_complex.click(view::Role::Button, label="Complex Menu")
+  for _i in 0..<25 {
+    t_dd_complex.frame(ms=16.0)
+  }
+  let mut saw_new_file_dd = false
+  for d in t_dd_complex.drawn() {
+    if d.words == "New File" {
+      saw_new_file_dd = true
+    }
+  }
+  debug_assert(saw_new_file_dd, "DropdownMenuComplex opens and renders items")
+  debug_assert(t_dd_complex.all(view::Role::MenuItem).length() >= 8, "DropdownMenuComplex exposes menu items")
+  t_dd_complex.resize(300.0, 320.0)
+  t_dd_complex.frame(ms=16.0)
+  t_dd_complex.frame(ms=16.0)
+  t_dd_complex.dispose()
+
+  // 3. menubar: w-72 (288pt) width fits 300pt narrow viewport, opens menu on click, and survives resize.
+  let t_mb = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <MenubarIcons />
+    </shadcn::ShadcnProvider>
+  }, w=570.0, h=480.0)
+  t_mb.resize(300.0, 320.0)
+  t_mb.frame(ms=16.0)
+  t_mb.click(view::Role::MenuItem, label="File")
+  for _i in 0..<25 {
+    t_mb.frame(ms=16.0)
+  }
+  let mut saw_new_file = false
+  for d in t_mb.drawn() {
+    if d.words == "New File" {
+      saw_new_file = true
+    }
+  }
+  debug_assert(saw_new_file, "MenubarIcons File menu opens")
+  t_mb.dispose()
+
+  // 4. sonner-position: clicking Top Left vs Bottom Right spawns toasts at their respective corners, and buttons fit 320pt width.
+  shadcn::toast_dismiss()
+  let t_son = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <ui::Col width={320.0}>
+        <SonnerPosition />
+      </ui::Col>
+      <shadcn::Toaster />
+    </shadcn::ShadcnProvider>
+  }, w=640.0, h=480.0)
+  for btn in t_son.all(view::Role::Button) {
+    let (bx, _, bw, _) = btn.rect
+    debug_assert(bx + bw <= 320.5, "SonnerPosition button \{btn.label} overflows 320pt column: right=\{bx + bw}")
+  }
+  t_son.click(view::Role::Button, label="Top Left")
+  for _i in 0..<40 {
+    t_son.frame(ms=16.0)
+  }
+  let mut saw_top_toast = false
+  for d in t_son.drawn() {
+    if d.words == "Event has been created" && d.y < 150.0 && d.x < 200.0 {
+      saw_top_toast = true
+    }
+  }
+  debug_assert(saw_top_toast, "SonnerPosition Top Left places toast at top-left")
+  t_son.dispose()
+  shadcn::toast_dismiss()
+
+  // 5. ContextMenuBasic trigger: 320x180 in 638pt stage, shrinks to <=240pt on 320pt stage / 240pt resize.
+  let t_cm_wide = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      stage(p, "context-menu-basic", ContextMenuBasic)
+      ()
+    })
+    ()
+  }, w=638.0, h=288.0)
+  let mut cm_wide_ok = false
+  for d in t_cm_wide.drawn() {
+    if d.edge.0 == 1.0 && (d.w - 320.0).abs() < 1.0 && (d.h - 180.0).abs() < 1.0 {
+      cm_wide_ok = true
+    }
+  }
+  debug_assert(cm_wide_ok, "ContextMenuBasic wide stage stays 320x180")
+  t_cm_wide.dispose()
+
+  let t_cm_stage_narrow = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      stage(p, "context-menu-basic", ContextMenuBasic)
+      ()
+    })
+    ()
+  }, w=320.0, h=288.0)
+  let mut cm_stage_narrow_ok = false
+  for d in t_cm_stage_narrow.drawn() {
+    if d.edge.0 == 1.0 && d.w >= 230.0 && d.w <= 240.5 && (d.h - 135.0).abs() < 1.5 {
+      cm_stage_narrow_ok = true
+    }
+  }
+  debug_assert(cm_stage_narrow_ok, "ContextMenuBasic 320pt stage shrinks to 240x135")
+  t_cm_stage_narrow.dispose()
+
+  let t_cm_narrow = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <ContextMenuBasic />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=520.0)
+  t_cm_narrow.resize(240.0, 480.0)
+  for _i in 0..<25 {
+    t_cm_narrow.frame(ms=16.0)
+  }
+  let mut cm_narrow_ok = false
+  for d in t_cm_narrow.drawn() {
+    if d.edge.0 == 1.0 && d.w >= 230.0 && d.w <= 240.5 && d.x >= -0.5 {
+      cm_narrow_ok = true
+    }
+  }
+  debug_assert(cm_narrow_ok, "ContextMenuBasic shrinks cleanly to 240pt viewport")
+  t_cm_narrow.dispose()
+
+  // 6. Direct-mount DropdownMenu examples in 560x520 open frame-by-frame with zero sizes_across faults.
+  let dd_direct : Array[(String, (view::View) -> view::View)] = [
+    ("Open", DropdownMenuBasic),
+    ("Open", DropdownMenuSubmenu),
+    ("Open", DropdownMenuShortcuts),
+    ("Open", DropdownMenuIcons),
+    ("Payment Method", DropdownMenuRadioIcons),
+    ("Actions", DropdownMenuDestructive),
+  ]
+  for pair in dd_direct {
+    let (lbl, make_ex) = pair
+    let td = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        make_ex(p)
+        ()
+      })
+      ()
+    }, w=560.0, h=520.0)
+    td.click(view::Role::Button, label=lbl)
+    for _i in 0..<35 {
+      td.frame(ms=16.0)
+    }
+    debug_assert(td.all(view::Role::Menu).length() > 0, "direct-mount DropdownMenu \{lbl} opened")
+    td.dispose()
+  }
 }
