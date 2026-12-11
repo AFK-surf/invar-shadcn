@@ -1,0 +1,97 @@
+import "signals"
+import "ui"
+import "view"
+
+/// The drawn icons (a node with shapes), in the order drawn.
+fn icons(t : ui::Tester) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if !d.shapes.is_empty() {
+      out.push(d)
+    }
+  }
+  out
+}
+
+test "an_icon_is_24_across_in_the_foreground_stroked_2_of_24_as_lucide_react_draws_it" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { ArrowUp(root) })
+  t.frame()
+  let d = icons(t)[0]
+  debug_assert(d.w == 24.0 && d.h == 24.0, "24 across: \{d.w}x\{d.h}")
+  debug_assert(d.tint == ui::tree_theme().fg, "the theme's foreground where nothing says a colour")
+  debug_assert(d.shapes[0].width == 2.0, "stroked 2 of 24: \{d.shapes[0].width}")
+  t.dispose()
+}
+
+test "an_icon_takes_its_size_and_colour_from_what_holds_it_its_own_first" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(b : view::View) -> Unit {
+      provide_size(b, fn() -> Double { 16.0 })
+      provide_ink(b, fn() -> Int64 { 0xFF112233L })
+      ArrowUp(b)
+      ArrowUp(b, size=20.0, color=0xFF445566L)
+    })
+  })
+  t.frame()
+  let i = icons(t)
+  debug_assert(i[0].w == 16.0 && i[0].tint == 0xFF112233L, "what holds it says: \{i[0].w}")
+  debug_assert(i[0].shapes[0].width == 2.0 * 16.0 / 24.0, "the stroke scales with it")
+  debug_assert(i[1].w == 20.0 && i[1].tint == 0xFF445566L, "its own first: \{i[1].w}")
+  t.dispose()
+}
+
+test "an_icon_s_stroke_said_absolute_is_that_many_points" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    ArrowUp(root, size=48.0, stroke_width=1.5)
+    ArrowUp(root, size=48.0, stroke_width=1.5, absolute_stroke_width=true)
+  })
+  t.frame()
+  let i = icons(t)
+  debug_assert(i[0].shapes[0].width == 3.0 && i[1].shapes[0].width == 1.5, "scaled 3, absolute 1.5: \{i[0].shapes[0].width} \{i[1].shapes[0].width}")
+  t.dispose()
+}
+
+test "an_icon_s_node_is_given_to_ref_view_as_it_is_made_and_it_is_read_out_as_nothing" {
+  let got : signals::Ref[Option[view::NodeId]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { ArrowUp(root, ref_view=fn(v : view::View) -> Unit { got.v = Some(v.id()) }) })
+  t.frame()
+  debug_assert(got.v == Some(icons(t)[0].id), "its node")
+  debug_assert(t.semantics().length() <= 1, "nothing read out of it")
+  t.dispose()
+}
+
+test "every_name_lucide_react_exports_draws_its_icon" {
+  // `ArrowUpIcon` and an icon's former name are the same icon; a name Pion keeps (`Map`) is drawn by its `...Icon`.
+  debug_assert(paths_by_name("arrow-up") == arrow_up_paths(), "by its kebab name")
+  debug_assert(paths_by_name("alert-circle") == circle_alert_paths(), "by a name it had before")
+  debug_assert(paths_by_name("no-such-icon").is_empty(), "none for a name it has not")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    ArrowUp(root)
+    ArrowUp(root, size=24.0)
+    AlertCircle(root)
+    CircleAlert(root)
+    MapIcon(root)
+  })
+  t.frame()
+  let i = icons(t)
+  debug_assert(i.length() == 5, "five drawn")
+  debug_assert(i[0].shapes[0].outlines == i[1].shapes[0].outlines, "ArrowUp sized as by default")
+  debug_assert(i[2].shapes[0].outlines == i[3].shapes[0].outlines, "AlertCircle is CircleAlert")
+  t.dispose()
+}
+
+test "a_part_watching_is_told_each_icon_made_under_it" {
+  let told : signals::Ref[Array[view::NodeId]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(b : view::View) -> Unit {
+      watch(b, fn(v : view::View) -> Unit { told.v.push(v.id()) })
+      ArrowUp(b)
+      b.box(fn(inner : view::View) -> Unit { CircleAlert(inner) })
+    })
+    ArrowUp(root)
+  })
+  t.frame()
+  let i = icons(t)
+  debug_assert(told.v.length() == 2 && told.v[0] == i[0].id && told.v[1] == i[1].id, "the two under it, not the one outside: \{told.v.length()}")
+  t.dispose()
+}

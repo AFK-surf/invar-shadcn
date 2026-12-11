@@ -8,6 +8,7 @@
 // `shadcn_parts::pressable`): hovered it eases to the muted colour (`duration-100`), and the keyboard's focus shows
 // the ring.
 
+import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
@@ -146,10 +147,10 @@ pub fn item_node(
   }
 }
 
-/// The item's media: an icon (`Icon`, `size-4`), an image from `src` (`Image`: a square `size-10` / `8` / `6` by the
+/// The item's media: an icon (`Icon`: one given no size `size-4`), an image from `src` (`Image`: a square `size-10` / `8` / `6` by the
 /// item's size, `rounded-sm`, covered), or what `content` makes; a half step down at the top where the item holds a
 /// description.
-pub fn item_media_node(parent : view::View, content : (view::View) -> Unit, variant~ : ItemMediaVariant = ItemMediaVariant::Default, icon? : String, src~ : () -> String = fn() -> String { "" }, icon_size? : Double, loc~ : String = "") -> view::View {
+pub fn item_media_node(parent : view::View, content : (view::View) -> Unit, variant~ : ItemMediaVariant = ItemMediaVariant::Default, src~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(slot : view::View) -> Unit {
     let info = item_ctx.untracked(slot)
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(slot) }
@@ -188,17 +189,8 @@ pub fn item_media_node(parent : view::View, content : (view::View) -> Unit, vari
           .image_fades(false)
         })
       }
-      match icon {
-        Some(name) => {
-          let side = match icon_size {
-            Some(s) => s
-            None => shadcn_tokens::tokens_now(m).scale.surfaces.item.icon
-          }
-          icon_node(m, name, side, shadcn_parts::text_ink(m))
-          ()
-        }
-        None => ()
-      }
+      // (an icon given no size: `[&_svg:not([class*='size-'])]:size-4`)
+      lucide::provide_size(m, fn() -> Double { t().scale.surfaces.item.icon })
       content(m)
     })
   })
@@ -346,12 +338,10 @@ pub fn Item(
   )
 }
 
-/// `<ItemMedia variant={.Icon} icon="inbox" />`, `<ItemMedia variant={.Image} src="…" />`.
+/// `<ItemMedia variant={.Icon}><lucide::Inbox /></ItemMedia>`, `<ItemMedia variant={.Image} src="…" />`.
 pub fn ItemMedia(
   parent : view::View,
   variant~ : ItemMediaVariant = .Default,
-  icon? : String,
-  icon_size? : Double,
   into src~ : view::Live[String] = .Is(""),
   src_by? : () -> String,
   children? : (view::View) -> Unit,
@@ -361,9 +351,7 @@ pub fn ItemMedia(
     parent,
     children_of(children),
     variant=variant,
-    icon?=icon,
     src=shadcn_parts::live_getter(src, src_by),
-    icon_size?=icon_size,
     loc=loc,
   )
 }

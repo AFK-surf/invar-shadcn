@@ -2,10 +2,12 @@
 // type looks and their measure, Lucide icons, the focus ring, the press nudge, overlay presence and the layer
 // floating surfaces are hosted in, and the one craft gate every test calls. What one package alone needs stays there.
 
+import "lucide"
 import "motion"
 import "paint"
 import "shadcn_tokens"
 import "signals"
+import "text"
 import "ui"
 import "view"
 
@@ -65,25 +67,6 @@ pub fn text_w(s : String, step : shadcn_tokens::TextStep, weight~ : Int = 400) -
   if s.length() == 0 { 0.0 } else { ui::measure_text_width(s, step.size, weight=weight) }
 }
 
-/// A Lucide icon `size` points across, stroked as Lucide is (2 of its 24 units, round caps and joins): its name as
-/// Lucide has it (`"chevron-down"`, see `lucide_names()`; Lucide's other names too). Drawn in `ink`, else in the words'
-/// colour where it is (`text_ink`: CSS's `currentColor`). Takes no pointer.
-pub fn lucide(parent : view::View, name : String, size : Double, ink? : () -> Int64, loc~ : String = "") -> view::View {
-  let ink = match ink {
-    Some(f) => f
-    None => text_ink(parent)
-  }
-  parent.box(loc=loc, fn(node : view::View) -> Unit {
-    node
-    .width(Some(size))
-    .height(Some(size))
-    .shrink(0.0)
-    .points(false)
-    .shapes(lucide_shapes(name, size, 0x01010100L))
-    .tint(ink, loc=loc)
-  })
-}
-
 fn no_ink() -> Option[() -> Int64] {
   None
 }
@@ -104,6 +87,8 @@ let text_ink_ctx : ui::Context[Option[() -> Int64]] = ui::Context::new(no_ink, s
 /// `text_ink` gives an icon, a spinner or a key made in it.
 pub fn provide_text_ink(v : view::View, ink : () -> Int64) -> Unit {
   text_ink_ctx.provide_is(v, Some(ink))
+  // (and a Lucide icon's `currentColor`)
+  lucide::provide_ink(v, ink)
 }
 
 /// The words' colour where `v` is (`currentColor`): the nearest part's above it (`provide_text_ink`), else the theme's
@@ -115,6 +100,72 @@ pub fn text_ink(v : view::View) -> () -> Int64 {
   }
 }
 
+/// The type a part sets its words in (CSS's inherited `font-size`, `line-height`, `font-weight`, `text-decoration`): its
+/// step and weight, and whether they are underlined now (a link's `hover:underline`).
+pub struct TextStyle {
+  step : () -> shadcn_tokens::TextStep
+  weight : Int
+  underline : Option[() -> Bool]
+}
+
+fn no_style() -> Option[TextStyle] {
+  None
+}
+
+fn same_style(a : Option[TextStyle], b : Option[TextStyle]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) =>
+    physical_equal(x.step, y.step) &&
+    x.weight == y.weight &&
+    (match (x.underline, y.underline) {
+      (Some(f), Some(g)) => physical_equal(f, g)
+      (None, None) => true
+      _ => false
+    })
+    (None, None) => true
+    _ => false
+  }
+}
+
+let text_style_ctx : ui::Context[Option[TextStyle]] = ui::Context::new(no_style, same=same_style)
+
+/// `v` and all it holds set their words in `step` at `weight` (a Button's `text-sm font-medium`), underlined while
+/// `underline` says so (a link variant's `hover:underline`): what a `Span` made in it takes, as text in an HTML element
+/// takes the element's type and decoration.
+pub fn provide_text_style(v : view::View, step : () -> shadcn_tokens::TextStep, weight : Int, underline? : () -> Bool) -> Unit {
+  text_style_ctx.provide_is(v, Some(TextStyle::{ step, weight, underline }))
+}
+
+/// `<Span text="Generating" />`: words as the part they are in sets its own (its type: `provide_text_style`; its colour:
+/// `provide_text_ink`), on one line (a Button's `whitespace-nowrap`); outside any part, the page's (`text-sm`, regular,
+/// the foreground), wrapping as a block of text: the text a shadcn example writes among a part's children
+/// (`<Button><Spinner data-icon="inline-start" />Generating</Button>`), in the order written.
+pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  let words_of = live_getter(text, text_by)
+  let style = text_style_ctx.untracked(parent)
+  let (step, weight, underline) = match style {
+    Some(st) => (st.step, st.weight, st.underline)
+    None => (fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).text_sm }, 400, None)
+  }
+  // (in a part, its words keep to one line, as a Button's do; on their own, a block of text: wrapping to what holds it)
+  let in_part = style is Some(_)
+  parent.box(loc=loc, fn(w : view::View) -> Unit {
+    let look = text_look(signals::untracked(step), weight=weight, wrap=!in_part)
+    match underline {
+      // (the words' own decoration, as a Button's label: where it sits is the text's)
+      Some(u) => w.words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(words_of()), underline: u() }] }, look~)
+      None => w.words(words_of, look~)
+    }
+    w.ink(text_ink(parent))
+    if in_part {
+      w.shrink(0.0)
+    } else {
+      w.min_width(Some(0.0))
+    }
+  })
+}
+
+// @facade
 /// Which side of a part's words an icon of its own is on (shadcn's `data-icon="inline-start"` / `"inline-end"`).
 #derive(Eq)
 pub enum IconSide {
@@ -313,23 +364,15 @@ pub fn hairline(parent : view::View, ink : () -> Int64, width : () -> Double) ->
   })
 }
 
-/// `<Icon name="search" />`: a Lucide icon (any of `lucide_names()`, or Lucide's other names for them), `size` points
-/// across (16: `size-4`), in `ink` or the words' colour where it is (`currentColor`); `side`: it is the icon at that
-/// side of the words of the part it is in (`data-icon="inline-start"` / `"inline-end"`), which tightens that part's
-/// padding there.
-pub fn Icon(parent : view::View, name~ : String, size~ : Double = 16.0, ink? : Int64, ink_by? : () -> Int64, side? : IconSide, loc~ : String = "") -> view::View {
-  let paint = match ink_by {
-    Some(f) => Some(f)
-    None =>
-    match ink {
-      Some(k) => Some(fn() -> Int64 { k })
-      None => None
-    }
-  }
-  let v = lucide(parent, name, size, ink?=paint, loc=loc)
-  match side {
-    Some(s) => inline_icon(v, s)
-    None => ()
-  }
-  v
+// @facade
+/// `ref_view={inline_start}` on an icon (`<lucide::GitBranch ref_view={shadcn::inline_start} />`): it is the icon at the
+/// start of the words of the part it is in (`data-icon="inline-start"`), which tightens that part's padding there.
+pub fn inline_start(v : view::View) -> Unit {
+  inline_icon(v, IconSide::Start)
+}
+
+// @facade
+/// `ref_view={inline_end}` on an icon: it is the icon at the end of the part's words (`data-icon="inline-end"`).
+pub fn inline_end(v : view::View) -> Unit {
+  inline_icon(v, IconSide::End)
 }

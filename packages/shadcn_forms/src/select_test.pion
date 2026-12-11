@@ -1,4 +1,5 @@
 import "headless_core"
+import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
@@ -413,5 +414,35 @@ test "select_items_come_and_go_and_keep_their_order" {
   shadcn_parts::run_ms(t, 100.0)
   debug_assert(shadcn_parts::words_node(t, "Banana").is_some(), "back: its words again")
   shadcn_parts::assert_craft(t, "items come and go")
+  t.dispose()
+}
+
+test "an_icon_in_a_select_trigger_is_size_4" {
+  // `<SelectTrigger><GlobeIcon /><SelectValue /></SelectTrigger>`: `[&_svg:not([class*='size-'])]:size-4`, as its own
+  // chevron, not Lucide's own 24.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0}>
+        <Select label="Where">
+          <SelectTrigger>
+            <lucide::Globe />
+            <SelectValue placeholder="Region" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="eu" text="Europe" />
+          </SelectContent>
+        </Select>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  let want = shadcn_tokens::ShadcnTokens::new().scale.forms.select.icon
+  let icons : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if !d.shapes.is_empty() {
+      icons.push(d)
+    }
+  }
+  debug_assert(icons.length() == 2 && icons[0].w == want && icons[1].w == want, "the globe and the chevron size-4")
   t.dispose()
 }

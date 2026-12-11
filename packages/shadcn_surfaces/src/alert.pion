@@ -5,6 +5,7 @@
 // (`pr-18`). Destructive: the destructive ink, its description at 90 %. Words with links in them are given
 // as pieces (`text_piece` / `link_piece`, never read out of plain text): underlined, each a link of its own.
 
+import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
@@ -43,16 +44,20 @@ fn alert_ink(v : view::View) -> Int64 {
   }
 }
 
-/// An alert in `parent`, its parts made by `content`; `icon` a Lucide icon in a column before them.
-pub fn alert_node(parent : view::View, content : (view::View) -> Unit, variant~ : () -> AlertVariant = fn() -> AlertVariant { AlertVariant::Default }, icon? : String, loc~ : String = "") -> view::View {
+/// An alert in `parent`, its parts made by `content`; an icon among them (a Lucide icon made right in it, shadcn's
+/// `has-[>svg]`) stands in a column before the others, `size-4` and the alert's ink unless it says its own.
+pub fn alert_node(parent : view::View, content : (view::View) -> Unit, variant~ : () -> AlertVariant = fn() -> AlertVariant { AlertVariant::Default }, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(a : view::View) -> Unit {
     let actions = shadcn_parts::holds(a, slot_alert_action)
     let parts = signals::signal(0)
+    // How many icons are made right among its parts (`has-[>svg]`), told as they are made, let go with them.
+    let icons = signals::signal(0)
+    let has_icon = fn() -> Bool { icons.get() > 0 }
     alert_ctx.provide_is(a, AlertInfo::{ variant, parts })
     // With an icon the alert is a grid of two rows at least (the icon spans both): one part alone leaves the second
     // row empty, its `gap-0.5` still kept below it.
     let lone = fn() -> Double {
-      if icon is Some(_) && parts.get() < 2 { shadcn_tokens::scale(a).surfaces.alert.gap } else { 0.0 }
+      if has_icon() && parts.get() < 2 { shadcn_tokens::scale(a).surfaces.alert.gap } else { 0.0 }
     }
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(a) }
     let m = shadcn_tokens::tokens_now(a).scale.surfaces.alert
@@ -74,16 +79,36 @@ pub fn alert_node(parent : view::View, content : (view::View) -> Unit, variant~ 
     .ground(fn() -> Int64 { t().palette.card })
     .ink(ink)
     a.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Alert)) })
-    match icon {
-      Some(name) => {
-        let i = icon_node(a, name, m.icon, ink)
-        i.offset(fn() -> (Double, Double) { (0.0, t().scale.surfaces.alert.icon_dy) })
-        ()
-      }
-      None => ()
-    }
     a.box(fn(col : view::View) -> Unit {
-      col.grow(1.0).shrink(1.0).basis(Some(0.0)).min_width(Some(0.0)).gap(fn() -> Double { t().scale.surfaces.alert.gap })
+      // An icon made right among the parts: the grid's first column (`grid-cols-[calc(var(--spacing)*4)_1fr]`, the
+      // icon spanning the rows, `translate-y-0.5`), the parts in the second, `gap-x-2.5` between.
+      lucide::provide_size(col, fn() -> Double { m.icon })
+      lucide::watch(col, fn(i : view::View) -> Unit {
+        let right_in = match i.parent() {
+          Some(p) => p.id() == col.id()
+          None => false
+        }
+        if right_in {
+          icons.set(icons.untracked() + 1)
+          i.owns(fn() -> Unit { icons.set(icons.untracked() - 1) })
+          i
+          .over(true)
+          .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+            let s = t().scale.surfaces.alert
+            (Some(-(s.icon + s.icon_gap)), Some(s.icon_dy), None, None)
+          })
+        }
+      })
+      col
+      .grow(1.0)
+      .shrink(1.0)
+      .basis(Some(0.0))
+      .min_width(Some(0.0))
+      .gap(fn() -> Double { t().scale.surfaces.alert.gap })
+      .margin(fn() -> (Double, Double, Double, Double) {
+        let s = t().scale.surfaces.alert
+        (if has_icon() { s.icon + s.icon_gap } else { 0.0 }, 0.0, 0.0, 0.0)
+      })
       content(col)
     })
   })
@@ -159,8 +184,8 @@ pub fn alert_action_node(parent : view::View, content : (view::View) -> Unit, lo
   })
 }
 
-/// `<Alert icon="circle-alert">…</Alert>`, `<Alert variant={.Destructive}>…</Alert>`.
-pub fn Alert(parent : view::View, variant~ : AlertVariant = .Default, variant_by? : () -> AlertVariant, icon? : String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+/// `<Alert><lucide::CircleAlert /><AlertTitle text="Heads up!" />…</Alert>`, `<Alert variant={.Destructive}>…</Alert>`.
+pub fn Alert(parent : view::View, variant~ : AlertVariant = .Default, variant_by? : () -> AlertVariant, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
   alert_node(
     parent,
     children_of(children),
@@ -168,7 +193,6 @@ pub fn Alert(parent : view::View, variant~ : AlertVariant = .Default, variant_by
       Some(f) => f
       None => fn() -> AlertVariant { variant }
     },
-    icon?=icon,
     loc=loc,
   )
 }

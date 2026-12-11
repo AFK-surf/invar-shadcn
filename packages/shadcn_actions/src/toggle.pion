@@ -7,6 +7,7 @@
 // (toggle_group.pion), which sits in a seam when its group has no spacing (seam.pion).
 
 import "headless"
+import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
@@ -59,18 +60,16 @@ pub fn toggle_paint(t : shadcn_tokens::ShadcnTokens, variant : ToggleVariant, on
   TogglePaint::{ ground: if on || hovered { p.muted } else { 0L }, edge, ink: if hovered { p.foreground } else { round } }
 }
 
-/// What a toggle shows: `icon` (a Lucide icon), then `text` (its words), then what `content` makes. `icon_start`: the
-/// icon is the words' inline-start icon (`data-icon="inline-start"`: the padding on that side the tighter one).
+/// What a toggle shows: what `content` makes, all it holds in the order made (an icon, given no size the size's; words
+/// in a `Span`, in its type; an icon that says it is at the start of its words tightening that side), else `text`.
 pub struct ToggleShows {
-  icon : Option[String]
-  icon_start : Bool
   text : () -> String
   content : Option[(view::View) -> Unit]
 }
 
 /// What a toggle shows: see `ToggleShows`.
-pub fn toggle_shows(icon? : String, icon_start~ : Bool = false, text~ : () -> String = fn() -> String { "" }, content? : (view::View) -> Unit) -> ToggleShows {
-  ToggleShows::{ icon, icon_start, text, content }
+pub fn toggle_shows(text~ : () -> String = fn() -> String { "" }, content? : (view::View) -> Unit) -> ToggleShows {
+  ToggleShows::{ text, content }
 }
 
 /// The look of a toggle node `v` read by `tg`: `variant` and `size` (followed), `invalid`; `seat_in`: it takes a seat in
@@ -170,24 +169,18 @@ pub fn toggle_look(
       ring(v)
     }
   }
-  match shows.icon {
-    Some(name) => {
-      let i = shadcn_parts::lucide(v, name, signals::untracked(fn() -> Double { m().icon }), ink=ink)
-      if shows.icon_start {
-        shadcn_parts::inline_icon(i, shadcn_parts::IconSide::Start)
-      }
-    }
-    None => ()
-  }
-  v.show(fn() -> Bool { (shows.text)() != "" }, fn(host : view::View) -> Unit {
-    let step = signals::untracked(fn() -> shadcn_tokens::TextStep { m().text })
-    host.box(fn(w : view::View) -> Unit {
-      w.words(shows.text, look=shadcn_parts::text_look(step, weight=shadcn_parts::tokens_weight(w))).ink(ink).shrink(0.0)
-    })
-  })
+  // Its type and its icons' size for what its children make (`Span`, an icon given no size: `[&_svg]:size-4`).
+  shadcn_parts::provide_text_style(v, fn() -> shadcn_tokens::TextStep { m().text }, shadcn_parts::tokens_weight(v))
+  lucide::provide_size(v, fn() -> Double { m().icon })
   match shows.content {
     Some(make) => make(v)
-    None => ()
+    None =>
+    v.show(fn() -> Bool { (shows.text)() != "" }, fn(host : view::View) -> Unit {
+      let step = signals::untracked(fn() -> shadcn_tokens::TextStep { m().text })
+      host.box(fn(w : view::View) -> Unit {
+        w.words(shows.text, look=shadcn_parts::text_look(step, weight=shadcn_parts::tokens_weight(w))).ink(ink).shrink(0.0)
+      })
+    })
   }
 }
 
@@ -229,16 +222,15 @@ pub fn toggle_node(
   node
 }
 
-/// `<Toggle label="Toggle bold" icon="bold" default_pressed />`, with words `<Toggle icon="bookmark" icon_start
-/// text="Bookmark" variant={.Outline} />`, or anything in it as children; controlled by `pressed` / `pressed_by`.
+/// `<Toggle label="Toggle bold" default_pressed><lucide::Bold /></Toggle>`, with words `<Toggle variant={.Outline}>
+/// <lucide::Bookmark ref_view={shadcn::inline_start} /><Span text="Bookmark" /></Toggle>` (`text` the shorthand for
+/// words alone); controlled by `pressed` / `pressed_by`.
 pub fn Toggle(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
   label_by? : () -> String,
   into text~ : view::Live[String] = .Is(""),
   text_by? : () -> String,
-  icon? : String,
-  icon_start~ : Bool = false,
   pressed? : Bool,
   pressed_by? : () -> Bool,
   default_pressed~ : Bool = false,
@@ -266,7 +258,7 @@ pub fn Toggle(
       own.set(b)
       on_pressed_change(b)
     },
-    toggle_shows(icon?=icon, icon_start~, text=shadcn_parts::live_getter(text, text_by), content?=children),
+    toggle_shows(text=shadcn_parts::live_getter(text, text_by), content?=children),
     variant=match variant_by {
       Some(f) => f
       None => fn() -> ToggleVariant { variant }
