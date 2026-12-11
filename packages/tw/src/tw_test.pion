@@ -1,0 +1,50 @@
+// The words and how a list of them merges: in the order written, each field the later word's, a shorthand's sides
+// each a field of their own.
+
+test "a_shorthand_and_a_side_merge_in_the_order_written" {
+  // `px-8 pl-2`: left 2, right 8; `pl-2 px-8`: both 8.
+  let a = merged([px(8.0), pl(2.0)])
+  debug_assert(a.pad_left == Some(8.0) && a.pad_right == Some(32.0), "px then pl: left 8, right 32")
+  let b = merged([pl(2.0), px(8.0)])
+  debug_assert(b.pad_left == Some(32.0) && b.pad_right == Some(32.0), "pl then px: both 32")
+  // The sides not said stay the part's own.
+  debug_assert(a.padding_over((1.0, 2.0, 3.0, 4.0)) == (8.0, 2.0, 32.0, 4.0), "top and bottom the part's")
+}
+
+test "the_later_word_wins_a_field_and_leaves_the_others" {
+  let s = merged([w(24.0), h(4.0), w_px(150.0), rounded_full])
+  debug_assert(s.width == Some(Len::Pt(150.0)) && s.height == Some(Len::Pt(16.0)), "w-[150px] after w-24; h-4 kept")
+  debug_assert(s.radius == Some(Corner::Full), "rounded-full")
+  debug_assert(s.fields() == [Field::Width, Field::Height, Field::Radius], "the fields it sets: \{s.fields().length()}")
+  // `size-10`: both ways; `flex-1`: grow, shrink, basis.
+  let z = merged([size(10.0)])
+  debug_assert(z.width == Some(Len::Pt(40.0)) && z.height == Some(Len::Pt(40.0)), "size-10")
+  let f = merged([shrink_0, flex_1])
+  debug_assert(f.grow == Some(1.0) && f.shrink == Some(1.0) && f.basis == Some(0.0), "flex-1 after shrink-0")
+}
+
+test "dark_colours_merge_and_apply_only_where_it_is_dark" {
+  let s = merged([bg(amber_50), dark([bg(amber_950)]), text(amber_900), dark([text(amber_50)])])
+  debug_assert(s.at(false).ground == Some(Paint::Rgba(amber_50)) && s.at(false).ink == Some(Paint::Rgba(amber_900)), "light")
+  debug_assert(s.at(true).ground == Some(Paint::Rgba(amber_950)) && s.at(true).ink == Some(Paint::Rgba(amber_50)), "dark: both dark words kept")
+  debug_assert(s.dark_fields() == [Field::Ground, Field::Ink], "the dark fields")
+  debug_assert(s.follows_theme(), "a dark colour follows the theme")
+  debug_assert(!merged([bg(amber_50)]).follows_theme(), "a palette colour alone does not")
+  debug_assert(merged([text_muted_foreground]).follows_theme(), "a theme colour does")
+}
+
+test "type_words_set_the_line_as_tailwind_does" {
+  // `text-xs`: 12 on 16; `leading-none` over it, whichever is written first.
+  let a = merged([text_xs])
+  debug_assert(a.line_of(12.0, 99.0) == 16.0, "text-xs: its own line \{a.line_of(12.0, 99.0)}")
+  let b = merged([leading_none, text_xs])
+  debug_assert(b.line_of(12.0, 99.0) == 12.0, "leading-none before text-xs still wins")
+  debug_assert(merged([]).line_of(14.0, 20.0) == 20.0, "none said: the part's own")
+  debug_assert(merged([font_medium]).weight == Some(500) && merged([tabular_nums]).tabular == Some(true), "weight, figures")
+}
+
+test "the_theme_values_are_tailwinds" {
+  debug_assert(spacing == 4.0 && container_md == 448.0 && text_xs_size == 12.0, "spacing, max-w-md, text-xs")
+  // `--color-amber-50: oklch(98.7% 0.022 95.277)`, as Chrome draws it.
+  debug_assert(amber_50 == 0xFFFBEBFFL, "amber-50: \{amber_50}")
+}

@@ -1,0 +1,176 @@
+// Skeletons sized and shaped by `cls`, as shadcn's examples write them (skeleton-avatar, skeleton-card, skeleton-form,
+// skeleton-table, skeleton-text), at two widths, light and dark; the opacity said fading it with its pulse; the props it
+// had before `cls` drawn by the same recipe.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+/// skeleton-avatar: `flex w-fit items-center gap-4`, a `size-10 shrink-0 rounded-full` and two bars.
+fn skeleton_avatar(p : view::View) -> Unit {
+  <ui::Row in={p} gap={16.0} align={.Middle}>
+    <Skeleton cls={[tw::size(10.0), tw::shrink_0, tw::rounded_full]} />
+    <ui::Col gap={8.0}>
+      <Skeleton cls={[tw::h(4.0), tw::w_px(150.0)]} />
+      <Skeleton cls={[tw::h(4.0), tw::w_px(100.0)]} />
+    </ui::Col>
+  </ui::Row>
+}
+
+/// skeleton-card's content: `h-4 w-2/3`, `h-4 w-1/2`, `aspect-video w-full`.
+fn skeleton_card(p : view::View) -> Unit {
+  <ui::Col in={p} gap={8.0}>
+    <Skeleton cls={[tw::h(4.0), tw::w_pct(2.0 / 3.0)]} />
+    <Skeleton cls={[tw::h(4.0), tw::w_pct(0.5)]} />
+    <Skeleton cls={[tw::aspect_video, tw::w_full]} />
+  </ui::Col>
+}
+
+/// One row of skeleton-table: `flex gap-4`, `h-4 flex-1`, `h-4 w-24`, `h-4 w-20`.
+fn skeleton_table_row(p : view::View) -> Unit {
+  <ui::Row in={p} gap={16.0}>
+    <Skeleton cls={[tw::h(4.0), tw::flex_1]} />
+    <Skeleton cls={[tw::h(4.0), tw::w(24.0)]} />
+    <Skeleton cls={[tw::h(4.0), tw::w(20.0)]} />
+  </ui::Row>
+}
+
+fn page(mode : () -> shadcn_tokens::ShadcnMode, width : Double) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} mode_by=>{ mode() } ground>
+      <ui::Col pad={24.0} gap={24.0} width={width} ref_view={fn(c : view::View) {
+        skeleton_avatar(c)
+        skeleton_card(c)
+        skeleton_table_row(c)
+      }} />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0)
+}
+
+test "skeletons_take_their_size_and_shape_from_cls_at_two_widths" {
+  for width in [432.0, 300.0] {
+    let mode = signals::signal(shadcn_tokens::ShadcnMode::Light)
+    let t = page(fn() { mode.get() }, width)
+    t.frame()
+    let inner = width - 48.0
+    let p = shadcn_tokens::ShadcnTokens::new().palette
+    let b = all_grounded(t, p.muted)
+    debug_assert(b.length() == 9, "nine blocks: \{b.length()}\n\{shadcn_parts::dump(t)}")
+    // skeleton-avatar
+    debug_assert(b[0].w == 40.0 && b[0].h == 40.0 && b[0].radius >= 20.0, "size-10 rounded-full: \{b[0].w}x\{b[0].h} r\{b[0].radius}")
+    debug_assert(b[1].w == 150.0 && b[1].h == 16.0 && b[1].radius == 8.0, "h-4 w-[150px], rounded-md its own")
+    debug_assert(b[2].w == 100.0, "w-[100px]")
+    // skeleton-card: shares of the column, the video's height by its width.
+    debug_assert((b[3].w - inner * 2.0 / 3.0).abs() < 0.01 && b[4].w == inner * 0.5, "w-2/3, w-1/2 of \{inner}: \{b[3].w}, \{b[4].w}")
+    debug_assert(b[5].w == inner && (b[5].h - inner * 9.0 / 16.0).abs() < 0.01, "aspect-video w-full: \{b[5].w}x\{b[5].h}")
+    // skeleton-table: flex-1 takes what the fixed ones leave.
+    debug_assert(b[7].w == 96.0 && b[8].w == 80.0, "w-24, w-20")
+    let rest = inner - 96.0 - 80.0 - 32.0
+    debug_assert(b[6].w == rest, "flex-1: \{b[6].w} of \{rest}")
+    shadcn_parts::assert_craft(t, "skeleton examples at \{width}")
+    // Dark while it runs: the muted ground follows.
+    mode.set(shadcn_tokens::ShadcnMode::Dark)
+    t.frame()
+    let dk = shadcn_tokens::ShadcnTokens::new(mode=shadcn_tokens::ShadcnMode::Dark).palette
+    debug_assert(all_grounded(t, dk.muted).length() == 9, "dark: muted, followed")
+    shadcn_parts::assert_craft(t, "skeleton examples at \{width} dark")
+    t.dispose()
+  }
+}
+
+test "a_skeletons_props_and_cls_draw_the_same" {
+  // The props it had before `cls` are the same words: one recipe, the same boxes.
+  let draw = fn(by_cls : Bool) -> Array[(Double, Double, Double)] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} ground>
+        <ui::Col pad={24.0} gap={8.0} width={300.0} ref_view={fn(c : view::View) {
+          if by_cls {
+            Skeleton(c, cls=[tw::size(10.0), tw::rounded_full])
+            Skeleton(c, cls=[tw::h(4.0), tw::w_px(150.0)])
+            Skeleton(c, cls=[tw::h(4.0), tw::w_pct(0.5)])
+            Skeleton(c, cls=[tw::w_full, { ..tw::none, aspect: Some(2.0) }])
+          } else {
+            Skeleton(c, width=40.0, height=40.0, round=true)
+            Skeleton(c, width=150.0, height=16.0)
+            Skeleton(c, share=0.5, height=16.0)
+            Skeleton(c, full=true, aspect=2.0)
+          }
+          ()
+        }} />
+      </shadcn_tokens::ShadcnProvider>
+    })
+    t.frame()
+    let out : Array[(Double, Double, Double)] = []
+    for d in all_grounded(t, shadcn_tokens::ShadcnTokens::new().palette.muted) {
+      out.push((d.w, d.h, d.radius))
+    }
+    t.dispose()
+    out
+  }
+  let a = draw(true)
+  let b = draw(false)
+  let say = fn(xs : Array[(Double, Double, Double)]) -> String {
+    let mut o = ""
+    for x in xs {
+      o = o + "\{x.0}x\{x.1} r\{x.2}; "
+    }
+    o
+  }
+  debug_assert(a.length() == 4 && a == b, "the same boxes and radii: \{say(a)} vs \{say(b)}")
+}
+
+test "a_skeleton_said_half_opaque_still_pulses" {
+  // `opacity-50` on a skeleton: its pulse fades it from there (1 x 0.5 down to 0.5 x 0.5 and back), never a jump.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={300.0}>
+        <Skeleton cls={[tw::h(4.0), tw::w_px(150.0), tw::opacity(50.0)]} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let mut low = 1.0
+  let mut high = 0.0
+  let mut last = group_alpha_of(all_grounded(t, p.muted)[0])
+  for _i in 0..<125 {
+    t.frame(ms=16.0)
+    let a = group_alpha_of(all_grounded(t, p.muted)[0])
+    debug_assert((a - last).abs() < 0.03, "no single-frame jump: \{last} to \{a}")
+    low = if a < low { a } else { low }
+    high = if a > high { a } else { high }
+    last = a
+  }
+  debug_assert(high <= 0.5 && high > 0.49, "at most half: \{high}")
+  debug_assert(low < 0.26 && low >= 0.25, "pulsing down to a quarter: \{low}")
+  t.dispose()
+}
+
+test "a_field_a_skeleton_does_not_read_is_a_fault_and_a_dark_size_too" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    Skeleton(root, cls=[tw::h(4.0), tw::text(tw::amber_900), tw::dark([tw::w(10.0)])])
+    ()
+  })
+  t.frame()
+  let f = shadcn_parts::take_trigger_faults()
+  debug_assert(f.length() == 2 && f[0].contains("Skeleton takes no text colour") && f[1].contains("no dark width"), "faults: \{f.join("; ")}")
+  t.dispose()
+}
+
+test "a_skeletons_cls_wins_a_field_its_old_props_also_say" {
+  // While callers move to `cls`, a prop and a word of the same field: the word.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={300.0}>
+        <Skeleton width={150.0} height={16.0} cls={[tw::w(10.0)]} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  let b = all_grounded(t, shadcn_tokens::ShadcnTokens::new().palette.muted)
+  debug_assert(b.length() == 1 && b[0].w == 40.0 && b[0].h == 16.0, "w-10 over width 150, its height kept: \{b[0].w}x\{b[0].h}")
+  t.dispose()
+}

@@ -1,0 +1,455 @@
+// Tailwind's utility classes as typed style values: what a caller says of one part where shadcn's examples write
+// `className` (`<Alert cls={[tw::max_w_md, tw::bg(tw::amber_50)]}>`). Each word is a `Style` with the fields its class
+// sets; a list of them is merged in the order written, the later word winning a field (`px(8), pl(2)`: left 2, right 8;
+// `pl(2), px(8)`: both 8). The part that takes them reads the merged value where it works out what it draws: it is
+// the one writer of every property (no node is bound twice), and what changes with its state (a hover, the press, the
+// focus ring, a fade) stays its own.
+//
+// Words name Tailwind's classes one to one, numbers on its scale (`w(24)`: `w-24`, 96 points; `w_px(150.0)`:
+// `w-[150px]`; `w_pct(0.66)`: `w-2/3`), the theme's values from `theme_gen.pion`. A colour is a palette value
+// (`bg(tw::amber_50)`) or a theme colour by name (`text_muted_foreground`), which the library a part belongs to resolves
+// (shadcn's tokens): this package knows no library. What it never holds (AGENTS.md): selectors of children or
+// relations, CSS variables, breakpoints, a caller's state variants (`hover:`), a word for each colour and property.
+
+import "view"
+
+/// A length as a utility says it: points (`w-24`, `w-[150px]`), or a share of what holds it (`w-2/3`, `w-full`).
+#derive(Eq)
+pub enum Len {
+  Pt(Double)
+  Share(Double)
+}
+
+/// A corner radius: points (`rounded-[6px]`), or round (`rounded-full`).
+#derive(Eq)
+pub enum Corner {
+  Radius(Double)
+  Full
+}
+
+/// A theme colour by its name in the library's theme (`text-muted-foreground`): resolved by the part's library.
+#derive(Eq)
+pub enum ThemeColor {
+  MutedForeground
+}
+
+/// A colour a word gives: a palette value (`0xRRGGBBAA`), or a theme colour by name.
+#derive(Eq)
+pub enum Paint {
+  Rgba(Int64)
+  Theme(ThemeColor)
+}
+
+/// A type step as `text-*` says it: its size and its line's height, in points.
+#derive(Eq)
+pub struct TextStep {
+  pub size : Double
+  pub line : Double
+}
+
+/// The fields a style sets, each a property its parts read (a part says which it takes; another is a fault).
+#derive(Eq)
+pub enum Field {
+  Width
+  Height
+  MaxWidth
+  Grow
+  Shrink
+  Basis
+  Aspect
+  Padding
+  Radius
+  Ground
+  Edge
+  Ink
+  TextSize
+  Weight
+  Leading
+  Tabular
+  Opacity
+  Translate
+}
+
+/// What a list of words sets: each field unset where none says it. `dark`: the colours said for the dark theme
+/// (`dark:bg-amber-950`), over the others while it is dark (none or one).
+pub struct Style {
+  pub width : Option[Len]
+  pub height : Option[Len]
+  pub max_width : Option[Double]
+  pub grow : Option[Double]
+  pub shrink : Option[Double]
+  pub basis : Option[Double]
+  pub aspect : Option[Double]
+  pub pad_left : Option[Double]
+  pub pad_top : Option[Double]
+  pub pad_right : Option[Double]
+  pub pad_bottom : Option[Double]
+  pub radius : Option[Corner]
+  pub ground : Option[Paint]
+  pub edge : Option[Paint]
+  pub ink : Option[Paint]
+  pub text : Option[TextStep]
+  pub weight : Option[Int]
+  /// The line's height as a share of the words' size (`leading-none`: 1), over the type step's own.
+  pub leading : Option[Double]
+  pub tabular : Option[Bool]
+  /// The opacity of the part as a whole, 0 to 1 (`opacity-50`).
+  pub opacity : Option[Double]
+  pub translate_x : Option[Double]
+  pub translate_y : Option[Double]
+  pub dark : Array[Style]
+}
+
+/// A style that sets nothing.
+pub let none : Style = {
+  width: None,
+  height: None,
+  max_width: None,
+  grow: None,
+  shrink: None,
+  basis: None,
+  aspect: None,
+  pad_left: None,
+  pad_top: None,
+  pad_right: None,
+  pad_bottom: None,
+  radius: None,
+  ground: None,
+  edge: None,
+  ink: None,
+  text: None,
+  weight: None,
+  leading: None,
+  tabular: None,
+  opacity: None,
+  translate_x: None,
+  translate_y: None,
+  dark: [],
+}
+
+fn over[T](a : Option[T], b : Option[T]) -> Option[T] {
+  match b {
+    Some(_) => b
+    None => a
+  }
+}
+
+/// `self` with `b` said after it: each field `b` sets is `b`'s.
+pub fn Style::then(self : Style, b : Style) -> Style {
+  {
+    width: over(self.width, b.width),
+    height: over(self.height, b.height),
+    max_width: over(self.max_width, b.max_width),
+    grow: over(self.grow, b.grow),
+    shrink: over(self.shrink, b.shrink),
+    basis: over(self.basis, b.basis),
+    aspect: over(self.aspect, b.aspect),
+    pad_left: over(self.pad_left, b.pad_left),
+    pad_top: over(self.pad_top, b.pad_top),
+    pad_right: over(self.pad_right, b.pad_right),
+    pad_bottom: over(self.pad_bottom, b.pad_bottom),
+    radius: over(self.radius, b.radius),
+    ground: over(self.ground, b.ground),
+    edge: over(self.edge, b.edge),
+    ink: over(self.ink, b.ink),
+    text: over(self.text, b.text),
+    weight: over(self.weight, b.weight),
+    leading: over(self.leading, b.leading),
+    tabular: over(self.tabular, b.tabular),
+    opacity: over(self.opacity, b.opacity),
+    translate_x: over(self.translate_x, b.translate_x),
+    translate_y: over(self.translate_y, b.translate_y),
+    dark: if b.dark.is_empty() { self.dark } else if self.dark.is_empty() { b.dark } else { [self.dark[0].then(b.dark[0])] },
+  }
+}
+
+/// The words `cls` merged in the order written.
+pub fn merged(cls : Array[Style]) -> Style {
+  let mut s = none
+  for c in cls {
+    s = s.then(c)
+  }
+  s
+}
+
+/// The fields `self` sets (not its dark ones: `Style::dark_fields`).
+pub fn Style::fields(self : Style) -> Array[Field] {
+  let out : Array[Field] = []
+  if self.width is Some(_) {
+    out.push(Width)
+  }
+  if self.height is Some(_) {
+    out.push(Height)
+  }
+  if self.max_width is Some(_) {
+    out.push(MaxWidth)
+  }
+  if self.grow is Some(_) {
+    out.push(Grow)
+  }
+  if self.shrink is Some(_) {
+    out.push(Shrink)
+  }
+  if self.basis is Some(_) {
+    out.push(Basis)
+  }
+  if self.aspect is Some(_) {
+    out.push(Aspect)
+  }
+  if self.pad_left is Some(_) || self.pad_top is Some(_) || self.pad_right is Some(_) || self.pad_bottom is Some(_) {
+    out.push(Padding)
+  }
+  if self.radius is Some(_) {
+    out.push(Radius)
+  }
+  if self.ground is Some(_) {
+    out.push(Ground)
+  }
+  if self.edge is Some(_) {
+    out.push(Edge)
+  }
+  if self.ink is Some(_) {
+    out.push(Ink)
+  }
+  if self.text is Some(_) {
+    out.push(TextSize)
+  }
+  if self.weight is Some(_) {
+    out.push(Weight)
+  }
+  if self.leading is Some(_) {
+    out.push(Leading)
+  }
+  if self.tabular is Some(_) {
+    out.push(Tabular)
+  }
+  if self.opacity is Some(_) {
+    out.push(Opacity)
+  }
+  if self.translate_x is Some(_) || self.translate_y is Some(_) {
+    out.push(Translate)
+  }
+  out
+}
+
+/// The fields its dark colours set.
+pub fn Style::dark_fields(self : Style) -> Array[Field] {
+  if self.dark.is_empty() { [] } else { self.dark[0].fields() }
+}
+
+/// Whether a `dark(...)` holds another `dark(...)` inside it (`dark:` cannot nest).
+pub fn Style::has_nested_dark(self : Style) -> Bool {
+  !self.dark.is_empty() && !self.dark[0].dark.is_empty()
+}
+
+/// Its value of a field read where it is `dark` or not: the dark colour where one is said and it is dark.
+pub fn Style::at(self : Style, dark : Bool) -> Style {
+  if dark && !self.dark.is_empty() { self.then(self.dark[0]) } else { self }
+}
+
+/// Whether what it draws changes with the theme (a dark colour said, or a theme colour): read where the theme is
+/// followed, else once.
+pub fn Style::follows_theme(self : Style) -> Bool {
+  let named = fn(p : Option[Paint]) -> Bool { p is Some(Theme(_)) }
+  !self.dark.is_empty() || named(self.ground) || named(self.edge) || named(self.ink)
+}
+
+/// The padding of a part, `own` (left, top, right, bottom, points) where `self` says none, each side on its own.
+pub fn Style::padding_over(self : Style, own : (Double, Double, Double, Double)) -> (Double, Double, Double, Double) {
+  let (l, t, r, b) = own
+  (self.pad_left.unwrap_or(l), self.pad_top.unwrap_or(t), self.pad_right.unwrap_or(r), self.pad_bottom.unwrap_or(b))
+}
+
+/// The line height of words of `size` points, `own` where `self` says none (`leading-*` over the step's own).
+pub fn Style::line_of(self : Style, size : Double, own : Double) -> Double {
+  match self.leading {
+    Some(k) => k * size
+    None =>
+    match self.text {
+      Some(st) => st.line
+      None => own
+    }
+  }
+}
+
+/// The radius `own` (points) where `self` says none; `rounded-full` as round as the box allows.
+pub fn Style::radius_over(self : Style, own : Double) -> Double {
+  match self.radius {
+    Some(Radius(r)) => r
+    Some(Full) => 1.0e6
+    None => own
+  }
+}
+
+/// Lays out `v` as `self` says of its box (width, height, max width, flex grow / shrink / basis, aspect): each field
+/// it sets bound once, nothing where it says none. The box's own properties a part sets itself (its defaults) are
+/// merged into `self` before this, so each is written once.
+pub fn Style::apply_box(self : Style, v : view::View) -> Unit {
+  match self.width {
+    Some(Len::Pt(w)) => v.width(Some(w))
+    Some(Len::Share(k)) => v.width_share(k)
+    None => v
+  }
+  match self.height {
+    Some(Len::Pt(h)) => v.height(Some(h))
+    Some(Len::Share(k)) => v.height_share(k)
+    None => v
+  }
+  match self.max_width {
+    Some(m) => v.max_width(Some(m))
+    None => v
+  }
+  match self.grow {
+    Some(g) => v.grow(g)
+    None => v
+  }
+  match self.shrink {
+    Some(s) => v.shrink(s)
+    None => v
+  }
+  match self.basis {
+    Some(b) => v.basis(Some(b))
+    None => v
+  }
+  match self.aspect {
+    Some(a) => v.aspect(a)
+    None => v
+  }
+  ()
+}
+
+// ---------------------------------------------------------------- words
+
+fn n(x : Double) -> Double {
+  x * spacing
+}
+
+/// `w-<n>`: `n` steps of the spacing scale (`w-24`: 96 points; skeleton-form's `w-20`, skeleton-table's `w-24`).
+pub fn w(steps : Double) -> Style {
+  { ..none, width: Some(Len::Pt(n(steps))) }
+}
+
+/// `w-[<x>px]` (skeleton-avatar's `w-[150px]`).
+pub fn w_px(x : Double) -> Style {
+  { ..none, width: Some(Len::Pt(x)) }
+}
+
+/// `w-<a>/<b>`, `w-[<k>%]`: a share of what holds it (skeleton-card's `w-2/3`: `w_pct(2.0 / 3.0)`).
+pub fn w_pct(k : Double) -> Style {
+  { ..none, width: Some(Len::Share(k)) }
+}
+
+/// `w-full` (skeleton-card's, skeleton-form's).
+pub let w_full : Style = { ..none, width: Some(Len::Share(1.0)) }
+
+/// `h-<n>` (the skeletons' `h-4`, `h-8`).
+pub fn h(steps : Double) -> Style {
+  { ..none, height: Some(Len::Pt(n(steps))) }
+}
+
+/// `size-<n>`: as wide as tall, `n` steps (skeleton-avatar's `size-10`).
+pub fn size(steps : Double) -> Style {
+  { ..none, width: Some(Len::Pt(n(steps))), height: Some(Len::Pt(n(steps))) }
+}
+
+/// `max-w-md` (alert-colors').
+pub let max_w_md : Style = { ..none, max_width: Some(container_md) }
+
+/// `flex-1`: grows into what is left, shrinks, from no size of its own (skeleton-table's).
+pub let flex_1 : Style = { ..none, grow: Some(1.0), shrink: Some(1.0), basis: Some(0.0) }
+
+/// `shrink-0` (skeleton-avatar's).
+pub let shrink_0 : Style = { ..none, shrink: Some(0.0) }
+
+/// `aspect-video`: 16 wide for 9 tall (skeleton-card's).
+pub let aspect_video : Style = { ..none, aspect: Some(ratio_video) }
+
+/// `p-<n>`: every side.
+pub fn p(steps : Double) -> Style {
+  let x = Some(n(steps))
+  { ..none, pad_left: x, pad_top: x, pad_right: x, pad_bottom: x }
+}
+
+/// `px-<n>`: left and right.
+pub fn px(steps : Double) -> Style {
+  { ..none, pad_left: Some(n(steps)), pad_right: Some(n(steps)) }
+}
+
+/// `py-<n>`: top and bottom.
+pub fn py(steps : Double) -> Style {
+  { ..none, pad_top: Some(n(steps)), pad_bottom: Some(n(steps)) }
+}
+
+/// `pl-<n>`.
+pub fn pl(steps : Double) -> Style {
+  { ..none, pad_left: Some(n(steps)) }
+}
+
+/// `pr-<n>`.
+pub fn pr(steps : Double) -> Style {
+  { ..none, pad_right: Some(n(steps)) }
+}
+
+/// `pt-<n>`.
+pub fn pt(steps : Double) -> Style {
+  { ..none, pad_top: Some(n(steps)) }
+}
+
+/// `pb-<n>`.
+pub fn pb(steps : Double) -> Style {
+  { ..none, pad_bottom: Some(n(steps)) }
+}
+
+/// `rounded-full` (button-rounded's, skeleton-avatar's).
+pub let rounded_full : Style = { ..none, radius: Some(Full) }
+
+/// `bg-<colour>` of the palette (alert-colors' `bg-amber-50`: `bg(tw::amber_50)`).
+pub fn bg(c : Int64) -> Style {
+  { ..none, ground: Some(Rgba(c)) }
+}
+
+/// `border-<colour>` of the palette: the edge's colour (alert-colors' `border-amber-200`).
+pub fn border(c : Int64) -> Style {
+  { ..none, edge: Some(Rgba(c)) }
+}
+
+/// `text-<colour>` of the palette: the words' colour, and what they hold (alert-colors' `text-amber-900`).
+pub fn text(c : Int64) -> Style {
+  { ..none, ink: Some(Rgba(c)) }
+}
+
+/// `text-muted-foreground`: the theme's muted foreground (separator-demo's, separator-menu's).
+pub let text_muted_foreground : Style = { ..none, ink: Some(Theme(MutedForeground)) }
+
+/// `dark:<words>`: colours said for the dark theme, over the others while it is dark (alert-colors'
+/// `dark:bg-amber-950 dark:text-amber-50`). Colours only: a part takes no other field said so (a fault).
+pub fn dark(cls : Array[Style]) -> Style {
+  { ..none, dark: [merged(cls)] }
+}
+
+/// `text-xs`: 12 points on a 16-point line (separator-menu's).
+pub let text_xs : Style = { ..none, text: Some({ size: text_xs_size, line: text_xs_size * text_xs_line }) }
+
+/// `font-medium` (separator-demo's).
+pub let font_medium : Style = { ..none, weight: Some(weight_medium) }
+
+/// `leading-none`: the line as tall as the words' size, whatever the type step says (separator-demo's).
+pub let leading_none : Style = { ..none, leading: Some(1.0) }
+
+/// `tabular-nums`: figures all one width (spinner-demo's).
+pub let tabular_nums : Style = { ..none, tabular: Some(true) }
+
+/// `opacity-<pct>` (`opacity-50`): the part faded as a whole, with whatever fades it already.
+pub fn opacity(pct : Double) -> Style {
+  { ..none, opacity: Some(pct / 100.0) }
+}
+
+/// `translate-x-<n>` (kbd-button's `translate-x-0.5`): moved across, with whatever moves it already.
+pub fn translate_x(steps : Double) -> Style {
+  { ..none, translate_x: Some(n(steps)) }
+}
+
+/// `translate-y-<n>`: moved down, with whatever moves it already.
+pub fn translate_y(steps : Double) -> Style {
+  { ..none, translate_y: Some(n(steps)) }
+}

@@ -110,7 +110,25 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   4. a plain value with no `x_by` is fixed as the part is made, and only by a choice written down: a name every
      category shares (the script's `FIXED_PROPS`: sizes, sides and their offsets, icon names, delays, `default_*`),
      or one the category says in its own `packages/shadcn_<category>/fixed_props` (`Tag.prop` or a name for all its
-     tags, a line each, then `# why`); an item's identity (`value` on a tag that tells no `on_*change`) needs neither.
+     tags, a line each, then `# why`); an item's identity (`value` on a tag that tells no `on_*change`) needs neither;
+  5. a `cls` is `cls? : Array[tw::Style]`, on a tag whose part draws something, handed on to what makes it.
+- **An instance's style (`cls`).** shadcn's `className` on one part is `cls={[tw::max_w_md, tw::bg(tw::amber_50)]}`:
+  Tailwind's words as typed values (package `tw`, Invar alone, its theme's values generated from Tailwind's own
+  `theme.css` by `packages/tw/scripts/gen_theme.py`), merged in the order written, the later word winning a field (a
+  shorthand's sides each a field: `px(8), pl(2)` is left 2, right 8). A part that draws something takes `cls?` and
+  reads it where it works out what it draws (`shadcn_parts::take_cls`, with the fields it reads; any other is a fault
+  `assert_craft` tells): each property keeps one writer, the part's own recipe. A word said replaces the part's resting
+  value; what changes with its state stays the part's (a hover's ground, the focus ring and edge, an invalid edge, the
+  variant's rule for the dark theme over a colour said for both); an opacity multiplies its own (a disabled fade, a
+  pulse), a move adds to its own (a press nudge); padding is each side over its own (an icon's or an action's room
+  kept); size and radius go into its own derivation (a Button's frame, fill, ring and seat). A theme colour by name
+  (`text_muted_foreground`) is resolved on the part's tokens and follows the theme; `dark(...)` says colours alone. No
+  `cls`: nothing more is made or bound. Never read a node's value back to merge, keep a state's facts twice or add a box
+  to take a `cls`. `tw` never holds (`gen_theme.py --check` holds its words' names): selectors of children or relations
+  (`*:`, `[&>…]`, `group-*`, `has-*`: say `cls` on each part); CSS variables (a subtree's change is a `ShadcnProvider`'s
+  local tokens); breakpoints (examples take the desktop's values and say so); a caller's state variants (`hover:`); a
+  word for each palette colour and property (`bg(tw::amber_50)`, never `bg_amber_50`). A word is added only for an
+  upstream example that writes it, onto a primitive that exists.
 - **A style is data.** Every measure that changes with the style (heights, paddings, radius steps, type, gaps,
   shadows, durations, alphas of colour mixes) is a field of `shadcn_tokens::ShadcnScale`, read through
   `shadcn_tokens::tokens(v)` inside bindings or `tokens_now(v)` at creation; colours come from the theme's palette. A
@@ -153,7 +171,7 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   with `shadcn_parts::group_alpha_over`: a node's own `alpha` does not show a group's). A test given as evidence says
   whether it fails with the behaviour it pins taken out; take it out and run it once.
 - Iterate on one package (`pionc test --package <pkg>`); before pushing run `scripts/gates.sh` once: it is every gate
-  CI runs and CI runs nothing else (the generators' `--check`; the hygiene gate over the files and over the branch's
+  CI runs and CI runs nothing else (the generators' `--check`, `packages/tw/scripts/gen_theme.py`'s among them; the hygiene gate over the files and over the branch's
   commits after `origin/main`; the org's CI policy linter over `.github/workflows`; the self-tests of the hygiene gate
   and the parity report; `fmt --check`, `check` and `test` of the workspace, the twins' tests among them; and the check
   and format of every package outside it, at any depth: `packages/shadcn_shots` and the showcase apps, which the
@@ -249,8 +267,8 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   it beside the page's own preview, both taking it by its name from the one registry `gen_catalog.py` makes of the marks
   (`shadcn_examples::example_make` / `example_source`, `examples_gen.pion`): a page or a twin naming an example's
   function is refused, so what is shown, its Code and its twin cannot part. Dependencies
-  go one way: `shadcn_showcase`, `shadcn_twins` and `shadcn_shots` depend on `shadcn_examples`, which depends on the `shadcn` facade
-  and `view` / `ui` only; no component package depends on any of them.
+  go one way: `shadcn_showcase`, `shadcn_twins` and `shadcn_shots` depend on `shadcn_examples`, which depends on the `shadcn` facade,
+  `tw` (an instance's `cls`) and `view` / `ui` only; no component package depends on any of them.
 - **The documentation page is the main reference.** A component's `docs` in `scripts/cases/<category>.mjs` names every
   example of its page in the page's order (`order`, as its `.mdx` lists them) and those not drawn here (`skip`);
   `capture_ref.mjs` takes each drawn preview's stage as case
@@ -259,8 +277,9 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   the parity only.
 - **What cannot be drawn yet is said so.** An example that needs a component not built yet, or a layout Invar has
   not (right to left), is a `Pending` block on its page with no parity cell; the PR of what it waits for adds both. An
-  example that restyles a component by class names (`className="rounded-full"`) is drawn as the component draws it,
-  and the difference is written in the category's parity doc until the library has a way to say it.
+  example that restyles a component by class names (`className="rounded-full"`) says it with the part's `cls`
+  (`cls={[tw::rounded_full]}`); where the part takes no `cls` yet, it is drawn as the component draws it and the
+  difference is written in the category's parity doc until it does.
 - **How a category joins.** Its examples file in `packages/shadcn_examples/src/<category>.pion`; its pages in
   `packages/shadcn_showcase/src/docs_<category>.pion` (`pages_<category>()`: each page's title, description and
   sections from its `.mdx`, `Example(example("<name>"))` in the page's order); its components

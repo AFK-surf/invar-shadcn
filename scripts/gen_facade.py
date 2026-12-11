@@ -178,7 +178,10 @@ def render():
 #   4. a plain value with no `x_by` is one fixed as the part is made, and only by a choice written down: a name every
 #      category's tags share (FIXED_PROPS here, `*` any run of letters), or one its package says in its own
 #      `fixed_props` file (`packages/shadcn_<category>/fixed_props`: a name or `Tag.prop` a line, then `#` and why). An
-#      item's identity needs neither: a `value` on a tag that takes no `on_*change` (`SelectItem`, a radio item).
+#      item's identity needs neither: a `value` on a tag that takes no `on_*change` (`SelectItem`, a radio item);
+#   5. a `cls` (an instance's style, package `tw`) is `cls? : Array[tw::Style]`, only on a tag whose part draws something
+#      it lands on, and handed on to what makes the part (its `*_node`, or `take_cls` where the tag makes it itself): a
+#      tag that takes it and drops it would swallow what a caller says.
 PROP_EXEMPT = {"parent", "loc", "children"}
 FIXED_PROPS = [
     "size", "orientation", "side", "align", "side_offset", "align_offset",
@@ -186,6 +189,7 @@ FIXED_PROPS = [
     "width", "height", "min_*", "max_*", "gap",
     "full",
     "as_child",
+    "cls",
     "default_*",
     "open_delay", "close_delay", "delay_duration", "skip_delay_duration",
 ]
@@ -269,6 +273,12 @@ def prop_faults():
                         used.add(f"{name}.{pn}")
                         used.add(pn)
                 body = s[m.end():s.find("\n}\n", m.end())]
+                for _into, pn, mark, ty, _dflt in params:
+                    if pn == "cls":
+                        if mark != "?" or ty.strip() != "Array[tw::Style]":
+                            faults.append(f"{pkg}::{name}: `cls` is `cls? : Array[tw::Style]`")
+                        if not re.search(r"\bcls\?=cls\b|take_cls\([^)]*\bcls\b", body):
+                            faults.append(f"{pkg}::{name}: takes `cls` and hands it to nothing (`cls?=cls` to its `*_node`, or `take_cls`)")
                 built = re.search(r"(\w+_node)\(", body)
                 if built and "disabled" in nodes.get(built.group(1), set()) and "disabled" not in names:
                     faults.append(f"{pkg}::{name}: `{built.group(1)}` takes `disabled`, the tag does not")

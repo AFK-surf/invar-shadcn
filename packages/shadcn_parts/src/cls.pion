@@ -1,0 +1,138 @@
+// A part's `cls` (shadcn's `className` on one instance): Tailwind's words as typed values (package `tw`), merged in the
+// order written, read by the part where it works out what it draws. What every part shares of it: taking it (the
+// fields a part reads, a fault for any other), resolving its colours on the theme, and the part's own value where the
+// caller says none.
+
+import "shadcn_tokens"
+import "tw"
+import "view"
+
+/// `cls` merged, for part `part` made at `v`, which reads the fields `takes` (and of the dark ones `dark:`, colours:
+/// ground, edge, ink): none where none is said or it is empty (the part made as without it, nothing more). A field
+/// it does not read is a fault, told by `assert_craft`: never swallowed.
+pub fn take_cls(v : view::View, part : String, cls : Option[Array[tw::Style]], takes : Array[tw::Field]) -> Option[tw::Style] {
+  let words = match cls {
+    Some(c) if !c.is_empty() => c
+    _ => return None
+  }
+  let st = tw::merged(words)
+  for f in st.fields() {
+    if !takes.contains(f) {
+      fault(v, "[CLS] \{part} takes no \{field_name(f)} in its cls")
+    }
+  }
+  if st.has_nested_dark() {
+    fault(v, "[CLS] \{part} takes no nested dark: in its cls")
+  }
+  for f in st.dark_fields() {
+    if !(f == tw::Field::Ground || f == tw::Field::Edge || f == tw::Field::Ink) || !takes.contains(f) {
+      fault(v, "[CLS] \{part} takes no dark \{field_name(f)} in its cls (dark: colours only, of those it takes)")
+    }
+  }
+  Some(st)
+}
+
+fn field_name(f : tw::Field) -> String {
+  match f {
+    Width => "width"
+    Height => "height"
+    MaxWidth => "max width"
+    Grow => "flex grow"
+    Shrink => "flex shrink"
+    Basis => "flex basis"
+    Aspect => "aspect ratio"
+    Padding => "padding"
+    Radius => "radius"
+    Ground => "background colour"
+    Edge => "border colour"
+    Ink => "text colour"
+    TextSize => "text size"
+    Weight => "font weight"
+    Leading => "leading"
+    Tabular => "tabular figures"
+    Opacity => "opacity"
+    Translate => "translate"
+  }
+}
+
+/// The colour `p` is on `v`'s theme (a theme colour followed as the theme changes).
+pub fn paint_of(v : view::View, p : tw::Paint) -> Int64 {
+  match p {
+    Rgba(c) => c
+    Theme(name) => {
+      let pal = shadcn_tokens::palette(v)
+      match name {
+        MutedForeground => pal.muted_foreground
+      }
+    }
+  }
+}
+
+/// `st` as it is now on `v` (its dark colours where the theme is dark): followed where it changes with the theme, else
+/// read once.
+pub fn cls_now(v : view::View, st : tw::Style) -> tw::Style {
+  if st.dark.is_empty() { st } else { st.at(shadcn_tokens::tokens(v).dark()) }
+}
+
+/// A colour `pick` reads of `st` on `v` now (`fn(s) { s.ground }`), none where it says none.
+pub fn cls_colour(v : view::View, st : tw::Style, pick : (tw::Style) -> Option[tw::Paint]) -> Option[Int64] {
+  match pick(cls_now(v, st)) {
+    Some(p) => Some(paint_of(v, p))
+    None => None
+  }
+}
+
+/// Whether `st` says a colour `pick` reads where the theme is dark itself (`dark:bg-amber-950`), over a part's own
+/// value for the dark theme (`dark:bg-input/30`, which a word said for both themes does not replace).
+pub fn cls_dark_said(st : tw::Style, pick : (tw::Style) -> Option[tw::Paint]) -> Bool {
+  !st.dark.is_empty() && pick(st.dark[0]) is Some(_)
+}
+
+/// `own` where `st` (if any) says no colour `pick` reads, else the colour it says, on `v`'s theme.
+pub fn colour_over(v : view::View, st : Option[tw::Style], pick : (tw::Style) -> Option[tw::Paint], own : () -> Int64) -> () -> Int64 {
+  match st {
+    None => own
+    Some(s) =>
+    if pick(s) is None && !cls_dark_said(s, pick) {
+      own
+    } else {
+      fn() -> Int64 {
+        match cls_colour(v, s, pick) {
+          Some(c) => c
+          None => own()
+        }
+      }
+    }
+  }
+}
+
+/// The ground `st` says (`bg-*`).
+pub fn ground_of(s : tw::Style) -> Option[tw::Paint] {
+  s.ground
+}
+
+/// The edge's colour `st` says (`border-*`).
+pub fn edge_of(s : tw::Style) -> Option[tw::Paint] {
+  s.edge
+}
+
+/// The words' colour `st` says (`text-*`).
+pub fn ink_of(s : tw::Style) -> Option[tw::Paint] {
+  s.ink
+}
+
+/// The opacity `st` says, 1 where none: a part's own fade (disabled, a pulse, an overlay's) is multiplied by it.
+pub fn cls_opacity(st : Option[tw::Style]) -> Double {
+  match st {
+    Some(s) => s.opacity.unwrap_or(1.0)
+    None => 1.0
+  }
+}
+
+/// The move `st` says (`translate-*`), none where none: a part's own (a press nudge, a slide) is added to it.
+pub fn cls_translate(st : Option[tw::Style]) -> (Double, Double) {
+  match st {
+    Some(s) => (s.translate_x.unwrap_or(0.0), s.translate_y.unwrap_or(0.0))
+    None => (0.0, 0.0)
+  }
+}

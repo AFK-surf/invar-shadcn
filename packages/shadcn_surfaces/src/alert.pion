@@ -9,6 +9,7 @@ import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -23,10 +24,14 @@ pub enum AlertVariant {
 struct AlertInfo {
   variant : () -> AlertVariant
   parts : signals::Signal[Int]
+  /// The words' colour its `cls` says (`text-amber-900`), over the variant's.
+  ink : Option[() -> Int64]
+  /// The top padding its `cls` says (`pt-12`), if any, so an action stays `action_top` below the top border.
+  pad_top : Option[Double]
 }
 
 fn no_alert() -> AlertInfo {
-  AlertInfo::{ variant: fn() -> AlertVariant { AlertVariant::Default }, parts: signals::signal(0) }
+  AlertInfo::{ variant: fn() -> AlertVariant { AlertVariant::Default }, parts: signals::signal(0), ink: None, pad_top: None }
 }
 
 fn same_alert(a : AlertInfo, b : AlertInfo) -> Bool {
@@ -37,23 +42,45 @@ let alert_ctx : ui::Context[AlertInfo] = ui::Context::new(no_alert, same=same_al
 
 /// The ink of an alert's words (`text-card-foreground`, `text-destructive`).
 fn alert_ink(v : view::View) -> Int64 {
+  let info = alert_ctx.get(v)
+  match info.ink {
+    Some(f) => f()
+    None => variant_ink(v, (info.variant)())
+  }
+}
+
+/// The ink of `variant`'s words.
+fn variant_ink(v : view::View, variant : AlertVariant) -> Int64 {
   let p = shadcn_tokens::palette(v)
-  match (alert_ctx.get(v).variant)() {
+  match variant {
     Default => p.card_foreground
     Destructive => p.destructive
   }
 }
 
 /// An alert in `parent`, its parts made by `content`; an icon among them (a Lucide icon made right in it, shadcn's
-/// `has-[>svg]`) stands in a column before the others, `size-4` and the alert's ink unless it says its own.
-pub fn alert_node(parent : view::View, content : (view::View) -> Unit, variant~ : () -> AlertVariant = fn() -> AlertVariant { AlertVariant::Default }, loc~ : String = "") -> view::View {
+/// `has-[>svg]`) stands in a column before the others, `size-4` and the alert's ink unless it says its own. `cls`: its
+/// box (`max-w-md`), padding (each side over its own; an action's room kept), ground, edge and words' colour
+/// (`bg-amber-50 border-amber-200 text-amber-900`: its title and icon in that colour, its description in its own, as
+/// shadcn's is), `dark:` colours among them.
+pub fn alert_node(parent : view::View, content : (view::View) -> Unit, variant~ : () -> AlertVariant = fn() -> AlertVariant { AlertVariant::Default }, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(a : view::View) -> Unit {
+    let said = shadcn_parts::take_cls(a, "Alert", cls, alert_takes)
     let actions = shadcn_parts::holds(a, slot_alert_action)
     let parts = signals::signal(0)
     // How many icons are made right among its parts (`has-[>svg]`), told as they are made, let go with them.
     let icons = signals::signal(0)
     let has_icon = fn() -> Bool { icons.get() > 0 }
-    alert_ctx.provide_is(a, AlertInfo::{ variant, parts })
+    let own_ink = match said {
+      Some(c) if c.ink is Some(_) || shadcn_parts::cls_dark_said(c, shadcn_parts::ink_of) =>
+      Some(shadcn_parts::colour_over(a, said, shadcn_parts::ink_of, fn() -> Int64 { variant_ink(a, variant()) }))
+      _ => None
+    }
+    let pad_top = match said {
+      Some(c) => c.pad_top
+      None => None
+    }
+    alert_ctx.provide_is(a, AlertInfo::{ variant, parts, ink: own_ink, pad_top })
     // With an icon the alert is a grid of two rows at least (the icon spans both): one part alone leaves the second
     // row empty, its `gap-0.5` still kept below it.
     let lone = fn() -> Double {
@@ -63,20 +90,34 @@ pub fn alert_node(parent : view::View, content : (view::View) -> Unit, variant~ 
     let m = shadcn_tokens::tokens_now(a).scale.surfaces.alert
     let ink = fn() -> Int64 { alert_ink(a) }
     shadcn_parts::provide_text_ink(a, ink)
+    // `w-full`, unless `cls` says its width.
+    let box = match said {
+      Some(c) => { ..tw::none, shrink: Some(0.0) }.then(c)
+      None => { ..tw::none, shrink: Some(0.0) }
+    }
+    if box.width is None {
+      a.fills_across(true)
+    }
+    box.apply_box(a)
+    let edge = shadcn_parts::colour_over(a, said, shadcn_parts::edge_of, fn() -> Int64 { t().palette.border })
     a
     .row(true)
     .lines_up(Some(view::Along::Start))
-    .fills_across(true)
-    .shrink(0.0)
     .gap(fn() -> Double { t().scale.surfaces.alert.icon_gap })
     .padding(fn() -> (Double, Double, Double, Double) {
       let s = t().scale.surfaces.alert
       let k = t().scale.border
-      (k + s.pad_x, k + s.pad_y, k + if actions.any() { s.action_room } else { s.pad_x }, k + s.pad_y + lone())
+      // Each side `cls` says over its own (`pl-4`); beside an action its room (`has-data-[slot=alert-action]:pr-18`,
+      // a rule a caller's `pr-*` does not undo).
+      let (l, tp, r, b) = match said {
+        Some(c) => c.padding_over((s.pad_x, s.pad_y, s.pad_x, s.pad_y))
+        None => (s.pad_x, s.pad_y, s.pad_x, s.pad_y)
+      }
+      (k + l, k + tp, k + if actions.any() { s.action_room } else { r }, k + b + lone())
     })
     .radius(fn() -> Double { t().r(t().scale.surfaces.alert.radius) })
-    .edge(fn() -> (Double, Int64) { (t().scale.border, t().palette.border) })
-    .ground(fn() -> Int64 { t().palette.card })
+    .edge(fn() -> (Double, Int64) { (t().scale.border, edge()) })
+    .ground(shadcn_parts::colour_over(a, said, shadcn_parts::ground_of, fn() -> Int64 { t().palette.card }))
     .ink(ink)
     a.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Alert)) })
     a.box(fn(col : view::View) -> Unit {
@@ -113,6 +154,11 @@ pub fn alert_node(parent : view::View, content : (view::View) -> Unit, variant~ 
     })
   })
 }
+
+/// What an alert's `cls` may say: its box across, padding, ground, edge and words' colour.
+let alert_takes : Array[tw::Field] = [
+  tw::Field::Width, tw::Field::MaxWidth, tw::Field::Padding, tw::Field::Ground, tw::Field::Edge, tw::Field::Ink,
+]
 
 /// The alert's title: `font-medium`, `text-sm`, in the alert's ink; `pieces` (`text_piece` / `link_piece`) for words
 /// with links in them (`[&_a]:underline`).
@@ -173,11 +219,12 @@ pub fn alert_description_node(parent : view::View, text : () -> String, pieces? 
 pub fn alert_action_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(b : view::View) -> Unit {
     shadcn_parts::mark(b, slot_alert_action)
-    // Placed against the alert's padding box: its words' column starts `py` below the top and ends `pr-18` before the
-    // right edge.
+    // Placed against the alert's padding box: its words' column starts at its actual top padding (`cls`'s `pt-*`, else
+    // `py`) below the top border and ends `pr-18` before the right edge.
     b.over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
       let s = shadcn_tokens::scale(b).surfaces.alert
-      (None, Some(s.action_top - s.pad_y), Some(s.action_right - s.action_room), None)
+      let top = alert_ctx.get(b).pad_top.unwrap_or(s.pad_y)
+      (None, Some(s.action_top - top), Some(s.action_right - s.action_room), None)
     })
     b.row(true).lines_up(Some(view::Along::Middle))
     content(b)
@@ -185,7 +232,7 @@ pub fn alert_action_node(parent : view::View, content : (view::View) -> Unit, lo
 }
 
 /// `<Alert><lucide::CircleAlert /><AlertTitle text="Heads up!" />…</Alert>`, `<Alert variant={.Destructive}>…</Alert>`.
-pub fn Alert(parent : view::View, variant~ : AlertVariant = .Default, variant_by? : () -> AlertVariant, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+pub fn Alert(parent : view::View, variant~ : AlertVariant = .Default, variant_by? : () -> AlertVariant, cls? : Array[tw::Style], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
   alert_node(
     parent,
     children_of(children),
@@ -193,6 +240,7 @@ pub fn Alert(parent : view::View, variant~ : AlertVariant = .Default, variant_by
       Some(f) => f
       None => fn() -> AlertVariant { variant }
     },
+    cls?=cls,
     loc=loc,
   )
 }
