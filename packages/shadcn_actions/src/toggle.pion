@@ -11,6 +11,7 @@ import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -72,10 +73,18 @@ pub fn toggle_shows(text~ : () -> String = fn() -> String { "" }, content? : (vi
   ToggleShows::{ text, content }
 }
 
+/// What a toggle's `cls` may say: its box (width, height, max width, flex grow / shrink), padding, radius (frame,
+/// ring and seam with it), resting ground, edge and words' colour, and opacity (multiplied with `disabled`'s).
+let toggle_takes : Array[tw::Field] = [
+  tw::Field::Width, tw::Field::Height, tw::Field::MaxWidth, tw::Field::Grow, tw::Field::Shrink,
+  tw::Field::Padding, tw::Field::Radius,
+  tw::Field::Ground, tw::Field::Edge, tw::Field::Ink, tw::Field::Opacity,
+]
+
 /// The look of a toggle node `v` read by `tg`: `variant` and `size` (followed), `invalid`; `seat_in`: it takes a seat in
 /// the seam `seat_in` holds, if any (an item of a group with no spacing, or a toggle in a button group: `px-2`, its
 /// corners and start edge the seam's, its keys' ring the group's while the seam joins its parts); `group_item`: it is
-/// such an item.
+/// such an item; `part` names the component in `cls` fault diagnostics.
 pub fn toggle_look(
   v : view::View,
   tg : headless::Toggle,
@@ -85,19 +94,47 @@ pub fn toggle_look(
   invalid~ : () -> Bool = fn() -> Bool { false },
   seat_in? : view::View,
   group_item~ : Bool = false,
+  part~ : String = "Toggle",
+  cls? : Array[tw::Style],
 ) -> Unit {
+  let said = shadcn_parts::take_cls(v, part, cls, toggle_takes)
   let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
   let ts = fn() -> shadcn_tokens::ToggleScale { t().scale.actions.toggle }
   let m = fn() -> shadcn_tokens::ButtonSize { toggle_size_of(ts(), size()) }
   // (`border` the outline's alone: the default variant has none, its `focus-visible:border-ring` and
   // `aria-invalid:border-destructive` colouring no edge)
   let border = fn() -> Double { if variant() == ToggleVariant::Outline { t().scale.border } else { 0.0 } }
-  // (an item of a group with no spacing: its ends `rounded-lg` whatever its size)
-  let radius = fn() -> Double { if group_item { t().r(ts().joined_radius) } else { t().r(m().radius) } }
+  // (an item of a group with no spacing: its ends `rounded-lg` whatever its size; `cls` radius overrides)
+  let radius = match said {
+    Some(c) if c.radius is Some(_) => fn() -> Double { c.radius_over(0.0) }
+    _ => fn() -> Double { if group_item { t().r(ts().joined_radius) } else { t().r(m().radius) } }
+  }
   let round = shadcn_parts::text_ink(v)
   let live = fn() -> Bool { !tg.disabled() }
   let paint = fn() -> TogglePaint {
-    toggle_paint(t(), variant(), tg.on(), tg.hovered() && live(), tg.focus_shown(), invalid(), round())
+    let hovered = tg.hovered() && live()
+    let on = tg.on()
+    let focused = tg.focus_shown()
+    let bad = invalid()
+    let now = toggle_paint(t(), variant(), on, hovered, focused, bad, round())
+    match said {
+      None => now
+      Some(c) => {
+        let pick = fn(own : Int64, state_rule : Bool, which : (tw::Style) -> Option[tw::Paint]) -> Int64 {
+          if state_rule { own } else { shadcn_parts::cls_colour(v, c, which).unwrap_or(own) }
+        }
+        TogglePaint::{
+          ground: pick(now.ground, on || hovered, shadcn_parts::ground_of),
+          edge: pick(now.edge, bad || focused, shadcn_parts::edge_of),
+          ink: pick(now.ink, hovered, shadcn_parts::ink_of),
+        }
+      }
+    }
+  }
+  let base = { ..tw::none, shrink: Some(0.0) }
+  let box = match said {
+    Some(c) => base.then(c)
+    None => base
   }
   // `focus-visible:ring-[3px]`: a ring with the keys' focus only, `aria-invalid`'s destructive one then
   // (`aria-invalid:ring-destructive/20`, `/40` dark, sets its colour, not its width).
@@ -111,7 +148,10 @@ pub fn toggle_look(
     radius~,
     edge=fn() -> (Double, Int64) { (border(), paint().edge) },
     ring=fn() -> (Double, Int64) { ring_values(t(), false, tone?=ring_tone()) },
-    height=fn() -> Double { m().height },
+    height=match box.height {
+      Some(tw::Len::Pt(h)) => fn() -> Double { h }
+      _ => fn() -> Double { m().height }
+    },
   )
   let seat = match seat_in {
     Some(p) => seat(p, v, ring=sring)
@@ -127,24 +167,38 @@ pub fn toggle_look(
     let k = ts()
     let wide = if joined { k.joined_pad_x } else { s.pad_x }
     let tight = if joined { k.joined_pad_icon } else { s.pad_icon }
-    (if icons.start() { tight } else { wide }, if icons.end() { tight } else { wide })
+    let (cl, cr) = match said {
+      Some(c) => (c.pad_left, c.pad_right)
+      None => (None, None)
+    }
+    (
+      if icons.start() { tight } else { cl.unwrap_or(wide) },
+      if icons.end() { tight } else { cr.unwrap_or(wide) },
+    )
+  }
+  let (pad_top, pad_bottom) = match said {
+    Some(c) => (c.pad_top.unwrap_or(0.0), c.pad_bottom.unwrap_or(0.0))
+    None => (0.0, 0.0)
   }
   let corners = fn() -> (Double, Double, Double, Double) { seated_corners(seat, radius()) }
   // In a seam, after its first part: drawn back over the edge before it (`border-l-0`: its box one edge narrower, its
   // drawn edge over its neighbour's), what is drawn of it a layer over its box (seam.pion).
   let lead = fn() -> (Double, Double) { seated_lead(seat, border()) }
+  box.apply_box(v)
+  let fade = shadcn_parts::cls_opacity(said)
   v
   .row(true)
   .center()
-  .shrink(0.0)
-  .height(fn() -> Option[Double] { Some(m().height - lead().1) })
-  .min_width(fn() -> Option[Double] { Some(m().height - lead().0) })
   .padding(fn() -> (Double, Double, Double, Double) {
     let (l, r) = pad()
-    (border() - lead().0 + l, 0.0, border() + r, 0.0)
+    (border() - lead().0 + l, pad_top, border() + r, pad_bottom)
   })
   .gap(fn() -> Double { m().gap })
-  .group_alpha(fn() -> Double { if tg.disabled() { t().scale.disabled_alpha } else { 1.0 } })
+  .min_width(fn() -> Option[Double] { Some(m().height - lead().0) })
+  .group_alpha(fn() -> Double { (if tg.disabled() { t().scale.disabled_alpha } else { 1.0 }) * fade })
+  if box.height is None {
+    v.height(fn() -> Option[Double] { Some(m().height - lead().1) })
+  }
   let draw = fn(frame : view::View) -> Unit {
     // Its ground under its edge too (no `bg-clip-padding`: an outline's edge drawn over the muted ground when on).
     frame
@@ -196,6 +250,7 @@ pub fn toggle_node(
   size~ : () -> ToggleSize = fn() -> ToggleSize { ToggleSize::Default },
   disabled~ : () -> Bool = fn() -> Bool { false },
   invalid~ : () -> Bool = fn() -> Bool { false },
+  cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
   let named = fn() -> String {
@@ -212,7 +267,7 @@ pub fn toggle_node(
     on,
     fn(b : Bool) -> Unit { lf.press(fn() -> Unit { turn(b) })() },
     fn(v : view::View, tg : headless::Toggle) -> Unit {
-      lf.made(v, own=fn() -> Unit { toggle_look(v, tg, variant, size, shows, invalid=invalid, seat_in=parent) })
+      lf.made(v, own=fn() -> Unit { toggle_look(v, tg, variant, size, shows, invalid=invalid, seat_in=parent, part="Toggle", cls?=cls) })
     },
     disabled=lf.disabled(disabled),
     loc=loc,
@@ -241,6 +296,7 @@ pub fn Toggle(
   disabled_by? : () -> Bool,
   into invalid~ : view::Live[Bool] = .Is(false),
   invalid_by? : () -> Bool,
+  cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
@@ -265,6 +321,7 @@ pub fn Toggle(
     size=fn() -> ToggleSize { size },
     disabled=shadcn_parts::live_getter(disabled, disabled_by),
     invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    cls?=cls,
     loc=loc,
   )
 }

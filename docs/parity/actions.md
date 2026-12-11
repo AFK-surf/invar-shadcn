@@ -82,7 +82,7 @@ and shown again (`ui::Show`) sits where it is said (`a_button_groups_parts_follo
 | What | Measured | Why it stays |
 | --- | --- | --- |
 | A shared edge's own side | A part after the first draws its whole edge, reaching back over the edge before it, the one before cut at its end; Chrome's has no start edge at all (`border-l-0`) | Invar draws an edge on all four sides or none (`docs/invar-gaps.md`); drawn so, the shared edge is one edge as Chrome's is. |
-| A text's words in dark | `text` dark, `text-input` dark: the report's mean ink of the words 43 and 28 of 255 off | Their colours are the reference's (`foreground` 250 on `muted` 38, read pixel by pixel); the words stand a fraction of a device pixel apart, so the antialiased edge pixels the mean is taken over differ. |
+| A text's words in dark | `text` dark, `text-input` dark (`INK COLOUR dark button-group/text`, `INK COLOUR dark button-group/text-input`): the report's mean ink of the words 42 and 29 of 255 off | Their colours are the reference's (`foreground` 250 on `muted` 38, read pixel by pixel); the words stand a fraction of a device pixel apart, so the antialiased edge pixels the mean is taken over differ. |
 | Where a twin stands | Cells whose boxes sit at a fraction of a point (`outline-default` 69.98 points wide, a group's items summing such widths) | Words and edges up to one device pixel apart along the row; best whole-pixel shift of the toggle-group `sizes-default` cell takes its RMSE from 13.6 to 9.7. |
 
 ## Every cell

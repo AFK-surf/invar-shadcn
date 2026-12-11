@@ -590,6 +590,7 @@ fn leaf_control(
   on_press : () -> Unit,
   look : (view::View, Press) -> Unit,
   disabled : () -> Bool,
+  pressed? : () -> Bool,
   in_node~ : Bool = false,
   loc~ : String = "",
 ) -> view::View {
@@ -607,28 +608,46 @@ fn leaf_control(
     }
   }
   let v = match lf.expanded() {
-    Some((open, controls)) =>
-    headless::disclosure(
-      parent,
-      label,
-      open,
-      fn(_v : view::View) -> Unit { press() },
-      fn(v : view::View, _d : headless::Disclosure) -> Unit { lf.made(v, own=fn() -> Unit { look(v, state(v, open)) }, disabled=off) },
-      disabled=off,
-      controls~,
-      in_node~,
-      loc~,
-    )
+    Some((open, controls)) => {
+      if pressed is Some(_) {
+        fault(parent, "[TRIGGER] a trigger saying expanded round a pressed button (aria-expanded and aria-pressed cannot both be set on one control): keep pressed off a disclosure trigger")
+      }
+      headless::disclosure(
+        parent,
+        label,
+        open,
+        fn(_v : view::View) -> Unit { press() },
+        fn(v : view::View, _d : headless::Disclosure) -> Unit { lf.made(v, own=fn() -> Unit { look(v, state(v, open)) }, disabled=off) },
+        disabled=off,
+        controls~,
+        in_node~,
+        loc~,
+      )
+    }
     None =>
-    headless::button(
-      parent,
-      label,
-      fn(_v : view::View) -> Unit { press() },
-      fn(v : view::View, _b : headless::Button) -> Unit { lf.made(v, own=fn() -> Unit { look(v, state(v, never)) }, disabled=off) },
-      disabled=off,
-      in_node~,
-      loc~,
-    )
+    match pressed {
+      Some(on) if !in_node =>
+      headless::toggle(
+        parent,
+        headless::ToggleKind::Button,
+        label,
+        on,
+        fn(_b : Bool) -> Unit { press() },
+        fn(v : view::View, _tg : headless::Toggle) -> Unit { lf.made(v, own=fn() -> Unit { look(v, state(v, never)) }, disabled=off) },
+        disabled=off,
+        loc~,
+      )
+      _ =>
+      headless::button(
+        parent,
+        label,
+        fn(_v : view::View) -> Unit { press() },
+        fn(v : view::View, _b : headless::Button) -> Unit { lf.made(v, own=fn() -> Unit { look(v, state(v, never)) }, disabled=off) },
+        disabled=off,
+        in_node~,
+        loc~,
+      )
+    }
   }
   // (after the control and its look: what they handle first)
   lf.wire(v)
@@ -636,18 +655,20 @@ fn leaf_control(
 }
 
 /// A pressable part in `parent` called `label`, `on_press` run as it is pressed, drawn by `look`: a leaf, a
-/// `headless::button` (a `disclosure` where a trigger round it says `expanded`), taking the behaviour of the triggers
-/// said `as_child` round it. Every shadcn part a person presses is made by this (or by `leaf`, `Leaf::made` and
-/// `Leaf::wire` round another `headless` control), so any of them can be a trigger's leaf.
+/// `headless::button` (a `disclosure` where a trigger round it says `expanded`, or a toggle button where `pressed` is
+/// given), taking the behaviour of the triggers said `as_child` round it. Every shadcn part a person presses is made
+/// by this (or by `leaf`, `Leaf::made` and `Leaf::wire` round another `headless` control), so any of them can be a
+/// trigger's leaf.
 pub fn pressable(
   parent : view::View,
   label : () -> String,
   on_press : () -> Unit,
   look : (view::View, Press) -> Unit,
   disabled~ : () -> Bool = fn() -> Bool { false },
+  pressed? : () -> Bool,
   loc~ : String = "",
 ) -> view::View {
-  leaf_control(parent, leaf(parent), label, on_press, look, disabled, loc~)
+  leaf_control(parent, leaf(parent), label, on_press, look, disabled, pressed?=pressed, loc~)
 }
 
 /// A trigger in `parent` (`XxxTrigger` / `XxxClose`), its slot `slot`, what is made in it by `content`. Said `as_child`,

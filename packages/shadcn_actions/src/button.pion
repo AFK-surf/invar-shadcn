@@ -134,6 +134,9 @@ let button_takes : Array[tw::Field] = [
   tw::Field::Ground, tw::Field::Edge, tw::Field::Ink, tw::Field::Opacity, tw::Field::Translate,
 ]
 
+/// What a button's `pressed_cls` may say: resting paint colours (ground, edge, ink) applied while `pressed` is true.
+let button_pressed_takes : Array[tw::Field] = [tw::Field::Ground, tw::Field::Edge, tw::Field::Ink]
+
 /// `now` (the paint of `variant` in a state) with the colours `c` says over its resting ones, as CSS orders a caller's
 /// class and the variant's: a state's own rule (a hover's, the focus's, an invalid edge, an open trigger's) wins where
 /// that state is on; the variant's rule for the dark theme (`dark:bg-input/30`, `dark:border-input`) wins over a
@@ -197,10 +200,13 @@ fn button_look(
   full : Bool,
   measures? : () -> shadcn_tokens::ButtonSize,
   words? : () -> String,
+  pressed? : () -> Bool,
   cls? : Array[tw::Style],
+  pressed_cls? : Array[tw::Style],
 ) -> (view::View, shadcn_parts::Press) -> Unit {
   fn(v : view::View, hb : shadcn_parts::Press) -> Unit {
     let said = shadcn_parts::take_cls(v, "Button", cls, button_takes)
+    let pressed_said = shadcn_parts::take_cls(v, "Button pressed_cls", pressed_cls, button_pressed_takes)
     // The size's measures, or a part's own (`measures`: InputGroupButton's h-6 px-1.5, drawn as a Button).
     let m = fn() -> shadcn_tokens::ButtonSize {
       match measures {
@@ -219,14 +225,18 @@ fn button_look(
     shadcn_parts::mark(v, shadcn_parts::slot_button)
     // The words' colour round it, before it gives its own (`currentColor`: what outline and ghost keep).
     let round = shadcn_parts::text_ink(v)
-    // Its paint in a state, the colours `cls` says over its resting ones (a state's own rule, a hover's, the focus's, an
-    // invalid edge, an open trigger's, still its own).
+    // Its paint in a state, the colours `cls` (and `pressed_cls` while `pressed` is true) says over its resting ones
+    // (a state's own rule, a hover's, the focus's, an invalid edge, an open trigger's, still its own).
     let painted = fn(hovered : Bool, focused : Bool, bad : Bool, expanded : Bool) -> ButtonPaint {
       let tk = shadcn_tokens::tokens(v)
       let now = button_paint(tk, variant(), hovered, focused, bad, expanded~, inherited=round())
-      match said {
+      let base = match said {
         None => now
         Some(c) => cls_paint(v, tk, c, variant(), now, hovered, focused, bad, expanded)
+      }
+      match (pressed, pressed_said) {
+        (Some(on), Some(pc)) if on() => cls_paint(v, tk, pc, variant(), base, hovered, focused, bad, expanded)
+        _ => base
       }
     }
     let paint = fn() -> ButtonPaint { painted(hb.hovered(), hb.focus_shown(), invalid(), hb.expanded()) }
@@ -386,13 +396,15 @@ pub fn button_node(
   disabled~ : () -> Bool = fn() -> Bool { false },
   invalid~ : () -> Bool = fn() -> Bool { false },
   full~ : Bool = false,
+  pressed? : () -> Bool,
   content? : (view::View) -> Unit,
   measures? : () -> shadcn_tokens::ButtonSize,
   cls? : Array[tw::Style],
+  pressed_cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
   // (its words drawn where it holds nothing else: the label's)
-  let look = button_look(parent, variant, size, invalid, full, measures?=measures, words?=if content is None { Some(label) } else { None }, cls?=cls)
+  let look = button_look(parent, variant, size, invalid, full, measures?=measures, words?=if content is None { Some(label) } else { None }, pressed?=pressed, cls?=cls, pressed_cls?=pressed_cls)
   shadcn_parts::pressable(
     parent,
     label,
@@ -406,6 +418,7 @@ pub fn button_node(
       }
     },
     disabled=disabled,
+    pressed?=pressed,
     loc=loc,
   )
 }
@@ -430,7 +443,10 @@ pub fn Button(
   invalid_by? : () -> Bool,
   full~ : Bool = false,
   as_child~ : Bool = false,
+  pressed? : Bool,
+  pressed_by? : () -> Bool,
   cls? : Array[tw::Style],
+  pressed_cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
@@ -440,11 +456,12 @@ pub fn Button(
   }
   let disabled = shadcn_parts::live_getter(disabled, disabled_by)
   let invalid = shadcn_parts::live_getter(invalid, invalid_by)
+  let pressed = shadcn_parts::opt_getter(pressed, pressed_by)
   if as_child {
     // (Radix's Slot: the link it holds drawn as this Button, its own role and name kept)
     return shadcn_parts::look_child(
       parent,
-      button_look(parent, variant, size, invalid, full, cls?=cls),
+      button_look(parent, variant, size, invalid, full, pressed?=pressed, cls?=cls, pressed_cls?=pressed_cls),
       match children {
         Some(c) => c
         None => fn(_v : view::View) -> Unit { () }
@@ -464,8 +481,10 @@ pub fn Button(
     disabled~,
     invalid~,
     full=full,
+    pressed?=pressed,
     content?=children,
     cls?=cls,
+    pressed_cls?=pressed_cls,
     loc=loc,
   )
 }
