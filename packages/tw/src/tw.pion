@@ -27,10 +27,11 @@ pub enum Corner {
   Full
 }
 
-/// A theme colour by its name in the library's theme (`text-muted-foreground`): resolved by the part's library.
+/// A theme colour by its name in the library's theme (`text-muted-foreground`, `bg-muted`): resolved by the part's library.
 #derive(Eq)
 pub enum ThemeColor {
   MutedForeground
+  Muted
 }
 
 /// A colour a word gives: a palette value (`0xRRGGBBAA`), or a theme colour by name.
@@ -47,6 +48,13 @@ pub struct TextStep {
   pub line : Double
 }
 
+/// A line height override: a share of the font size (`leading-none`: `Factor(1.0)`) or points (`leading-7`: `Pt(28.0)`).
+#derive(Eq)
+pub enum LineHeight {
+  Factor(Double)
+  Pt(Double)
+}
+
 /// The fields a style sets, each a property its parts read (a part says which it takes; another is a fault).
 #derive(Eq)
 pub enum Field {
@@ -58,6 +66,7 @@ pub enum Field {
   Basis
   Aspect
   Padding
+  Margin
   Radius
   Ground
   Edge
@@ -65,6 +74,11 @@ pub enum Field {
   TextSize
   Weight
   Leading
+  Tracking
+  Italic
+  Mono
+  Balance
+  TextCenter
   Tabular
   Opacity
   Translate
@@ -84,14 +98,24 @@ pub struct Style {
   pub pad_top : Option[Double]
   pub pad_right : Option[Double]
   pub pad_bottom : Option[Double]
+  pub margin_left : Option[Double]
+  pub margin_top : Option[Double]
+  pub margin_right : Option[Double]
+  pub margin_bottom : Option[Double]
   pub radius : Option[Corner]
   pub ground : Option[Paint]
   pub edge : Option[Paint]
   pub ink : Option[Paint]
   pub text : Option[TextStep]
   pub weight : Option[Int]
-  /// The line's height as a share of the words' size (`leading-none`: 1), over the type step's own.
-  pub leading : Option[Double]
+  /// Line height override (`leading-none` or `leading-7`), over the type step's own; later word wins.
+  pub leading : Option[LineHeight]
+  /// Letter spacing in em (`tracking-tight`: -0.025em).
+  pub tracking : Option[Double]
+  pub italic : Option[Bool]
+  pub mono : Option[Bool]
+  pub balance : Option[Bool]
+  pub text_center : Option[Bool]
   pub tabular : Option[Bool]
   /// The opacity of the part as a whole, 0 to 1 (`opacity-50`).
   pub opacity : Option[Double]
@@ -113,6 +137,10 @@ pub let none : Style = {
   pad_top: None,
   pad_right: None,
   pad_bottom: None,
+  margin_left: None,
+  margin_top: None,
+  margin_right: None,
+  margin_bottom: None,
   radius: None,
   ground: None,
   edge: None,
@@ -120,6 +148,11 @@ pub let none : Style = {
   text: None,
   weight: None,
   leading: None,
+  tracking: None,
+  italic: None,
+  mono: None,
+  balance: None,
+  text_center: None,
   tabular: None,
   opacity: None,
   translate_x: None,
@@ -148,6 +181,10 @@ pub fn Style::then(self : Style, b : Style) -> Style {
     pad_top: over(self.pad_top, b.pad_top),
     pad_right: over(self.pad_right, b.pad_right),
     pad_bottom: over(self.pad_bottom, b.pad_bottom),
+    margin_left: over(self.margin_left, b.margin_left),
+    margin_top: over(self.margin_top, b.margin_top),
+    margin_right: over(self.margin_right, b.margin_right),
+    margin_bottom: over(self.margin_bottom, b.margin_bottom),
     radius: over(self.radius, b.radius),
     ground: over(self.ground, b.ground),
     edge: over(self.edge, b.edge),
@@ -155,6 +192,11 @@ pub fn Style::then(self : Style, b : Style) -> Style {
     text: over(self.text, b.text),
     weight: over(self.weight, b.weight),
     leading: over(self.leading, b.leading),
+    tracking: over(self.tracking, b.tracking),
+    italic: over(self.italic, b.italic),
+    mono: over(self.mono, b.mono),
+    balance: over(self.balance, b.balance),
+    text_center: over(self.text_center, b.text_center),
     tabular: over(self.tabular, b.tabular),
     opacity: over(self.opacity, b.opacity),
     translate_x: over(self.translate_x, b.translate_x),
@@ -199,6 +241,9 @@ pub fn Style::fields(self : Style) -> Array[Field] {
   if self.pad_left is Some(_) || self.pad_top is Some(_) || self.pad_right is Some(_) || self.pad_bottom is Some(_) {
     out.push(Padding)
   }
+  if self.margin_left is Some(_) || self.margin_top is Some(_) || self.margin_right is Some(_) || self.margin_bottom is Some(_) {
+    out.push(Margin)
+  }
   if self.radius is Some(_) {
     out.push(Radius)
   }
@@ -219,6 +264,21 @@ pub fn Style::fields(self : Style) -> Array[Field] {
   }
   if self.leading is Some(_) {
     out.push(Leading)
+  }
+  if self.tracking is Some(_) {
+    out.push(Tracking)
+  }
+  if self.italic is Some(_) {
+    out.push(Italic)
+  }
+  if self.mono is Some(_) {
+    out.push(Mono)
+  }
+  if self.balance is Some(_) {
+    out.push(Balance)
+  }
+  if self.text_center is Some(_) {
+    out.push(TextCenter)
   }
   if self.tabular is Some(_) {
     out.push(Tabular)
@@ -263,7 +323,8 @@ pub fn Style::padding_over(self : Style, own : (Double, Double, Double, Double))
 /// The line height of words of `size` points, `own` where `self` says none (`leading-*` over the step's own).
 pub fn Style::line_of(self : Style, size : Double, own : Double) -> Double {
   match self.leading {
-    Some(k) => k * size
+    Some(LineHeight::Factor(k)) => k * size
+    Some(LineHeight::Pt(pt)) => pt
     None =>
     match self.text {
       Some(st) => st.line
@@ -314,6 +375,9 @@ pub fn Style::apply_box(self : Style, v : view::View) -> Unit {
   match self.aspect {
     Some(a) => v.aspect(a)
     None => v
+  }
+  if self.margin_left is Some(_) || self.margin_top is Some(_) || self.margin_right is Some(_) || self.margin_bottom is Some(_) {
+    v.margin((self.margin_left.unwrap_or(0.0), self.margin_top.unwrap_or(0.0), self.margin_right.unwrap_or(0.0), self.margin_bottom.unwrap_or(0.0)))
   }
   ()
 }
@@ -400,6 +464,45 @@ pub fn pb(steps : Double) -> Style {
   { ..none, pad_bottom: Some(n(steps)) }
 }
 
+/// `m-<n>`: margin on every side.
+pub fn m(steps : Double) -> Style {
+  let x = Some(n(steps))
+  { ..none, margin_left: x, margin_top: x, margin_right: x, margin_bottom: x }
+}
+
+/// `mx-<n>`: horizontal margin.
+pub fn mx(steps : Double) -> Style {
+  { ..none, margin_left: Some(n(steps)), margin_right: Some(n(steps)) }
+}
+
+/// `my-<n>`: vertical margin (`typography-list`'s `my-6`).
+pub fn my(steps : Double) -> Style {
+  { ..none, margin_top: Some(n(steps)), margin_bottom: Some(n(steps)) }
+}
+
+/// `ml-<n>` (`typography-list`'s `ml-6`).
+pub fn ml(steps : Double) -> Style {
+  { ..none, margin_left: Some(n(steps)) }
+}
+
+/// `mr-<n>`.
+pub fn mr(steps : Double) -> Style {
+  { ..none, margin_right: Some(n(steps)) }
+}
+
+/// `mt-<n>` (`typography-p`'s `mt-6`, `typography-blockquote`'s `mt-6`).
+pub fn mt(steps : Double) -> Style {
+  { ..none, margin_top: Some(n(steps)) }
+}
+
+/// `mb-<n>`.
+pub fn mb(steps : Double) -> Style {
+  { ..none, margin_bottom: Some(n(steps)) }
+}
+
+/// `rounded-sm`: 4 points (`typography-inline-code`'s `rounded`).
+pub let rounded_sm : Style = { ..none, radius: Some(Corner::Radius(radius_sm)) }
+
 /// `rounded-full` (button-rounded's, skeleton-avatar's).
 pub let rounded_full : Style = { ..none, radius: Some(Full) }
 
@@ -407,6 +510,9 @@ pub let rounded_full : Style = { ..none, radius: Some(Full) }
 pub fn bg(c : Int64) -> Style {
   { ..none, ground: Some(Rgba(c)) }
 }
+
+/// `bg-muted`: the theme's muted background (`typography-inline-code`'s).
+pub let bg_muted : Style = { ..none, ground: Some(Theme(Muted)) }
 
 /// `border-<colour>` of the palette: the edge's colour (alert-colors' `border-amber-200`).
 pub fn border(c : Int64) -> Style {
@@ -430,11 +536,61 @@ pub fn dark(cls : Array[Style]) -> Style {
 /// `text-xs`: 12 points on a 16-point line (separator-menu's).
 pub let text_xs : Style = { ..none, text: Some({ size: text_xs_size, line: text_xs_size * text_xs_line }) }
 
-/// `font-medium` (separator-demo's).
+/// `text-sm`: 14 points on a 20-point line (typography-small's, typography-muted's, typography-inline-code's).
+pub let text_sm : Style = { ..none, text: Some({ size: text_sm_size, line: text_sm_size * text_sm_line }) }
+
+/// `text-base`: 16 points on a 24-point line.
+pub let text_base : Style = { ..none, text: Some({ size: text_base_size, line: text_base_size * text_base_line }) }
+
+/// `text-lg`: 18 points on a 28-point line (typography-large's).
+pub let text_lg : Style = { ..none, text: Some({ size: text_lg_size, line: text_lg_size * text_lg_line }) }
+
+/// `text-xl`: 20 points on a 28-point line (typography-h4's, typography-lead's).
+pub let text_xl : Style = { ..none, text: Some({ size: text_xl_size, line: text_xl_size * text_xl_line }) }
+
+/// `text-2xl`: 24 points on a 32-point line (typography-h3's).
+pub let text_2xl : Style = { ..none, text: Some({ size: text_2xl_size, line: text_2xl_size * text_2xl_line }) }
+
+/// `text-3xl`: 30 points on a 36-point line (typography-h2's).
+pub let text_3xl : Style = { ..none, text: Some({ size: text_3xl_size, line: text_3xl_size * text_3xl_line }) }
+
+/// `text-4xl`: 36 points on a 40-point line (typography-h1's).
+pub let text_4xl : Style = { ..none, text: Some({ size: text_4xl_size, line: text_4xl_size * text_4xl_line }) }
+
+/// `font-medium` (separator-demo's, typography-small's).
 pub let font_medium : Style = { ..none, weight: Some(weight_medium) }
 
-/// `leading-none`: the line as tall as the words' size, whatever the type step says (separator-demo's).
-pub let leading_none : Style = { ..none, leading: Some(1.0) }
+/// `font-semibold` (typography-h2/h3/h4/large/inline-code's).
+pub let font_semibold : Style = { ..none, weight: Some(weight_semibold) }
+
+/// `font-bold`.
+pub let font_bold : Style = { ..none, weight: Some(weight_bold) }
+
+/// `font-extrabold` (typography-h1's).
+pub let font_extrabold : Style = { ..none, weight: Some(weight_extrabold) }
+
+/// `font-mono` (typography-inline-code's).
+pub let font_mono : Style = { ..none, mono: Some(true) }
+
+/// `italic` (typography-blockquote's).
+pub let italic : Style = { ..none, italic: Some(true) }
+
+/// `tracking-tight`: `-0.025em` (typography-h1/h2/h3/h4's).
+pub let tracking_tight : Style = { ..none, tracking: Some(tracking_tight_em) }
+
+/// `text-balance` (typography-h1's).
+pub let text_balance : Style = { ..none, balance: Some(true) }
+
+/// `text-center` (typography-h1's).
+pub let text_center : Style = { ..none, text_center: Some(true) }
+
+/// `leading-none`: the line as tall as the words' size, whatever the type step says (separator-demo's, typography-small's).
+pub let leading_none : Style = { ..none, leading: Some(LineHeight::Factor(1.0)) }
+
+/// `leading-<n>`: fixed line height in spacing steps (`leading-7`: 28 points, typography-p's).
+pub fn leading(steps : Double) -> Style {
+  { ..none, leading: Some(LineHeight::Pt(n(steps))) }
+}
 
 /// `tabular-nums`: figures all one width (spinner-demo's).
 pub let tabular_nums : Style = { ..none, tabular: Some(true) }

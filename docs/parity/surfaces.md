@@ -580,6 +580,19 @@ spinner drawn by another icon, a class name).
 | `progress/docs-progress-demo` | 13.9 | 11.8 | 0.30 % |
 | `progress/docs-progress-label` | 23.1 | 20.8 | 0.99 % |
 | `progress/docs-progress-controlled` | 9.5 | 8.2 | 0.15 % |
+| `typography/docs-typography-h1` | 46.7 | 44.6 | 4.04 % |
+| `typography/docs-typography-h2` | 12.1 | 11.5 | 0.74 % |
+| `typography/docs-typography-h3` | 5.1 | 4.9 | 0.15 % |
+| `typography/docs-typography-h4` | 6.5 | 6.2 | 0.31 % |
+| `typography/docs-typography-p` | 31.4 | 30.0 | 2.28 % |
+| `typography/docs-typography-blockquote` | 31.9 | 30.4 | 2.35 % |
+| `typography/docs-typography-table` | 34.0 | 33.6 | 3.96 % |
+| `typography/docs-typography-list` | 32.7 | 31.1 | 2.33 % |
+| `typography/docs-typography-inline-code` | 0.7 | 0.9 | 0.02 % |
+| `typography/docs-typography-lead` | 4.1 | 4.5 | 0.48 % |
+| `typography/docs-typography-large` | 3.4 | 3.2 | 0.12 % |
+| `typography/docs-typography-small` | 1.2 | 1.2 | 0.04 % |
+| `typography/docs-typography-muted` | 1.1 | 1.2 | 0.06 % |
 
 Fixed by these cells: a `Spinner` in a `Badge` was 16 pt, its own `size-4`; the badge's `[&>svg]:size-3!` wins over it
 (an `!` rule on direct children, where a button's `[&_svg:not([class*='size-'])]:size-4` passes it by), so a direct child
@@ -600,3 +613,4 @@ it (AGENTS.md, section 4) until those components take `cls`.
 | Addresses | `item-group` | `example.com` addresses against upstream's `vercel.com` ones (each of three) | The repository holds no real address (`check_hygiene.py`): the example's are written on `example.com`. |
 | Spinners' angle | `spinner-*`, `badge-spinner` | the arc's start | Each spinner turns; the two pictures are taken at different moments (as `button-spinner`). |
 | Balanced lines | `empty-demo`, `empty-outline` | "…yet. / Get started…" against "…yet. Get / started…" | Invar's balance, above. |
+| Typography table borders & zebra | `typography-table` (all 26 Typography cells captured at 638 × 288 pt / 1914 × 864 px 3x from `ui.shadcn.com/view/new-york-v4/<name>`, matching `docs_case` / `stage_of` and `apps/v4/examples/radix/*.tsx`; median RMSE 6.3, 12/13 examples with 0 alarms, 24/26 cells with 0 px outside glyphs) | `INK` 0.10–0.20, `INK COLOUR` 48–113 of 255 | The example uses `shadcn::Table` (horizontal row dividers, no per-cell vertical `border` or `even:bg-muted` zebra ground) instead of raw HTML `<table>`. Report alarms kept: `INK light typography/docs-typography-table`, `INK COLOUR light typography/docs-typography-table`, `INK dark typography/docs-typography-table`, `INK COLOUR dark typography/docs-typography-table`. |

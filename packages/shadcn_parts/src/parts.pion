@@ -170,7 +170,7 @@ pub fn provide_text_style(v : view::View, step : () -> shadcn_tokens::TextStep, 
 /// (`<Button><Spinner data-icon="inline-start" />Generating</Button>`), in the order written. `cls`: what an example's
 /// `<span>` / `<div>` of words says of them (`<Span cls={[tw::leading_none, tw::font_medium]} text="shadcn/ui" />`):
 /// their colour, size, weight, line and figures over what they take from where they are, and their box.
-pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
+pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, cls? : Array[tw::Style], heading~ : Bool = false, loc~ : String = "") -> view::View {
   let words_of = live_getter(text, text_by)
   let style = text_style_ctx.untracked(parent)
   let (step, weight, underline) = match style {
@@ -181,31 +181,68 @@ pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text
   let in_part = style is Some(_)
   parent.box(loc=loc, fn(w : view::View) -> Unit {
     note_words(w, words_of)
+    if heading {
+      w.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Heading, label=words_of())) })
+    }
     let said = take_cls(w, "Span", cls, span_takes)
     let own = signals::untracked(step)
-    let (look_step, look_weight, tabular) = match said {
-      None => (own, weight, false)
+    let (look_step, look_weight, tabular, tracking, is_italic, is_mono, balance) = match said {
+      None => (own, weight, false, 0.0, false, false, false)
       Some(c) => {
         let size = match c.text {
           Some(t) => t.size
           None => own.size
         }
-        (shadcn_tokens::TextStep::{ size, line: c.line_of(size, own.line) }, c.weight.unwrap_or(weight), c.tabular.unwrap_or(false))
+        (
+          shadcn_tokens::TextStep::{ size, line: c.line_of(size, own.line) },
+          c.weight.unwrap_or(weight),
+          c.tabular.unwrap_or(false),
+          c.tracking.unwrap_or(0.0),
+          c.italic.unwrap_or(false),
+          c.mono.unwrap_or(false),
+          c.balance.unwrap_or(false),
+        )
       }
     }
-    let look = text_look(look_step, weight=look_weight, wrap=!in_part, tabular~)
+    let look = view::WordsLook::of(
+      look_step.size,
+      weight=look_weight,
+      line=look_step.line,
+      wrap=!in_part,
+      tracking=if tracking == 0.0 { view::letters_own } else { view::Spacing::Points(tracking * look_step.size) },
+      balance~,
+      tabular=Some(tabular),
+    )
     match underline {
       // (the words' own decoration, as a Button's label: where it sits is the text's)
-      Some(u) => w.words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(words_of()), underline: u() }] }, look~)
-      None => w.words(words_of, look~)
+      Some(u) => w.words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(words_of()), italic: is_italic, mono: is_mono, underline: u() }] }, look~)
+      None =>
+      if is_italic || is_mono {
+        w.words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(words_of()), italic: is_italic, mono: is_mono }] }, look~)
+      } else {
+        w.words(words_of, look~)
+      }
     }
     w.ink(colour_over(w, said, ink_of, text_ink(parent)))
     match said {
-      Some(c) if c.opacity is Some(op) => {
-        w.group_alpha(op)
-        ()
+      Some(c) => {
+        if c.opacity is Some(op) {
+          w.group_alpha(op)
+        }
+        if c.text_center == Some(true) {
+          w.words_centered(true)
+        }
+        if c.pad_left is Some(_) || c.pad_top is Some(_) || c.pad_right is Some(_) || c.pad_bottom is Some(_) {
+          w.padding(c.padding_over((0.0, 0.0, 0.0, 0.0)))
+        }
+        if c.radius is Some(_) {
+          w.radius(c.radius_over(0.0))
+        }
+        if c.ground is Some(_) || cls_dark_said(c, ground_of) {
+          w.ground(colour_over(w, said, ground_of, fn() -> Int64 { 0L }))
+        }
       }
-      _ => ()
+      None => ()
     }
     // Its box: a part's words do not shrink, words on their own may be narrower than they would be on one line; what
     // `cls` says of the box over that.
@@ -220,11 +257,28 @@ pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text
   })
 }
 
-/// What a `Span`'s `cls` may say: its box, and its words' colour, size, weight, line and figures.
+/// What a `Span`'s `cls` may say: its box, surface (padding, margin, radius, ground) and its words' colour, size,
+/// weight, line, tracking, italic, monospace, balance and figures.
 let span_takes : Array[tw::Field] = [
-  tw::Field::Width, tw::Field::Height, tw::Field::MaxWidth, tw::Field::Grow, tw::Field::Shrink, tw::Field::Basis, tw::Field::Ink,
-  tw::Field::TextSize, tw::Field::Weight, tw::Field::Leading, tw::Field::Tabular, tw::Field::Opacity,
+  tw::Field::Width, tw::Field::Height, tw::Field::MaxWidth, tw::Field::Grow, tw::Field::Shrink, tw::Field::Basis,
+  tw::Field::Padding, tw::Field::Margin, tw::Field::Radius, tw::Field::Ground, tw::Field::Ink,
+  tw::Field::TextSize, tw::Field::Weight, tw::Field::Leading, tw::Field::Tracking, tw::Field::Italic, tw::Field::Mono,
+  tw::Field::Balance, tw::Field::TextCenter, tw::Field::Tabular, tw::Field::Opacity,
 ]
+
+// @facade
+/// Exposes a container as an accessible list (`<ul>` / `role="list"`).
+pub fn role_list(v : view::View) -> Unit {
+  v.says(fn() -> Option[view::Said] { Some(view::said(view::Role::List)) })
+  ()
+}
+
+// @facade
+/// Exposes a row or item as an accessible list item (`<li>` / `role="listitem"`).
+pub fn role_list_item(v : view::View) -> Unit {
+  v.says(fn() -> Option[view::Said] { Some(view::said(view::Role::ListItem)) })
+  ()
+}
 
 // @facade
 /// Which side of a part's words an icon of its own is on (shadcn's `data-icon="inline-start"` / `"inline-end"`).

@@ -260,8 +260,30 @@ export const CASES = {
     },
     cases: progressCases,
   },
+  typography: {
+    docs: {
+      viewBase: 'https://ui.shadcn.com/view/new-york-v4',
+      order: [
+        'typography-h1',
+        'typography-h2',
+        'typography-h3',
+        'typography-h4',
+        'typography-p',
+        'typography-blockquote',
+        'typography-table',
+        'typography-list',
+        'typography-inline-code',
+        'typography-lead',
+        'typography-large',
+        'typography-small',
+        'typography-muted',
+      ],
+      skip: [],
+    },
+    cases: [],
+  },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its
 // docs/parity/<wave>.md take them in.
-export const WAVES = {"w0": ["card"], "surfaces": ["alert", "badge", "avatar", "separator", "skeleton", "spinner", "kbd", "empty", "item", "aspect-ratio", "progress"]};
+export const WAVES = {"w0": ["card"], "surfaces": ["alert", "badge", "avatar", "separator", "skeleton", "spinner", "kbd", "empty", "item", "aspect-ratio", "progress", "typography"]};

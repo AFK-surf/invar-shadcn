@@ -703,3 +703,38 @@ test "showcase: navigation and chat interactive previews respond to pointer and 
   sc_assert(t4.get(view::Role::Button, label="Is it accessible?", within=preview4).expanded == Some(false), "accordion first closed")
   t4.dispose()
 }
+
+test "showcase: toast deprecation page jumps to sonner and typography renders all 13 examples" {
+  let state = ShowcaseState::new(route="toast")
+  let t = sc_tree(state)
+  t.draw()
+  sc_assert(t.query(view::Role::Heading, label="Toast") is Some(_), "Toast page title")
+  sc_assert(t.query(view::Role::Alert) is Some(_), "Toast deprecation alert")
+  sc_assert(sc_words(t, "The toast component has been deprecated. Use the sonner component instead.").0, "Toast deprecation message")
+  sc_assert(t.query(view::Role::Button, label="Use Sonner") is Some(_), "Use Sonner button")
+  shadcn_parts::assert_craft(t, "toast page light")
+  state.dark.set(true)
+  t.draw()
+  shadcn_parts::assert_craft(t, "toast page dark")
+  state.dark.set(false)
+  t.draw()
+  t.click(view::Role::Button, label="Use Sonner")
+  t.draw()
+  sc_assert(state.route.get() == "sonner", "Use Sonner button navigates to sonner: " + state.route.get())
+
+  state.route.set("typography")
+  t.draw()
+  sc_assert(t.query(view::Role::Heading, label="Typography") is Some(_), "Typography page title")
+  for ex in [
+    "typography-h1", "typography-h2", "typography-h3", "typography-h4", "typography-p",
+    "typography-blockquote", "typography-table", "typography-list", "typography-inline-code",
+    "typography-lead", "typography-large", "typography-small", "typography-muted",
+  ] {
+    sc_assert(t.query(view::Role::Group, label="Preview: " + ex) is Some(_), "Typography example " + ex)
+  }
+  shadcn_parts::assert_craft(t, "typography page light")
+  state.dark.set(true)
+  t.draw()
+  shadcn_parts::assert_craft(t, "typography page dark")
+  t.dispose()
+}
