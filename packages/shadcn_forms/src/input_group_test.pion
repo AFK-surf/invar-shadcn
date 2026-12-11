@@ -2,6 +2,7 @@ import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -249,4 +250,59 @@ test "input_group_is_as_wide_as_its_input_where_nothing_gives_it_a_width" {
   debug_assert(group_drawn(narrow).w == 120.0, "shrunk to a narrow column: \{group_drawn(narrow).w}")
   shadcn_parts::assert_craft(narrow, "input group narrow")
   narrow.dispose()
+}
+
+test "input_group_cls_radius_padding_border_min_height_and_rejects_unsupported" {
+  // Positive: InputGroup cls rounded_full + max_w(80), InputGroupAddon border + cls pl(1.5), InputGroupTextarea min_height.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col width={400.0} gap={12.0}>
+        <InputGroup cls={[tw::rounded_full, tw::max_w_xs]}>
+          <InputGroupAddon cls={[tw::pl(1.5)]}>
+            <InputGroupText text="https://" />
+          </InputGroupAddon>
+          <InputGroupInput label="URL" placeholder="example.com" />
+        </InputGroup>
+        <InputGroup>
+          <InputGroupAddon align={.BlockStart} border>
+            <InputGroupText text="Header" />
+          </InputGroupAddon>
+          <InputGroupTextarea label="Code" placeholder="code" min_height={180.0} />
+          <InputGroupAddon align={.BlockEnd} border>
+            <InputGroupText text="Footer" />
+          </InputGroupAddon>
+        </InputGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=400.0)
+  t.frame()
+  let mut saw_pill = false
+  let mut saw_tall = false
+  for d in t.drawn() {
+    if d.edge.0 == 1.0 && (d.w - 320.0).abs() < 1.0 && (d.radius - 16.0).abs() < 0.5 {
+      saw_pill = true
+    }
+    if d.edge.0 == 1.0 && d.h >= 220.0 {
+      saw_tall = true
+    }
+  }
+  debug_assert(saw_pill, "InputGroup cls rounded_full + max_w(80) should render 320pt pill with radius 16pt")
+  debug_assert(saw_tall, "InputGroupTextarea min_height=180 + block addons should render >= 220pt tall")
+  t.dispose()
+
+  // Negative: unsupported cls fields on InputGroup and InputGroupAddon report faults.
+  let t_bad = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <InputGroup cls={[tw::italic]}>
+        <InputGroupAddon cls={[tw::italic]}>
+          <InputGroupText text="$" />
+        </InputGroupAddon>
+        <InputGroupInput label="Bad" placeholder="0" />
+      </InputGroup>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=200.0, h=100.0)
+  t_bad.frame()
+  let faults = shadcn_parts::take_trigger_faults()
+  debug_assert(faults.length() >= 2, "unsupported cls on InputGroup and InputGroupAddon should report >=2 faults, got \{faults.length()}")
+  t_bad.dispose()
 }

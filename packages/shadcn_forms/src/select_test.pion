@@ -3,6 +3,7 @@ import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -493,4 +494,56 @@ test "select_trigger_fills_vertical_field_width" {
   debug_assert(e[2].0 < 120.0, "standalone SelectTrigger should keep natural width, got \{e[2].0}")
   shadcn_parts::assert_craft(t, "select trigger in vertical field")
   t.dispose()
+}
+
+test "select_trigger_cls_applies_width_max_width_and_rejects_unsupported" {
+  // Positive: w_full + max_w_xs caps at 320pt in wide container and shrinks in 150pt container.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col width={400.0} gap={12.0}>
+        <Select label="Wide">
+          <SelectTrigger cls={[tw::w_full, tw::max_w_xs]}>
+            <SelectValue placeholder="Pick" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="a" text="A" />
+          </SelectContent>
+        </Select>
+        <ui::Col width={150.0}>
+          <Select label="Narrow">
+            <SelectTrigger cls={[tw::w_full, tw::max_w_xs]}>
+              <SelectValue placeholder="Pick" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="a" text="A" />
+            </SelectContent>
+          </Select>
+        </ui::Col>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=200.0)
+  t.frame()
+  let e = edged_boxes(t)
+  debug_assert(e.length() == 2, "two SelectTrigger boxes, got \{e.length()}")
+  debug_assert((e[0].0 - 320.0).abs() < 1.0, "SelectTrigger w_full max_w_xs in 400pt should be 320pt, got \{e[0].0}")
+  debug_assert((e[1].0 - 150.0).abs() < 1.0, "SelectTrigger w_full max_w_xs in 150pt should shrink to 150pt, got \{e[1].0}")
+  t.dispose()
+
+  // Negative: unsupported cls field reports craft fault.
+  let t_bad = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <Select label="Bad">
+        <SelectTrigger cls={[tw::italic]}>
+          <SelectValue placeholder="Pick" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="a" text="A" />
+        </SelectContent>
+      </Select>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=200.0, h=100.0)
+  t_bad.frame()
+  let faults = shadcn_parts::take_trigger_faults()
+  debug_assert(faults.length() >= 1, "unsupported cls on SelectTrigger should report fault")
+  t_bad.dispose()
 }
