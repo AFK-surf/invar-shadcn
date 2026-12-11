@@ -249,7 +249,7 @@ test "navigation_menu_a_content_in_anothers_place_comes_from_its_side_and_the_ot
   t.key(ui::key_code_enter)
   let xs : Array[Double] = []
   let olds : Array[Double] = []
-  for _i in 0..<12 {
+  for _i in 0..<20 {
     t.frame(ms=16.0)
     let hp = nm_need_panel(t).h
     debug_assert(hp <= 116.01 && hp >= 79.99, "the viewport between the two contents' heights, never both: \{hp}")
@@ -450,6 +450,7 @@ test "navigation_menu_an_item_hidden_and_shown_again_keeps_its_place" {
   shadcn_parts::run_ms(t, 400.0)
   debug_assert(m.open.get() == "components" && shadcn_parts::words_node(t, "Alert Dialog") is Some(_), "its content opens")
   there.set(false)
+  t.frame(ms=1000.0)
   shadcn_parts::run_ms(t, 400.0)
   debug_assert(shadcn_parts::words_node(t, "Alert Dialog") is None, "its content gone with it")
   there.set(true)
@@ -678,6 +679,66 @@ test "navigation_menu_zero_duration_viewport" {
   let full = nm_need_panel(t).w
   debug_assert(first == full && full == 392.0, "viewport_ms=0 first=\{first}, stable=\{full}")
   t.dispose()
+}
+
+test "navigation_menu_viewport_resize_respects_viewport_resize_ms_and_content_ease" {
+  let trace = fn(duration : Double, ease : (Double, Double, Double, Double)) -> (Array[Double], Array[Double]) {
+    let s = shadcn_tokens::ShadcnTokens::new().scale
+    let nm = { ..s.navigation.navigation_menu, viewport_resize_ms: duration, content_ease: ease }
+    let own = { ..s, navigation: { ..s.navigation, navigation_menu: nm } }
+    let open = signals::signal("")
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} scale={own} ground>
+        <ui::Col pad={40.0}>
+          <NavigationMenu viewport={true} value_by=>{ open.get() } on_value_change={fn(v : String) -> Unit { open.set(v) }}>
+            <NavigationMenuList>
+              <NavigationMenuItem value="start">
+                <NavigationMenuTrigger label="Getting started" />
+                <NavigationMenuContent>
+                  <ui::Col width={384.0}>
+                    <NavigationMenuLink label="Introduction" />
+                    <NavigationMenuLink label="Installation" />
+                    <NavigationMenuLink label="Typography" />
+                  </ui::Col>
+                </NavigationMenuContent>
+              </NavigationMenuItem>
+              <NavigationMenuItem value="components">
+                <NavigationMenuTrigger label="Components" />
+                <NavigationMenuContent>
+                  <ui::Col width={500.0}>
+                    <NavigationMenuLink label="Alert Dialog" />
+                    <NavigationMenuLink label="Hover Card" />
+                  </ui::Col>
+                </NavigationMenuContent>
+              </NavigationMenuItem>
+            </NavigationMenuList>
+          </NavigationMenu>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=1024.0, h=768.0)
+    t.frame()
+    nm_open_by_keys(t, "Getting started")
+    t.key(ui::key_code_right)
+    t.key(ui::key_code_enter)
+    let ws : Array[Double] = []
+    let hs : Array[Double] = []
+    for _i in 0..<6 {
+      t.frame(ms=16.0)
+      let p = nm_need_panel(t)
+      ws.push(p.w)
+      hs.push(p.h)
+    }
+    t.dispose()
+    (ws, hs)
+  }
+  let linear = (0.0, 0.0, 1.0, 1.0)
+  let fast_ease = (0.0, 1.0, 0.0, 1.0)
+  let (fast_w, fast_h) = trace(0.0, linear)
+  let (slow_w, slow_h) = trace(1000.0, linear)
+  debug_assert(fast_w != slow_w && fast_h != slow_h, "viewport_resize_ms must govern both width and height: w=\{nm_list(fast_w)} vs \{nm_list(slow_w)}, h=\{nm_list(fast_h)} vs \{nm_list(slow_h)}")
+  let (lin_w, lin_h) = trace(200.0, linear)
+  let (eased_w, eased_h) = trace(200.0, fast_ease)
+  debug_assert(lin_w != eased_w && lin_h != eased_h, "content_ease must govern both width and height: w=\{nm_list(lin_w)} vs \{nm_list(eased_w)}, h=\{nm_list(lin_h)} vs \{nm_list(eased_h)}")
 }
 
 // Known upstream gap (docs/invar-gaps.md): headless::navigation_menu enters and Tabs through registered

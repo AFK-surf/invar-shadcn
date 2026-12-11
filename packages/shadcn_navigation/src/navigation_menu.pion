@@ -21,6 +21,8 @@ struct NmMenuInfo {
   menu : Option[headless::NavigationMenu[String]]
   /// The viewport's panel, every content made in it (none: each content a panel of its own).
   viewport : signals::Ref[Option[view::View]]
+  /// Outer width-resizing wrapper around `viewport`.
+  viewport_w : signals::Ref[Option[view::View]]
   /// Reactive node id of `viewport` so contents re-mount into a viewport registered after them.
   viewport_id : signals::Signal[Option[view::NodeId]]
   /// The triggers there now, each with its item's value (the indicator goes under the open one's).
@@ -32,6 +34,7 @@ fn nm_no_menu() -> NmMenuInfo {
   NmMenuInfo::{
     menu: None,
     viewport: signals::ref_new(None),
+    viewport_w: signals::ref_new(None),
     viewport_id: signals::signal(None),
     triggers: shadcn_parts::Registry::new(),
     id: signals::ref_new(0),
@@ -162,6 +165,7 @@ pub fn navigation_menu_node(
   }
   let holder : signals::Ref[Option[view::View]] = signals::ref_new(None)
   let vp : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let vp_w : signals::Ref[Option[view::View]] = signals::ref_new(None)
   let vp_id : signals::Signal[Option[view::NodeId]] = signals::signal(None)
   let set_open = fn(k : Option[String]) -> Unit {
     let now = match k {
@@ -170,19 +174,30 @@ pub fn navigation_menu_node(
     }
     // One open in another's place: the viewport makes its way from the size of the one to the other's (a kept
     // difference: Radix's viewport takes the new size at once, the style giving it no transition).
-    match (vp.v, signals::untracked(open), k) {
-      (Some(p), Some(a), Some(b)) =>
-      if a != b {
-        let sc = shadcn_tokens::tokens_now(p).scale.navigation.navigation_menu
-        p.resizes(spec=(sc.viewport_resize_ms, bezier(sc.content_ease)))
+    let do_change = fn() -> Unit {
+      match (vp.v, signals::untracked(open), k) {
+        (Some(p), Some(a), Some(b)) =>
+        if a != b {
+          let sc = shadcn_tokens::tokens_now(p).scale.navigation.navigation_menu
+          let spec = (sc.viewport_resize_ms, bezier(sc.content_ease))
+          p.resizes(spec=spec)
+          match vp_w.v {
+            Some(w) => {
+              w.resizes(across=true, spec=spec)
+              ()
+            }
+            None => ()
+          }
+        }
+        _ => ()
       }
-      _ => ()
+      on_value_change(now)
     }
     // (told as a cause's: a content on its way out goes its way, `View::show`'s `leave`)
     match holder.v {
       // (the whole window's: the contents are drawn in a layer over it, the viewport's or their own)
-      Some(h) => view::transition(within=h.tree.root(), fn() -> Unit { on_value_change(now) })
-      None => on_value_change(now)
+      Some(h) => view::transition(within=h.tree.root(), do_change)
+      None => do_change()
     }
   }
   headless::navigation_menu(parent, label, open, set_open, fn(v : view::View, nm : headless::NavigationMenu[String]) -> Unit {
@@ -194,35 +209,36 @@ pub fn navigation_menu_node(
     v.row(true).shrink(0.0).lined_up(Some(view::Along::Start)).lines_up(Some(view::Along::Middle)).lies_along(view::Lies::Middle)
     let triggers : shadcn_parts::Registry[(String, view::View)] = shadcn_parts::Registry::new()
     if viewport {
-      nm_viewport_layer(v, v, fn() -> Bool { open() is Some(_) }, fn(p : view::View) -> Unit {
+      nm_viewport_layer(v, v, fn() -> Bool { open() is Some(_) }, fn(w : view::View, p : view::View) -> Unit {
+        vp_w.v = Some(w)
         vp.v = Some(p)
         vp_id.set(Some(p.id()))
       })
     }
-    nm_menu_ctx.provide_is(v, NmMenuInfo::{ menu: Some(nm), viewport: vp, viewport_id: vp_id, triggers, id: signals::ref_new(0) })
+    nm_menu_ctx.provide_is(v, NmMenuInfo::{ menu: Some(nm), viewport: vp, viewport_w: vp_w, viewport_id: vp_id, triggers, id: signals::ref_new(0) })
     // Reset outer content and item contexts so a nested menu never registers its links or items on an ancestor menu.
     nm_content_ctx.provide_is(v, None)
     nm_item_ctx.provide_is(v, nm_no_item())
     content(v)
-  }, orientation=orientation, open_delay_ms=delay, warmup_ms=skip_delay, disabled=disabled, loc=loc)
+  }, orientation=orientation, rtl=shadcn_parts::is_rtl(parent), open_delay_ms=delay, warmup_ms=skip_delay, disabled=disabled, loc=loc)
 }
 
 /// The viewport: a panel under `anchor` (`absolute top-full left-0 mt-1.5`), made in `holder`, as big as the content
 /// open in it, zooming in from 90 % about its top's middle as the menu opens and out as it closes (`duration-100`, no
 /// fade), laid nowhere once closed. `made` given the panel the contents are made in.
-fn nm_viewport_layer(holder : view::View, anchor : view::View, any_open : () -> Bool, made : (view::View) -> Unit) -> Unit {
+fn nm_viewport_layer(holder : view::View, anchor : view::View, any_open : () -> Bool, made : (view::View, view::View) -> Unit) -> Unit {
   // (in the menu, as Radix's is: what the focus goes to in it is in the menu, `headless::navigation_menu`'s rule; drawn
   // under what comes after the menu where that is over it: no stacking among siblings, docs/invar-gaps.md)
   holder.box(fn(place : view::View) -> Unit {
     let now = signals::untracked(fn() -> shadcn_tokens::NavigationMenuScale { nm_scale(place) })
-    place.beside(anchor.id(), side=view::Side::Bottom, along=view::Along::Start, offset=now.viewport_gap, padding=0.0)
-    place.box(fn(p : view::View) -> Unit {
-      let s = fn() -> shadcn_tokens::NavigationMenuScale { nm_scale(p) }
+    place.row(true).beside(anchor.id(), side=view::Side::Bottom, along=view::Along::Start, offset=now.viewport_gap, padding=0.0)
+    place.box(fn(w : view::View) -> Unit {
+      let s = fn() -> shadcn_tokens::NavigationMenuScale { nm_scale(w) }
       // (critically damped spring over `viewport_ms` with `marks_turn=true` so opening, closing, and reversing
       // mid-close are C1 velocity-preserving)
-      let shown = way_spring(p, any_open, fn() -> Double { s().viewport_ms })
-      nm_panel_look(p)
-      p
+      let shown = way_spring(w, any_open, fn() -> Double { s().viewport_ms })
+      nm_panel_look(w)
+      w
       .points(fn() -> Bool { any_open() })
       .laid_nowhere(fn() -> Bool { !any_open() && shown() <= 0.0 })
       .scale(fn() -> Double {
@@ -230,8 +246,12 @@ fn nm_viewport_layer(holder : view::View, anchor : view::View, any_open : () -> 
         // (reduced motion: `way` there at once, so at full size)
         z + (1.0 - z) * shown()
       }, about=view::Pivot::At(0.5, 0.0))
-      made(p)
+      w.box(fn(p : view::View) -> Unit { made(w, p) })
+      ()
     })
+    // Zero-width sibling so `w` satisfies `in_row_with_siblings` for `View::resizes(across=true)`.
+    place.box(fn(_s : view::View) -> Unit { () })
+    ()
   })
 }
 
@@ -794,13 +814,15 @@ pub fn NavigationMenuViewport(parent : view::View, loc~ : String = "") -> view::
     v.points(false).shrink(0.0)
     match (info.menu, info.viewport.v) {
       (Some(nm), None) =>
-      nm_viewport_layer(v, nm.node(), fn() -> Bool { nm.active() is Some(_) }, fn(p : view::View) -> Unit {
+      nm_viewport_layer(v, nm.node(), fn() -> Bool { nm.active() is Some(_) }, fn(w : view::View, p : view::View) -> Unit {
+        info.viewport_w.v = Some(w)
         info.viewport.v = Some(p)
         info.viewport_id.set(Some(p.id()))
         p.owns(fn() -> Unit {
           match info.viewport.v {
             Some(cur) =>
             if cur.id() == p.id() {
+              info.viewport_w.v = None
               info.viewport.v = None
               info.viewport_id.set(None)
             }

@@ -1,0 +1,64 @@
+// Direction: right-to-left / left-to-right reading direction context (shadcn's `DirectionProvider` / `useDirection`).
+// Provides `Direction::Ltr` (default) or `Direction::Rtl` to descendants via `ui::Context`. Controls backed by
+// `headless::*` (`Tabs`, `Slider`, `RadioGroup`, `ToggleGroup`, `Menubar`, `NavigationMenu`, menu submenus) read
+// `use_direction` as they are made to mirror keyboard arrow navigation. Retained-mode `view::View` layout/text RTL
+// mirroring is tracked in `docs/invar-gaps.md`.
+
+import "ui"
+import "view"
+
+/// Text and control reading direction (`ltr` / `rtl`).
+// @facade
+#derive(Eq)
+pub enum Direction {
+  Ltr
+  Rtl
+}
+
+let dir_ctx : ui::Context[Direction] = ui::Context::new(fn() -> Direction { Direction::Ltr }, same=fn(
+  a : Direction,
+  b : Direction,
+) -> Bool {
+  a == b
+})
+
+/// Read the nearest ancestor `DirectionProvider`'s direction (`Direction::Ltr` when none is set).
+// @facade
+pub fn use_direction(v : view::View) -> Direction {
+  dir_ctx.untracked(v)
+}
+
+/// Shorthand for `use_direction(v) == Direction::Rtl`.
+pub fn is_rtl(v : view::View) -> Bool {
+  use_direction(v) == Direction::Rtl
+}
+
+/// Provide `direction ?? dir` (`Ltr` or `Rtl`) to every descendant built by `content`.
+pub fn direction_provider_node(
+  parent : view::View,
+  dir~ : Direction = Direction::Ltr,
+  direction? : Direction,
+  content : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let resolved = match direction {
+    Some(d) => d
+    None => dir
+  }
+  parent.contents(loc=loc, fn(b : view::View) -> Unit {
+    dir_ctx.provide_is(b, resolved)
+    content(b)
+  })
+}
+
+/// `<DirectionProvider dir={.Rtl}>...</DirectionProvider>` (or `direction={.Rtl}`, taking precedence over `dir`):
+/// sets the reading direction for its subtree.
+pub fn DirectionProvider(
+  parent : view::View,
+  dir~ : Direction = .Ltr,
+  direction? : Direction,
+  children~ : (view::View) -> Unit = fn(_v : view::View) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  direction_provider_node(parent, dir~, direction?=direction, children, loc~)
+}

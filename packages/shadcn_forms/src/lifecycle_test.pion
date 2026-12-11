@@ -608,13 +608,9 @@ test "a_radio_groups_arrows_follow_its_items_in_the_tree" {
   t.dispose()
 }
 
-// An addon is made where it is said and put first or last in the group's one flex box by its order (`order-first` /
-// `order-last`). What this pins is the state of things until a `ui::Show`'s box lays out as what it holds
-// (docs/invar-gaps.md, "No box that lays out as what it holds"): the show's own box is the group's item, of order 0, so
-// an addon in it is ordered inside it alone and stands with the input, before the addons of its side said round it:
-// B < A < C, the same every time it is shown again. When the show's box lays out as what it holds, this turns into
-// A < B < C.
-test "known_gap_an_addon_in_a_show_is_ordered_in_the_shows_own_box" {
+// An addon inside `<ui::Show contents>` lays out directly in the group's flex box, so its `View::order` places it
+// among the addons of its side: A < B < C, and back in the same place every time it is shown again.
+test "an_addon_in_a_contents_show_is_ordered_in_the_groups_row" {
   let mid = signals::signal(true)
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     <shadcn_tokens::ShadcnProvider in={root} ground>
@@ -622,7 +618,7 @@ test "known_gap_an_addon_in_a_show_is_ordered_in_the_shows_own_box" {
         <InputGroup>
           <InputGroupAddon align={.InlineEnd}><InputGroupText text="AA" /></InputGroupAddon>
           <InputGroupInput placeholder="Find" />
-          <ui::Show when=>{ mid.get() }>
+          <ui::Show when=>{ mid.get() } contents>
             <InputGroupAddon align={.InlineEnd}><InputGroupText text="BB" /></InputGroupAddon>
           </ui::Show>
           <InputGroupAddon align={.InlineEnd}><InputGroupText text="CC" /></InputGroupAddon>
@@ -636,14 +632,13 @@ test "known_gap_an_addon_in_a_show_is_ordered_in_the_shows_own_box" {
       None => -1.0
     }
   }
-  debug_assert(x("BB") < x("AA") && x("AA") < x("CC"), "at first: B (in its show's box, order 0) < A < C: \{x("AA")} \{x("BB")} \{x("CC")}")
-  // (each change looked at a while later, as a person comes back to it: what moves beside it is not judged as a step)
+  debug_assert(x("AA") < x("BB") && x("BB") < x("CC"), "at first: A < B < C: \{x("AA")} \{x("BB")} \{x("CC")}")
   for round in 1..<4 {
     mid.set(!signals::untracked(fn() -> Bool { mid.get() }))
     t.frame(ms=1000.0)
     let on = signals::untracked(fn() -> Bool { mid.get() })
     if on {
-      debug_assert(x("BB") < x("AA") && x("AA") < x("CC"), "round \{round}: shown again, where it was: B < A < C: \{x("AA")} \{x("BB")} \{x("CC")}")
+      debug_assert(x("AA") < x("BB") && x("BB") < x("CC"), "round \{round}: shown again, where it was: A < B < C: \{x("AA")} \{x("BB")} \{x("CC")}")
     } else {
       debug_assert(x("AA") < x("CC") && x("BB") < 0.0, "round \{round}: B hidden")
     }

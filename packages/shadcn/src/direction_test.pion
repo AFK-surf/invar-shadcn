@@ -1,0 +1,297 @@
+// End-to-end RTL keyboard mirroring tests across all wired headless controls under DirectionProvider,
+// including nested DirectionProvider dir=.Ltr override.
+
+import "shadcn_parts"
+import "signals"
+import "ui"
+import "view"
+
+fn tab_to(t : ui::Tester, label : String) -> Unit {
+  for _i in 0..<24 {
+    t.tab()
+    match t.focused() {
+      Some(f) if f.label == label => return
+      _ => ()
+    }
+  }
+  debug_assert(false, "could not Tab to \{label}")
+}
+
+test "direction_rtl_mirrors_tabs_slider_radio_and_toggle_group" {
+  let tab_rtl = signals::signal("a")
+  let tab_nested = signals::signal("a")
+  let slider_rtl = signals::signal([50.0])
+  let slider_nested = signals::signal([50.0])
+  let range_rtl = signals::signal([20.0, 80.0])
+  let radio_rtl = signals::signal("a")
+  let toggle_rtl : signals::Signal[Array[String]] = signals::signal(["a"])
+
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ShadcnProvider in={root} ground>
+      <DirectionProvider dir={.Rtl}>
+        <ui::Col pad={16.0} gap={16.0} width={420.0}>
+          <Tabs value_by={fn() -> String { tab_rtl.get() }} on_value_change={fn(v : String) -> Unit { tab_rtl.set(v) }}>
+            <TabsList>
+              <TabsTrigger value="a" label="RtlTabA" />
+              <TabsTrigger value="b" label="RtlTabB" />
+              <TabsTrigger value="c" label="RtlTabC" />
+            </TabsList>
+          </Tabs>
+          <Slider label="RtlSlider" value_by={fn() -> Array[Double] { slider_rtl.get() }} on_value_change={fn(v : Array[Double]) -> Unit { slider_rtl.set(v) }} min={0.0} max={100.0} step={10.0} />
+          <Slider label="RtlRange" value_by={fn() -> Array[Double] { range_rtl.get() }} on_value_change={fn(v : Array[Double]) -> Unit { range_rtl.set(v) }} min={0.0} max={100.0} step={10.0} />
+          <RadioGroup value_by={fn() -> String { radio_rtl.get() }} on_value_change={fn(v : String) -> Unit { radio_rtl.set(v) }}>
+            <RadioGroupItem value="a" label="RtlRadA" />
+            <RadioGroupItem value="b" label="RtlRadB" />
+            <RadioGroupItem value="c" label="RtlRadC" />
+          </RadioGroup>
+          <ToggleGroup type_={.Single} value_by={fn() -> Array[String] { toggle_rtl.get() }} on_value_change={fn(v : Array[String]) -> Unit { toggle_rtl.set(v) }}>
+            <ToggleGroupItem value="a" label="RtlTogA" />
+            <ToggleGroupItem value="b" label="RtlTogB" />
+            <ToggleGroupItem value="c" label="RtlTogC" />
+          </ToggleGroup>
+          <DirectionProvider dir={.Ltr}>
+            <ui::Col gap={12.0}>
+              <Tabs value_by={fn() -> String { tab_nested.get() }} on_value_change={fn(v : String) -> Unit { tab_nested.set(v) }}>
+                <TabsList>
+                  <TabsTrigger value="a" label="LtrTabA" />
+                  <TabsTrigger value="b" label="LtrTabB" />
+                  <TabsTrigger value="c" label="LtrTabC" />
+                </TabsList>
+              </Tabs>
+              <Slider label="LtrSlider" value_by={fn() -> Array[Double] { slider_nested.get() }} on_value_change={fn(v : Array[Double]) -> Unit { slider_nested.set(v) }} min={0.0} max={100.0} step={10.0} />
+            </ui::Col>
+          </DirectionProvider>
+        </ui::Col>
+      </DirectionProvider>
+    </ShadcnProvider>
+  }, w=520.0, h=520.0)
+
+  shadcn_parts::assert_craft(t, "direction rtl controls settled")
+
+  // Tabs (RTL): ArrowLeft moves from a -> b; ArrowRight returns b -> a.
+  tab_to(t, "RtlTabA")
+  t.key(ui::key_code_left)
+  debug_assert(tab_rtl.get() == "b", "RTL Tabs: Left arrow advances a -> b, got \{tab_rtl.get()}")
+  t.key(ui::key_code_right)
+  debug_assert(tab_rtl.get() == "a", "RTL Tabs: Right arrow returns b -> a, got \{tab_rtl.get()}")
+
+  // Slider single (RTL): ArrowLeft increases 50 -> 60; ArrowRight decreases 60 -> 50.
+  tab_to(t, "RtlSlider")
+  t.key(ui::key_code_left)
+  debug_assert(slider_rtl.get()[0] == 60.0, "RTL Slider: Left arrow increases 50 -> 60, got \{slider_rtl.get()[0]}")
+  t.key(ui::key_code_right)
+  debug_assert(slider_rtl.get()[0] == 50.0, "RTL Slider: Right arrow decreases 60 -> 50, got \{slider_rtl.get()[0]}")
+
+  // Slider range (RTL): focus low thumb, ArrowLeft increases 20 -> 30; ArrowRight decreases 30 -> 20.
+  tab_to(t, "RtlRange")
+  t.key(ui::key_code_left)
+  debug_assert(range_rtl.get()[0] == 30.0, "RTL RangeSlider: Left arrow increases low thumb 20 -> 30, got \{range_rtl.get()[0]}")
+  t.key(ui::key_code_right)
+  debug_assert(range_rtl.get()[0] == 20.0, "RTL RangeSlider: Right arrow decreases low thumb 30 -> 20, got \{range_rtl.get()[0]}")
+
+  // RadioGroup (RTL): ArrowLeft moves a -> b; ArrowRight moves b -> a.
+  tab_to(t, "RtlRadA")
+  t.key(ui::key_code_left)
+  debug_assert(radio_rtl.get() == "b", "RTL RadioGroup: Left arrow advances a -> b, got \{radio_rtl.get()}")
+  t.key(ui::key_code_right)
+  debug_assert(radio_rtl.get() == "a", "RTL RadioGroup: Right arrow returns b -> a, got \{radio_rtl.get()}")
+
+  // ToggleGroup (RTL): ArrowLeft moves focus from a -> b; Space toggles b.
+  tab_to(t, "RtlTogA")
+  t.key(ui::key_code_left)
+  t.key(ui::key_space)
+  debug_assert(toggle_rtl.get() == ["b"], "RTL ToggleGroup: Left arrow + Space activates b")
+
+  // Nested DirectionProvider dir=.Ltr inside .Rtl: ArrowRight advances Tabs & increases Slider.
+  tab_to(t, "LtrTabA")
+  t.key(ui::key_code_right)
+  debug_assert(tab_nested.get() == "b", "Nested LTR Tabs: Right arrow advances a -> b, got \{tab_nested.get()}")
+
+  tab_to(t, "LtrSlider")
+  t.key(ui::key_code_right)
+  debug_assert(slider_nested.get()[0] == 60.0, "Nested LTR Slider: Right arrow increases 50 -> 60, got \{slider_nested.get()[0]}")
+  shadcn_parts::run_ms(t, 200.0)
+  t.dispose()
+}
+
+test "direction_rtl_mirrors_menubar_navigation_menu_and_submenu" {
+  let sub_picked = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ShadcnProvider in={root} ground>
+      <DirectionProvider dir={.Rtl}>
+        <ui::Col pad={16.0} gap={16.0} width={520.0}>
+          <Menubar>
+            <MenubarMenu>
+              <MenubarTrigger text="File" />
+              <MenubarContent>
+                <MenubarItem text="New" />
+              </MenubarContent>
+            </MenubarMenu>
+            <MenubarMenu>
+              <MenubarTrigger text="Edit" />
+              <MenubarContent>
+                <MenubarItem text="Undo" />
+              </MenubarContent>
+            </MenubarMenu>
+            <MenubarMenu>
+              <MenubarTrigger text="View" />
+              <MenubarContent>
+                <MenubarItem text="Zoom" />
+              </MenubarContent>
+            </MenubarMenu>
+          </Menubar>
+          <NavigationMenu>
+            <NavigationMenuList>
+              <NavigationMenuItem value="start">
+                <NavigationMenuTrigger label="Start" />
+                <NavigationMenuContent>
+                  <NavigationMenuLink label="Intro" />
+                </NavigationMenuContent>
+              </NavigationMenuItem>
+              <NavigationMenuItem value="docs">
+                <NavigationMenuTrigger label="Docs" />
+                <NavigationMenuContent>
+                  <NavigationMenuLink label="Guide" />
+                </NavigationMenuContent>
+              </NavigationMenuItem>
+            </NavigationMenuList>
+          </NavigationMenu>
+          <DropdownMenu>
+            <DropdownMenuTrigger label="Menu" />
+            <DropdownMenuContent>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger text="More" />
+                <DropdownMenuSubContent>
+                  <DropdownMenuItem text="Deep" on_select={fn() -> Unit { sub_picked.set(true) }} />
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </ui::Col>
+      </DirectionProvider>
+    </ShadcnProvider>
+  }, w=600.0, h=400.0)
+
+  shadcn_parts::assert_craft(t, "direction rtl nav and menus settled")
+
+  // Menubar (RTL): open File, ArrowLeft moves to Edit (and opens Undo).
+  t.click(view::Role::MenuItem, label="File")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(t.drawn_by_name("New", role=view::Role::MenuItem).is_some(), "File menu opened")
+  t.key(ui::key_code_left)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(t.drawn_by_name("Undo", role=view::Role::MenuItem).is_some(), "RTL Menubar: Left arrow switches File -> Edit")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 200.0)
+
+  // NavigationMenu (RTL): Tab to Start, ArrowLeft moves focus to Docs.
+  tab_to(t, "Start")
+  t.key(ui::key_code_left)
+  t.frame()
+  match t.focused() {
+    Some(f) => debug_assert(f.label == "Docs", "RTL NavigationMenu: Left arrow moves focus Start -> Docs, got \{f.label}")
+    None => debug_assert(false, "RTL NavigationMenu: Docs should be focused")
+  }
+
+  // DropdownMenu Submenu (RTL): open Menu, ArrowDown to More, ArrowLeft opens Deep, ArrowRight closes Deep.
+  t.click(view::Role::Button, label="Menu")
+  shadcn_parts::run_ms(t, 200.0)
+  t.key(ui::key_code_down)
+  t.frame()
+  t.key(ui::key_code_left)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(t.drawn_by_name("Deep", role=view::Role::MenuItem).is_some(), "RTL Submenu: Left arrow opens submenu")
+  t.key(ui::key_code_right)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(t.drawn_by_name("Deep", role=view::Role::MenuItem).is_none(), "RTL Submenu: Right arrow closes submenu")
+
+  t.dispose()
+}
+
+test "direction_provider_preserves_parent_row_and_rtl_submenu_opens_left" {
+  // DirectionProvider (View::contents) inside <ui::Row gap={24.0}> preserves both horizontal layout and the 24 pt gap.
+  let mut plain_gap = 0.0
+  for wrap in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <ShadcnProvider in={root} ground>
+        <ui::Row gap={24.0} children={fn(row : view::View) -> Unit {
+          let parts = fn(p : view::View) -> Unit {
+            Button(p, label="One")
+            Button(p, label="Two")
+            ()
+          }
+          if wrap {
+            DirectionProvider(row, dir=.Ltr, children=parts)
+            ()
+          } else {
+            parts(row)
+          }
+          ()
+        }} />
+      </ShadcnProvider>
+      ()
+    }, w=480.0, h=320.0)
+    let a = shadcn_parts::need(t, "One")
+    let b = shadcn_parts::need(t, "Two")
+    let gap = b.x - (a.x + a.w)
+    if !wrap {
+      plain_gap = gap
+    }
+    debug_assert((gap - 24.0).abs() < 0.5 && (b.y - a.y).abs() < 1.0, "wrap=\{wrap} gap=\{gap} One=(\{a.x},\{a.y}) Two=(\{b.x},\{b.y})")
+    if wrap {
+      debug_assert((gap - plain_gap).abs() < 0.5, "wrapped gap \{gap} must match unwrapped gap \{plain_gap}")
+    }
+    t.dispose()
+  }
+
+  // RTL DropdownMenuSubContent opens to the left of its SubTrigger when room allows, and slides in from the right
+  // (toward the left); when constrained near the left edge so collision flips it to the right, it slides in from the
+  // left matching LTR's right-side entrance.
+  let sub_slide = fn(rtl : Bool, pad : Double, col_w : Double) -> (Double, Double, Double, Double) {
+    let tm = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <ShadcnProvider in={root} ground>
+        <DirectionProvider direction={if rtl { .Rtl } else { .Ltr }}>
+          <ui::Col width={col_w} pad={pad}>
+            <DropdownMenu>
+              <DropdownMenuTrigger label="Open" />
+              <DropdownMenuContent>
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger text="More" />
+                  <DropdownMenuSubContent>
+                    <DropdownMenuItem text="Deep" />
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </ui::Col>
+        </DirectionProvider>
+      </ShadcnProvider>
+      ()
+    }, w=1000.0, h=650.0)
+    tm.click(view::Role::Button, label="Open")
+    shadcn_parts::run_ms(tm, 240.0)
+    tm.key(ui::key_code_down)
+    tm.key(if rtl { ui::key_code_left } else { ui::key_code_right })
+    tm.frame(ms=16.0)
+    guard shadcn_parts::words_node(tm, "Deep") is Some(ed) else { abort("missing early Deep") }
+    let early = ed.x
+    shadcn_parts::run_ms(tm, 240.0)
+    guard tm.drawn_by_name("More", role=view::Role::MenuItem) is Some(a) else { abort("missing More") }
+    guard shadcn_parts::words_node(tm, "Deep") is Some(sd) else { abort("missing settled Deep") }
+    let stable = sd.x
+    let parent_x = a.x
+    let parent_r = a.x + a.w
+    tm.dispose()
+    (early, stable, parent_x, parent_r)
+  }
+  // Left-landing RTL submenu: opens left of More and slides from right toward left (`early > stable`).
+  let (rtl_l_early, rtl_l_stable, rtl_l_px, _) = sub_slide(true, 220.0, 700.0)
+  debug_assert(rtl_l_stable < rtl_l_px, "RTL submenu opens on left: More x=\{rtl_l_px}, Deep x=\{rtl_l_stable}")
+  debug_assert(rtl_l_early > rtl_l_stable, "RTL left-landing submenu slides in from right: early=\{rtl_l_early}, stable=\{rtl_l_stable}")
+  // Right-landing collision-flipped RTL submenu: opens right of More and slides identically to LTR right-landing.
+  let (ltr_r_early, ltr_r_stable, _, ltr_r_pr) = sub_slide(false, 4.0, 140.0)
+  let (rtl_r_early, rtl_r_stable, _, rtl_r_pr) = sub_slide(true, 4.0, 140.0)
+  debug_assert(ltr_r_stable >= ltr_r_pr - 4.0 && rtl_r_stable >= rtl_r_pr - 4.0, "collision-flipped submenu must open on right: LTR=\{ltr_r_stable}/\{ltr_r_pr}, RTL=\{rtl_r_stable}/\{rtl_r_pr}")
+  debug_assert(rtl_r_early < rtl_r_stable, "RTL right-flipped submenu slides in from left: early=\{rtl_r_early}, stable=\{rtl_r_stable}")
+  debug_assert(((ltr_r_early - ltr_r_stable) - (rtl_r_early - rtl_r_stable)).abs() < 0.1, "right-flipped RTL slide must match LTR: LTR=\{ltr_r_early}->\{ltr_r_stable}, RTL=\{rtl_r_early}->\{rtl_r_stable}")
+}
