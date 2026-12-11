@@ -73,12 +73,14 @@ pub fn badge_node(
   on_press? : () -> Unit,
   invalid~ : () -> Bool = fn() -> Bool { false },
   content? : (view::View) -> Unit,
+  as_child~ : Bool = false,
   loc~ : String = "",
 ) -> view::View {
-  let look = fn(v : view::View, hovered : () -> Bool, focused : () -> Bool) -> Unit {
+  // (`link`: drawn as one, its link variant underlined as it is hovered; `holds`: what it holds made here, not by the
+  // leaf it is handed to)
+  let look = fn(v : view::View, hovered : () -> Bool, focused : () -> Bool, link : Bool, holds : Bool) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
     let m = shadcn_tokens::tokens_now(v).scale.surfaces.badge
-    let link = on_press is Some(_)
     let paint = fn() -> BadgePaint { badge_paint(t(), variant(), hovered(), link, focused()) }
     let ground = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().ground }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
     let ink = fn() -> Int64 { paint().ink }
@@ -118,36 +120,55 @@ pub fn badge_node(
     })
     match content {
       // What it is given in its words' place (`text` then only names it), any inline icon among it tightening its side.
-      Some(c) => c(v)
+      Some(c) => if holds { c(v) }
       None =>
-      v.show(fn() -> Bool { text().length() > 0 }, fn(w : view::View) -> Unit {
-        w.shrink(0.0)
-        // The words, underlined while the link variant is hovered (`hover:underline`): the words' own decoration, where
-        // the text puts it (`underline-offset-4` cannot be said: docs/invar-gaps.md).
-        w.box(fn(words : view::View) -> Unit {
-          words
-          .words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(text()), underline: paint().underline }] }, look=shadcn_parts::text_look(m.text, weight=shadcn_parts::tokens_weight(words)))
-          .ink(ink)
-          .shrink(0.0)
+      if holds {
+        v.show(fn() -> Bool { text().length() > 0 }, fn(w : view::View) -> Unit {
+          w.shrink(0.0)
+          // The words, underlined while the link variant is hovered (`hover:underline`): the words' own decoration, where
+          // the text puts it (`underline-offset-4` cannot be said: docs/invar-gaps.md).
+          w.box(fn(words : view::View) -> Unit {
+            words
+            .words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(text()), underline: paint().underline }] }, look=shadcn_parts::text_look(m.text, weight=shadcn_parts::tokens_weight(words)))
+            .ink(ink)
+            .shrink(0.0)
+          })
         })
-      })
+      }
     }
+  }
+  if as_child {
+    // (Radix's Slot: the link it holds drawn as this Badge, its own role and name kept)
+    return shadcn_parts::look_child(
+      parent,
+      fn(v : view::View, p : shadcn_parts::Press) -> Unit {
+        look(v, fn() -> Bool { p.hovered() && !p.disabled() }, fn() -> Bool { p.focus_shown() }, true, false)
+      },
+      match content {
+        Some(c) => c
+        None => fn(_v : view::View) -> Unit { () }
+      },
+      on_press?=on_press,
+      label=text,
+      loc~,
+    )
   }
   match on_press {
     Some(press) =>
     shadcn_parts::pressable(parent, text, press, fn(v : view::View, p : shadcn_parts::Press) -> Unit {
-      look(v, fn() -> Bool { p.hovered() }, fn() -> Bool { p.focus_shown() })
+      look(v, fn() -> Bool { p.hovered() && !p.disabled() }, fn() -> Bool { p.focus_shown() }, true, true)
     }, loc=loc)
     None =>
     parent.box(loc=loc, fn(v : view::View) -> Unit {
-      look(v, fn() -> Bool { v.pointed() }, fn() -> Bool { false })
+      look(v, fn() -> Bool { v.pointed() }, fn() -> Bool { false }, false, true)
       v.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Text, label=text())) })
     })
   }
 }
 
 /// `<Badge text="New" variant={.Secondary} />`; with an icon: `<Badge variant={.Secondary}><lucide::BadgeCheck
-/// ref_view={shadcn::inline_start} /><Span text="Verified" /></Badge>`; a link: `on_press=>{open()}`.
+/// ref_view={shadcn::inline_start} /><Span text="Verified" /></Badge>`; a link: `on_press=>{open()}`; `as_child`: the link
+/// it holds drawn as this Badge (shadcn's `<Badge asChild><a href="#">Open Link</a></Badge>`), named by the link.
 pub fn Badge(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
@@ -159,6 +180,7 @@ pub fn Badge(
   on_press? : () -> Unit,
   into invalid~ : view::Live[Bool] = .Is(false),
   invalid_by? : () -> Bool,
+  as_child~ : Bool = false,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
@@ -173,6 +195,7 @@ pub fn Badge(
     on_press?=on_press,
     invalid=shadcn_parts::live_getter(invalid, invalid_by),
     content?=children,
+    as_child~,
     loc=loc,
   )
 }

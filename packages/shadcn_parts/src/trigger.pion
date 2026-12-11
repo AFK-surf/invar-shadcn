@@ -37,6 +37,7 @@ pub struct TriggerSlot {
   on_key : Option[(view::Key) -> Bool]
   on_menu : Option[(view::Menu) -> Unit]
   attach : Option[(view::View, () -> Bool) -> Unit]
+  look : Option[(view::View, Press) -> Unit]
   layer : signals::Ref[Option[Layer]]
 }
 
@@ -55,6 +56,12 @@ pub struct TriggerSlot {
 /// `disabled` go by too: its `headless` function disabled by it), what it hangs goes with the leaf. It never sets what
 /// the leaf takes one of (a key handler, a context press): those are `on_key` / `on_menu`.
 ///
+/// `look`: how the leaf is drawn, in its own look's place (Radix's Slot merging a part's classes onto its child:
+/// `<Button asChild><a href="/login">Login</a></Button>`, a link drawn as a Button). The leaf keeps its own role, name
+/// and handling; given what its own control reads (hovered, held, the keys' focus, disabled), the look is drawn before
+/// what the leaf holds is made, so that takes the type, colour and icon size it gives. Only a leaf that takes one (a
+/// `Link`: an `<a>`) may be given one, and by one slot of its chain: else a fault.
+///
 /// Unlike Radix's merged handlers, a slot's `on_press` cannot call off what an outer one does (no `preventDefault`).
 pub fn TriggerSlot::new(
   on_press? : () -> Unit,
@@ -65,8 +72,9 @@ pub fn TriggerSlot::new(
   on_key? : (view::Key) -> Bool,
   on_menu? : (view::Menu) -> Unit,
   attach? : (view::View, () -> Bool) -> Unit,
+  look? : (view::View, Press) -> Unit,
 ) -> TriggerSlot {
-  TriggerSlot::{ on_press, expanded, controls, haspopup, disabled, on_key, on_menu, attach, layer: signals::ref_new(None) }
+  TriggerSlot::{ on_press, expanded, controls, haspopup, disabled, on_key, on_menu, attach, look, layer: signals::ref_new(None) }
 }
 
 /// The slot's leaf now, as its slots hold it (`Leaf::live`: there, not on its way out, its whole chain clear), or its
@@ -303,11 +311,13 @@ pub fn take_trigger_faults() -> Array[String] {
 
 // ---- leaves -----------------------------------------------------------------------------------------------------------
 
-/// What kind of control a leaf is: a button (it can be made a disclosure, read out expanded), or another (a link, a
-/// toggle) that cannot say it is expanded yet.
+/// What kind of control a leaf is: a button (it can be made a disclosure, read out expanded), a link that is an `<a>`
+/// (`Link`: it takes the look a slot hands it, as an `<a>` in `<Button asChild>` does), or another (a link of the
+/// library's own, a toggle). Neither of the last two can say it is expanded yet.
 #derive(Eq)
 pub enum LeafKind {
   Button
+  Link
   Other
 }
 
@@ -328,7 +338,7 @@ pub fn leaf(parent : view::View, kind~ : LeafKind = LeafKind::Button) -> Leaf {
     fault(parent, "[TRIGGER] a pressable part in a trigger that is its own control (a button in a button): say as_child on the trigger, or keep the part out of it")
   }
   let lf = Leaf::{ layers: c.layers, kind, node: signals::ref_new(None) }
-  if kind == LeafKind::Other && lf.open_layer() is Some(_) {
+  if kind != LeafKind::Button && lf.open_layer() is Some(_) {
     fault(parent, "[TRIGGER] a trigger saying expanded round a leaf that cannot say it (a link, a toggle): hold a Button there")
   }
   lf
@@ -403,9 +413,22 @@ pub fn Leaf::haspopup(self : Leaf) -> () -> Bool {
   fn() -> Bool { any && self.live() }
 }
 
+/// The look a slot of its chain hands it (`TriggerSlot`'s `look`): the innermost one.
+fn Leaf::look(self : Leaf) -> Option[(view::View, Press) -> Unit] {
+  for l in self.layers {
+    match l.slot.look {
+      Some(f) => return Some(f)
+      None => ()
+    }
+  }
+  None
+}
+
 /// The leaf is `v` (in its look, before what it holds is made): held by each trigger of its chain while it lives, and
-/// nothing in it a leaf of the chain.
-pub fn Leaf::made(self : Leaf, v : view::View) -> Unit {
+/// nothing in it a leaf of the chain. It is drawn here, the one place that says by what: the look a slot of its chain
+/// hands it, given what `v` reads (hovered, held, the keys' focus shown, `disabled`: its own say, else its slots'), or
+/// else its own (`own`). A look handed to a leaf that takes none, or by two slots, is a fault (its own drawn).
+pub fn Leaf::made(self : Leaf, v : view::View, own~ : () -> Unit, disabled? : () -> Bool) -> Unit {
   self.node.v = Some(v)
   chain_ctx.provide_is(v, no_chain())
   for l in self.layers {
@@ -413,6 +436,37 @@ pub fn Leaf::made(self : Leaf, v : view::View) -> Unit {
   }
   if !self.layers.is_empty() && !signals::untracked(fn() -> Bool { self.live() }) {
     fault(v, "[TRIGGER] two pressable parts in one trigger said as_child: it hands its behaviour to one; keep one there (Radix's asChild takes one child)")
+  }
+  let mut looks = 0
+  for l in self.layers {
+    if l.slot.look is Some(_) {
+      looks = looks + 1
+    }
+  }
+  match self.look() {
+    Some(f) if self.kind == LeafKind::Link && looks == 1 => {
+      let off = match disabled {
+        Some(d) => d
+        None => self.disabled(never)
+      }
+      f(v, Press::{
+        hovered_: fn() -> Bool { v.pointed() },
+        pressed_: fn() -> Bool { v.press_shown() },
+        focus_shown_: fn() -> Bool { v.focus_shown() },
+        expanded_: never,
+        haspopup_: self.haspopup(),
+        disabled_: off,
+      })
+    }
+    Some(_) => {
+      if looks > 1 {
+        fault(v, "[TRIGGER] two parts said as_child round one another each hand their look to the leaf (a Button's round a Badge's): keep one")
+      } else {
+        fault(v, "[TRIGGER] a part said as_child hands its look to a leaf that takes none: hold a Link (an <a>) there, as shadcn's asChild does")
+      }
+      own()
+    }
+    None => own()
   }
 }
 
@@ -557,10 +611,7 @@ fn leaf_control(
       label,
       open,
       fn(_v : view::View) -> Unit { press() },
-      fn(v : view::View, _d : headless::Disclosure) -> Unit {
-        lf.made(v)
-        look(v, state(v, open))
-      },
+      fn(v : view::View, _d : headless::Disclosure) -> Unit { lf.made(v, own=fn() -> Unit { look(v, state(v, open)) }, disabled=off) },
       disabled=off,
       controls~,
       in_node~,
@@ -571,10 +622,7 @@ fn leaf_control(
       parent,
       label,
       fn(_v : view::View) -> Unit { press() },
-      fn(v : view::View, _b : headless::Button) -> Unit {
-        lf.made(v)
-        look(v, state(v, never))
-      },
+      fn(v : view::View, _b : headless::Button) -> Unit { lf.made(v, own=fn() -> Unit { look(v, state(v, never)) }, disabled=off) },
       disabled=off,
       in_node~,
       loc~,
@@ -640,4 +688,27 @@ pub fn trigger_node(
     chain_ctx.provide_is(b, Chain::{ layers: [], own: true })
     content(b)
   })
+}
+
+/// A part said `as_child` (`<Button asChild>`, `<Badge asChild>`: Radix's Slot) in `parent`: it makes no control and
+/// hands the leaf made in it (a `Link`) its `look`, and its `on_press` (after the leaf's own) and `disabled`, as a
+/// trigger said `as_child` hands its behaviour. The leaf keeps its role and its name: a `label` said here is not read
+/// (a fault, told as it is made and whenever a `label_by` turns to words later).
+pub fn look_child(
+  parent : view::View,
+  look : (view::View, Press) -> Unit,
+  content : (view::View) -> Unit,
+  on_press? : () -> Unit,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  label~ : () -> String = fn() -> String { "" },
+  loc~ : String = "",
+) -> view::View {
+  let made = trigger_node(parent, TriggerSlot::new(on_press?=on_press, disabled~, look~), content, as_child=true, loc~)
+  // (followed: a `label_by` empty at first and words later is the same mistake)
+  made.reacts(fn() -> Bool { label() != "" }, fn(said : Bool) -> Unit {
+    if said {
+      fault(made, "[TRIGGER] a part said as_child is named by the link it holds, not by its own label: name the link")
+    }
+  })
+  made
 }

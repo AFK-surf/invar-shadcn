@@ -1,0 +1,65 @@
+// Link: HTML's `<a>`, as Tailwind's preflight leaves it (`color: inherit; text-decoration: inherit`): no look of its
+// own, its words in the colour and type of where it is (`Span`'s), the keys' focus drawn as the library's ring (the
+// base's `outline-ring/50`). A link to the screen reader, followed by a press or Enter (not Space). It is the `<a>` of
+// `<Button asChild><a href="/login">Login</a></Button>`: a leaf of kind `Link`, drawn by the look a part said
+// `as_child` round it hands it (a Button's, a Badge's), its role, name and handling still its own.
+
+import "headless"
+import "view"
+
+/// A link in `parent` named `label` (said empty, by the words it holds), `on_press` run as it is followed, going to
+/// `href`; what `content` makes is all it holds, else its `label`'s words (a `Span`). Disabled: no press, no focus.
+pub fn link_node(
+  parent : view::View,
+  label : () -> String,
+  on_press : () -> Unit,
+  href~ : () -> String = fn() -> String { "" },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  content? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let lf = leaf(parent, kind=LeafKind::Link)
+  let press = lf.press(on_press)
+  let off = lf.disabled(disabled)
+  let node = headless::link(parent, label, fn(_v : view::View) -> Unit { press() }, fn(v : view::View, l : headless::Link) -> Unit {
+    // (its look, or the one handed to it, before what it holds: that takes the type, colour and icon size given)
+    lf.made(v, own=fn() -> Unit {
+      v.row(true).lines_up(Some(view::Along::Middle)).shrink(0.0)
+      focus_ring(v, fn() -> Bool { l.focus_shown() })
+    }, disabled=off)
+    match content {
+      Some(make) => make(v)
+      None => {
+        Span(v, text_by=label)
+        ()
+      }
+    }
+  }, href~, disabled=off, loc~)
+  lf.wire(node)
+  node
+}
+
+/// `<Link href="/login">Login</Link>`, HTML's `<a>`: `<Link href="/docs"><Span text="Docs" /></Link>`; in a part said
+/// `as_child` (`<Button as_child><Link href="/login"><Span text="Login" /></Link></Button>`), drawn as that part.
+pub fn Link(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  into href~ : view::Live[String] = .Is(""),
+  href_by? : () -> String,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  link_node(
+    parent,
+    live_getter(label, label_by),
+    on_press,
+    href=live_getter(href, href_by),
+    disabled=live_getter(disabled, disabled_by),
+    content?=children,
+    loc~,
+  )
+}
