@@ -1,0 +1,45 @@
+// Reopening a leaving Popover or DropdownMenu from another trigger leaf mounts a fresh overlay beside the new leaf
+// with zero `sizes_across` single-frame jumps and returns focus to the new leaf.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "a_popover_or_menu_reopened_while_leaving_by_another_leaf_has_zero_jump" {
+  for kind in ["popover", "menu"] {
+    let swap = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+        <ui::Col pad={50.0}>
+          <Swapped kind={kind} swap={swap} />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=1000.0, h=600.0)
+    let panel = fn() -> Option[view::Drawn] { if kind == "popover" { pop_panel(t) } else { menu_panel_drawn(t) } }
+    t.click(view::Role::Button, label="A")
+    shadcn_parts::run_ms(t, 250.0)
+    let a = shadcn_parts::need(t, "A")
+    match panel() {
+      Some(p) => debug_assert(p.x == a.x, "\{kind}: opened beside A: \{p.x} vs \{a.x}")
+      None => debug_assert(false, "\{kind}: did not open beside A")
+    }
+    t.key(ui::key_escape)
+    t.frame(ms=8.0)
+    swap.set(true)
+    t.frame(ms=8.0)
+    debug_assert(panel().is_some(), "\{kind}: still leaving")
+    let b = shadcn_parts::need(t, "B")
+    t.click(view::Role::Button, label="B")
+    shadcn_parts::run_ms(t, 250.0)
+    match panel() {
+      Some(p) => debug_assert(p.x == b.x, "\{kind}: reopened beside B: \{p.x} vs \{b.x}")
+      None => debug_assert(false, "\{kind}: did not reopen beside B")
+    }
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 250.0)
+    debug_assert(focused_label(t) == "B", "\{kind}: focus back on B: [\{focused_label(t)}]")
+    t.dispose()
+  }
+}

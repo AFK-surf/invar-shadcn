@@ -425,12 +425,61 @@ pub fn transitioned(parent : view::View, open : () -> Bool) -> () -> Bool {
 /// An overlay in `parent` while `open` (a dialog's, a select's content, a popover's, a menu's ...): `make` makes it as
 /// it comes, given how far in it is (`presence`: 0 gone, 1 there, over `ms` each way on CSS's `ease`); as `open` turns
 /// false it goes its way out over `ms`, drawn and taking no press (`View::leaving`), and is let go once out. Every
-/// overlay comes and goes by this.
-pub fn overlay_show(parent : view::View, open : () -> Bool, ms : Double, make : (view::View, () -> Double) -> Unit) -> Unit {
-  parent.show(transitioned(parent, open), fn(host : view::View) -> Unit {
-    overlay_host_ctx.provide_is(host, Some(host))
-    make(host, presence(host, ms))
-  }, leave=ms)
+/// overlay comes and goes by this. When `anchor_key` is given (anchored overlays: popover, menu, tooltip, hover card),
+/// each open is keyed by its anchor's `NodeId`: reopening on the same anchor while leaving takes that instance back
+/// smoothly in place, while reopening on a different anchor mounts a fresh instance beside the new anchor with zero
+/// single-frame position jumps.
+pub fn overlay_show(
+  parent : view::View,
+  open : () -> Bool,
+  ms : Double,
+  make : (view::View, () -> Double) -> Unit,
+  anchor_key? : () -> Option[view::NodeId],
+) -> Unit {
+  match anchor_key {
+    Some(key_of) => {
+      let key_now = fn() -> view::NodeId {
+        match signals::untracked(key_of) {
+          Some(id) => id
+          None => parent.id()
+        }
+      }
+      let active : signals::Signal[Array[view::NodeId]] = signals::signal(
+        if signals::untracked(open) {
+          [key_now()]
+        } else {
+          []
+        },
+      )
+      parent.reacts(
+        open,
+        fn(on : Bool) -> Unit {
+          view::transition(within=parent, fn() {
+            if on {
+              active.set([key_now()])
+            } else {
+              active.set([])
+            }
+          })
+        },
+        at_start=false,
+      )
+      parent.each(
+        fn() -> Array[view::NodeId] { active.get() },
+        fn(id : view::NodeId) -> view::NodeId { id },
+        fn(host : view::View, _id : signals::Signal[view::NodeId]) -> Unit {
+          overlay_host_ctx.provide_is(host, Some(host))
+          make(host, presence(host, ms))
+        },
+        leave=ms,
+      )
+    }
+    None =>
+    parent.show(transitioned(parent, open), fn(host : view::View) -> Unit {
+      overlay_host_ctx.provide_is(host, Some(host))
+      make(host, presence(host, ms))
+    }, leave=ms)
+  }
 }
 
 /// The overlay (`overlay_show`'s) a part is made in.
@@ -454,6 +503,7 @@ pub fn each_open(v : view::View, f : () -> Unit) -> Unit {
 pub fn float_layer(owner : view::View, make : (view::View) -> Unit) -> Unit {
   owner.tree.root().box(fn(layer : view::View) -> Unit {
     layer.over(true).stacked(1).points(false)
+    layer.circular_corners(owner.corners_circular())
     shadcn_tokens::provide_tokens(layer, tokens_by=fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(owner) })
     dir_ctx.provide_is(layer, use_direction(owner))
     layer.lives_with(owner)

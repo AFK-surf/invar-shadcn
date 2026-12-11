@@ -26,3 +26,44 @@ test "a_tree_of_hundreds_reading_the_theme_turns_dark_at_once" {
   debug_assert(rows == 300 && turned == 300, "all 300 dark: \{turned} of \{rows}")
   t.dispose()
 }
+
+test "circular_corners defaults to false, propagates through show and lives_with overlays, and nests overrides" {
+  let shown = signals::signal(false)
+  let default_child : Array[view::View] = []
+  let circ_child : Array[view::View] = []
+  let circ_show : Array[view::View] = []
+  let circ_overlay : Array[view::View] = []
+  let nested_inherit : Array[view::View] = []
+  let nested_false : Array[view::View] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      default_child.push(p.box(fn(b : view::View) -> Unit { b.width(20.0).height(20.0) }))
+    })
+    ShadcnProvider(root, circular_corners=true, children=fn(p : view::View) -> Unit {
+      circ_child.push(p.box(fn(b : view::View) -> Unit { b.width(20.0).height(20.0) }))
+      p.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+        circ_show.push(s.box(fn(b : view::View) -> Unit { b.width(20.0).height(20.0) }))
+      }, at_once=true)
+      root.box(fn(ov : view::View) -> Unit {
+        ov.inherit_context_from(p).lives_with(p)
+        circ_overlay.push(ov.box(fn(b : view::View) -> Unit { b.width(20.0).height(20.0) }))
+      })
+      ShadcnProvider(p, children=fn(inner : view::View) -> Unit {
+        nested_inherit.push(inner.box(fn(b : view::View) -> Unit { b.width(20.0).height(20.0) }))
+      })
+      ShadcnProvider(p, circular_corners=false, children=fn(inner : view::View) -> Unit {
+        nested_false.push(inner.box(fn(b : view::View) -> Unit { b.width(20.0).height(20.0) }))
+      })
+    })
+  })
+  t.frame()
+  shown.set(true)
+  t.frame()
+  debug_assert(!default_child[0].corners_circular(), "default ShadcnProvider uses smooth corners (false)")
+  debug_assert(circ_child[0].corners_circular(), "circular_corners=true propagates to direct child")
+  debug_assert(circ_show[0].corners_circular(), "circular_corners=true propagates into show branch")
+  debug_assert(circ_overlay[0].corners_circular(), "circular_corners=true propagates into lives_with overlay")
+  debug_assert(nested_inherit[0].corners_circular(), "nested ShadcnProvider without circular_corners inherits true")
+  debug_assert(!nested_false[0].corners_circular(), "nested ShadcnProvider circular_corners=false overrides to smooth")
+  t.dispose()
+}

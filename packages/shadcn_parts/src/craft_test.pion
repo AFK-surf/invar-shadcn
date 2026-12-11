@@ -23,3 +23,38 @@ test "the_first_line_rule_is_on_by_default_and_off_where_said" {
   debug_assert(on.length() == off.length() + t.first_line_faults().length(), "on: the rule's faults with the rest; off: the rest alone (\{on.length()} / \{off.length()})")
   t.dispose()
 }
+
+test "float_layer_inherits_circular_corners_from_provider" {
+  let smooth_ov : Array[view::View] = []
+  let circ_ov : Array[view::View] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn_tokens::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      float_layer(p, fn(layer : view::View) -> Unit {
+        smooth_ov.push(layer.box(fn(b : view::View) -> Unit { b.width(20.0).height(20.0) }))
+      })
+    })
+    shadcn_tokens::ShadcnProvider(root, circular_corners=true, children=fn(p : view::View) -> Unit {
+      float_layer(p, fn(layer : view::View) -> Unit {
+        circ_ov.push(layer.box(fn(b : view::View) -> Unit { b.width(20.0).height(20.0) }))
+      })
+    })
+  })
+  t.frame()
+  debug_assert(!smooth_ov[0].corners_circular(), "float_layer under default provider stays smooth")
+  debug_assert(circ_ov[0].corners_circular(), "float_layer under circular_corners=true inherits circular corners")
+  t.dispose()
+
+  // Under a circular root, a nested ShadcnProvider(circular_corners=false) must override its float_layer back to smooth.
+  let override_ov : Array[view::View] = []
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.circular_corners(true)
+    shadcn_tokens::ShadcnProvider(root, circular_corners=false, children=fn(p : view::View) -> Unit {
+      float_layer(p, fn(layer : view::View) -> Unit {
+        override_ov.push(layer.box(fn(b : view::View) -> Unit { b.width(20.0).height(20.0) }))
+      })
+    })
+  })
+  t2.frame()
+  debug_assert(!override_ov[0].corners_circular(), "float_layer under circular root + circular_corners=false overrides to smooth")
+  t2.dispose()
+}

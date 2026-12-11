@@ -66,8 +66,9 @@ struct PopoverInfo {
   open : () -> Bool
   set_open : (Bool) -> Unit
   title : Told
-  // (its trigger's slot: its leaf read as it is used)
-  trigger : signals::Ref[Option[shadcn_parts::TriggerSlot]]
+  // (every trigger's slot in tree order, plus the one last activated)
+  triggers : shadcn_parts::Registry[shadcn_parts::TriggerSlot]
+  opened_by : signals::Ref[Option[shadcn_parts::TriggerSlot]]
   // (each anchor said, kept while it is there: the first in the tree's order is the one)
   anchors : shadcn_parts::Registry[view::View]
   // (its content's panel while it is made: what the trigger controls)
@@ -79,7 +80,8 @@ fn no_popover() -> PopoverInfo {
     open: fn() -> Bool { false },
     set_open: fn(_o : Bool) -> Unit { () },
     title: Told::new(),
-    trigger: signals::ref_new(None),
+    triggers: shadcn_parts::Registry::new(),
+    opened_by: signals::ref_new(None),
     anchors: shadcn_parts::Registry::new(),
     panel: signals::signal(None),
   }
@@ -120,7 +122,8 @@ pub fn popover_node(
       open,
       set_open,
       title: Told::new(),
-      trigger: signals::ref_new(None),
+      triggers: shadcn_parts::Registry::new(),
+      opened_by: signals::ref_new(None),
       anchors: shadcn_parts::Registry::new(),
       panel: signals::signal(None),
     })
@@ -133,14 +136,23 @@ pub fn popover_node(
 /// `content` makes, which toggles it, is read out as a disclosure open while it is, and is what it goes beside.
 pub fn popover_trigger_node(parent : view::View, content : (view::View) -> Unit, as_child~ : Bool = false, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
   let info = popover_ctx.untracked(parent)
+  let made : signals::Ref[Option[shadcn_parts::TriggerSlot]] = signals::ref_new(None)
   let slot = shadcn_parts::TriggerSlot::new(
-    on_press=fn() -> Unit { (info.set_open)(!signals::untracked(info.open)) },
+    on_press=fn() -> Unit {
+      let opening = !signals::untracked(info.open)
+      if opening {
+        info.opened_by.v = made.v
+      }
+      (info.set_open)(opening)
+    },
     expanded=info.open,
     controls=fn() -> Option[view::NodeId] { info.panel.get() },
     haspopup=true,
   )
-  info.trigger.v = Some(slot)
-  shadcn_parts::trigger_node(parent, slot, content, as_child~, label~, loc~)
+  made.v = Some(slot)
+  let v = shadcn_parts::trigger_node(parent, slot, content, as_child~, label~, loc~)
+  info.triggers.add(v, slot)
+  v
 }
 
 /// What the nearest popover's content goes beside instead of its trigger (`<PopoverAnchor>…</PopoverAnchor>`), while it
@@ -175,14 +187,15 @@ pub fn popover_content_node(
       let entering = fn() -> Bool { !host.leaving() }
       // (the layer over the window takes no pointer: the content alone does, none from the first frame it leaves)
       host.over(true).points(false)
-      // (what it goes beside: the first anchor there now, else the trigger's leaf; chosen at each open it takes)
+      // (what it goes beside: the first anchor there now, else the opening trigger's leaf; chosen at each open it takes)
       let anchor : signals::Ref[Option[view::View]] = signals::ref_new(None)
+      let open_leaf = fn() -> Option[view::View] { trigger_leaf_now(host.tree, info.triggers, info.opened_by) }
       let choose = fn() -> Option[view::View] {
         let anchors = signals::untracked(fn() -> Array[view::View] { info.anchors.in_order() })
         if anchors.length() > 0 {
           Some(anchors[0])
         } else {
-          leaf_now(info.trigger)
+          open_leaf()
         }
       }
       headless::overlay(
@@ -193,8 +206,7 @@ pub fn popover_content_node(
           let sc = fn() -> shadcn_tokens::PopoverScale { t().scale.overlays.popover }
           let now = signals::untracked(sc)
           // Where it goes (beside its anchor), apart from how it is drawn coming and going (the panel inside), and
-          // where the keys go back to (the trigger's leaf): decided at each open it takes, the first and one taken back
-          // on its way out alike.
+          // where the keys go back to (the opening trigger's leaf): decided at each open it takes.
           shadcn_parts::each_open(place, fn() -> Unit {
             anchor.v = choose()
             match anchor.v {
@@ -214,7 +226,7 @@ pub fn popover_content_node(
               }
               None => shadcn_parts::no_anchor(place, "PopoverContent")
             }
-            match leaf_now(info.trigger) {
+            match open_leaf() {
               Some(l) => {
                 place.opened_by(.ByNode(l.id()))
                 ()
@@ -245,7 +257,7 @@ pub fn popover_content_node(
             content(panel)
           })
         },
-        anchor?=leaf_now(info.trigger),
+        anchor?=open_leaf(),
         auto_focus=true,
         label=fn() -> String { info.title.now() },
         keeps=fn() -> Array[view::View] {
@@ -256,6 +268,16 @@ pub fn popover_content_node(
         },
         loc=loc,
       )
+    }, anchor_key=fn() -> Option[view::NodeId] {
+      let anchors = signals::untracked(fn() -> Array[view::View] { info.anchors.in_order() })
+      if anchors.length() > 0 {
+        Some(anchors[0].id())
+      } else {
+        match trigger_leaf_now(layer.tree, info.triggers, info.opened_by) {
+          Some(l) => Some(l.id())
+          None => None
+        }
+      }
     })
   })
 }
