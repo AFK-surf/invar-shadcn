@@ -217,13 +217,137 @@ fn data_docs() -> Array[(String, String)] {
     ("calendar", "calendar-range"),
     ("date-picker", "date-picker-demo"),
     ("chart", "chart-demo"),
+    ("data-table", "data-table-demo"),
   ]
+}
+
+struct DtPayment {
+  id : String
+  status : String
+  email : String
+  amount : String
+}
+
+fn dt_sample_rows() -> Array[DtPayment] {
+  [
+    DtPayment::{ id: "m5gr84i9", status: "Success", email: "ken99@example.com", amount: "$316.00" },
+    DtPayment::{ id: "3u1reuv4", status: "Success", email: "abe45@example.com", amount: "$242.00" },
+    DtPayment::{ id: "derv1ws0", status: "Processing", email: "monserrat44@example.com", amount: "$837.00" },
+    DtPayment::{ id: "5kma53ae", status: "Success", email: "silas22@example.com", amount: "$874.00" },
+    DtPayment::{ id: "bhqecj4p", status: "Failed", email: "carmella@example.com", amount: "$721.00" },
+  ]
+}
+
+fn dt_table_view(parent : view::View, select_first : Bool, empty : Bool) -> Unit {
+  let rows = if empty { [] } else { dt_sample_rows() }
+  let model = headless_core::TableModel::new(
+    fn() -> Array[DtPayment] { rows },
+    fn(r : DtPayment) -> String { r.id },
+    fn(col : String, a : DtPayment, b : DtPayment) -> Int {
+      if col == "email" { a.email.compare_val(b.email) } else { 0 }
+    },
+  )
+  if select_first {
+    model.set_selected("m5gr84i9", true)
+  }
+  let cols : Array[shadcn_data::DataTableColumn[DtPayment]] = [
+    shadcn::data_table_column(
+      "select",
+      fn(c : view::View, row : () -> DtPayment) -> Unit {
+        shadcn::Checkbox(
+          c,
+          label="Select row",
+          checked_by=fn() -> Bool { model.is_selected(row().id) },
+          on_checked_change=fn(v : Bool) -> Unit { model.set_selected(row().id, v) },
+        )
+        ()
+      },
+      header=fn(h : view::View) -> Unit {
+        shadcn::Checkbox(
+          h,
+          label="Select all",
+          checked_by=fn() -> Bool { model.all_checked() == headless_core::TableChecked::CheckedAll },
+          indeterminate_by=fn() -> Bool { model.all_checked() == headless_core::TableChecked::CheckedSome },
+          on_checked_change=fn(v : Bool) -> Unit { model.set_all_selected(v) },
+        )
+        ()
+      },
+      can_hide=false,
+    ),
+    shadcn::data_table_column(
+      "status",
+      fn(c : view::View, row : () -> DtPayment) -> Unit {
+        shadcn::Span(c, text_by=fn() -> String { row().status })
+        ()
+      },
+      header_text="Status",
+    ),
+    shadcn::data_table_column(
+      "email",
+      fn(c : view::View, row : () -> DtPayment) -> Unit {
+        shadcn::Span(c, text_by=fn() -> String { row().email })
+        ()
+      },
+      header=fn(h : view::View) -> Unit {
+        shadcn::Button(
+          h,
+          variant=.Ghost,
+          label="Email",
+          children=fn(b : view::View) -> Unit {
+            shadcn::Span(b, text="Email")
+            lucide::ArrowUpDown(b)
+            ()
+          },
+        )
+        ()
+      },
+    ),
+    shadcn::data_table_column(
+      "amount",
+      fn(c : view::View, row : () -> DtPayment) -> Unit {
+        let tk = shadcn_tokens::tokens_now(c)
+        c.box(fn(w : view::View) -> Unit {
+          w
+          .shrink(0.0)
+          .words(
+            fn() -> String { row().amount },
+            look=shadcn_parts::text_look(tk.scale.navigation.table.text, weight=tk.scale.weight_medium),
+          )
+          .ink(fn() -> Int64 { shadcn_tokens::tokens(w).palette.foreground })
+          ()
+        })
+        ()
+      },
+      header_text="Amount",
+      align=.End,
+    ),
+    shadcn::data_table_column(
+      "actions",
+      fn(c : view::View, _row : () -> DtPayment) -> Unit {
+        shadcn::Button(
+          c,
+          variant=.Ghost,
+          size=.IconXs,
+          label="Open menu",
+          children=fn(b : view::View) -> Unit {
+            lucide::MoreHorizontal(b)
+            ()
+          },
+        )
+        ()
+      },
+      can_hide=false,
+    ),
+  ]
+  shadcn::DataTable(parent, columns=cols, model=model, row_id=fn(r : DtPayment) -> String { r.id })
+  ()
 }
 
 /// The data components' cases.
 fn data_cases() -> Array[ParityCase] {
   let basic_body = carousel_demo(384.0, 1.0, Option::None, .Center, 376.0, 36.0, 40.0)
   let chart_w = 320.0
+  let dt_w = 574.0
   let all = [
     case_of("carousel", "basic", 520.0, 460.0, basic_body),
     case_of("carousel", "basic-next", 520.0, 460.0, basic_body, script="tap Next slide\nmove 1 1", at=800.0),
@@ -242,6 +366,9 @@ fn data_cases() -> Array[ParityCase] {
     case_of("chart", "bar", 460.0, 260.0, wide(chart_w, fn(p) { chart_bar_plot(p, Option::None) })),
     case_of("chart", "bar-hover", 460.0, 260.0, wide(chart_w, fn(p) { chart_bar_plot(p, Some(1)) })),
     case_of("chart", "bar-card", 460.0, 400.0, wide(352.0, chart_bar_card)),
+    case_of("data-table", "basic", 640.0, 320.0, wide(dt_w, fn(p) { dt_table_view(p, false, false) })),
+    case_of("data-table", "selected", 640.0, 320.0, wide(dt_w, fn(p) { dt_table_view(p, true, false) })),
+    case_of("data-table", "empty", 640.0, 200.0, wide(dt_w, fn(p) { dt_table_view(p, false, true) })),
   ]
   for p in data_docs() {
     all.push(docs_case(p.0, p.1))

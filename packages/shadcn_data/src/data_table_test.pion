@@ -1,0 +1,820 @@
+import "headless_core"
+import "shadcn_forms"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+struct TestPayment {
+  id : String
+  amount : Int
+  status : String
+  email : String
+}
+
+fn sample_payments() -> Array[TestPayment] {
+  [
+    TestPayment::{ id: "m5gr84i9", amount: 316, status: "Success", email: "ken99@example.com" },
+    TestPayment::{ id: "3u1reuv4", amount: 242, status: "Success", email: "abe45@example.com" },
+    TestPayment::{ id: "derv1ws0", amount: 837, status: "Processing", email: "monserrat44@example.com" },
+    TestPayment::{ id: "5kma53ae", amount: 874, status: "Success", email: "silas22@example.com" },
+    TestPayment::{ id: "bhqecj4p", amount: 721, status: "Failed", email: "carmella@example.com" },
+  ]
+}
+
+fn cmp_str(a : String, b : String) -> Int {
+  let n = if a.length() < b.length() { a.length() } else { b.length() }
+  for i in 0..<n {
+    let ca = a.slice(i, i + 1)
+    let cb = b.slice(i, i + 1)
+    if ca < cb {
+      return -1
+    }
+    if ca > cb {
+      return 1
+    }
+  }
+  if a.length() < b.length() { -1 } else if a.length() > b.length() { 1 } else { 0 }
+}
+
+fn compare_payments(col : String, a : TestPayment, b : TestPayment) -> Int {
+  match col {
+    "email" => cmp_str(a.email, b.email)
+    "status" => cmp_str(a.status, b.status)
+    "amount" => if a.amount < b.amount { -1 } else if a.amount > b.amount { 1 } else { 0 }
+    _ => 0
+  }
+}
+
+fn payment_columns_basic() -> Array[DataTableColumn[TestPayment]] {
+  [
+    data_table_column(
+      "status",
+      fn(c : view::View, row : () -> TestPayment) -> Unit {
+        shadcn_parts::Span(c, text_by=fn() -> String { row().status })
+        ()
+      },
+      header_text="Status",
+    ),
+    data_table_column(
+      "email",
+      fn(c : view::View, row : () -> TestPayment) -> Unit {
+        shadcn_parts::Span(c, text_by=fn() -> String { row().email })
+        ()
+      },
+      header_text="Email",
+      compare=fn(a : TestPayment, b : TestPayment) -> Int { cmp_str(a.email, b.email) },
+    ),
+    data_table_column(
+      "amount",
+      fn(c : view::View, row : () -> TestPayment) -> Unit {
+        shadcn_parts::Span(c, text_by=fn() -> String { "$" + row().amount.to_string() + ".00" })
+        ()
+      },
+      header_text="Amount",
+      align=.End,
+    ),
+  ]
+}
+
+fn click_role(t : ui::Tester, label : String, role : view::Role) -> Unit {
+  t.click(role, label=label)
+  t.frame(ms=250.0)
+}
+
+fn host_table(dark : Bool, body : (view::View) -> Unit) -> ui::Tester {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+      <ui::Col pad={16.0} gap={0.0} children={body} />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=760.0, h=640.0)
+  t.frame(ms=16.0)
+  t
+}
+
+test "DataTable uncontrolled renders headers, rows and rounded bordered frame in light and dark" {
+  let rows = sample_payments()
+  let cols = payment_columns_basic()
+  for dark in [false, true] {
+    let t = host_table(dark, fn(v : view::View) -> Unit {
+      <DataTable in={v} columns={cols} data={rows} row_id={fn(p : TestPayment) -> String { p.id }} label="Payments" />
+      ()
+    })
+    let label = if dark { "data-table basic dark" } else { "data-table basic light" }
+    shadcn_parts::assert_craft(t, label)
+    let _ = need_words(t, "Status")
+    let _ = need_words(t, "Email")
+    let _ = need_words(t, "Amount")
+    let _ = need_words(t, "ken99@example.com")
+    let _ = need_words(t, "$316.00")
+    let _ = need_words(t, "carmella@example.com")
+    // Frame carries rounded-md (0.8 * radius) and palette.border edge.
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let want_r = tk.r(tk.scale.data.data_table.frame_radius)
+    let frames = pick(t.drawn(), fn(d : view::Drawn) -> Bool {
+      d.edge == (tk.scale.border, tk.palette.border) && d.radius == want_r
+    })
+    debug_assert(frames.length() >= 1, "missing rounded-md bordered frame for \{label}")
+    t.dispose()
+  }
+}
+
+test "DataTable empty state shows centred No results in h-24 cell and recovers when rows return" {
+  let rows_sig = signals::signal_by(sample_payments(), same=fn(_a, _b) -> Bool { false })
+  let cols = payment_columns_basic()
+  let t = host_table(false, fn(v : view::View) -> Unit {
+    <DataTable in={v} columns={cols} data_by=>{ rows_sig.get() } row_id={fn(p : TestPayment) -> String { p.id }} />
+    ()
+  })
+  let _ = need_words(t, "ken99@example.com")
+  debug_assert(said(t, "No results.") is None, "should not show No results while rows exist")
+  rows_sig.set([])
+  t.frame(ms=16.0)
+  shadcn_parts::assert_craft(t, "data-table empty light")
+  let empty_w = need_words(t, "No results.")
+  // Verify centred horizontally inside the 728px frame (760 - 32 padding).
+  let text_cx = empty_w.x + empty_w.w / 2.0
+  let frame_cx = 16.0 + 728.0 / 2.0
+  let dx = (text_cx - frame_cx).abs()
+  debug_assert(dx < 4.0, "empty text not centred: text_cx=\{text_cx} frame_cx=\{frame_cx}")
+  // Verify the empty row cell is h-24 (96px).
+  let tk = shadcn_tokens::ShadcnTokens::new(mode=.Light)
+  let empty_h = tk.scale.data.data_table.empty_h
+  let tall = pick(t.drawn(), fn(d : view::Drawn) -> Bool { (d.h - empty_h).abs() <= 1.0 })
+  debug_assert(tall.length() >= 1, "expected h-24 (96px) empty cell")
+  // Rows return -> empty state disappears.
+  rows_sig.set(sample_payments())
+  t.frame(ms=16.0)
+  let _ = need_words(t, "ken99@example.com")
+  debug_assert(said(t, "No results.") is None, "No results should vanish when rows return")
+  t.dispose()
+}
+
+test "DataTableColumnHeader sorts ascending/descending and fires on_hide" {
+  let rows = sample_payments()
+  let model = headless_core::TableModel::new(fn() -> Array[TestPayment] { rows }, fn(p : TestPayment) -> String { p.id }, compare_payments)
+  let hidden_col = signals::signal("")
+  let cols : Array[DataTableColumn[TestPayment]] = [
+    data_table_column(
+      "status",
+      fn(c : view::View, row : () -> TestPayment) -> Unit {
+        shadcn_parts::Span(c, text_by=fn() -> String { row().status })
+        ()
+      },
+      header=fn(h : view::View) -> Unit {
+        <DataTableColumnHeader in={h} model={model} column="status" title="Status" can_sort={false} />
+        ()
+      },
+    ),
+    data_table_column(
+      "email",
+      fn(c : view::View, row : () -> TestPayment) -> Unit {
+        shadcn_parts::Span(c, text_by=fn() -> String { row().email })
+        ()
+      },
+      header=fn(h : view::View) -> Unit {
+        <DataTableColumnHeader
+          in={h}
+          model={model}
+          column="email"
+          title="Email"
+          on_hide=>{ hidden_col.set("email") }
+        />
+        ()
+      },
+    ),
+  ]
+  let t = host_table(false, fn(v : view::View) -> Unit {
+    <DataTable in={v} columns={cols} model={model} row_id={fn(p : TestPayment) -> String { p.id }} />
+    ()
+  })
+  shadcn_parts::assert_craft(t, "data-table sort closed")
+  // Open Email sort menu -> Asc.
+  click_role(t, "Email", .Button)
+  shadcn_parts::assert_craft(t, "data-table sort menu open")
+  click_role(t, "Asc", .MenuItem)
+  debug_assert(model.sort_of("email") == Some(.Asc), "expected Asc sort")
+  let abe = need_words(t, "abe45@example.com")
+  let silas = need_words(t, "silas22@example.com")
+  debug_assert(abe.y < silas.y, "Asc should place abe45 above silas22")
+  // Switch to Desc.
+  click_role(t, "Email", .Button)
+  click_role(t, "Desc", .MenuItem)
+  debug_assert(model.sort_of("email") == Some(.Desc), "expected Desc sort")
+  let abe2 = need_words(t, "abe45@example.com")
+  let silas2 = need_words(t, "silas22@example.com")
+  debug_assert(silas2.y < abe2.y, "Desc should place silas22 above abe45")
+  // Click Hide.
+  click_role(t, "Email", .Button)
+  click_role(t, "Hide", .MenuItem)
+  debug_assert(hidden_col.get() == "email", "on_hide callback did not fire")
+  t.dispose()
+}
+
+test "DataTable selection checkboxes drive tri-state header and TableRow selected ground" {
+  let rows = sample_payments()
+  let model = headless_core::TableModel::new(fn() -> Array[TestPayment] { rows }, fn(p : TestPayment) -> String { p.id }, compare_payments)
+  let cols : Array[DataTableColumn[TestPayment]] = [
+    data_table_column(
+      "select",
+      fn(c : view::View, row : () -> TestPayment) -> Unit {
+        shadcn_forms::Checkbox(
+          c,
+          label_by=fn() -> String { "Select " + row().id },
+          checked_by=fn() -> Bool { model.is_selected(row().id) },
+          on_checked_change=fn(on : Bool) -> Unit { model.set_selected(row().id, on) },
+        )
+        ()
+      },
+      header=fn(h : view::View) -> Unit {
+        shadcn_forms::Checkbox(
+          h,
+          label="Select all",
+          checked_by=fn() -> Bool { model.page_checked() == .CheckedAll },
+          indeterminate_by=fn() -> Bool { model.page_checked() == .CheckedSome },
+          on_checked_change=fn(on : Bool) -> Unit { model.set_page_selected(on) },
+        )
+        ()
+      },
+      width=32.0,
+    ),
+    data_table_column(
+      "email",
+      fn(c : view::View, row : () -> TestPayment) -> Unit {
+        shadcn_parts::Span(c, text_by=fn() -> String { row().email })
+        ()
+      },
+      header_text="Email",
+    ),
+  ]
+  let t = host_table(false, fn(v : view::View) -> Unit {
+    <DataTable in={v} columns={cols} model={model} row_id={fn(p : TestPayment) -> String { p.id }} />
+    ()
+  })
+  debug_assert(model.page_checked() == .CheckedNone, "initially none selected")
+  click_role(t, "Select m5gr84i9", .Checkbox)
+  debug_assert(model.is_selected("m5gr84i9"), "row should be selected")
+  debug_assert(model.page_checked() == .CheckedSome, "header should be indeterminate")
+  // Selected row gets palette.muted ground.
+  let tk = shadcn_tokens::ShadcnTokens::new(mode=.Light)
+  let muted_rows = grounded(t, tk.palette.muted)
+  debug_assert(muted_rows.length() >= 1, "selected row should paint palette.muted ground")
+  shadcn_parts::assert_craft(t, "data-table 1 selected")
+  // Click Select all -> selects all 5 rows.
+  click_role(t, "Select all", .Checkbox)
+  debug_assert(model.page_checked() == .CheckedAll, "all rows should be selected")
+  debug_assert(model.selected_count() == 5, "expected 5 selected")
+  // Click Select all again -> clears all.
+  click_role(t, "Select all", .Checkbox)
+  debug_assert(model.page_checked() == .CheckedNone, "selection should clear")
+  debug_assert(model.selected_count() == 0, "expected 0 selected")
+  t.dispose()
+}
+
+test "DataTablePagination navigates pages, changes page size, and updates selection summary" {
+  let rows : Array[TestPayment] = []
+  for i in 0..<25 {
+    rows.push(TestPayment::{
+      id: "id-" + i.to_string(),
+      amount: 100 + i,
+      status: "Success",
+      email: "user" + i.to_string() + "@example.com",
+    })
+  }
+  let model = headless_core::TableModel::new(fn() -> Array[TestPayment] { rows }, fn(p : TestPayment) -> String { p.id }, compare_payments, page_size=10)
+  let cols : Array[DataTableColumn[TestPayment]] = [
+    data_table_column(
+      "email",
+      fn(c : view::View, row : () -> TestPayment) -> Unit {
+        shadcn_parts::Span(c, text_by=fn() -> String { row().email })
+        ()
+      },
+      header_text="Email",
+    ),
+  ]
+  for dark in [false, true] {
+    let t = host_table(dark, fn(v : view::View) -> Unit {
+      <DataTable in={v} columns={cols} model={model} row_id={fn(p : TestPayment) -> String { p.id }} />
+      <DataTablePagination in={v} model={model} />
+      ()
+    })
+    let lbl = if dark { "data-table pagination dark" } else { "data-table pagination light" }
+    shadcn_parts::assert_craft(t, lbl)
+    if !dark {
+      let _ = need_words(t, "0 of 25 row(s) selected.")
+      let _ = need_words(t, "Page 1 of 3")
+      let _ = need_words(t, "user0@example.com")
+      debug_assert(said(t, "user10@example.com") is None, "page 1 should not show row 10")
+      // Next page -> Page 2 of 3.
+      click_role(t, "Go to next page", .Button)
+      let _ = need_words(t, "Page 2 of 3")
+      let _ = need_words(t, "user10@example.com")
+      // Last page -> Page 3 of 3.
+      click_role(t, "Go to last page", .Button)
+      let _ = need_words(t, "Page 3 of 3")
+      let _ = need_words(t, "user20@example.com")
+      // Previous -> Page 2 of 3.
+      click_role(t, "Go to previous page", .Button)
+      let _ = need_words(t, "Page 2 of 3")
+      // First -> Page 1 of 3.
+      click_role(t, "Go to first page", .Button)
+      let _ = need_words(t, "Page 1 of 3")
+      // Change page size to 20 via Select.
+      click_role(t, "Rows per page", .Combobox)
+      click_role(t, "20", .Option)
+      debug_assert(model.page_size() == 20, "page size should update to 20")
+      let _ = need_words(t, "Page 1 of 2")
+      let _ = need_words(t, "user19@example.com")
+      // Select 2 rows -> summary updates.
+      model.set_selected("id-0", true)
+      model.set_selected("id-1", true)
+      t.frame(ms=16.0)
+      let _ = need_words(t, "2 of 25 row(s) selected.")
+      // Filter resets to page 0 and updates total count.
+      model.set_page(1)
+      t.frame(ms=16.0)
+      let _ = need_words(t, "Page 2 of 2")
+      model.set_filter(Some(fn(p : TestPayment) -> Bool { p.email == "user0@example.com" }))
+      t.frame(ms=16.0)
+      debug_assert(model.page() == 0, "filter should reset to page 0")
+      let _ = need_words(t, "Page 1 of 1")
+      let _ = need_words(t, "user0@example.com")
+      // Reset model for dark-mode pass.
+      model.set_filter(None)
+      model.clear_selection()
+      model.set_page_size(10)
+    }
+    t.dispose()
+  }
+}
+
+test "DataTable uncontrolled built-in sorting, in-place row updates, and disabled pagination edges" {
+  let rows_sig = signals::signal_by(sample_payments(), same=fn(_a, _b) -> Bool { false })
+  let cols = payment_columns_basic()
+  let t = host_table(false, fn(v : view::View) -> Unit {
+    <DataTable in={v} columns={cols} data_by=>{ rows_sig.get() } row_id={fn(p : TestPayment) -> String { p.id }} />
+    ()
+  })
+  // Built-in model sorts when Email header menu picks Asc.
+  click_role(t, "Email", .Button)
+  click_role(t, "Asc", .MenuItem)
+  let abe = need_words(t, "abe45@example.com")
+  let ken = need_words(t, "ken99@example.com")
+  debug_assert(abe.y < ken.y, "uncontrolled Asc sort should put abe45 above ken99")
+  // Updating a row with the same id updates its rendered cell text in place.
+  let updated = sample_payments()
+  updated[0] = TestPayment::{ id: "m5gr84i9", amount: 999, status: "Refunded", email: "ken99@example.com" }
+  rows_sig.set(updated)
+  t.frame(ms=16.0)
+  let _ = need_words(t, "Refunded")
+  let _ = need_words(t, "$999.00")
+  debug_assert(said(t, "$316.00") is None, "old amount should be replaced in place")
+  t.dispose()
+
+  // Disabled pagination buttons at first/last page do not move the page.
+  let model = headless_core::TableModel::new(fn() -> Array[TestPayment] { sample_payments() }, fn(p : TestPayment) -> String { p.id }, compare_payments, page_size=3)
+  let tp = host_table(false, fn(v : view::View) -> Unit {
+    <DataTable in={v} columns={cols} model={model} row_id={fn(p : TestPayment) -> String { p.id }} />
+    <DataTablePagination in={v} model={model} />
+    ()
+  })
+  debug_assert(!model.can_prev() && model.can_next(), "page 0 of 2")
+  click_role(tp, "Go to first page", .Button)
+  click_role(tp, "Go to previous page", .Button)
+  debug_assert(model.page() == 0, "disabled prev/first must not move off page 0")
+  click_role(tp, "Go to last page", .Button)
+  debug_assert(model.page() == 1 && !model.can_next(), "should be on last page")
+  click_role(tp, "Go to next page", .Button)
+  click_role(tp, "Go to last page", .Button)
+  debug_assert(model.page() == 1, "disabled next/last must not move past last page")
+  tp.dispose()
+}
+
+test "DataTableColumnHeader opens and selects sort via keyboard" {
+  let rows = sample_payments()
+  let model = headless_core::TableModel::new(fn() -> Array[TestPayment] { rows }, fn(p : TestPayment) -> String { p.id }, compare_payments)
+  let cols : Array[DataTableColumn[TestPayment]] = [
+    data_table_column(
+      "email",
+      fn(c : view::View, row : () -> TestPayment) -> Unit {
+        shadcn_parts::Span(c, text_by=fn() -> String { row().email })
+        ()
+      },
+      header=fn(h : view::View) -> Unit {
+        <DataTableColumnHeader in={h} model={model} column="email" title="Email" />
+        ()
+      },
+    ),
+  ]
+  let t = host_table(false, fn(v : view::View) -> Unit {
+    <DataTable in={v} columns={cols} model={model} row_id={fn(p : TestPayment) -> String { p.id }} />
+    ()
+  })
+  // Tab focuses the Email header button; Enter opens the menu; Enter selects Asc.
+  t.key(ui::key_tab)
+  t.frame(ms=16.0)
+  t.key(ui::key_enter)
+  t.frame(ms=250.0)
+  let _ = need_words(t, "Asc")
+  t.key(ui::key_code_down)
+  t.frame(ms=16.0)
+  t.key(ui::key_enter)
+  t.frame(ms=250.0)
+  debug_assert(model.sort_of("email") == Some(.Asc) || model.sort_of("email") == Some(.Desc), "keyboard should trigger sort")
+  t.dispose()
+}
+
+test "DataTableViewOptions toggles column visibility, respects can_hide=false, and passes craft light and dark" {
+  let rows = sample_payments()
+  let model = headless_core::TableModel::new(fn() -> Array[TestPayment] { rows }, fn(p : TestPayment) -> String { p.id }, compare_payments)
+  let col_specs : Array[headless_core::TableColumn[TestPayment]] = [
+    headless_core::TableColumn::new("status", can_hide=false),
+    headless_core::TableColumn::new("email", can_hide=true, filter=headless_core::filter_includes_string(fn(p : TestPayment) -> String { p.email })),
+    headless_core::TableColumn::new("amount", can_hide=true),
+  ]
+  let col_model = headless_core::TableColumns::new(col_specs, model)
+  let cols = payment_columns_basic()
+  for dark in [false, true] {
+    let t = host_table(dark, fn(v : view::View) -> Unit {
+      <DataTableViewOptions in={v} columns={col_model} labels={[("email", "Email"), ("amount", "Amount")]} />
+      <DataTable in={v} columns={cols} model={model} column_model={col_model} row_id={fn(p : TestPayment) -> String { p.id }} />
+      ()
+    })
+    let mode = if dark { "dark" } else { "light" }
+    shadcn_parts::assert_craft(t, "data-table-view-options-" + mode)
+    let _ = need_words(t, "Email")
+    let _ = need_words(t, "ken99@example.com")
+    // Open View menu: only hideable columns (Email, Amount) appear; Status (can_hide=false) is omitted.
+    click_role(t, "View", .Button)
+    let _ = need_words(t, "Toggle columns")
+    debug_assert(t.query(view::Role::MenuItemCheckbox, label="Email") is Some(_), "Email toggle present")
+    debug_assert(t.query(view::Role::MenuItemCheckbox, label="Amount") is Some(_), "Amount toggle present")
+    debug_assert(t.query(view::Role::MenuItemCheckbox, label="Status") is None, "locked Status must not appear in view options")
+    // Hide Email column -> header and cells unmount.
+    click_role(t, "Email", .MenuItemCheckbox)
+    t.frame(ms=250.0)
+    debug_assert(!col_model.is_visible("email"), "email hidden in TableColumns")
+    debug_assert(said(t, "ken99@example.com") is None, "hidden email cells unmounted")
+    let _ = need_words(t, "$316.00")
+    shadcn_parts::assert_craft(t, "data-table-column-hidden-" + mode)
+    // Show Email column again -> header and cells return.
+    click_role(t, "View", .Button)
+    click_role(t, "Email", .MenuItemCheckbox)
+    t.frame(ms=250.0)
+    debug_assert(col_model.is_visible("email"), "email visible again")
+    let _ = need_words(t, "ken99@example.com")
+    t.dispose()
+  }
+  col_model.dispose()
+}
+
+test "DataTable per-column filter, shown_selected_count, controlled visibility, and unmount cleanup" {
+  let rows = sample_payments()
+  let model = headless_core::TableModel::new(fn() -> Array[TestPayment] { rows }, fn(p : TestPayment) -> String { p.id }, compare_payments, page_size=2)
+  let hidden_sig : signals::Signal[Array[String]] = signals::signal([])
+  let filter_sig : signals::Signal[Array[(String, String)]] = signals::signal([])
+  let col_specs : Array[headless_core::TableColumn[TestPayment]] = [
+    headless_core::TableColumn::new("status", can_hide=true),
+    headless_core::TableColumn::new("email", can_hide=true, filter=headless_core::filter_includes_string(fn(p : TestPayment) -> String { p.email })),
+    headless_core::TableColumn::new("amount", can_hide=true),
+  ]
+  let col_model = headless_core::TableColumns::new(
+    col_specs,
+    model,
+    hidden=fn() -> Array[String] { hidden_sig.get() },
+    on_hidden=fn(next : Array[String]) -> Unit { hidden_sig.set(next) },
+    filters=fn() -> Array[(String, String)] { filter_sig.get() },
+    on_filters=fn(next : Array[(String, String)]) -> Unit { filter_sig.set(next) },
+  )
+  let cols = payment_columns_basic()
+  let t = host_table(false, fn(v : view::View) -> Unit {
+    <DataTable in={v} columns={cols} model={model} column_model={col_model} row_id={fn(p : TestPayment) -> String { p.id }} />
+    <DataTablePagination in={v} model={model} />
+    ()
+  })
+  // Select 2 rows across pages: m5gr84i9 (ken99) and derv1ws0 (monserrat44).
+  model.set_selected("m5gr84i9", true)
+  model.set_selected("derv1ws0", true)
+  model.set_page(1)
+  t.frame(ms=16.0)
+  let _ = need_words(t, "2 of 5 row(s) selected.")
+  // Controlled per-column filter matches only ken99 -> resets to page 0, shown_selected_count updates to 1 of 1!
+  col_model.set_filter_value("email", "KEN99")
+  t.frame(ms=16.0)
+  debug_assert(model.page() == 0, "per-column filter resets to page 0")
+  let _ = need_words(t, "1 of 1 row(s) selected.")
+  let _ = need_words(t, "ken99@example.com")
+  debug_assert(said(t, "abe45@example.com") is None, "filtered-out row hidden")
+  // Non-matching filter shows empty state spanning visible columns; hiding a column keeps empty state clean.
+  col_model.set_filter_value("email", "nobody@example.com")
+  t.frame(ms=16.0)
+  let _ = need_words(t, "No results.")
+  hidden_sig.set(["amount"])
+  t.frame(ms=16.0)
+  debug_assert(said(t, "Amount") is None, "controlled hidden hides Amount header")
+  let _ = need_words(t, "No results.")
+  shadcn_parts::assert_craft(t, "data-table-filtered-empty")
+  t.dispose()
+  col_model.dispose()
+
+  // Unmounting a DataTable that owns its internal TableColumns disposes its column filter cleanly.
+  let show_table = signals::signal(true)
+  let ext_model = headless_core::TableModel::new(fn() -> Array[TestPayment] { rows }, fn(p : TestPayment) -> String { p.id }, compare_payments)
+  let tu = host_table(false, fn(v : view::View) -> Unit {
+    ui::Show(v, when=fn() -> Bool { show_table.get() }, children=fn(slot : view::View) -> Unit {
+      <DataTable in={slot} columns={cols} model={ext_model} row_id={fn(p : TestPayment) -> String { p.id }} />
+      ()
+    })
+    ()
+  })
+  let _ = need_words(tu, "ken99@example.com")
+  show_table.set(false)
+  tu.frame(ms=16.0)
+  debug_assert(said(tu, "ken99@example.com") is None, "unmounted DataTable removes rows cleanly")
+  tu.dispose()
+}
+
+test "DataTable data_table_models and uncontrolled filters_by consume DataTableColumn.filter" {
+  let rows = sample_payments()
+  let cols : Array[DataTableColumn[TestPayment]] = [
+    data_table_column(
+      "status",
+      fn(c : view::View, row : () -> TestPayment) -> Unit {
+        shadcn_parts::Span(c, text_by=fn() -> String { row().status })
+        ()
+      },
+      header_text="Status",
+      can_hide=false,
+      filter=headless_core::filter_equals_string(fn(p : TestPayment) -> String { p.status }),
+    ),
+    data_table_column(
+      "email",
+      fn(c : view::View, row : () -> TestPayment) -> Unit {
+        shadcn_parts::Span(c, text_by=fn() -> String { row().email })
+        ()
+      },
+      header_text="Email",
+      compare=fn(a : TestPayment, b : TestPayment) -> Int { a.email.compare_val(b.email) },
+      filter=headless_core::filter_includes_string(fn(p : TestPayment) -> String { p.email }),
+    ),
+  ]
+  // 1. Unified factory wires compare, can_hide, and filter into one shared (TableModel, TableColumns).
+  let (model, col_model) = data_table_models(cols, fn() -> Array[TestPayment] { rows }, fn(p : TestPayment) -> String { p.id })
+  let t = host_table(false, fn(v : view::View) -> Unit {
+    <DataTable in={v} columns={cols} model={model} column_model={col_model} row_id={fn(p : TestPayment) -> String { p.id }} />
+    ()
+  })
+  col_model.set_filter_value("email", "silas22")
+  t.frame(ms=16.0)
+  let _ = need_words(t, "silas22@example.com")
+  debug_assert(said(t, "ken99@example.com") is None, "data_table_models filter hides non-matching rows")
+  col_model.set_visible("status", false)
+  debug_assert(col_model.is_visible("status"), "data_table_models preserves can_hide=false")
+  t.dispose()
+  col_model.dispose()
+
+  // 2. Uncontrolled DataTable with filters_by directly consumes DataTableColumn.filter.
+  let filter_sig : signals::Signal[Array[(String, String)]] = signals::signal([])
+  let t2 = host_table(false, fn(v : view::View) -> Unit {
+    <DataTable
+      in={v}
+      columns={cols}
+      data={rows}
+      row_id={fn(p : TestPayment) -> String { p.id }}
+      filters_by={fn() -> Array[(String, String)] { filter_sig.get() }}
+    />
+    ()
+  })
+  let _ = need_words(t2, "ken99@example.com")
+  filter_sig.set([("status", "failed")])
+  t2.frame(ms=16.0)
+  let _ = need_words(t2, "carmella@example.com")
+  debug_assert(said(t2, "ken99@example.com") is None, "uncontrolled filters_by consumes DataTableColumn.filter")
+  t2.dispose()
+}
+
+test "DataTable calls row_id in O(N) per page and propagates same-key row updates" {
+  let make_rows = fn(n : Int, suffix : String) -> Array[TestPayment] {
+    let out : Array[TestPayment] = []
+    for i in 0..<n {
+      out.push(TestPayment::{
+        id: "pay-\{i}",
+        status: "Success",
+        email: "user\{i}\{suffix}@example.com",
+        amount: i * 100,
+      })
+    }
+    out
+  }
+  let cols : Array[DataTableColumn[TestPayment]] = [
+    data_table_column(
+      "email",
+      fn(c : view::View, row : () -> TestPayment) -> Unit {
+        shadcn_parts::Span(c, text_by=fn() -> String { row().email })
+        ()
+      },
+      header_text="Email",
+    ),
+    data_table_column(
+      "amount",
+      fn(c : view::View, row : () -> TestPayment) -> Unit {
+        shadcn_parts::Span(c, text_by=fn() -> String { "$\{row().amount}" })
+        ()
+      },
+      header_text="Amount",
+    ),
+  ]
+  // 20 rows -> O(N) row_id calls (exact 20, not 230).
+  let calls20 = signals::ref_new(0)
+  let rows20_v1 = make_rows(20, "")
+  let rows20_v2 = make_rows(20, "-v2")
+  let ver20 = signals::signal(0)
+  let model20 = headless_core::TableModel::new(
+    fn() -> Array[TestPayment] { if ver20.get() == 0 { rows20_v1 } else { rows20_v2 } },
+    fn(p : TestPayment) -> String { p.id },
+    compare_payments,
+    page_size=20,
+  )
+  let t20 = host_table(false, fn(v : view::View) -> Unit {
+    <DataTable
+      in={v}
+      columns={cols}
+      model={model20}
+      row_id={fn(p : TestPayment) -> String {
+        calls20.v = calls20.v + 1
+        p.id
+      }}
+    />
+    ()
+  })
+  let _ = need_words(t20, "user0@example.com")
+  let _ = need_words(t20, "user19@example.com")
+  debug_assert(calls20.v == 20, "20-row page calls row_id exactly 20 times, got \{calls20.v}")
+  // Same-key data update propagates to cells in O(N).
+  ver20.set(1)
+  t20.frame(ms=16.0)
+  let _ = need_words(t20, "user0-v2@example.com")
+  let _ = need_words(t20, "user19-v2@example.com")
+  debug_assert(calls20.v == 40, "updating 20 rows adds exactly 20 row_id calls, got \{calls20.v}")
+  t20.dispose()
+
+  // 40 rows -> exact 40 calls (not 860).
+  let calls40 = signals::ref_new(0)
+  let model40 = headless_core::TableModel::new(
+    fn() -> Array[TestPayment] { make_rows(40, "") },
+    fn(p : TestPayment) -> String { p.id },
+    compare_payments,
+    page_size=40,
+  )
+  let t40 = host_table(false, fn(v : view::View) -> Unit {
+    <DataTable
+      in={v}
+      columns={cols}
+      model={model40}
+      row_id={fn(p : TestPayment) -> String {
+        calls40.v = calls40.v + 1
+        p.id
+      }}
+    />
+    ()
+  })
+  let _ = need_words(t40, "user39@example.com")
+  debug_assert(calls40.v == 40, "40-row page calls row_id exactly 40 times, got \{calls40.v}")
+  t40.dispose()
+}
+
+test "DataTable checkbox cell trims right padding (pr-0) and centres vertically with taller row siblings" {
+  let rows = [TestPayment::{ id: "r1", status: "Success", email: "ken99@example.com", amount: 316 }]
+  let cols : Array[DataTableColumn[TestPayment]] = [
+    data_table_column(
+      "select",
+      fn(c : view::View, _row : () -> TestPayment) -> Unit {
+        shadcn_forms::Checkbox(c, label="Select row", on_checked_change=fn(_ : Bool) -> Unit { () })
+        ()
+      },
+      header=fn(h : view::View) -> Unit {
+        shadcn_forms::Checkbox(h, label="Select all", on_checked_change=fn(_ : Bool) -> Unit { () })
+        ()
+      },
+    ),
+    data_table_column(
+      "status",
+      fn(c : view::View, row : () -> TestPayment) -> Unit {
+        shadcn_parts::Span(c, text_by=fn() -> String { row().status })
+        ()
+      },
+      header_text="Status",
+    ),
+    data_table_column(
+      "tall",
+      fn(c : view::View, _row : () -> TestPayment) -> Unit {
+        c.box(fn(b : view::View) -> Unit {
+          b.width(Some(24.0)).height(Some(24.0)).shrink(0.0)
+          ()
+        })
+        ()
+      },
+      header_text="Act",
+    ),
+  ]
+  let t = host_table(false, fn(v : view::View) -> Unit {
+    <DataTable in={v} columns={cols} data={rows} row_id={fn(p : TestPayment) -> String { p.id }} />
+    ()
+  })
+  guard t.drawn_by_name("Select row", role=view::Role::Checkbox) is Some(cb) else {
+    debug_assert(false, "missing row checkbox")
+    t.dispose()
+    return
+  }
+  let status_box = need_words(t, "Success")
+  let cb_mid_y = cb.y + cb.h / 2.0
+  let status_mid_y = status_box.y + status_box.h / 2.0
+  // Checkbox (16px) and Status text (20px) in a 40px row (24px sibling + 16px pad) must share vertical centre.
+  let dy = if cb_mid_y > status_mid_y { cb_mid_y - status_mid_y } else { status_mid_y - cb_mid_y }
+  debug_assert(dy <= 1.5, "checkbox vertical centre \{cb_mid_y} should match row text centre \{status_mid_y} (dy=\{dy})")
+  // Checkbox cell drops right padding (pr-0): in a tight container where columns don't expand, Status starts 8pt after checkbox.
+  let cb_cell_w = status_box.x - 8.0 - (cb.x - 8.0)
+  debug_assert(cb_cell_w > 0.0, "checkbox column has positive width")
+  shadcn_parts::assert_craft(t, "data-table checkbox pr-0 and vertical centre")
+  t.dispose()
+
+  // Compare intrinsic width of a Checkbox column (16 + 8 + 0 = 24) vs a plain 16px box column (16 + 8 + 8 = 32)
+  // in a tight table (width 100 < sum of leasts) so every column takes its exact intrinsic `least` width:
+  // with pr-0, col0 = 24.0 and col1 = 32.0 (exact 8.0 pt difference; mutating pad_r back to pad.0 makes both 32.0).
+  let plain_box_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let cols_cmp : Array[DataTableColumn[TestPayment]] = [
+    data_table_column(
+      "select",
+      fn(c : view::View, _row : () -> TestPayment) -> Unit {
+        shadcn_forms::Checkbox(c, label="Select row", on_checked_change=fn(_ : Bool) -> Unit { () })
+        ()
+      },
+      header=fn(h : view::View) -> Unit {
+        shadcn_forms::Checkbox(h, label="Select all", on_checked_change=fn(_ : Bool) -> Unit { () })
+        ()
+      },
+    ),
+    data_table_column(
+      "plain16",
+      fn(c : view::View, _row : () -> TestPayment) -> Unit {
+        let b = c.box(fn(v : view::View) -> Unit {
+          v.width(Some(16.0)).height(Some(16.0)).shrink(0.0)
+          ()
+        })
+        plain_box_ref.v = Some(b)
+        ()
+      },
+      header=fn(h : view::View) -> Unit {
+        h.box(fn(v : view::View) -> Unit {
+          v.width(Some(16.0)).height(Some(16.0)).shrink(0.0)
+          ()
+        })
+        ()
+      },
+    ),
+    data_table_column(
+      "status",
+      fn(c : view::View, row : () -> TestPayment) -> Unit {
+        shadcn_parts::Span(c, text_by=fn() -> String { row().status })
+        ()
+      },
+      header_text="Status",
+    ),
+  ]
+  let t2 = host_table(false, fn(v : view::View) -> Unit {
+    v.box(fn(box : view::View) -> Unit {
+      box.width(Some(100.0)).shrink(0.0)
+      <DataTable in={box} columns={cols_cmp} data={rows} row_id={fn(p : TestPayment) -> String { p.id }} />
+      ()
+    })
+    ()
+  })
+  guard t2.drawn_by_name("Select row", role=view::Role::Checkbox) is Some(cb2) else {
+    debug_assert(false, "missing row checkbox in cmp table")
+    t2.dispose()
+    return
+  }
+  guard plain_box_ref.v is Some(pb) else {
+    debug_assert(false, "missing plain16 box")
+    t2.dispose()
+    return
+  }
+  let mut pb_x = -1.0
+  for d in t2.drawn() {
+    if d.id == pb.id() {
+      pb_x = d.x
+    }
+  }
+  debug_assert(pb_x >= 0.0, "missing plain16 drawn rect")
+  let status2 = need_words(t2, "Success")
+  let cb_col_w = pb_x - cb2.x
+  let plain_col_w = status2.x - pb_x
+  let diff = plain_col_w - cb_col_w
+  let abs_err = if diff > 8.0 { diff - 8.0 } else { 8.0 - diff }
+  debug_assert(
+    abs_err < 0.5,
+    "pr-0 must trim checkbox column by exact 8.0pt vs plain 16px column (cb_col_w=\{cb_col_w}, plain_col_w=\{plain_col_w}, diff=\{diff})",
+  )
+  t2.dispose()
+}

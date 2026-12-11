@@ -13,10 +13,11 @@ import "signals"
 import "ui"
 import "view"
 
-/// Where a cell's content lies across it (`text-left` / `text-right`).
+/// Where a cell's content lies across it (`text-left` / `text-center` / `text-right`).
 #derive(Eq)
 pub enum TableAlign {
   Start
+  Center
   End
 }
 
@@ -404,7 +405,7 @@ pub fn table_row_node(parent : view::View, content : (view::View) -> Unit, selec
     }, ms=shadcn_tokens::tokens_now(r).scale.control_ms)
     r.fills_across(true).shrink(0.0).points(true).ground(ground)
     r.box(fn(cells : view::View) -> Unit {
-      cells.row(true).fills_across(true).shrink(0.0)
+      cells.row(true).fills_across(true).shrink(0.0).lines_up(Some(view::Along::Middle))
       content(cells)
     })
     r.show(fn() -> Bool { !last() }, fn(l : view::View) -> Unit {
@@ -434,16 +435,25 @@ fn cell_node(parent : view::View, head : Bool, text : Option[() -> String], cont
       if head || weight_medium() || part.part == Footer { tk.scale.weight_medium } else { tk.scale.weight_normal }
     }
     let pad = if head { (s.head_pad_x, 0.0) } else { (s.cell_pad, s.cell_pad) }
+    // `[&:has([role=checkbox])]:pr-0`: drop right padding when the cell holds a checkbox.
+    let has_checkbox = shadcn_parts::holds(c, shadcn_parts::slot_checkbox)
+    let pad_r = fn() -> Double { if has_checkbox.any() { 0.0 } else { pad.0 } }
     // (its own width, told on only as it changes: another row's cells coming or going leave it where it is)
     let own_w = signals::computed(fn(_ : Option[Double]) -> Double { table.cell_width(c, span, row.cells) })
+    let lies : view::Lies = match align {
+      Start => view::Lies::Start
+      Center => view::Lies::Middle
+      End => view::Lies::End
+    }
     c
     .row(true)
     .width(fn() -> Option[Double] { Some(own_w.get()) })
+    .fills_across(true)
     .shrink(0.0)
     .lines_up(Some(view::Along::Middle))
-    .lies_along(if align == End { view::Lies::End } else { view::Lies::Start })
+    .lies_along(lies)
     .height(fn() -> Option[Double] { if head { Some(s.head_h) } else { None } })
-    .padding((pad.0, pad.1, pad.0, pad.1))
+    .padding(fn() -> (Double, Double, Double, Double) { (pad.0, pad.1, pad_r(), pad.1) })
     // What it holds, at its own width (`whitespace-nowrap`): the column's content width.
     let held = c.box(fn(h : view::View) -> Unit {
       h.row(true).shrink(0.0).lines_up(Some(view::Along::Middle))
@@ -468,7 +478,7 @@ fn cell_node(parent : view::View, head : Bool, text : Option[() -> String], cont
         Some((w, _)) => w
         None => 0.0
       }
-      (if laid > words { laid } else { words }) + 2.0 * pad.0
+      (if laid > words { laid } else { words }) + pad.0 + pad_r()
     }
     match row.node {
       Some(_) => {

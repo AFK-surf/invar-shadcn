@@ -72,7 +72,7 @@ def tags_by_package():
         names = []
         for f in sorted(os.listdir(src_dir)):
             if f.endswith(".pion") and not f.endswith("_test.pion"):
-                names += re.findall(r"\npub fn ([A-Z]\w*)\(.*?\) -> view::View \{", open(os.path.join(src_dir, f), encoding="utf-8").read(), re.S)
+                names += re.findall(r"\npub fn ([A-Z]\w*)(?:\[[^\]]*\])?\(.*?\) -> view::View \{", open(os.path.join(src_dir, f), encoding="utf-8").read(), re.S)
         out.append((pkg, names))
     return out
 
@@ -127,8 +127,8 @@ def render():
                 exports.append((pkg, name))
                 imports.add(pkg)
         for s in srcs:
-            for m in re.finditer(r"\npub fn ([A-Z]\w*)\((.*?)\) -> view::View \{", s, re.S):
-                name, params = m.group(1), m.group(2)
+            for m in re.finditer(r"\npub fn ([A-Z]\w*)(\[[^\]]*\])?\((.*?)\) -> view::View \{", s, re.S):
+                name, generics, params = m.group(1), m.group(2) or "", m.group(3)
                 imports.add(pkg)
                 sig, args = [], []
                 for p in split_params(params):
@@ -154,7 +154,7 @@ def render():
                     sig.append(s1)
                     args.append("parent" if pn == "parent" else (f"{pn}?={pn}" if mark == "?" else f"{pn}={pn}"))
                 parts.append(f"/// See `{pkg}::{name}`.")
-                parts.append(f"pub fn {name}(\n  " + ",\n  ".join(sig) + ",\n) -> view::View {")
+                parts.append(f"pub fn {name}{generics}(\n  " + ",\n  ".join(sig) + ",\n) -> view::View {")
                 parts.append(f"  {pkg}::{name}(\n    " + ",\n    ".join(args) + ",\n  )\n}\n")
     unsaid = sorted({(tp, tn, at) for tp, tn, at in named if (tp, tn) not in exports})
     if unsaid:
@@ -249,10 +249,10 @@ def prop_faults():
         used = set()
         nodes = {}
         for s in srcs:
-            for m in re.finditer(r"\npub fn (\w+_node)\(", s):
+            for m in re.finditer(r"\npub fn (\w+_node)(?:\[[^\]]*\])?\(", s):
                 nodes[m.group(1)] = {re.match(r"(?:into )?(\w+)", p).group(1) for p in split_params(params_at(s, m.end()))}
         for s in srcs:
-            for m in re.finditer(r"\npub fn ([A-Z]\w*)\((.*?)\) -> view::View \{", s, re.S):
+            for m in re.finditer(r"\npub fn ([A-Z]\w*)(?:\[[^\]]*\])?\((.*?)\) -> view::View \{", s, re.S):
                 name = m.group(1)
                 params = [re.match(r"(into )?(\w+)([~?]?) : (.*?)(?: = (.*))?$", p, re.S).groups() for p in split_params(m.group(2))]
                 names = {p[1] for p in params}
