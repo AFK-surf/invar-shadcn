@@ -932,6 +932,7 @@ def check_snippets():
         members = []
         pkg_deps = "\n".join([
             f'lucide = {{ path = "{os.path.join(ROOT, "packages", "lucide")}" }}',
+            "motion = { workspace = true }",
             f'shadcn = {{ path = "{os.path.join(ROOT, "packages", "shadcn")}" }}',
             f'tw = {{ path = "{os.path.join(ROOT, "packages", "tw")}" }}',
             "signals = { workspace = true }",
@@ -952,6 +953,7 @@ def check_snippets():
             "members = [" + ", ".join(f'"{m}"' for m in members) + "]",
             "",
             "[workspace.dependencies]",
+            f"motion = {ws_deps['motion']}",
             f"signals = {ws_deps['signals']}",
             f"view = {ws_deps['view']}",
             f"ui = {ws_deps['ui']}",

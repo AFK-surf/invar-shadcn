@@ -109,7 +109,31 @@ export const CASES = {
       skip: [],
     },
   },
-  trace: { example: 'trace-example', cases: traceCases, docs: { order: ['trace-demo'], skip: [] } },
+  trace: {
+    example: 'trace-example',
+    cases: traceCases,
+    docs: {
+      order: [
+        'trace-demo',
+        'trace-static',
+        'trace-status',
+        'trace-description',
+        'trace-collapsible',
+        'trace-open',
+        'trace-link',
+        'trace-dialog',
+        'trace-sheet',
+        'trace-group',
+        'trace-sources',
+        'trace-steps',
+        'trace-commit',
+        'trace-turn',
+        'trace-thinking',
+        'trace-tool-calls',
+      ],
+      skip: [],
+    },
+  },
   attachment: {
     example: 'attachment-example',
     cases: attachmentCases,
@@ -122,8 +146,27 @@ export const CASES = {
     },
   },
   'code-block': { example: 'code-block-example', cases: codeCases, docs: { order: ['code-block-demo', 'code-block-diff'], skip: [] } },
-  'message-scroller': { example: 'message-scroller-example', cases: [], docs: { order: ['message-scroller-demo'], skip: [] } },
+  'message-scroller': {
+    example: 'message-scroller-example',
+    cases: [],
+    docs: {
+      order: [
+        'message-scroller-demo',
+        'message-scroller-anchoring',
+        'message-scroller-group-chat',
+        'message-scroller-previous-context',
+        'message-scroller-streaming',
+        'message-scroller-opening-position',
+        'message-scroller-load-history',
+        'message-scroller-animation',
+        'message-scroller-commands',
+        'message-scroller-visibility',
+        'message-scroller-scrollable',
+      ],
+      skip: [],
+    },
+  },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it).
-export const WAVES = {"chat": ["message", "bubble", "marker", "trace", "attachment", "code-block"]};
+export const WAVES = {"chat": ["message", "bubble", "marker", "trace", "attachment", "code-block", "message-scroller"]};
