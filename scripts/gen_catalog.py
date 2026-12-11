@@ -127,9 +127,13 @@ def render_llms(items):
         "- Call `ui::set_web_lines(true)` once as the app starts: shadcn's line heights are CSS's.",
         "- Theme a subtree with `<shadcn::ShadcnProvider in={root} mode={.Dark} ground>`: every tag reads the nearest",
         "  provider (light by default; `mode_by` to follow a signal, `reduced_motion_by` for reduced motion).",
-        "- Words: `text=` (or `text_by=` to follow a signal); presses: `on_press=`; state the caller holds goes in by",
-        "  `x_by=` getters and out by `on_x_change=` callbacks, as each component's doc comment says.",
-        "- Icons by their Lucide name: `<shadcn::Icon name=\"chevron-down\" />`.",
+        "- Words: `label=` on a control (also what a screen reader calls it), `text=` on content (a Badge, a Label, a",
+        "  Kbd), `x_by=` to follow a signal; bare words among a part's children are `<shadcn::Span text=\"…\" />`.",
+        "  Presses: `on_press=`; state the caller holds goes in by `x_by=` getters and out by `on_x_change=`",
+        "  callbacks, as each component's doc comment says.",
+        "- Icons are Lucide's tags, children of what holds them: `import \"lucide\"`, `<lucide::ChevronDown />`; an",
+        "  icon at the start or end of a part's words says so with `ref_view={shadcn::inline_start}` /",
+        "  `ref_view={shadcn::inline_end}`.",
         "- See them all live: the showcase (`$PIONC run packages/shadcn_showcase_app`, or its page",
         "  `shadcn_showcase::showcase_page` to embed); each component's reference is its page on ui.shadcn.com.",
         "",
@@ -171,6 +175,7 @@ BUILDER_CALL = re.compile(
     r"\.(box|row|col|gap|words|words_runs|ground|width|height|min_width|max_width|min_height|max_height|padding|"
     r"margin|center|says|fill|grow|shrink|basis|lines_up|fills_across|radius|edge|ink|over|clips|each|pick|show|"
     r"reacts|scroll_box|wraps|order|alpha|group_alpha)\("
+    r"|\b[a-z][a-z0-9_]*_node\("
 )
 
 
@@ -211,36 +216,130 @@ def example_problems(name, block):
     return out
 
 
+def parse_examples(text, where):
+    """The examples of one examples file's `text`: [(name, the function's lines)], and what is wrong with how they are
+    marked (an example with no `// @end`, a name told twice)."""
+    lines = text.split("\n")
+    out = []
+    problems = []
+    seen = set()
+    i = 0
+    while i < len(lines):
+        m = re.match(r"^// @example ([a-z0-9-]+)$", lines[i])
+        if not m:
+            i += 1
+            continue
+        name = m.group(1)
+        j = i + 1
+        while j < len(lines) and lines[j] != "// @end" and not lines[j].startswith("// @example "):
+            j += 1
+        if j >= len(lines) or lines[j] != "// @end":
+            problems.append(f"{where}: example {name} has no `// @end` before the next example or the file's end")
+        if name in seen:
+            problems.append(f"{where}: example {name} is marked twice")
+        seen.add(name)
+        block = lines[i + 1 : j]
+        while block and not block[-1].strip():
+            block = block[:-1]
+        out.append((name, block))
+        i = j + 1 if j < len(lines) and lines[j] == "// @end" else j
+    return out, problems
+
+
 def example_sources():
     """Each example's source as the Code part shows it: the imports its function uses, then the whole function, the
     lines between its `// @example <name>` and `// @end`. Problems with how an example is written, too."""
     out = []
     problems = []
+    names = set()
     for c in CATEGORIES:
         path = os.path.join(EXAMPLES_SRC, f"{c}.pion")
         if not os.path.exists(path):
             continue
-        lines = open(path, encoding="utf-8").read().split("\n")
-        imports = [l for l in lines if re.match(r'^import "[a-z_]+"$', l)]
-        i = 0
-        while i < len(lines):
-            m = re.match(r"^// @example ([a-z0-9-]+)$", lines[i])
-            if not m:
-                i += 1
-                continue
-            name = m.group(1)
-            j = i + 1
-            while j < len(lines) and lines[j] != "// @end":
-                j += 1
-            block = lines[i + 1 : j]
-            while block and not block[-1].strip():
-                block = block[:-1]
+        text = open(path, encoding="utf-8").read()
+        imports = [l for l in text.split("\n") if re.match(r'^import "[a-z_]+"$', l)]
+        found, marks = parse_examples(text, os.path.relpath(path, ROOT))
+        problems += marks
+        for name, block in found:
+            if name in names:
+                problems.append(f"example {name} is marked in two files")
+            names.add(name)
             problems += example_problems(name, block)
             body = "\n".join(block)
             used = [l for l in imports if (l.split('"')[1] + "::") in body]
             out.append((name, "\n".join(used) + "\n\n" + body))
-            i = j + 1
     return out, problems
+
+
+PENDING = re.compile(r'Pending\(\s*"((?:\\.|[^"\\])*)"\s*,\s*"([a-z0-9-]*)"\s*\)')
+EXAMPLE_REF = re.compile(r'example\(\s*"([a-z0-9-]+)"')
+
+
+def page_problems(where, text, items, examples):
+    """What a docs_<category>.pion file says that is not so: an example it shows that no examples file marks, a
+    Pending block that waits for a component already built or one the catalogue does not list, or that names as not
+    built a component that is."""
+    out = []
+    by_slug = {e["slug"]: e for e in items}
+    by_name = {e["name"]: e for e in items}
+    for name in EXAMPLE_REF.findall(text):
+        if name not in examples:
+            out.append(f"{where}: shows example {name}, which no examples file marks")
+    for note, slug in PENDING.findall(text):
+        if slug:
+            if slug not in by_slug:
+                out.append(f"{where}: a Pending block waits for {slug}, which the catalogue does not list")
+            elif by_slug[slug]["status"] == "done":
+                out.append(f"{where}: a Pending block waits for {slug}, which is built")
+        m = re.match(r"^(.+?) (?:is|are) not built in Invar shadcn", note)
+        if m:
+            named = [n.strip() for n in re.split(r",| and ", m.group(1)) if n.strip()]
+            if named and all(n in by_name for n in named):
+                for n in named:
+                    if by_name[n]["status"] == "done":
+                        out.append(f"{where}: a Pending block says {n} is not built; it is")
+    return out
+
+
+FACADE_SRC = os.path.join(ROOT, "packages", "shadcn", "src", "shadcn.pion")
+LUCIDE_SRC = os.path.join(ROOT, "packages", "lucide", "src")
+
+
+def api_names():
+    """The names a program can write after `shadcn::` and after `lucide::`: what the facade and the lucide package
+    make public."""
+    facade = open(FACADE_SRC, encoding="utf-8").read()
+    shadcn = set(re.findall(r"^pub fn ([A-Za-z_][A-Za-z0-9_]*)", facade, re.M))
+    shadcn |= set(re.findall(r"^pub use [A-Za-z_:]+::([A-Za-z_][A-Za-z0-9_]*)", facade, re.M))
+    shadcn |= set(re.findall(r"^pub (?:struct|enum|type|let) ([A-Za-z_][A-Za-z0-9_]*)", facade, re.M))
+    lucide = set()
+    for n in sorted(os.listdir(LUCIDE_SRC)):
+        if n.endswith(".pion") and not n.endswith("_test.pion"):
+            text = open(os.path.join(LUCIDE_SRC, n), encoding="utf-8").read()
+            lucide |= set(re.findall(r"^pub (?:fn|struct|enum|let) ([A-Za-z_][A-Za-z0-9_]*)", text, re.M))
+    return {"shadcn": shadcn, "lucide": lucide}
+
+
+def stale_names(where, text, names):
+    """Each `shadcn::X` / `lucide::X` in `text` that the library does not have (a page or llms.txt naming an API
+    that is gone)."""
+    out = []
+    for pkg, name in sorted(set(re.findall(r"\b(shadcn|lucide)::([A-Za-z_][A-Za-z0-9_]*)", text))):
+        if name not in names[pkg]:
+            out.append(f"{where}: `{pkg}::{name}` is no part of the library")
+    return out
+
+
+def parts_problems(items, names):
+    """A built component whose tag or parts the facade does not carry."""
+    out = []
+    for e in items:
+        if e["status"] != "done":
+            continue
+        for t in [e.get("tag")] + list(e.get("parts") or []):
+            if t and t not in names["shadcn"]:
+                out.append(f"{e['slug']}: `<{t}>` is not in the shadcn facade")
+    return out
 
 
 def render_showcase(items):
@@ -283,10 +382,67 @@ def render_showcase(items):
     return "\n".join(out)
 
 
+def self_test():
+    """The checks above, each shown a case it must refuse (and a well-formed one it must take): run in CI beside
+    `--check`, so a check that stops refusing is seen."""
+    failed = []
+
+    def expect(what, problems, n=1):
+        if len(problems) != n:
+            failed.append(f"{what}: {len(problems)} problems, {n} expected: {problems}")
+
+    good = [
+        "pub fn Good(parent : view::View) -> view::View {",
+        "  let n = signals::signal(1.0)",
+        '  <ui::Row in={parent} gap={8.0}>',
+        '    <shadcn::Button label="A" />',
+        "  </ui::Row>",
+        "}",
+    ]
+    expect("a well-formed example", example_problems("good", good), 0)
+    nested = good[:3] + ['    shadcn::button_node(parent, fn() { "A" })'] + good[4:]
+    expect("a builder called inside the root tag", example_problems("nested", nested))
+    text = "\n".join(["// @example a", *good, "// @end", "// @example b", *good])
+    expect("an example with no // @end", parse_examples(text, "t")[1])
+    text = "\n".join(["// @example a", *good, "// @end", "// @example a", *good, "// @end"])
+    expect("an example marked twice", parse_examples(text, "t")[1])
+    items = [
+        {"slug": "button", "name": "Button", "status": "done", "tag": "Button", "parts": ["ButtonPart"]},
+        {"slug": "dropdown-menu", "name": "Dropdown Menu", "status": "planned"},
+    ]
+    expect("a page showing an example none marks", page_problems("t", 'example("nope", f)', items, {"a"}))
+    expect("a Pending block waiting for a built component", page_problems("t", 'Pending("x", "button")', items, set()))
+    expect("a Pending block waiting for no listed component", page_problems("t", 'Pending("x", "nope")', items, set()))
+    expect(
+        "a Pending block naming a built component as not built",
+        page_problems("t", 'Pending("Button and Dropdown Menu are not built in Invar shadcn yet.", "")', items, set()),
+    )
+    expect("a well-formed Pending block", page_problems("t", 'Pending("Dropdown Menu is not built in Invar shadcn yet.", "dropdown-menu")', items, set()), 0)
+    names = {"shadcn": {"Button", "Span"}, "lucide": {"ChevronDown"}}
+    expect("a name the library does not have", stale_names("t", '<shadcn::Icon name="x" /> <lucide::ChevronDown />', names))
+    expect("a part the facade does not carry", parts_problems(items, names))
+    if failed:
+        print("\n".join("catalog self-test: " + f for f in failed), file=sys.stderr)
+        return 1
+    print("catalog self-test ok")
+    return 0
+
+
 def main():
+    if "--self-test" in sys.argv[1:]:
+        return self_test()
     with open(SOURCE, encoding="utf-8") as f:
         items = json.load(f)["components"]
     errors = validate(items) + example_sources()[1]
+    names = api_names()
+    errors += parts_problems(items, names)
+    errors += stale_names("llms.txt", render_llms(items), names)
+    examples = {n for n, _ in example_sources()[0]}
+    for c in docs_present():
+        path = os.path.join(SHOWCASE_SRC, f"docs_{c}.pion")
+        text = open(path, encoding="utf-8").read()
+        errors += stale_names(os.path.relpath(path, ROOT), text, names)
+        errors += page_problems(os.path.relpath(path, ROOT), text, items, examples)
     if errors:
         for e in errors:
             print(f"catalog: {e}", file=sys.stderr)
