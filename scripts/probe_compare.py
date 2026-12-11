@@ -4,8 +4,8 @@
   python3 scripts/probe_compare.py --base origin/main --head HEAD --probe probe_test.pion --package shadcn_parts \\
       [--filter <test name part>] [--out table.md]
 
-The probe is a test file (`test "..." { ... }`) that prints a line per measure, `PROBE <name>: <value>`
-(`nav_probe_println("PROBE build ms: \\{ms}")` or a test-only println helper). For each commit it is
+The probe is a test file (`test "..." (w : World) { ... }`) that prints a line per measure, `PROBE <name>: <value>`
+(`io_println(w, "PROBE build ms: \\{ms}")`). For each commit it is
 copied into the package's `src/` of a detached worktree of that commit (made in a scratch directory, removed after)
 and run with `$PIONC test --package <package>`; the table has a row a name, in the order the head said them: the base's
 value, the head's, and whether they differ (`same`, `differs`, or `only base` / `only head`). Both runs' tests must pass:

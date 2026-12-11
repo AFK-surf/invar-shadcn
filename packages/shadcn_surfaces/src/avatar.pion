@@ -1,7 +1,7 @@
 // Avatar: shadcn/ui's `<Avatar size>` (Radix's) and its parts (`AvatarImage`, `AvatarFallback`, `AvatarBadge`,
 // `AvatarGroup`, `AvatarGroupCount`). A circle `size-8` (`sm` 6, `lg` 10) showing its image once the image is decoded,
 // its fallback (`bg-muted`, the muted foreground, `text-sm`, `text-xs` small) while it is not or where it cannot be, a
-// hairline of the border colour round it (`after:border`). A badge sits at its bottom right (`size-2.5`, the primary,
+// translucent inner hairline round it (`after:border`). A badge sits at its bottom right (`size-2.5`, the primary,
 // `ring-2` of the background), an icon in it but on a small one. A group overlaps its avatars (`-space-x-2`), each
 // ringed in the background (`ring-2`); its count is a muted circle the size of its avatars.
 
@@ -74,16 +74,11 @@ fn group_size(v : view::View) -> AvatarSize {
   }
 }
 
-/// The ring a circle wears in a group (`ring-2 ring-background`), none outside one.
+/// The ring a circle wears in a group (`ring-2 ring-background`).
 fn group_ring(v : view::View) -> Unit {
-  let grouped = shadcn_parts::in_slot(v, slot_avatar_group)
   v.ring(fn() -> (Double, Double, Int64) {
-    if grouped {
-      let t = shadcn_tokens::tokens(v)
-      (t.scale.surfaces.avatar.ring, 0.0, t.palette.background)
-    } else {
-      (0.0, 0.0, 0L)
-    }
+    let t = shadcn_tokens::tokens(v)
+    (t.scale.surfaces.avatar.ring, 0.0, t.palette.background)
   })
 }
 
@@ -101,7 +96,11 @@ pub fn avatar_node(parent : view::View, content : (view::View) -> Unit, size~ : 
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(a) }
     let side = fn() -> Option[Double] { Some(avatar_size_of(t().scale.surfaces.avatar, size).side) }
     a.width(side).height(side).shrink(0.0).radius(fn() -> Double { avatar_size_of(t().scale.surfaces.avatar, size).side * 0.5 })
-    group_ring(a)
+    if shadcn_parts::in_slot(a, slot_avatar_group) {
+      // An opaque ground on the ring's own node lets Invar seal the seam over the previous avatar.
+      a.ground(fn() -> Int64 { t().palette.background })
+      group_ring(a)
+    }
     a.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Image, label=label())) })
     // The circle itself: what shows in it, cut round, the hairline over it.
     a.box(fn(c : view::View) -> Unit {
@@ -113,7 +112,13 @@ pub fn avatar_node(parent : view::View, content : (view::View) -> Unit, size~ : 
         .points(false)
         .stacked(1)
         .radius(fn() -> Double { avatar_size_of(t().scale.surfaces.avatar, size).side * 0.5 })
-        .edge(fn() -> (Double, Int64) { (t().scale.surfaces.avatar.edge, t().palette.border) })
+        .edge(fn() -> (Double, Int64) {
+          let col = match t().mode {
+            .Dark => t().palette.border
+            .Light => shadcn_tokens::alpha(t().palette.foreground, t().scale.surfaces.avatar.edge_light_alpha)
+          }
+          (t().scale.surfaces.avatar.edge, col)
+        })
       })
     })
   })
@@ -227,7 +232,9 @@ pub fn avatar_group_count_node(parent : view::View, text : () -> String, content
     .height(side)
     .radius(fn() -> Double { m().side * 0.5 })
     .ground(fn() -> Int64 { t().palette.muted })
-    group_ring(c)
+    if shadcn_parts::in_slot(c, slot_avatar_group) {
+      group_ring(c)
+    }
     let ink = fn() -> Int64 { t().palette.muted_foreground }
     shadcn_parts::provide_text_ink(c, ink)
     lucide::provide_size(c, fn() -> Double { m().count_icon })

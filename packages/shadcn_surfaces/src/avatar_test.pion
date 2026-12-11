@@ -26,7 +26,7 @@ fn avatars(root : view::View, dark : Bool) -> Unit {
         </Avatar>
       </ui::Row>
       <AvatarGroup>
-        <Avatar size={.Lg}>
+        <Avatar size={.Lg} label="@grouped">
           <AvatarFallback text="CN" />
         </Avatar>
         <Avatar size={.Lg}>
@@ -47,10 +47,15 @@ test "avatar_sizes_image_fallback_badge_group_light_and_dark" {
     let t = ui::Tester::tree(fn(root : view::View) -> Unit { avatars(root, dark) }, images=[("face.png", 96, 96)])
     shadcn_parts::run_ms(t, 100.0)
     shadcn_parts::assert_craft(t, "avatars dark=\{dark}")
-    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let tokens = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tokens.palette
+    let s = tokens.scale.surfaces.avatar
     let a = circle(t, "@a")
     let b = circle(t, "@b")
     let c = circle(t, "@c")
+    let grouped = circle(t, "@grouped")
+    debug_assert(grouped.ground == p.background && grouped.ring == (s.ring, 0.0, p.background), "the group ring and its opaque ground share the same circle")
+    debug_assert(a.ground == 0L && a.ring.0 == 0.0, "an image outside a group keeps its transparency")
     debug_assert(a.w == 24.0 && b.w == 32.0 && c.w == 40.0 && a.radius == 12.0, "size-6 / size-8 / size-10, rounded-full")
     // The image decoded shows; its fallback does not.
     debug_assert(shadcn_parts::words_node(t, "CN") is Some(_), "the group's own CN")
@@ -66,10 +71,12 @@ test "avatar_sizes_image_fallback_badge_group_light_and_dark" {
     // The image that cannot be decoded leaves its fallback: JZ on the muted colour, text-sm in the muted foreground.
     let jz = word(t, "JZ")
     debug_assert(jz.ink == p.muted_foreground && jz.words_look.size == 14.0, "text-sm text-muted-foreground")
-    // The hairline round each: after:border-border.
+    // The hairline round each: foreground/10 in light mode, border in dark mode.
+    debug_assert(s.edge_light_alpha == 0.10, "Nova uses ten percent foreground")
+    let want_edge = if dark { p.border } else { shadcn_tokens::alpha(p.foreground, s.edge_light_alpha) }
     let mut edged = 0
     for d in t.drawn() {
-      if d.edge == (1.0, p.border) && d.radius == d.w * 0.5 {
+      if d.edge == (1.0, want_edge) && d.radius == d.w * 0.5 {
         edged = edged + 1
       }
     }
@@ -93,6 +100,31 @@ test "avatar_sizes_image_fallback_badge_group_light_and_dark" {
     debug_assert(count.ground == p.muted && count.ring == (2.0, 0.0, p.background), "bg-muted ring-2 ring-background")
     t.dispose()
   }
+}
+
+test "avatar_light_hairline_follows_the_styles_alpha" {
+  let nova = shadcn_tokens::ShadcnScale::of(.Nova)
+  let avatar = { ..nova.surfaces.avatar, edge_light_alpha: 0.25 }
+  let own = { ..nova, surfaces: { ..nova.surfaces, avatar } }
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} mode={.Light} scale={own} ground>
+      <ui::Col pad={24.0}>
+        <Avatar>
+          <AvatarFallback text="CN" />
+        </Avatar>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let mut found = false
+  for d in t.drawn() {
+    if d.edge == (avatar.edge, shadcn_tokens::alpha(p.foreground, avatar.edge_light_alpha)) && d.radius == avatar.md.side * 0.5 {
+      found = true
+    }
+  }
+  debug_assert(found, "the local scale sets the avatar's foreground to 25% opacity")
+  shadcn_parts::assert_craft(t, "avatar with a custom hairline")
+  t.dispose()
 }
 
 test "avatar_fallback_and_image_follow_the_source" {
