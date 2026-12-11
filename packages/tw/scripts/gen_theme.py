@@ -43,13 +43,17 @@ THEME = [
     ("text_3xl_line", "text-3xl--line-height", "calc"),
     ("text_4xl_size", "text-4xl", "length"),
     ("text_4xl_line", "text-4xl--line-height", "calc"),
+    ("weight_light", "font-weight-light", "int"),
+    ("weight_normal", "font-weight-normal", "int"),
     ("weight_medium", "font-weight-medium", "int"),
     ("weight_semibold", "font-weight-semibold", "int"),
     ("weight_bold", "font-weight-bold", "int"),
     ("weight_extrabold", "font-weight-extrabold", "int"),
     ("tracking_tight_em", "tracking-tight", "em"),
     ("radius_sm", "radius-sm", "length"),
+    ("radius_md", "radius-md", "length"),
     ("radius_lg", "radius-lg", "length"),
+    ("radius_xl", "radius-xl", "length"),
     ("container_sm", "container-sm", "length"),
     ("container_md", "container-md", "length"),
     ("container_lg", "container-lg", "length"),
@@ -58,6 +62,9 @@ THEME = [
     ("amber_200", "color-amber-200", "colour"),
     ("amber_900", "color-amber-900", "colour"),
     ("amber_950", "color-amber-950", "colour"),
+    ("orange_100", "color-orange-100", "colour"),
+    ("orange_700", "color-orange-700", "colour"),
+    ("orange_800", "color-orange-800", "colour"),
 ]
 
 

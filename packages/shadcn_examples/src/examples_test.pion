@@ -778,3 +778,176 @@ test "accordion examples: multiple, disabled, borders, card, and narrow containe
     tn.dispose()
   }
 }
+
+test "actions_previews_interactive_and_accessible" {
+  // 1. ButtonGroupInputGroup: Voice Mode toggles input disabled, aria-pressed, and active orange paint (light & dark).
+  for dark in [false, true] {
+    let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }}>
+        <ButtonGroupInputGroup />
+      </shadcn::ShadcnProvider>
+    }, w=600.0, h=300.0)
+    t1.draw()
+    debug_assert(!t1.get(view::Role::TextField, label="Message").disabled, "message input starts enabled")
+    debug_assert(t1.get(view::Role::Button, label="Voice Mode").pressed == Some(false), "voice mode starts unpressed")
+    t1.click(view::Role::Button, label="Voice Mode")
+    t1.move_to(1.0, 1.0)
+    for _i in 0..<25 {
+      t1.frame(ms=16.0)
+    }
+    debug_assert(t1.get(view::Role::TextField, label="Message").disabled, "voice mode disables message input")
+    debug_assert(t1.get(view::Role::Button, label="Voice Mode").pressed == Some(true), "voice mode reports pressed=true")
+    let expected_bg = if dark { tw::orange_800 } else { tw::orange_100 }
+    let expected_ink = if dark { tw::orange_100 } else { tw::orange_700 }
+    let mut saw_bg = false
+    let mut saw_ink = false
+    for d in t1.drawn() {
+      if d.ground == expected_bg {
+        saw_bg = true
+      }
+      if d.tint == expected_ink {
+        saw_ink = true
+      }
+    }
+    debug_assert(saw_bg, "active voice mode paints orange ground (dark=\{dark})")
+    debug_assert(saw_ink, "active voice mode paints orange icon ink (dark=\{dark})")
+    t1.click(view::Role::Button, label="Voice Mode")
+    t1.frame()
+    debug_assert(!t1.get(view::Role::TextField, label="Message").disabled, "toggling voice mode off re-enables input")
+    debug_assert(t1.get(view::Role::Button, label="Voice Mode").pressed == Some(false), "toggling voice mode off reports pressed=false")
+    t1.dispose()
+  }
+
+  // 2. ButtonGroupDropdown: More Options opens 7 named menu items and 'r' jumps to Report Conversation.
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <ButtonGroupDropdown />
+    </shadcn::ShadcnProvider>
+  }, w=600.0, h=400.0)
+  t2.draw()
+  t2.click(view::Role::Button, label="More Options")
+  for _i in 0..<15 {
+    t2.frame(ms=16.0)
+  }
+  let items = t2.all(view::Role::MenuItem)
+  debug_assert(items.length() == 7, "dropdown opens 7 menu items, got \{items.length()}")
+  t2.key(1114) // 'r'
+  t2.frame()
+  let focused_report = match t2.focused() {
+    Some(n) => n.label == "Report Conversation"
+    None => false
+  }
+  debug_assert(focused_report, "pressing 'r' focuses Report Conversation")
+  t2.dispose()
+
+  // 3. ButtonGroupSelect: currency selector starts at $ and updates on selection.
+  let t3 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <ButtonGroupSelect />
+    </shadcn::ShadcnProvider>
+  }, w=600.0, h=400.0)
+  t3.draw()
+  let mut saw_dollar = false
+  for d in t3.drawn() {
+    if d.words == "$" {
+      saw_dollar = true
+    }
+  }
+  debug_assert(saw_dollar, "currency trigger starts with $")
+  t3.click(view::Role::Combobox, label="Currency")
+  for _i in 0..<15 {
+    t3.frame(ms=16.0)
+  }
+  t3.click(view::Role::Option, label="€ Euro")
+  for _i in 0..<15 {
+    t3.frame(ms=16.0)
+  }
+  let mut saw_euro = false
+  for d in t3.drawn() {
+    if d.words == "€" {
+      saw_euro = true
+    }
+  }
+  debug_assert(saw_euro, "currency trigger updates to €")
+  t3.dispose()
+
+  // 4. ButtonGroupPopover: Open Popover reveals Copilot heading and task textarea.
+  let t4 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <ButtonGroupPopover />
+    </shadcn::ShadcnProvider>
+  }, w=600.0, h=400.0)
+  t4.draw()
+  t4.click(view::Role::Button, label="Open Popover")
+  for _i in 0..<15 {
+    t4.frame(ms=16.0)
+  }
+  let _ = t4.get(view::Role::TextField, label="Task Description")
+  let mut saw_title = false
+  for d in t4.drawn() {
+    if d.words == "Start a new task with Copilot" {
+      saw_title = true
+    }
+  }
+  debug_assert(saw_title, "popover displays Copilot title")
+  t4.dispose()
+
+  // 5. ToggleDisabled & ToggleGroupDisabled: all controls disabled and stay unpressed.
+  let t5 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <ui::Col gap={12.0}>
+        <ToggleDisabled />
+        <ToggleGroupDisabled />
+      </ui::Col>
+    </shadcn::ShadcnProvider>
+  }, w=600.0, h=300.0)
+  t5.draw()
+  let disabled_toggles = t5.all(view::Role::Button)
+  debug_assert(disabled_toggles.length() == 5, "expected 5 disabled toggles, got \{disabled_toggles.length()}")
+  for b in disabled_toggles {
+    debug_assert(b.disabled, "toggle \{b.label} must be disabled")
+    debug_assert(b.pressed != Some(true), "toggle \{b.label} starts unpressed")
+  }
+  t5.dispose()
+
+  // 6. ToggleGroupFontWeightSelector: selecting Bold updates readout, clicking active deselects, and fits in 300pt column.
+  let t6 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <ToggleGroupFontWeightSelector />
+    </shadcn::ShadcnProvider>
+  }, w=600.0, h=300.0)
+  t6.draw()
+  debug_assert(t6.get(view::Role::Button, label="Normal").pressed == Some(true), "Normal starts pressed")
+  t6.click(view::Role::Button, label="Normal")
+  t6.frame()
+  debug_assert(t6.get(view::Role::Button, label="Normal").pressed == Some(false), "clicking active Normal deselects it")
+  t6.click(view::Role::Button, label="Bold")
+  t6.frame()
+  debug_assert(t6.get(view::Role::Button, label="Bold").pressed == Some(true), "Bold becomes pressed")
+  let mut saw_bold_desc = false
+  for d in t6.drawn() {
+    if d.words == "font-bold" {
+      saw_bold_desc = true
+    }
+  }
+  debug_assert(saw_bold_desc, "description updates to font-bold")
+  t6.dispose()
+
+  let t6_narrow = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      p.box(fn(col : view::View) -> Unit {
+        col.width(300.0)
+        ToggleGroupFontWeightSelector(col)
+        ()
+      })
+      ()
+    })
+    ()
+  }, w=300.0, h=300.0)
+  t6_narrow.draw()
+  for btn in t6_narrow.all(view::Role::Button) {
+    let (bx, _, bw, _) = btn.rect
+    debug_assert(bx + bw <= 300.5, "ToggleGroupFontWeightSelector button \{btn.label} overflows 300pt column: right=\{bx + bw}")
+  }
+  t6_narrow.dispose()
+}

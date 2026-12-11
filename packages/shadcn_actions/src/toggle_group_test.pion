@@ -2,6 +2,7 @@ import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -305,5 +306,66 @@ test "a_joined_rings_follow_its_item_as_one_before_it_comes_and_goes" {
     first.set(!first.get())
     t.frame(ms=1000.0)
   }
+  t.dispose()
+}
+
+test "toggle_group_item_cls_size_and_radius_with_default_sibling" {
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let lg_h = tk.scale.actions.toggle.lg.height
+  let lg_r = tk.r(tk.scale.actions.toggle.lg.radius)
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} gap={16.0} align={.Start}>
+          <ToggleGroup label="Weights" type_={.Single} variant={.Outline} spacing={2.0} size={.Lg} default_value={["card"]}>
+            <ToggleGroupItem value="card" label="Card" text="Aa" cls={[tw::size(16.0), tw::rounded_xl]} />
+            <ToggleGroupItem value="plain" label="Plain" text="Aa" />
+          </ToggleGroup>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    t.frame()
+    let card = shadcn_parts::need(t, "Card")
+    let plain = shadcn_parts::need(t, "Plain")
+    debug_assert(card.w == 64.0 && card.h == 64.0, "cls size-16 card: \{card.w}x\{card.h}")
+    debug_assert(card.corners == Some((12.0, 12.0, 12.0, 12.0)), "cls rounded-xl corners")
+    debug_assert(plain.h == lg_h, "default sibling keeps lg height: \{plain.h} vs \{lg_h}")
+    debug_assert(plain.corners == Some((lg_r, lg_r, lg_r, lg_r)), "default sibling keeps lg radius")
+    shadcn_parts::assert_craft(t, "toggle group item cls dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "toggle_group_item_cls_rejects_unsupported_fields" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ToggleGroup label="Bad" variant={.Outline}>
+        <ToggleGroupItem value="x" text="X" cls={[tw::text_xs, tw::mt(2.0)]} />
+      </ToggleGroup>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  let f = shadcn_parts::take_trigger_faults()
+  debug_assert(
+    f.length() == 2 && f[0].contains("ToggleGroupItem takes no margin") && f[1].contains("ToggleGroupItem takes no text size"),
+    "expected unsupported cls faults, got: \{f.join("; ")}",
+  )
+  t.dispose()
+}
+
+test "toggle_cls_narrow_width_keeps_min_width" {
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let min_w = tk.scale.actions.toggle.md.height
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Row pad={24.0} align={.Start}>
+        <Toggle label="Tiny" variant={.Outline} cls={[tw::w_px(8.0), tw::px(0.0)]} text="X" />
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  let b = shadcn_parts::need(t, "Tiny")
+  debug_assert(b.w >= min_w, "narrow cls width keeps default min-w-8 (\{min_w}pt): got \{b.w}")
+  shadcn_parts::assert_craft(t, "toggle narrow cls min_width")
   t.dispose()
 }

@@ -264,3 +264,29 @@ test "a_field_a_button_does_not_read_is_a_fault" {
   debug_assert(f.length() == 2 && f[0].contains("Button takes no height") && f[1].contains("Button takes no text size"), "faults: \{f.join("; ")}")
   t.dispose()
 }
+
+test "pressed_cls_rejects_layout_fields_as_fault" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    Button(root, label=.Is("X"), pressed=true, pressed_cls=[tw::w_px(160.0)])
+    ()
+  })
+  t.frame()
+  let f = shadcn_parts::take_trigger_faults()
+  debug_assert(f.length() == 1 && f[0].contains("Button pressed_cls takes no width"), "expected pressed_cls layout fault, got: \{f.join("; ")}")
+  t.dispose()
+}
+
+test "expanded_trigger_round_pressed_button_is_a_fault" {
+  let open = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <OpenerTrigger open={open}>
+        <Button label="Conflict" pressed={true} />
+      </OpenerTrigger>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  let f = shadcn_parts::take_trigger_faults()
+  debug_assert(f.length() == 1 && f[0].contains("expanded round a pressed button"), "expected expanded+pressed trigger fault, got: \{f.join("; ")}")
+  t.dispose()
+}

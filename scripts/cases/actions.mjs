@@ -112,17 +112,29 @@ export const CASES = {
   },
   toggle: {
     example: 'toggle-example',
-    docs: { order: ['toggle-demo', 'toggle-outline'], skip: [] },
+    docs: {
+      order: ['toggle-demo', 'toggle-outline', 'toggle-text', 'toggle-sizes', 'toggle-disabled', 'toggle-rtl'],
+      skip: ['toggle-rtl'],
+    },
     cases: toggleCases,
   },
   'toggle-group': {
     example: 'toggle-group-example',
-    docs: { order: ['toggle-group-demo', 'toggle-group-outline'], skip: [] },
+    docs: {
+      order: ['toggle-group-demo', 'toggle-group-outline', 'toggle-group-sizes', 'toggle-group-spacing',
+        'toggle-group-vertical', 'toggle-group-disabled', 'toggle-group-font-weight-selector', 'toggle-group-rtl'],
+      skip: ['toggle-group-rtl'],
+    },
     cases: toggleGroupCases,
   },
   'button-group': {
     example: 'button-group-example',
-    docs: { order: ['button-group-demo', 'button-group-orientation'], skip: [] },
+    docs: {
+      order: ['button-group-demo', 'button-group-orientation', 'button-group-size', 'button-group-nested',
+        'button-group-separator', 'button-group-split', 'button-group-input', 'button-group-input-group',
+        'button-group-dropdown', 'button-group-select', 'button-group-popover', 'button-group-rtl'],
+      skip: ['button-group-rtl'],
+    },
     cases: buttonGroupCases,
   },
   direction: {
