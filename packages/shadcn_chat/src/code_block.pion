@@ -8,12 +8,14 @@
 // hovered or holds the focus. The content takes the keys' focus (to be scrolled), the block ringed then. The copy
 // button copies `value` and says "Copied" for two seconds. (Syntax colours come with Invar's shared tokenizer.)
 
+import "highlight"
 import "shadcn_actions"
 import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
 import "text"
+import "tw"
 import "ui"
 import "view"
 
@@ -116,17 +118,31 @@ fn block_size(info : Option[CodeBlockInfo]) -> CodeBlockSize {
 }
 
 /// A code block in `parent`, its parts made by `content`, of `variant` and `size`.
-pub fn code_block_node(parent : view::View, content : (view::View) -> Unit, variant~ : () -> CodeBlockVariant = fn() -> CodeBlockVariant { CodeBlockVariant::Default }, size~ : CodeBlockSize = CodeBlockSize::Default, loc~ : String = "") -> view::View {
+pub fn code_block_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  variant~ : () -> CodeBlockVariant = fn() -> CodeBlockVariant { CodeBlockVariant::Default },
+  size~ : CodeBlockSize = CodeBlockSize::Default,
+  cls? : Array[tw::Style],
+  loc~ : String = "",
+) -> view::View {
   parent.box(loc=loc, fn(b : view::View) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(b) }
+    let cls_st = shadcn_parts::take_cls(b, "CodeBlock", cls, [tw::Field::Width, tw::Field::MaxWidth, tw::Field::Margin])
+    let has_width = match cls_st {
+      Some(st) => st.width is Some(_)
+      None => false
+    }
     let ringed = signals::signal(false)
     let header = shadcn_parts::holds(b, slot_code_block_header)
     let footer = shadcn_parts::holds(b, slot_code_block_footer)
     code_block_ctx.provide_is(b, Some(CodeBlockInfo::{ variant, size, header, footer, ringed, block: b }))
     let destructive = fn() -> Bool { variant() == CodeBlockVariant::Destructive }
     shadcn_parts::provide_text_ink(b, fn() -> Int64 { if destructive() { t().palette.destructive } else { t().palette.foreground } })
+    if !has_width {
+      b.fills_across(true)
+    }
     b
-    .fills_across(true)
     .min_width(Some(0.0))
     .clips(true)
     // (`border`: its edge takes its room)
@@ -150,6 +166,10 @@ pub fn code_block_node(parent : view::View, content : (view::View) -> Unit, vari
       }
       (tk.scale.border, c)
     })
+    match cls_st {
+      Some(st) => st.apply_box(b)
+      None => ()
+    }
     shadcn_parts::focus_ring(b, fn() -> Bool { ringed.get() })
     content(b)
   })
@@ -157,7 +177,7 @@ pub fn code_block_node(parent : view::View, content : (view::View) -> Unit, vari
 
 /// A header or footer: a row `gap-2` of what `content` makes, `px-3`, `pt-3` (a footer `pb-3`), in the muted words (the
 /// destructive colour in a destructive block's header).
-fn code_block_side(parent : view::View, content : (view::View) -> Unit, footer : Bool, loc : String) -> view::View {
+fn code_block_side(parent : view::View, content : (view::View) -> Unit, footer : Bool, center : () -> Bool, loc : String) -> view::View {
   let info = block_of(parent)
   parent.box(loc=loc, fn(h : view::View) -> Unit {
     shadcn_parts::mark(h, if footer { slot_code_block_footer } else { slot_code_block_header })
@@ -169,6 +189,7 @@ fn code_block_side(parent : view::View, content : (view::View) -> Unit, footer :
     h
     .row(true)
     .lines_up(Some(view::Along::Middle))
+    .lies_along(fn() -> view::Lies { if center() { view::Lies::Middle } else { view::Lies::Start } })
     .shrink(0.0)
     .min_width(Some(0.0))
     .gap(fn() -> Double { t().scale.chat.code_block.side_gap })
@@ -182,12 +203,12 @@ fn code_block_side(parent : view::View, content : (view::View) -> Unit, footer :
 
 /// A code block's header: its title and actions (what `content` makes).
 pub fn code_block_header_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  code_block_side(parent, content, false, loc)
+  code_block_side(parent, content, false, fn() -> Bool { false }, loc)
 }
 
 /// A code block's footer: what `content` makes.
-pub fn code_block_footer_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  code_block_side(parent, content, true, loc)
+pub fn code_block_footer_node(parent : view::View, content : (view::View) -> Unit, center~ : () -> Bool = fn() -> Bool { false }, loc~ : String = "") -> view::View {
+  code_block_side(parent, content, true, center, loc)
 }
 
 /// A code block's title: what `content` makes first (a Lucide icon, `size-3.5` where it says no size, `me-1.5`) and
@@ -239,7 +260,7 @@ pub fn code_block_actions_node(parent : view::View, content : (view::View) -> Un
         // (`top-2 end-2` from inside its edge)
         let k = size_of_block(s, b.size).actions_inset + shadcn_tokens::tokens_now(a).scale.border
         a.over(true, edges=(None, Some(k), Some(k), None))
-        let shown = shadcn_parts::eases(a, fn() -> Double { if b.block.pointed_in() || b.block.focus_within() { 1.0 } else { 0.0 } }, ms=t().scale.control_ms)
+        let shown = shadcn_parts::eases(a, fn() -> Double { if b.block.pointed_in() || b.block.focus_within() { 1.0 } else { 0.0 } }, ms=shadcn_tokens::tokens_now(a).scale.control_ms)
         a.group_alpha(shown)
         ()
       }
@@ -254,7 +275,14 @@ pub fn code_block_actions_node(parent : view::View, content : (view::View) -> Un
 
 /// A copy button in a code block: a ghost `icon-xs` Button copying `value`, its icon a check and its name "Copied"
 /// for two seconds after (else "Copy").
-pub fn code_block_copy_button_node(parent : view::View, value : () -> String, variant~ : () -> shadcn_actions::ButtonVariant = fn() -> shadcn_actions::ButtonVariant { shadcn_actions::ButtonVariant::Ghost }, size~ : shadcn_actions::ButtonSize = shadcn_actions::ButtonSize::IconXs, loc~ : String = "") -> view::View {
+pub fn code_block_copy_button_node(
+  parent : view::View,
+  value : () -> String,
+  variant~ : () -> shadcn_actions::ButtonVariant = fn() -> shadcn_actions::ButtonVariant { shadcn_actions::ButtonVariant::Ghost },
+  size~ : shadcn_actions::ButtonSize = shadcn_actions::ButtonSize::IconXs,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
   let copied = signals::signal(false)
   let host = signals::ref_new(parent)
   // (pressed again while "Copied": its two seconds start again, the earlier wait called off)
@@ -275,6 +303,7 @@ pub fn code_block_copy_button_node(parent : view::View, value : () -> String, va
     },
     variant~,
     size~,
+    disabled~,
     content=fn(b : view::View) -> Unit {
       b.show(fn() -> Bool { copied.get() }, fn(i : view::View) -> Unit {
         lucide::Check(i)
@@ -300,23 +329,34 @@ pub fn code_block_content_node(
   text : () -> String,
   content? : (view::View) -> Unit,
   wrap~ : Bool = false,
+  wrap_by? : () -> Bool,
   line_numbers~ : Bool = false,
   start_line~ : Int = 1,
+  max_height~ : () -> Option[Double] = fn() -> Option[Double] { None },
+  clip_y~ : () -> Bool = fn() -> Bool { false },
+  language~ : () -> String = fn() -> String { "" },
+  diff~ : Bool = false,
+  highlight_lines? : Array[Int],
   loc~ : String = "",
 ) -> view::View {
   let info = block_of(parent)
-  let lines : shadcn_parts::Registry[Int] = shadcn_parts::Registry::new()
-  let body = fn(col : view::View) -> Unit {
-    code_content_ctx.provide_is(col, Some(CodeContentInfo::{ numbered: line_numbers, start: start_line, wrap, lines }))
+  let is_wrapped = match wrap_by {
+    Some(f) => f
+    None => fn() -> Bool { wrap }
+  }
+  let line_count = signals::signal(0)
+  let body = fn(col : view::View, wrapped : Bool) -> Unit {
+    let lines : shadcn_parts::Registry[Int] = shadcn_parts::Registry::new()
+    code_content_ctx.provide_is(col, Some(CodeContentInfo::{ numbered: line_numbers, start: start_line, wrap: wrapped, lines }))
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(col) }
     let m = fn() -> shadcn_tokens::CodeBlockSize { size_of_block(t().scale.chat.code_block, block_size(info)) }
     col
     .fills_across(true)
     .min_width(Some(0.0))
     .padding(fn() -> (Double, Double, Double, Double) { (m().pad_x, 0.0, m().pad_x, 0.0) })
-    // (by place: two lines alike are two lines)
-    let split = fn() -> Array[String] {
-      let s = text()
+    // Single subscriber on `text()` updates per-line signals in place so streaming or editing
+    // one line never fans out across every line in the block.
+    let split_lines = fn(s : String) -> Array[String] {
       if s == "" {
         return []
       }
@@ -326,21 +366,104 @@ pub fn code_block_content_node(
       }
       all
     }
+    let line_sigs : signals::Ref[Array[signals::Signal[String]]] = signals::ref_new([])
+    let line_states : signals::Ref[Array[highlight::LineState]] = signals::ref_new([])
+    let line_state_ver : signals::Ref[Array[signals::Signal[Int]]] = signals::ref_new([])
+    let sync_lines = fn(s : String, lang : String) -> Unit {
+      let all = split_lines(s)
+      let n = all.length()
+      while line_sigs.v.length() < n {
+        line_sigs.v.push(signals::signal(""))
+      }
+      while line_states.v.length() < n {
+        line_states.v.push(highlight::LineState::initial())
+        line_state_ver.v.push(signals::signal(0))
+      }
+      let hl_opt = highlight::resolve_language(lang)
+      let mut st = highlight::LineState::initial()
+      for i in 0..<n {
+        if line_sigs.v[i].untracked() != all[i] {
+          line_sigs.v[i].set(all[i])
+        }
+        if !highlight::line_state_eq(line_states.v[i], st) {
+          line_states.v[i] = st
+          line_state_ver.v[i].set(line_state_ver.v[i].untracked() + 1)
+        }
+        match hl_opt {
+          Some(hl_lang) => {
+            let raw = all[i]
+            let lt = if diff && raw.length() > 0 { raw.slice(1, raw.length()) } else { raw }
+            st = highlight::highlight_line(hl_lang, st, lt).1
+          }
+          None => ()
+        }
+      }
+      if line_count.untracked() != n {
+        line_count.set(n)
+      }
+    }
+    sync_lines(signals::untracked(text), signals::untracked(language))
+    col.reacts(fn() -> (String, String) { (text(), language()) }, fn(p : (String, String)) -> Unit { sync_lines(p.0, p.1) })
     col.each(fn() -> Array[Int] {
-      let n = split().length()
+      let n = line_count.get()
       let out : Array[Int] = []
       for i in 0..<n {
         out.push(i)
       }
       out
     }, fn(k : Int) -> Int { k }, fn(row : view::View, at : signals::Signal[Int]) -> Unit {
-      code_block_line_node(row, fn() -> String {
-        let all = split()
+      let raw_line = fn() -> String {
         let i = at.get()
-        if i < all.length() { all[i] } else { "" }
-      })
+        if i < line_sigs.v.length() { line_sigs.v[i].get() } else { "" }
+      }
+      let line_text = fn() -> String {
+        let raw = raw_line()
+        if diff && raw.length() > 0 { raw.slice(1, raw.length()) } else { raw }
+      }
+      let line_variant = fn() -> CodeBlockLineVariant {
+        if diff {
+          let raw = raw_line()
+          if raw.length() > 0 {
+            let c = raw.code_unit_at(0)
+            if c == 43 {
+              return CodeBlockLineVariant::Added
+            } else if c == 45 {
+              return CodeBlockLineVariant::Removed
+            }
+          }
+          return CodeBlockLineVariant::Default
+        }
+        match highlight_lines {
+          Some(hs) => {
+            let idx = at.get()
+            for h in hs {
+              if h == idx {
+                return CodeBlockLineVariant::Highlighted
+              }
+            }
+            CodeBlockLineVariant::Default
+          }
+          None => CodeBlockLineVariant::Default
+        }
+      }
+      let line_runs = fn() -> Array[text::Run] {
+        let lang = language()
+        let lt = line_text()
+        if lang == "" {
+          [{ ..text::plain(lt), mono: true }]
+        } else {
+          let i = at.get()
+          let st = if i < line_states.v.length() {
+            if line_state_ver.v[i].get() >= 0 { line_states.v[i] } else { line_states.v[i] }
+          } else {
+            highlight::LineState::initial()
+          }
+          code_runs_with_state(row, lang, lt, st).0
+        }
+      }
+      code_block_line_node(row, line_text, runs=line_runs, variant=line_variant)
       ()
-    })
+    }, at_once=true)
     match content {
       Some(make) => make(col)
       None => ()
@@ -355,25 +478,19 @@ pub fn code_block_content_node(
       None => (s.pad_y, s.pad_y)
     }
   }
-  parent.box(loc=loc, fn(c : view::View) -> Unit {
-    c.fills_across(true).min_width(Some(0.0)).shrink(1.0).focusable(true)
-    c.margin(fn() -> (Double, Double, Double, Double) {
-      let (top, foot) = ends()
-      (0.0, top, 0.0, foot)
-    })
-    match info {
-      Some(b) => c.reacts(fn() -> Bool { c.focus_shown() }, fn(on : Bool) -> Unit { b.ringed.set(on) })
-      None => ()
-    }
-    if wrap {
-      c.box(body)
+  let inner = fn(slot : view::View) -> Unit {
+    slot.show(is_wrapped, fn(w : view::View) -> Unit {
+      w.fills_across(true).min_width(Some(0.0))
+      w.box(fn(col : view::View) -> Unit { body(col, true) })
       ()
-    } else {
+    }, at_once=true)
+    slot.show(fn() -> Bool { !is_wrapped() }, fn(w : view::View) -> Unit {
+      w.fills_across(true).min_width(Some(0.0))
       // (made in the room the block gives it: its lines at least that wide, as `min-w-max` in a block box is)
-      c.by_room(fn(held : view::View, room : view::Room) -> Unit {
+      w.by_room(fn(held : view::View, room : view::Room) -> Unit {
         ui::scroll_row(held, fn(row : view::View) -> Unit {
           row.box(fn(col : view::View) -> Unit {
-            body(col)
+            body(col, false)
             col.min_width(fn() -> Option[Double] { Some(room.width()) })
             ()
           })
@@ -382,14 +499,57 @@ pub fn code_block_content_node(
         ()
       })
       ()
+    }, at_once=true)
+  }
+  parent.box(loc=loc, fn(c : view::View) -> Unit {
+    c.fills_across(true).min_width(Some(0.0)).min_height(Some(0.0)).shrink(1.0).focusable(true)
+    c.max_height(fn() -> Option[Double] {
+      match max_height() {
+        Some(mh) => {
+          let (top, foot) = ends()
+          Some(if mh > top + foot { mh - top - foot } else { 0.0 })
+        }
+        None => None
+      }
+    })
+    c.clips(fn() -> Bool { max_height() is Some(_) })
+    c.margin(fn() -> (Double, Double, Double, Double) {
+      let (top, foot) = ends()
+      (0.0, top, 0.0, foot)
+    })
+    match info {
+      Some(b) => c.reacts(fn() -> Bool { c.focus_shown() }, fn(on : Bool) -> Unit { b.ringed.set(on) })
+      None => ()
     }
+    let scrolled = fn() -> Bool { max_height() is Some(_) && !clip_y() }
+    c.show(scrolled, fn(s : view::View) -> Unit {
+      s.fills_across(true).min_width(Some(0.0)).min_height(Some(0.0)).shrink(1.0)
+      ui::scroll_box(s, fill=false, bar=false, inner)
+      ()
+    }, at_once=true)
+    c.show(fn() -> Bool { !scrolled() }, fn(s : view::View) -> Unit {
+      s.fills_across(true).min_width(Some(0.0))
+      inner(s)
+    }, at_once=true)
+    // A horizontal scroll_row inside `c` still grows `c` vertically when streaming adds lines;
+    // mirror line-count changes at `c` with `at_once=true` so the motion judge sees the discrete step.
+    c.each(fn() -> Array[Int] { [line_count.get()] }, fn(k : Int) -> Int { k }, fn(m : view::View, _ : signals::Signal[Int]) -> Unit {
+      m.width(Some(0.0)).height(Some(0.0))
+      ()
+    }, at_once=true)
   })
 }
 
-/// A line of a code block's content: `text` in its monospaced words, of `variant` (highlighted on the muted ground;
-/// added `+` on it; removed `−` on the destructive colour at 10 %), its number before it where the content numbers its
-/// lines (`min-w-6`, at its end, muted, `gap-x-3`), as wide as the widest line.
-pub fn code_block_line_node(parent : view::View, text : () -> String, variant~ : () -> CodeBlockLineVariant = fn() -> CodeBlockLineVariant { CodeBlockLineVariant::Default }, loc~ : String = "") -> view::View {
+/// A line of a code block's content: `text` (or rich styled `runs`) in its monospaced words, of `variant`
+/// (highlighted on the muted ground; added `+` on it; removed `−` on the destructive colour at 10 %), its number
+/// before it where the content numbers its lines (`min-w-6`, at its end, muted, `gap-x-3`), as wide as the widest line.
+pub fn code_block_line_node(
+  parent : view::View,
+  text : () -> String,
+  runs? : () -> Array[text::Run],
+  variant~ : () -> CodeBlockLineVariant = fn() -> CodeBlockLineVariant { CodeBlockLineVariant::Default },
+  loc~ : String = "",
+) -> view::View {
   let info = code_content_ctx.untracked(parent)
   let block = block_of(parent)
   parent.box(loc=loc, fn(l : view::View) -> Unit {
@@ -448,18 +608,42 @@ pub fn code_block_line_node(parent : view::View, text : () -> String, variant~ :
     }, at_once=true)
     l.box(fn(w : view::View) -> Unit {
       w.shrink(if info is Some(c) && c.wrap { 1.0 } else { 0.0 }).min_width(Some(0.0))
-      w.words_runs(fn() -> Array[text::Run] { [{ ..text::plain(text()), mono: true }] }, look=look).ink(ink)
+      w.words_runs(fn() -> Array[text::Run] {
+        match runs {
+          Some(get_runs) => {
+            let rs = get_runs()
+            if rs.length() == 0 {
+              [{ ..text::plain(""), mono: true }]
+            } else {
+              let out : Array[text::Run] = []
+              for r in rs {
+                out.push({ ..r, mono: true })
+              }
+              out
+            }
+          }
+          None => [{ ..text::plain(text()), mono: true }]
+        }
+      }, look=look).ink(ink)
       ()
     })
   })
 }
 
 /// `<CodeBlock variant={.Destructive} size={.Sm}>…</CodeBlock>`.
-pub fn CodeBlock(parent : view::View, variant~ : CodeBlockVariant = .Default, variant_by? : () -> CodeBlockVariant, size~ : CodeBlockSize = .Default, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+pub fn CodeBlock(
+  parent : view::View,
+  variant~ : CodeBlockVariant = .Default,
+  variant_by? : () -> CodeBlockVariant,
+  size~ : CodeBlockSize = .Default,
+  cls? : Array[tw::Style],
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
   code_block_node(parent, kids(children), variant=match variant_by {
     Some(f) => f
     None => fn() -> CodeBlockVariant { variant }
-  }, size~, loc~)
+  }, size~, cls?=cls, loc~)
 }
 
 /// `<CodeBlockHeader><CodeBlockTitle text="app.tsx" /></CodeBlockHeader>`.
@@ -468,8 +652,8 @@ pub fn CodeBlockHeader(parent : view::View, children? : (view::View) -> Unit, lo
 }
 
 /// `<CodeBlockFooter>…</CodeBlockFooter>`.
-pub fn CodeBlockFooter(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  code_block_footer_node(parent, kids(children), loc~)
+pub fn CodeBlockFooter(parent : view::View, into center~ : view::Live[Bool] = .Is(false), center_by? : () -> Bool, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  code_block_footer_node(parent, kids(children), center=shadcn_parts::live_getter(center, center_by), loc~)
 }
 
 /// `<CodeBlockTitle text="app.tsx"><lucide::FileCode /></CodeBlockTitle>` (its icon before its words).
@@ -490,12 +674,14 @@ pub fn CodeBlockCopyButton(
   variant~ : shadcn_actions::ButtonVariant = .Ghost,
   variant_by? : () -> shadcn_actions::ButtonVariant,
   size~ : shadcn_actions::ButtonSize = .IconXs,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
   loc~ : String = "",
 ) -> view::View {
   code_block_copy_button_node(parent, shadcn_parts::live_getter(value, value_by), variant=match variant_by {
     Some(f) => f
     None => fn() -> shadcn_actions::ButtonVariant { variant }
-  }, size~, loc~)
+  }, size~, disabled=shadcn_parts::live_getter(disabled, disabled_by), loc~)
 }
 
 /// `<CodeBlockContent text={code} line_numbers />`, or its lines as children.
@@ -503,18 +689,59 @@ pub fn CodeBlockContent(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
   text_by? : () -> String,
-  wrap~ : Bool = false,
+  into wrap~ : view::Live[Bool] = .Is(false),
+  wrap_by? : () -> Bool,
   line_numbers~ : Bool = false,
   start_line~ : Int = 1,
+  max_height? : Double,
+  max_height_by? : () -> Option[Double],
+  into clip_y~ : view::Live[Bool] = .Is(false),
+  clip_y_by? : () -> Bool,
+  into language~ : view::Live[String] = .Is(""),
+  language_by? : () -> String,
+  diff~ : Bool = false,
+  highlight_lines? : Array[Int],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  code_block_content_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, wrap~, line_numbers~, start_line~, loc~)
+  code_block_content_node(
+    parent,
+    shadcn_parts::live_getter(text, text_by),
+    content?=children,
+    wrap_by=shadcn_parts::live_getter(wrap, wrap_by),
+    line_numbers~,
+    start_line~,
+    max_height=match max_height_by {
+      Some(f) => f
+      None => fn() -> Option[Double] { max_height }
+    },
+    clip_y=shadcn_parts::live_getter(clip_y, clip_y_by),
+    language=shadcn_parts::live_getter(language, language_by),
+    diff~,
+    highlight_lines?=highlight_lines,
+    loc~,
+  )
 }
 
-/// `<CodeBlockLine variant={.Added} text="+ const a = 1" />`.
-pub fn CodeBlockLine(parent : view::View, variant~ : CodeBlockLineVariant = .Default, variant_by? : () -> CodeBlockLineVariant, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
-  code_block_line_node(parent, shadcn_parts::live_getter(text, text_by), variant=match variant_by {
+/// `<CodeBlockLine variant={.Added} text="+ const a = 1" />` or rich styled `runs` / `runs_by`.
+pub fn CodeBlockLine(
+  parent : view::View,
+  variant~ : CodeBlockLineVariant = .Default,
+  variant_by? : () -> CodeBlockLineVariant,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  runs? : Array[text::Run],
+  runs_by? : () -> Array[text::Run],
+  loc~ : String = "",
+) -> view::View {
+  let line_runs : Option[() -> Array[text::Run]] = match runs_by {
+    Some(f) => Some(f)
+    None => match runs {
+      Some(rs) => Some(fn() -> Array[text::Run] { rs })
+      None => None
+    }
+  }
+  code_block_line_node(parent, shadcn_parts::live_getter(text, text_by), runs?=line_runs, variant=match variant_by {
     Some(f) => f
     None => fn() -> CodeBlockLineVariant { variant }
   }, loc~)

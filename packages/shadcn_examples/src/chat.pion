@@ -33,7 +33,8 @@ fn chat_stage(name : String) -> Option[Stage] {
   || name == "message-group"
   || name == "message-header-footer"
   || name == "message-actions"
-  || name == "message-attachment" {
+  || name == "message-attachment"
+  || name.starts_with("code-block-") {
     return Some(Stage::{ ..default_stage, height: None })
   }
   if name == "trace-demo" ||
@@ -153,16 +154,176 @@ pub fn BubbleVariants(parent : view::View) -> view::View {
 
 // @example code-block-demo
 pub fn CodeBlockDemo(parent : view::View) -> view::View {
-  let snippet = signals::signal("fn main() -> Int {\n  0\n}")
-  <ui::Col in={parent} width={440.0}>
+  let wrap = signals::signal(false)
+  let code = signals::signal("import { streamText } from \"ai\"\n\nexport async function POST(request: Request) {\n  const { messages } = await request.json()\n\n  const result = streamText({\n    model: \"example-ai/model-sonnet-4.5\",\n    system: \"You are a helpful assistant. Answer in one short paragraph.\",\n    messages,\n  })\n\n  return result.toUIMessageStreamResponse()\n}")
+  <ui::Col in={parent} max_width={512.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
     <shadcn::CodeBlock>
       <shadcn::CodeBlockHeader>
-        <shadcn::CodeBlockTitle text="main.pion" />
+        <shadcn::CodeBlockTitle text="app/api/chat/route.ts">
+          <lucide::FileCode />
+        </shadcn::CodeBlockTitle>
         <shadcn::CodeBlockActions>
-          <shadcn::CodeBlockCopyButton value_by=>{ snippet.get() } />
+          <shadcn::Button
+            variant={.Ghost}
+            size={.IconXs}
+            label="Wrap lines"
+            pressed_by=>{ wrap.get() }
+            on_press={fn() -> Unit { wrap.set(!wrap.get()) }}
+          >
+            <lucide::WrapText />
+          </shadcn::Button>
+          <shadcn::Button variant={.Ghost} size={.IconXs} label="Download" on_press={fn() -> Unit { shadcn::download_text("route.ts", code.get()) }}>
+            <lucide::Download />
+          </shadcn::Button>
+          <shadcn::CodeBlockCopyButton value_by=>{ code.get() } />
         </shadcn::CodeBlockActions>
       </shadcn::CodeBlockHeader>
-      <shadcn::CodeBlockContent text_by=>{ snippet.get() } line_numbers />
+      <shadcn::CodeBlockContent wrap_by=>{ wrap.get() } line_numbers>
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "ts", "import { streamText } from \"ai\"") } />
+        <shadcn::CodeBlockLine text="" />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "ts", "export async function POST(request: Request) {") } />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "ts", "  const { messages } = await request.json()") } />
+        <shadcn::CodeBlockLine text="" />
+        <shadcn::CodeBlockLine variant={.Highlighted} runs_by=>{ shadcn::code_runs(parent, "ts", "  const result = streamText({") } />
+        <shadcn::CodeBlockLine variant={.Highlighted} runs_by=>{ shadcn::code_runs(parent, "ts", "    model: \"example-ai/model-sonnet-4.5\",") } />
+        <shadcn::CodeBlockLine variant={.Highlighted} runs_by=>{ shadcn::code_runs(parent, "ts", "    system: \"You are a helpful assistant. Answer in one short paragraph.\",") } />
+        <shadcn::CodeBlockLine variant={.Highlighted} runs_by=>{ shadcn::code_runs(parent, "ts", "    messages,") } />
+        <shadcn::CodeBlockLine variant={.Highlighted} runs_by=>{ shadcn::code_runs(parent, "ts", "  })") } />
+        <shadcn::CodeBlockLine text="" />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "ts", "  return result.toUIMessageStreamResponse()") } />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "ts", "}") } />
+      </shadcn::CodeBlockContent>
+    </shadcn::CodeBlock>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-basic
+pub fn CodeBlockBasic(parent : view::View) -> view::View {
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockContent text={"$ pnpm build\n> next build\n\n \u{2713} Compiled successfully in 4.2s\n \u{2713} Generating static pages (12/12)\n\nRoute (app)                Size  First Load JS\n\u{250C} \u{25CB} /                    1.9 kB         112 kB\n\u{251C} \u{25CB} /_not-found           993 B         103 kB\n\u{2514} \u{0192} /api/chat             141 B         102 kB"} />
+    </shadcn::CodeBlock>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-header
+pub fn CodeBlockHeaderExample(parent : view::View) -> view::View {
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockTitle text="Terminal">
+          <lucide::Terminal />
+        </shadcn::CodeBlockTitle>
+        <shadcn::CodeBlockActions>
+          <shadcn::CodeBlockCopyButton value="pnpm add ai @ai-sdk/react zod" />
+        </shadcn::CodeBlockActions>
+      </shadcn::CodeBlockHeader>
+      <shadcn::CodeBlockContent text={"$ pnpm add ai @ai-sdk/react zod\nPackages: +14\nProgress: resolved 412, reused 398, downloaded 14, added 14, done\nDone in 2.8s using pnpm v10.18.0"} />
+    </shadcn::CodeBlock>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-actions
+pub fn CodeBlockActionsExample(parent : view::View) -> view::View {
+  let wrap = signals::signal(true)
+  let output = signals::signal("$ pnpm lint\napps/web/components/message-list.tsx\n  18:22  error  'messages' is possibly 'undefined'. Add a guard before calling map  @typescript-eslint/no-unsafe-call\n  42:7   warning  React Hook React.useEffect has a missing dependency: 'scrollToBottom'  react-hooks/exhaustive-deps\n\n\u{2716} 2 problems (1 error, 1 warning)")
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockTitle text="Terminal">
+          <lucide::Terminal />
+        </shadcn::CodeBlockTitle>
+        <shadcn::CodeBlockActions>
+          <shadcn::Button
+            variant={.Ghost}
+            size={.IconXs}
+            label="Wrap lines"
+            pressed_by=>{ wrap.get() }
+            on_press={fn() -> Unit { wrap.set(!wrap.get()) }}
+          >
+            <lucide::WrapText />
+          </shadcn::Button>
+          <shadcn::Button variant={.Ghost} size={.IconXs} label="Download" on_press={fn() -> Unit { shadcn::download_text("lint.log", output.get()) }}>
+            <lucide::Download />
+          </shadcn::Button>
+          <shadcn::CodeBlockCopyButton value_by=>{ output.get() } />
+        </shadcn::CodeBlockActions>
+      </shadcn::CodeBlockHeader>
+      <shadcn::CodeBlockContent text_by=>{ output.get() } wrap_by=>{ wrap.get() } />
+    </shadcn::CodeBlock>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-floating-actions
+pub fn CodeBlockFloatingActions(parent : view::View) -> view::View {
+  let output = signals::signal("$ pnpm add ai @ai-sdk/react zod\nProgress: resolved 412, reused 398, downloaded 14, added 14, done\ndependencies:\n+ @ai-sdk/react 3.0.12\n+ ai 6.0.12\n+ zod 4.1.12\nDone in 2.8s using pnpm v10.18.0")
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockActions>
+        <shadcn::CodeBlockCopyButton value_by=>{ output.get() } />
+      </shadcn::CodeBlockActions>
+      <shadcn::CodeBlockContent text_by=>{ output.get() } />
+    </shadcn::CodeBlock>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-line-numbers
+pub fn CodeBlockLineNumbers(parent : view::View) -> view::View {
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockContent text={"{\n  \"name\": \"chat\",\n  \"private\": true,\n  \"scripts\": {\n    \"dev\": \"next dev\",\n    \"build\": \"next build\"\n  }\n}"} line_numbers />
+    </shadcn::CodeBlock>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-start-line
+pub fn CodeBlockStartLine(parent : view::View) -> view::View {
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockTitle text="app/dashboard/page.tsx" />
+      </shadcn::CodeBlockHeader>
+      <shadcn::CodeBlockContent text={"  if (!session) {\n    redirect(\"/login\")\n  }\n\n  const projects = await db.project.findMany({\n    where: { ownerId: session.user.id },\n    orderBy: { updatedAt: \"desc\" },\n  })\n\n  return <ProjectList projects={projects} />\n}"} line_numbers start_line={995} language="tsx" />
+    </shadcn::CodeBlock>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-wrap
+pub fn CodeBlockWrap(parent : view::View) -> view::View {
+  let output = signals::signal("Error: The model \"example-ai/model-sonnet-4.5\" returned an error: Request too large. The prompt is 212,431 tokens and the context window is 200,000 tokens. Remove some messages or summarize the conversation and try again.")
+  <ui::Col in={parent} gap={16.0} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockContent text_by=>{ output.get() } />
+    </shadcn::CodeBlock>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockContent text_by=>{ output.get() } wrap />
+    </shadcn::CodeBlock>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-highlighted-lines
+pub fn CodeBlockHighlightedLines(parent : view::View) -> view::View {
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockContent line_numbers>
+        <shadcn::CodeBlockLine text="export default {" />
+        <shadcn::CodeBlockLine text="  experimental: {" />
+        <shadcn::CodeBlockLine variant={.Highlighted} text="    reactCompiler: true," />
+        <shadcn::CodeBlockLine variant={.Highlighted} text="    viewTransition: true," />
+        <shadcn::CodeBlockLine text="  }," />
+        <shadcn::CodeBlockLine text="  images: {" />
+        <shadcn::CodeBlockLine text="    remotePatterns: [{ hostname: \"avatars.githubusercontent.com\" }]," />
+        <shadcn::CodeBlockLine text="  }," />
+        <shadcn::CodeBlockLine text="}" />
+      </shadcn::CodeBlockContent>
     </shadcn::CodeBlock>
   </ui::Col>
 }
@@ -170,17 +331,552 @@ pub fn CodeBlockDemo(parent : view::View) -> view::View {
 
 // @example code-block-diff
 pub fn CodeBlockDiff(parent : view::View) -> view::View {
-  <ui::Col in={parent} width={440.0}>
-    <shadcn::CodeBlock size={.Sm}>
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::CodeBlock>
       <shadcn::CodeBlockHeader>
-        <shadcn::CodeBlockTitle text="config.toml" />
+        <shadcn::CodeBlockTitle text="components/greeting.tsx" />
+        <shadcn::CodeBlockActions>
+          <shadcn::CodeBlockCopyButton value={" export function Greeting({ name }: { name: string }) {\n-  return <p>Hello, {name}</p>\n+  return <p className=\"text-sm text-muted-foreground\">\n+    Hello, {name}!\n+  </p>\n }"} />
+        </shadcn::CodeBlockActions>
       </shadcn::CodeBlockHeader>
-      <shadcn::CodeBlockContent line_numbers>
-        <shadcn::CodeBlockLine text="  timeout = 30" />
-        <shadcn::CodeBlockLine variant={.Removed} text="- retries = 1" />
-        <shadcn::CodeBlockLine variant={.Added} text="+ retries = 3" />
+      <shadcn::CodeBlockContent>
+        <shadcn::CodeBlockLine text="export function Greeting({ name }: { name: string }) {" />
+        <shadcn::CodeBlockLine variant={.Removed} text="  return <p>Hello, {name}</p>" />
+        <shadcn::CodeBlockLine variant={.Added} text="  return <p className=\"text-sm text-muted-foreground\">" />
+        <shadcn::CodeBlockLine variant={.Added} text="    Hello, {name}!" />
+        <shadcn::CodeBlockLine variant={.Added} text="  </p>" />
+        <shadcn::CodeBlockLine text="}" />
       </shadcn::CodeBlockContent>
     </shadcn::CodeBlock>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-height
+pub fn CodeBlockHeight(parent : view::View) -> view::View {
+  let logs = signals::signal("[01] GET /api/chat 200 in 12ms\n[02] GET /api/chat 200 in 19ms\n[03] GET /api/chat 200 in 26ms\n[04] GET /api/chat 200 in 33ms\n[05] GET /api/chat 200 in 40ms\n[06] GET /api/chat 200 in 47ms\n[07] GET /api/chat 200 in 14ms\n[08] GET /api/chat 200 in 21ms\n[09] GET /api/chat 200 in 28ms\n[10] GET /api/chat 200 in 35ms\n[11] GET /api/chat 200 in 42ms\n[12] GET /api/chat 200 in 49ms\n[13] GET /api/chat 200 in 16ms\n[14] GET /api/chat 200 in 23ms\n[15] GET /api/chat 200 in 30ms\n[16] GET /api/chat 200 in 37ms\n[17] GET /api/chat 200 in 44ms\n[18] GET /api/chat 200 in 51ms\n[19] GET /api/chat 200 in 18ms\n[20] GET /api/chat 200 in 25ms\n[21] GET /api/chat 200 in 32ms\n[22] GET /api/chat 200 in 39ms\n[23] GET /api/chat 200 in 46ms\n[24] GET /api/chat 200 in 13ms\n[25] GET /api/chat 200 in 20ms\n[26] GET /api/chat 200 in 27ms\n[27] GET /api/chat 200 in 34ms\n[28] GET /api/chat 200 in 41ms\n[29] GET /api/chat 200 in 48ms\n[30] GET /api/chat 200 in 15ms\n[31] GET /api/chat 200 in 22ms\n[32] GET /api/chat 200 in 29ms\n[33] GET /api/chat 200 in 36ms\n[34] GET /api/chat 200 in 43ms\n[35] GET /api/chat 200 in 50ms\n[36] GET /api/chat 200 in 17ms\n[37] GET /api/chat 200 in 24ms\n[38] GET /api/chat 200 in 31ms\n[39] GET /api/chat 200 in 38ms\n[40] GET /api/chat 200 in 45ms")
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockTitle text="Logs" />
+        <shadcn::CodeBlockActions>
+          <shadcn::CodeBlockCopyButton value_by=>{ logs.get() } />
+        </shadcn::CodeBlockActions>
+      </shadcn::CodeBlockHeader>
+      <shadcn::CodeBlockContent text_by=>{ logs.get() } max_height={192.0} />
+    </shadcn::CodeBlock>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-show-more
+pub fn CodeBlockShowMore(parent : view::View) -> view::View {
+  let expanded = signals::signal(false)
+  let code = signals::signal("\"use client\"\n\nimport * as React from \"react\"\nimport { useChat } from \"@ai-sdk/react\"\n\nimport { Button } from \"@/components/ui/button\"\nimport { Input } from \"@/components/ui/input\"\n\nexport function Chat() {\n  const [input, setInput] = React.useState(\"\")\n  const { messages, sendMessage, status } = useChat()\n\n  return (\n    <div className=\"flex flex-col gap-4\">\n      {messages.map((message) => (\n        <div key={message.id}>\n          {message.parts.map((part, index) =>\n            part.type === \"text\" ? <p key={index}>{part.text}</p> : null\n          )}\n        </div>\n      ))}\n      <form\n        onSubmit={(event) => {\n          event.preventDefault()\n          sendMessage({ text: input })\n          setInput(\"\")\n        }}\n      >\n        <Input value={input} onChange={(event) => setInput(event.target.value)} />\n        <Button disabled={status !== \"ready\"}>Send</Button>\n      </form>\n    </div>\n  )\n}")
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockTitle text="components/chat.tsx" />
+        <shadcn::CodeBlockActions>
+          <shadcn::CodeBlockCopyButton value_by=>{ code.get() } />
+        </shadcn::CodeBlockActions>
+      </shadcn::CodeBlockHeader>
+      <shadcn::CodeBlockContent
+        text_by=>{ code.get() }
+        line_numbers
+        language="tsx"
+        max_height_by=>{ if expanded.get() { None } else { Some(256.0) } }
+        clip_y_by=>{ !expanded.get() }
+      />
+      <shadcn::CodeBlockFooter center>
+        <shadcn::Button
+          variant={.Ghost}
+          size={.Xs}
+          label_by=>{ if expanded.get() { "Show less" } else { "Show more" } }
+          on_press={fn() -> Unit { expanded.set(!expanded.get()) }}
+        >
+          <ui::Show when=>{ expanded.get() } at_once>
+            <lucide::ChevronUp />
+          </ui::Show>
+          <ui::Show when=>{ !expanded.get() } at_once>
+            <lucide::ChevronDown />
+          </ui::Show>
+          <shadcn::Span text_by=>{ if expanded.get() { "Show less" } else { "Show more" } } />
+        </shadcn::Button>
+      </shadcn::CodeBlockFooter>
+    </shadcn::CodeBlock>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-show-more-scroll
+pub fn CodeBlockShowMoreScroll(parent : view::View) -> view::View {
+  let expanded = signals::signal(false)
+  let code = signals::signal("\"use client\"\n\nimport * as React from \"react\"\nimport { useChat } from \"@ai-sdk/react\"\n\nimport { Button } from \"@/components/ui/button\"\nimport { Input } from \"@/components/ui/input\"\n\nexport function Chat() {\n  const [input, setInput] = React.useState(\"\")\n  const { messages, sendMessage, status } = useChat()\n\n  return (\n    <div className=\"flex flex-col gap-4\">\n      {messages.map((message) => (\n        <div key={message.id}>\n          {message.parts.map((part, index) =>\n            part.type === \"text\" ? <p key={index}>{part.text}</p> : null\n          )}\n        </div>\n      ))}\n      <form\n        onSubmit={(event) => {\n          event.preventDefault()\n          sendMessage({ text: input })\n          setInput(\"\")\n        }}\n      >\n        <Input value={input} onChange={(event) => setInput(event.target.value)} />\n        <Button disabled={status !== \"ready\"}>Send</Button>\n      </form>\n    </div>\n  )\n}")
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockTitle text="components/chat.tsx" />
+        <shadcn::CodeBlockActions>
+          <shadcn::CodeBlockCopyButton value_by=>{ code.get() } />
+        </shadcn::CodeBlockActions>
+      </shadcn::CodeBlockHeader>
+      <shadcn::CodeBlockContent
+        text_by=>{ code.get() }
+        line_numbers
+        language="tsx"
+        max_height_by=>{ if expanded.get() { Some(384.0) } else { Some(256.0) } }
+        clip_y_by=>{ !expanded.get() }
+      />
+      <shadcn::CodeBlockFooter center>
+        <shadcn::Button
+          variant={.Ghost}
+          size={.Xs}
+          label_by=>{ if expanded.get() { "Show less" } else { "Show more" } }
+          on_press={fn() -> Unit { expanded.set(!expanded.get()) }}
+        >
+          <ui::Show when=>{ expanded.get() } at_once>
+            <lucide::ChevronUp />
+          </ui::Show>
+          <ui::Show when=>{ !expanded.get() } at_once>
+            <lucide::ChevronDown />
+          </ui::Show>
+          <shadcn::Span text_by=>{ if expanded.get() { "Show less" } else { "Show more" } } />
+        </shadcn::Button>
+      </shadcn::CodeBlockFooter>
+    </shadcn::CodeBlock>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-size
+pub fn CodeBlockSizeExample(parent : view::View) -> view::View {
+  let output = signals::signal("$ pnpm add ai @ai-sdk/react zod\nProgress: resolved 412, reused 398, downloaded 14, added 14, done\nDone in 2.8s using pnpm v10.18.0")
+  <ui::Col in={parent} gap={16.0} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockTitle text="Terminal">
+          <lucide::Terminal />
+        </shadcn::CodeBlockTitle>
+        <shadcn::CodeBlockActions>
+          <shadcn::CodeBlockCopyButton value_by=>{ output.get() } />
+        </shadcn::CodeBlockActions>
+      </shadcn::CodeBlockHeader>
+      <shadcn::CodeBlockContent text_by=>{ output.get() } wrap />
+    </shadcn::CodeBlock>
+    <shadcn::CodeBlock size={.Sm}>
+      <shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockTitle text="Terminal">
+          <lucide::Terminal />
+        </shadcn::CodeBlockTitle>
+        <shadcn::CodeBlockActions>
+          <shadcn::CodeBlockCopyButton value_by=>{ output.get() } />
+        </shadcn::CodeBlockActions>
+      </shadcn::CodeBlockHeader>
+      <shadcn::CodeBlockContent text_by=>{ output.get() } wrap />
+    </shadcn::CodeBlock>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-destructive
+pub fn CodeBlockDestructive(parent : view::View) -> view::View {
+  let error = signals::signal("TypeError: Cannot read properties of undefined (reading 'map')\n    at MessageList (components/message-list.tsx:18:22)\n    at renderWithHooks (react-dom.development.js:16305:18)")
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::CodeBlock variant={.Destructive}>
+      <shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockTitle text="Error" />
+        <shadcn::CodeBlockActions>
+          <shadcn::CodeBlockCopyButton value_by=>{ error.get() } />
+        </shadcn::CodeBlockActions>
+      </shadcn::CodeBlockHeader>
+      <shadcn::CodeBlockContent text_by=>{ error.get() } wrap />
+    </shadcn::CodeBlock>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-trace
+pub fn CodeBlockTrace(parent : view::View) -> view::View {
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Trace>
+      <shadcn::TraceCollapsible default_open>
+        <shadcn::TraceCollapsibleTrigger>
+          <shadcn::TraceLine>
+            <shadcn::TraceIcon>
+              <lucide::Terminal />
+            </shadcn::TraceIcon>
+            <shadcn::TraceTitle text="Ran node --version" />
+          </shadcn::TraceLine>
+        </shadcn::TraceCollapsibleTrigger>
+        <shadcn::TraceCollapsibleContent>
+          <shadcn::CodeBlock size={.Sm}>
+            <shadcn::CodeBlockContent text={"$ node --version\nv24.18.0"} wrap max_height={256.0} />
+          </shadcn::CodeBlock>
+        </shadcn::TraceCollapsibleContent>
+      </shadcn::TraceCollapsible>
+      <shadcn::TraceCollapsible default_open>
+        <shadcn::TraceCollapsibleTrigger>
+          <shadcn::TraceLine status={.Error}>
+            <shadcn::TraceIcon>
+              <lucide::Terminal />
+            </shadcn::TraceIcon>
+            <shadcn::TraceTitle text="Failed to run pnpm dev" />
+          </shadcn::TraceLine>
+        </shadcn::TraceCollapsibleTrigger>
+        <shadcn::TraceCollapsibleContent>
+          <shadcn::CodeBlock size={.Sm} variant={.Destructive}>
+            <shadcn::CodeBlockContent text={"$ pnpm dev\nError: listen EADDRINUSE: address already in use :::3000\n    at Server.setupListenHandle [as _listen2] (node:net:1908:16)"} wrap max_height={256.0} />
+          </shadcn::CodeBlock>
+        </shadcn::TraceCollapsibleContent>
+      </shadcn::TraceCollapsible>
+    </shadcn::Trace>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-tabs
+pub fn CodeBlockTabs(parent : view::View) -> view::View {
+  let route_code = signals::signal("import { streamText } from \"ai\"\n\nexport async function POST(request: Request) {\n  const { messages } = await request.json()\n  const result = streamText({ model: \"example-ai/model-sonnet-4.5\", messages })\n\n  return result.toUIMessageStreamResponse()\n}")
+  let chat_code = signals::signal("\"use client\"\n\nimport { useChat } from \"@ai-sdk/react\"\n\nexport function Chat() {\n  const { messages } = useChat()\n\n  return <MessageList messages={messages} />\n}")
+  let env_code = signals::signal("AI_GATEWAY_API_KEY=your-api-key")
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Tabs default_value="route">
+      <shadcn::TabsList>
+        <shadcn::TabsTrigger value="route" label="route.ts" />
+        <shadcn::TabsTrigger value="chat" label="chat.tsx" />
+        <shadcn::TabsTrigger value="env" label=".env.local" />
+      </shadcn::TabsList>
+      <shadcn::TabsContent value="route">
+        <shadcn::CodeBlock>
+          <shadcn::CodeBlockHeader>
+            <shadcn::CodeBlockTitle text="app/api/chat/route.ts" />
+            <shadcn::CodeBlockActions>
+              <shadcn::CodeBlockCopyButton value_by=>{ route_code.get() } />
+            </shadcn::CodeBlockActions>
+          </shadcn::CodeBlockHeader>
+          <shadcn::CodeBlockContent text_by=>{ route_code.get() } line_numbers language="ts" />
+        </shadcn::CodeBlock>
+      </shadcn::TabsContent>
+      <shadcn::TabsContent value="chat">
+        <shadcn::CodeBlock>
+          <shadcn::CodeBlockHeader>
+            <shadcn::CodeBlockTitle text="components/chat.tsx" />
+            <shadcn::CodeBlockActions>
+              <shadcn::CodeBlockCopyButton value_by=>{ chat_code.get() } />
+            </shadcn::CodeBlockActions>
+          </shadcn::CodeBlockHeader>
+          <shadcn::CodeBlockContent text_by=>{ chat_code.get() } line_numbers language="tsx" />
+        </shadcn::CodeBlock>
+      </shadcn::TabsContent>
+      <shadcn::TabsContent value="env">
+        <shadcn::CodeBlock>
+          <shadcn::CodeBlockHeader>
+            <shadcn::CodeBlockTitle text=".env.local" />
+            <shadcn::CodeBlockActions>
+              <shadcn::CodeBlockCopyButton value_by=>{ env_code.get() } />
+            </shadcn::CodeBlockActions>
+          </shadcn::CodeBlockHeader>
+          <shadcn::CodeBlockContent text_by=>{ env_code.get() } line_numbers language="bash" />
+        </shadcn::CodeBlock>
+      </shadcn::TabsContent>
+    </shadcn::Tabs>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-chat
+pub fn CodeBlockChat(parent : view::View) -> view::View {
+  let code = signals::signal("import { streamText } from \"ai\"\n\nexport async function POST(request: Request) {\n  const { messages } = await request.json()\n\n  const result = streamText({\n    model: \"example-ai/model-sonnet-4.5\",\n    messages,\n  })\n\n  return result.toUIMessageStreamResponse()\n}")
+  <ui::Col in={parent} gap={16.0} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Message align={.End}>
+      <shadcn::MessageContent>
+        <shadcn::Bubble variant={.Muted}>
+          <shadcn::BubbleContent text="How do I stream a response?" />
+        </shadcn::Bubble>
+      </shadcn::MessageContent>
+    </shadcn::Message>
+    <shadcn::Message>
+      <shadcn::MessageContent>
+        <shadcn::Span cls={[tw::text_sm]} text="Create a route handler that returns the stream:" />
+        <shadcn::CodeBlock>
+          <shadcn::CodeBlockHeader>
+            <shadcn::CodeBlockTitle text="app/api/chat/route.ts" />
+            <shadcn::CodeBlockActions>
+              <shadcn::CodeBlockCopyButton value_by=>{ code.get() } />
+            </shadcn::CodeBlockActions>
+          </shadcn::CodeBlockHeader>
+          <shadcn::CodeBlockContent text_by=>{ code.get() } language="ts" />
+        </shadcn::CodeBlock>
+        <shadcn::Span cls={[tw::text_sm]} text="The client reads it with useChat." />
+      </shadcn::MessageContent>
+    </shadcn::Message>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-typeset
+pub fn CodeBlockTypeset(parent : view::View) -> view::View {
+  let code = signals::signal("import { streamText } from \"ai\"\n\nexport async function POST(request: Request) {\n  const { messages } = await request.json()\n  const result = streamText({ model: \"example-ai/model-sonnet-4.5\", messages })\n\n  return result.toUIMessageStreamResponse()\n}")
+  <ui::Col in={parent} gap={16.0} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Span cls={[tw::text_lg, tw::font_semibold]} text="Stream a response" />
+    <shadcn::Span cls={[tw::text_sm]} text="Create a route handler that calls streamText and returns the stream to the client." />
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockTitle text="app/api/chat/route.ts">
+          <lucide::FileCode />
+        </shadcn::CodeBlockTitle>
+        <shadcn::CodeBlockActions>
+          <shadcn::CodeBlockCopyButton value_by=>{ code.get() } />
+        </shadcn::CodeBlockActions>
+      </shadcn::CodeBlockHeader>
+      <shadcn::CodeBlockContent text_by=>{ code.get() } line_numbers language="ts" />
+    </shadcn::CodeBlock>
+    <shadcn::Span cls={[tw::text_sm]} text="The useChat hook reads the stream on the client and renders the answer while it is written." />
+  </ui::Col>
+}
+// @end
+
+// @example code-block-highlighting
+pub fn CodeBlockHighlighting(parent : view::View) -> view::View {
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockTitle text="getWeather output" />
+      </shadcn::CodeBlockHeader>
+      <shadcn::CodeBlockContent>
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "json", "{") } />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "json", "  \"location\": \"San Francisco\",") } />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "json", "  \"temperature\": 18,") } />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "json", "  \"unit\": \"celsius\",") } />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "json", "  \"conditions\": [\"fog\", \"wind\"]") } />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "json", "}") } />
+      </shadcn::CodeBlockContent>
+    </shadcn::CodeBlock>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-languages
+pub fn CodeBlockLanguages(parent : view::View) -> view::View {
+  <ui::Col in={parent} gap={16.0} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockTitle text="app/globals.css" />
+      </shadcn::CodeBlockHeader>
+      <shadcn::CodeBlockContent>
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "css", "@import \"tailwindcss\";") } />
+        <shadcn::CodeBlockLine text="" />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "css", ":root {") } />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "css", "  --radius: 0.625rem;") } />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "css", "}") } />
+      </shadcn::CodeBlockContent>
+    </shadcn::CodeBlock>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockTitle text="main.py" />
+      </shadcn::CodeBlockHeader>
+      <shadcn::CodeBlockContent>
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "python", "def greet(name: str) -> str:") } />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "python", "    return f\"Hello, {name}!\"") } />
+      </shadcn::CodeBlockContent>
+    </shadcn::CodeBlock>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockTitle text="notes.txt" />
+      </shadcn::CodeBlockHeader>
+      <shadcn::CodeBlockContent>
+        <shadcn::CodeBlockLine text="A language that is not in the list renders as plain text." />
+      </shadcn::CodeBlockContent>
+    </shadcn::CodeBlock>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-ansi
+pub fn CodeBlockAnsi(parent : view::View) -> view::View {
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::CodeBlock>
+      <shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockTitle text="Terminal">
+          <lucide::Terminal />
+        </shadcn::CodeBlockTitle>
+        <shadcn::CodeBlockActions>
+          <shadcn::CodeBlockCopyButton value={"$ pnpm test\n\u{2713} src/format.test.ts (4 tests)\n\u{2713} src/parse.test.ts (7 tests)\n\u{2717} src/stream.test.ts (3 tests | 1 failed)\n\nAssertionError: expected 'hello' to be 'hello world'\n\nTests  1 failed | 13 passed (14)"} />
+        </shadcn::CodeBlockActions>
+      </shadcn::CodeBlockHeader>
+      <shadcn::CodeBlockContent wrap>
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_ansi_runs(parent, "$ pnpm test") } />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_ansi_runs(parent, "\u{1b}[32m\u{2713}\u{1b}[39m src/format.test.ts \u{1b}[2m(4 tests)\u{1b}[22m") } />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_ansi_runs(parent, "\u{1b}[32m\u{2713}\u{1b}[39m src/parse.test.ts \u{1b}[2m(7 tests)\u{1b}[22m") } />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_ansi_runs(parent, "\u{1b}[31m\u{2717}\u{1b}[39m src/stream.test.ts \u{1b}[2m(3 tests | 1 failed)\u{1b}[22m") } />
+        <shadcn::CodeBlockLine text="" />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_ansi_runs(parent, "\u{1b}[31mAssertionError: expected 'hello' to be 'hello world'\u{1b}[39m") } />
+        <shadcn::CodeBlockLine text="" />
+        <shadcn::CodeBlockLine runs_by=>{ shadcn::code_ansi_runs(parent, "Tests  \u{1b}[31m1 failed\u{1b}[39m | \u{1b}[32m13 passed\u{1b}[39m (14)") } />
+      </shadcn::CodeBlockContent>
+    </shadcn::CodeBlock>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-streaming
+pub fn CodeBlockStreaming(parent : view::View) -> view::View {
+  let b0 = signals::signal("export function useDebounce<T>(value: T, delay = 300) {\n  const [debounced, setDebounced] = React.useState(value)\n\n  React.useEffect(() => {\n    const timeout = setTimeout(() => setDebounced(value), delay)\n    return () => clearTimeout(timeout)\n  }, [value, delay])\n\n  return debounced\n}")
+  let b1 = signals::signal("pnpm dlx shadcn@latest add code-block")
+  let b2 = signals::signal(" export function Search() {\n   const [query, setQuery] = React.useState(\"\")\n-  const results = useSearch(query)\n+  const debounced = useDebounce(query, 300)\n+  const results = useSearch(debounced)\n \n   return <SearchResults results={results} />\n }")
+  let b3 = signals::signal("import { streamText } from \"ai\"\n\nexport async function POST(request: Request) {\n  const { messages } = await request.json()\n\n  const result = streamText({\n    model: \"example-ai/model-sonnet-4.5\",\n    messages,\n  })\n\n  return result.toUIMessageStreamResponse()\n}")
+  let b4 = signals::signal("AI_GATEWAY_API_KEY=your-api-key")
+  let total = signals::computed(fn(_ : Option[Int]) -> Int { b0.get().length() + b1.get().length() + b2.get().length() + b3.get().length() + b4.get().length() })
+  let length = signals::signal(b0.untracked().length() + b1.untracked().length() + b2.untracked().length() + b3.untracked().length() + b4.untracked().length())
+  <ui::Col in={parent} gap={16.0} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <ui::Show when=>{ length.get() > 0 } at_once>
+      <shadcn::CodeBlock>
+        <shadcn::CodeBlockHeader>
+          <shadcn::CodeBlockTitle text="hooks/use-debounce.ts" />
+          <shadcn::CodeBlockActions>
+            <shadcn::CodeBlockCopyButton
+              value_by=>{ shadcn::code_stream_slice(b0.get(), length.get(), 0) }
+              disabled_by=>{ length.get() < b0.get().length() }
+            />
+          </shadcn::CodeBlockActions>
+        </shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockContent
+          text_by=>{ shadcn::code_stream_slice(b0.get(), length.get(), 0) }
+          line_numbers
+          language="ts"
+        />
+      </shadcn::CodeBlock>
+    </ui::Show>
+    <ui::Show when=>{ length.get() > b0.get().length() } at_once>
+      <shadcn::CodeBlock>
+        <shadcn::CodeBlockContent
+          text_by=>{ shadcn::code_stream_slice(b1.get(), length.get(), b0.get().length()) }
+          language="bash"
+        />
+      </shadcn::CodeBlock>
+    </ui::Show>
+    <ui::Show when=>{ length.get() > b0.get().length() + b1.get().length() } at_once>
+      <shadcn::CodeBlock>
+        <shadcn::CodeBlockHeader>
+          <shadcn::CodeBlockTitle text="components/search.tsx" />
+          <shadcn::CodeBlockActions>
+            <shadcn::CodeBlockCopyButton
+              value_by=>{ shadcn::code_stream_diff_source(b2.get(), length.get(), b0.get().length() + b1.get().length()) }
+              disabled_by=>{ length.get() < b0.get().length() + b1.get().length() + b2.get().length() }
+            />
+          </shadcn::CodeBlockActions>
+        </shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockContent
+          text_by=>{ shadcn::code_stream_slice(b2.get(), length.get(), b0.get().length() + b1.get().length()) }
+          line_numbers
+          language="tsx"
+          diff
+        />
+      </shadcn::CodeBlock>
+    </ui::Show>
+    <ui::Show when=>{ length.get() > b0.get().length() + b1.get().length() + b2.get().length() } at_once>
+      <shadcn::CodeBlock>
+        <shadcn::CodeBlockHeader>
+          <shadcn::CodeBlockTitle text="app/api/chat/route.ts" />
+          <shadcn::CodeBlockActions>
+            <shadcn::CodeBlockCopyButton
+              value_by=>{ shadcn::code_stream_slice(b3.get(), length.get(), b0.get().length() + b1.get().length() + b2.get().length()) }
+              disabled_by=>{ length.get() < b0.get().length() + b1.get().length() + b2.get().length() + b3.get().length() }
+            />
+          </shadcn::CodeBlockActions>
+        </shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockContent
+          text_by=>{ shadcn::code_stream_slice(b3.get(), length.get(), b0.get().length() + b1.get().length() + b2.get().length()) }
+          line_numbers
+          language="ts"
+          highlight_lines={[5, 6, 7, 8]}
+        />
+      </shadcn::CodeBlock>
+    </ui::Show>
+    <ui::Show when=>{ length.get() > b0.get().length() + b1.get().length() + b2.get().length() + b3.get().length() } at_once>
+      <shadcn::CodeBlock>
+        <shadcn::CodeBlockHeader>
+          <shadcn::CodeBlockTitle text=".env.local" />
+          <shadcn::CodeBlockActions>
+            <shadcn::CodeBlockCopyButton
+              value_by=>{ shadcn::code_stream_slice(b4.get(), length.get(), b0.get().length() + b1.get().length() + b2.get().length() + b3.get().length()) }
+              disabled_by=>{ length.get() < total.get() }
+            />
+          </shadcn::CodeBlockActions>
+        </shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockContent
+          text_by=>{ shadcn::code_stream_slice(b4.get(), length.get(), b0.get().length() + b1.get().length() + b2.get().length() + b3.get().length()) }
+          language="bash"
+        />
+      </shadcn::CodeBlock>
+    </ui::Show>
+    <ui::Row>
+      <shadcn::Button
+        variant={.Outline}
+        size={.Sm}
+        label="Replay"
+        disabled_by=>{ length.get() < total.get() }
+        on_press={fn() -> Unit { shadcn::stream_replay(parent, length, total.get(), 3, 16.0) }}
+      >
+        <lucide::RotateCcw />
+        <shadcn::Span text="Replay" />
+      </shadcn::Button>
+    </ui::Row>
+  </ui::Col>
+}
+// @end
+
+// @example code-block-markdown
+pub fn CodeBlockMarkdown(parent : view::View) -> view::View {
+  let response = signals::signal("Wrap the value in a `useDebounce` hook. It returns the latest value once it stops changing for `delay` milliseconds.\n\n```tsx\nexport function useDebounce<T>(value: T, delay = 300) {\n  const [debounced, setDebounced] = React.useState(value)\n\n  React.useEffect(() => {\n    const timeout = setTimeout(() => setDebounced(value), delay)\n    return () => clearTimeout(timeout)\n  }, [value, delay])\n\n  return debounced\n}\n```\n\nPass the debounced value to your fetch instead of the raw input.")
+  let length = signals::signal(response.untracked().length())
+  let parsed = signals::computed(fn(_ : Option[shadcn::MarkdownCodeState]) -> shadcn::MarkdownCodeState { shadcn::markdown_code_state(response.get(), length.get()) })
+  <ui::Col in={parent} gap={16.0} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Message align={.End}>
+      <shadcn::MessageContent>
+        <shadcn::Bubble align={.End} variant={.Muted}>
+          <shadcn::BubbleContent text="How do I debounce a search input in React?" />
+        </shadcn::Bubble>
+      </shadcn::MessageContent>
+    </shadcn::Message>
+    <shadcn::Message>
+      <shadcn::MessageContent>
+        <ui::Show when=>{ parsed.get().before != "" } at_once>
+          <shadcn::MarkdownProse runs_by=>{ shadcn::markdown_prose_runs(response.get(), length.get()) } />
+        </ui::Show>
+        <ui::Show when=>{ parsed.get().has_code } at_once>
+          <shadcn::CodeBlock>
+            <shadcn::CodeBlockHeader>
+              <shadcn::CodeBlockTitle text_by=>{ parsed.get().code_lang } />
+              <shadcn::CodeBlockActions>
+                <shadcn::CodeBlockCopyButton
+                  value_by=>{ parsed.get().code_text }
+                  disabled_by=>{ parsed.get().code_incomplete }
+                />
+              </shadcn::CodeBlockActions>
+            </shadcn::CodeBlockHeader>
+            <shadcn::CodeBlockContent
+              text_by=>{ parsed.get().code_text }
+              language_by=>{ parsed.get().code_lang }
+            />
+          </shadcn::CodeBlock>
+        </ui::Show>
+        <ui::Show when=>{ parsed.get().after != "" } at_once>
+          <shadcn::MarkdownProse runs_by=>{ shadcn::markdown_prose_runs(response.get(), length.get(), after=true) } />
+        </ui::Show>
+      </shadcn::MessageContent>
+    </shadcn::Message>
+    <ui::Show when=>{ length.get() >= response.get().length() } at_once>
+      <ui::Row>
+        <shadcn::Button
+          variant={.Outline}
+          size={.Sm}
+          label="Replay"
+          on_press={fn() -> Unit { shadcn::stream_replay(parent, length, response.get().length(), 6, 30.0) }}
+        />
+      </ui::Row>
+    </ui::Show>
   </ui::Col>
 }
 // @end

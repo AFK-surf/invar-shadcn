@@ -1,3 +1,4 @@
+import "hostapi"
 import "shadcn"
 import "signals"
 import "tw"
@@ -3361,4 +3362,253 @@ test "chat_b_message_scroller_interactions" {
   t_slide.dispose()
   debug_assert(x_fade > 0.0 && x_64 > x_fade + 1.0, "Slide Side should offset right of Fade at 64ms (x_fade=\{x_fade}, x_64=\{x_64})")
   debug_assert(x_96 < x_64 && x_settled < x_96, "Slide Side should progress continuously 64ms -> 96ms -> settled (x_64=\{x_64}, x_96=\{x_96}, x_settled=\{x_settled})")
+}
+
+fn chat_c_block_box(t : ui::Tester) -> view::Drawn {
+  for d in t.drawn() {
+    if d.edge.0 == 1.0 && d.radius == 10.0 && d.w > 100.0 && d.w < 600.0 {
+      return d
+    }
+  }
+  debug_assert(false, "code-block border box missing")
+  t.drawn()[0]
+}
+
+test "chat-c demo wrap and copy" {
+  let td = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      let _ = stage(p, "code-block-demo", CodeBlockDemo)
+    })
+    ()
+  }, w=638.0, h=700.0)
+  td.draw()
+  let h0 = chat_c_block_box(td).h
+  td.click(view::Role::Button, label="Wrap lines")
+  td.frame()
+  let h1 = chat_c_block_box(td).h
+  debug_assert(h1 > h0, "code-block-demo Wrap lines should grow height: \{h0} -> \{h1}")
+  td.click(view::Role::Button, label="Copy")
+  td.frame()
+  debug_assert(td.clipboard().contains("streamText"), "code-block-demo Copy clipboard: \{td.clipboard()}")
+  td.dispose()
+}
+
+test "chat-c show-more and show-more-scroll" {
+  let tm = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      let _ = stage(p, "code-block-show-more", CodeBlockShowMore)
+    })
+    ()
+  }, w=638.0, h=1200.0)
+  tm.draw()
+  let h_collapsed = chat_c_block_box(tm).h
+  tm.click(view::Role::Button, label="Show more")
+  tm.frame()
+  let h_expanded = chat_c_block_box(tm).h
+  debug_assert(h_expanded > h_collapsed + 200.0, "show-more should expand: \{h_collapsed} -> \{h_expanded}")
+  debug_assert(tm.all(view::Role::Button, label="Show less").length() == 1, "button label should switch to Show less")
+  tm.click(view::Role::Button, label="Show less")
+  tm.frame()
+  debug_assert((chat_c_block_box(tm).h - h_collapsed).abs() <= 1.0, "show-less should collapse back")
+  tm.dispose()
+
+  let tms = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      let _ = stage(p, "code-block-show-more-scroll", CodeBlockShowMoreScroll)
+    })
+    ()
+  }, w=638.0, h=900.0)
+  tms.draw()
+  let hs0 = chat_c_block_box(tms).h
+  tms.click(view::Role::Button, label="Show more")
+  tms.frame()
+  let hs1 = chat_c_block_box(tms).h
+  debug_assert(hs1 > hs0 + 100.0 && hs1 < hs0 + 160.0, "show-more-scroll should cap expanded height at 384pt: \{hs0} -> \{hs1}")
+  tms.dispose()
+}
+
+test "chat-c tabs and streaming replay" {
+  let tt = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      let _ = stage(p, "code-block-tabs", CodeBlockTabs)
+    })
+    ()
+  }, w=638.0, h=500.0)
+  tt.draw()
+  debug_assert(tt.drawn_by_name("app/api/chat/route.ts") is Some(_), "initial tab route.ts")
+  tt.click(view::Role::Tab, label="chat.tsx")
+  tt.frame()
+  debug_assert(tt.drawn_by_name("components/chat.tsx") is Some(_), "switched tab chat.tsx")
+  tt.click(view::Role::Tab, label=".env.local")
+  tt.frame()
+  debug_assert(tt.drawn_by_name(".env.local") is Some(_), "switched tab .env.local")
+  tt.dispose()
+
+  let tst = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      let _ = stage(p, "code-block-streaming", CodeBlockStreaming)
+    })
+    ()
+  }, w=638.0, h=1400.0)
+  tst.draw()
+  debug_assert(tst.drawn_by_name(".env.local") is Some(_), "streaming starts complete with 5th block")
+  tst.click(view::Role::Button, label="Replay")
+  tst.frame(ms=16.0)
+  // After 16ms (+3 chars), only "exp" of block 0 has arrived: last line of block 0 must not be visible yet,
+  // and block 0's Copy button must be disabled.
+  debug_assert(tst.drawn_by_name("  return debounced") is None, "last return of first file must not be visible after 16ms")
+  debug_assert(tst.drawn_by_name(".env.local") is None, "Replay hides later blocks initially")
+  let copies_mid = tst.all(view::Role::Button, label="Copy")
+  debug_assert(copies_mid.length() == 1 && copies_mid[0].disabled, "block 0 Copy button must be disabled while streaming")
+  // Advance until block 0 finishes (~96 frames * 3 chars = 288 >= 277) while later blocks are still streaming.
+  for _i in 0..<96 {
+    tst.frame(ms=16.0)
+  }
+  let copies_after_b0 = tst.all(view::Role::Button, label="Copy")
+  debug_assert(copies_after_b0.length() >= 1 && !copies_after_b0[0].disabled, "block 0 Copy button must enable once block 0 finishes")
+  // Advance remaining frames to complete all 5 blocks.
+  for _i in 0..<260 {
+    tst.frame(ms=16.0)
+  }
+  debug_assert(tst.drawn_by_name(".env.local") is Some(_), "streaming completes all 5 blocks after Replay")
+  for b in tst.all(view::Role::Button, label="Copy") {
+    debug_assert(!b.disabled, "all Copy buttons enabled after streaming completes")
+  }
+  tst.dispose()
+
+  // Download buttons call hostapi::save_file with exact filename and content.
+  for pair in [("code-block-actions", "lint.log", "pnpm lint"), ("code-block-demo", "route.ts", "streamText")] {
+    let (ex_name, want_file, want_sub) = pair
+    let make = match example_make(ex_name) {
+      Some(f) => f
+      None => panic("missing \{ex_name}")
+    }
+    let tdl = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+        let _ = stage(p, ex_name, make)
+      })
+      ()
+    }, w=638.0, h=700.0)
+    tdl.draw()
+    let h = hostapi::host()
+    let got_name = signals::ref_new("")
+    let got_len = signals::ref_new(0)
+    let before = h.save_file
+    h.save_file = fn(name : String, data : Bytes) -> Bool {
+      got_name.v = name
+      got_len.v = data.length()
+      true
+    }
+    tdl.click(view::Role::Button, label="Download")
+    tdl.frame()
+    h.save_file = before
+    tdl.dispose()
+    debug_assert(got_name.v == want_file && got_len.v > want_sub.length(), "\{ex_name} download expected \{want_file} (len>\{want_sub.length()}), got \{got_name.v} len=\{got_len.v}")
+  }
+
+  // code-block-markdown: Replay disables Copy while fence is unclosed, then enables once closed.
+  let tmd = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      let _ = stage(p, "code-block-markdown", CodeBlockMarkdown)
+    })
+    ()
+  }, w=638.0, h=900.0)
+  tmd.draw()
+  // Intro paragraph preserves inline code boundaries and styling for `useDebounce` and `delay`.
+  let mut md_intro_found = false
+  let mut md_inline_styled = 0
+  for d in tmd.drawn() {
+    let mut joined = ""
+    let mut styled_here = 0
+    for r in d.runs {
+      joined = joined + r.text
+      if (r.text == "useDebounce" || r.text == "delay") && r.mono && r.code {
+        styled_here += 1
+      }
+    }
+    if joined.contains("Wrap the value") {
+      md_intro_found = true
+      md_inline_styled = styled_here
+    }
+  }
+  debug_assert(md_intro_found && md_inline_styled == 2, "code-block-markdown intro must style useDebounce and delay as inline code (found=\{md_intro_found} styled=\{md_inline_styled})")
+  debug_assert(tmd.all(view::Role::Button, label="Copy").length() == 1 && !tmd.all(view::Role::Button, label="Copy")[0].disabled, "markdown starts complete with Copy enabled")
+  tmd.click(view::Role::Button, label="Replay")
+  for _i in 0..<25 {
+    tmd.frame(ms=30.0)
+  }
+  let md_copies_mid = tmd.all(view::Role::Button, label="Copy")
+  debug_assert(md_copies_mid.length() == 1 && md_copies_mid[0].disabled, "markdown Copy must be disabled while code fence is incomplete")
+  for _i in 0..<80 {
+    tmd.frame(ms=30.0)
+  }
+  let md_copies_done = tmd.all(view::Role::Button, label="Copy")
+  debug_assert(md_copies_done.length() == 1 && !md_copies_done[0].disabled, "markdown Copy must re-enable once code fence closes")
+  tmd.dispose()
+}
+
+test "chat-c narrow 300pt zero overflow and wide 638pt centering" {
+  for pair in [
+    ("code-block-demo", CodeBlockDemo),
+    ("code-block-basic", CodeBlockBasic),
+    ("code-block-header", CodeBlockHeaderExample),
+    ("code-block-actions", CodeBlockActionsExample),
+    ("code-block-floating-actions", CodeBlockFloatingActions),
+    ("code-block-line-numbers", CodeBlockLineNumbers),
+    ("code-block-start-line", CodeBlockStartLine),
+    ("code-block-wrap", CodeBlockWrap),
+    ("code-block-highlighted-lines", CodeBlockHighlightedLines),
+    ("code-block-diff", CodeBlockDiff),
+    ("code-block-height", CodeBlockHeight),
+    ("code-block-show-more", CodeBlockShowMore),
+    ("code-block-show-more-scroll", CodeBlockShowMoreScroll),
+    ("code-block-size", CodeBlockSizeExample),
+    ("code-block-destructive", CodeBlockDestructive),
+    ("code-block-trace", CodeBlockTrace),
+    ("code-block-tabs", CodeBlockTabs),
+    ("code-block-chat", CodeBlockChat),
+    ("code-block-typeset", CodeBlockTypeset),
+    ("code-block-highlighting", CodeBlockHighlighting),
+    ("code-block-languages", CodeBlockLanguages),
+    ("code-block-ansi", CodeBlockAnsi),
+    ("code-block-streaming", CodeBlockStreaming),
+    ("code-block-markdown", CodeBlockMarkdown),
+  ] {
+    let (name, make) = pair
+    let tn = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+        let _ = stage(p, name, make)
+      })
+      ()
+    }, w=300.0, h=900.0)
+    tn.draw()
+    for d in tn.drawn() {
+      if d.edge.0 == 1.0 && d.radius == 10.0 {
+        debug_assert(d.x >= -0.5 && d.x + d.w <= 300.5, "\{name} overflows 300pt stage: x=\{d.x} right=\{d.x + d.w}")
+      }
+    }
+    tn.dispose()
+  }
+
+  for spec in [
+    ("code-block-demo", CodeBlockDemo, 63.0, 512.0),
+    ("code-block-basic", CodeBlockBasic, 95.0, 448.0),
+    ("code-block-header", CodeBlockHeaderExample, 95.0, 448.0),
+    ("code-block-show-more", CodeBlockShowMore, 95.0, 448.0),
+    ("code-block-tabs", CodeBlockTabs, 95.0, 448.0),
+    ("code-block-chat", CodeBlockChat, 95.0, 448.0),
+    ("code-block-streaming", CodeBlockStreaming, 95.0, 448.0),
+  ] {
+    let (name, make, want_x, want_w) = spec
+    let tw = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+        let _ = stage(p, name, make)
+      })
+      ()
+    }, w=638.0, h=900.0)
+    tw.draw()
+    let b = chat_c_block_box(tw)
+    debug_assert((b.x - want_x).abs() <= 2.0 && (b.w - want_w).abs() <= 2.0, "\{name} on 638pt stage expected x~\{want_x} w~\{want_w}, got x=\{b.x} w=\{b.w}")
+    tw.dispose()
+  }
 }
