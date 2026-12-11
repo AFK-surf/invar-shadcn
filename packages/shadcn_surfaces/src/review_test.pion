@@ -395,3 +395,72 @@ test "a_link_has_no_look_of_its_own_its_words_as_where_it_is" {
   debug_assert(t.query(view::Role::Link, label="Plain") is Some(_) && t.query(view::Role::Link, label="Inside") is Some(_), "links")
   t.dispose()
 }
+
+test "a_disabled_link_drawn_as_a_badge_keeps_its_rest_look_as_it_is_hovered" {
+  // A link said disabled in `<Badge asChild>` takes no press, so a hover changes nothing (`[a]:hover:` and the link
+  // variant's `hover:underline` go by a link that can be followed), as a disabled Button's does; so does a pressable
+  // badge in a disabled trigger. Disabled with the pointer resting on it: the rest look comes back.
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Row pad={24.0} gap={16.0}>
+        <Badge as_child variant={.Outline}>
+          <shadcn_parts::Link href="#" disabled_by=>{ off.get() }><shadcn_parts::Span text="Outline" /></shadcn_parts::Link>
+        </Badge>
+        <Badge as_child variant={.Link}>
+          <shadcn_parts::Link href="#" disabled_by=>{ off.get() }><shadcn_parts::Span text="Linked" /></shadcn_parts::Link>
+        </Badge>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+    root.box(fn(o : view::View) -> Unit {
+      shadcn_parts::trigger_node(o, shadcn_parts::TriggerSlot::new(disabled=fn() -> Bool { off.get() }), fn(s : view::View) -> Unit {
+        badge_node(s, fn() -> String { "Pressed" }, variant=fn() -> BadgeVariant { BadgeVariant::Outline }, on_press=fn() -> Unit { () })
+        ()
+      }, as_child=true)
+      ()
+    })
+  }, w=600.0)
+  t.frame()
+  // The badge drawn round the words `w`: the widest node with an edge holding them.
+  let badge_of = fn(w : String) -> view::Drawn {
+    let d = word(t, w)
+    let mut found = d
+    for e in t.drawn() {
+      if e.edge.0 > 0.0 && e.x <= d.x && e.x + e.w >= d.x + d.w && e.y <= d.y && e.y + e.h >= d.y + d.h {
+        found = e
+      }
+    }
+    found
+  }
+  let under = fn() -> Bool { word(t, "Linked").runs.length() == 1 && word(t, "Linked").runs[0].underline }
+  let hover = fn(w : String) -> Unit {
+    let d = word(t, w)
+    t.move_to(d.x + d.w * 0.5, d.y + d.h * 0.5)
+    shadcn_parts::run_ms(t, 300.0)
+  }
+  let set_off = fn(v : Bool) -> Unit {
+    off.set(v)
+    shadcn_parts::run_ms(t, 300.0)
+  }
+  let rest = badge_of("Outline").ground
+  let rest_pressed = badge_of("Pressed").ground
+  // Hovered, then disabled under the pointer; then hovered again while disabled.
+  hover("Outline")
+  debug_assert(badge_of("Outline").ground != rest, "enabled: the hover ground")
+  set_off(true)
+  debug_assert(badge_of("Outline").ground == rest, "disabled under the pointer: the rest ground\n\{shadcn_parts::dump(t)}")
+  set_off(false)
+  hover("Linked")
+  debug_assert(under(), "enabled: underlined")
+  set_off(true)
+  debug_assert(!under(), "disabled under the pointer: no underline")
+  set_off(false)
+  hover("Pressed")
+  debug_assert(badge_of("Pressed").ground != rest_pressed, "enabled in a trigger: the hover ground")
+  set_off(true)
+  debug_assert(badge_of("Pressed").ground == rest_pressed, "in a disabled trigger under the pointer: the rest ground")
+  shadcn_parts::assert_craft(t, "disabled link badges hovered")
+  hover("Outline")
+  debug_assert(badge_of("Outline").ground == rest, "disabled, hovered anew: the rest ground")
+  t.dispose()
+}

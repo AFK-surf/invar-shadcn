@@ -693,7 +693,7 @@ pub fn trigger_node(
 /// A part said `as_child` (`<Button asChild>`, `<Badge asChild>`: Radix's Slot) in `parent`: it makes no control and
 /// hands the leaf made in it (a `Link`) its `look`, and its `on_press` (after the leaf's own) and `disabled`, as a
 /// trigger said `as_child` hands its behaviour. The leaf keeps its role and its name: a `label` said here is not read
-/// (a fault).
+/// (a fault, told as it is made and whenever a `label_by` turns to words later).
 pub fn look_child(
   parent : view::View,
   look : (view::View, Press) -> Unit,
@@ -703,8 +703,12 @@ pub fn look_child(
   label~ : () -> String = fn() -> String { "" },
   loc~ : String = "",
 ) -> view::View {
-  if signals::untracked(label) != "" {
-    fault(parent, "[TRIGGER] a part said as_child is named by the link it holds, not by its own label: name the link")
-  }
-  trigger_node(parent, TriggerSlot::new(on_press?=on_press, disabled~, look~), content, as_child=true, loc~)
+  let made = trigger_node(parent, TriggerSlot::new(on_press?=on_press, disabled~, look~), content, as_child=true, loc~)
+  // (followed: a `label_by` empty at first and words later is the same mistake)
+  made.reacts(fn() -> Bool { label() != "" }, fn(said : Bool) -> Unit {
+    if said {
+      fault(made, "[TRIGGER] a part said as_child is named by the link it holds, not by its own label: name the link")
+    }
+  })
+  made
 }
