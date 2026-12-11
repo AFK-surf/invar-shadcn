@@ -1,10 +1,12 @@
-// The data components' parity twins (Carousel, Calendar): every case of scripts/cases/data.mjs drawn as the reference
-// draws it.
+// The data components' parity twins (Carousel, Calendar, Chart): every case of scripts/cases/data.mjs drawn as the
+// reference draws it.
 
 import "headless_core"
+import "lucide"
 import "shadcn"
 import "shadcn_data"
 import "shadcn_parts"
+import "shadcn_tokens"
 import "tw"
 import "ui"
 import "view"
@@ -138,9 +140,79 @@ fn cal_custom_days(p : view::View) -> Unit {
   ()
 }
 
+fn chart_bar_data() -> Array[shadcn_data::ChartDatum] {
+  [
+    shadcn::chart_datum("January", [("desktop", 186.0), ("mobile", 80.0)], meta=[("month", "January")]),
+    shadcn::chart_datum("February", [("desktop", 305.0), ("mobile", 200.0)], meta=[("month", "February")]),
+    shadcn::chart_datum("March", [("desktop", 237.0), ("mobile", 120.0)], meta=[("month", "March")]),
+    shadcn::chart_datum("April", [("desktop", 73.0), ("mobile", 190.0)], meta=[("month", "April")]),
+    shadcn::chart_datum("May", [("desktop", 209.0), ("mobile", 130.0)], meta=[("month", "May")]),
+    shadcn::chart_datum("June", [("desktop", 214.0), ("mobile", 140.0)], meta=[("month", "June")]),
+  ]
+}
+
+fn chart_bar_config() -> Array[shadcn_data::ChartSeries] {
+  [
+    shadcn::chart_series("desktop", label="Desktop", color=.Theme(1)),
+    shadcn::chart_series("mobile", label="Mobile", color=.Theme(2)),
+  ]
+}
+
+fn chart_bar_plot(parent : view::View, default_index : Option[Int]) -> Unit {
+  shadcn::ChartContainer(parent, config=chart_bar_config(), children=fn(cc : view::View) {
+    shadcn::BarChart(cc, data=chart_bar_data(), animate=false, children=fn(bc : view::View) {
+      shadcn::CartesianGrid(bc, vertical=false)
+      shadcn::XAxis(
+        bc,
+        data_key="month",
+        tick_line=false,
+        tick_margin=10.0,
+        axis_line=false,
+        tick_formatter=fn(v : String) -> String {
+          if v.length() > 3 { v.slice(0, 3) } else { v }
+        },
+      )
+      shadcn::ChartTooltip(
+        bc,
+        cursor=false,
+        default_index?=default_index,
+        content=fn(tp, label, items) {
+          shadcn::ChartTooltipContent(tp, payload_by=items, label_by=label, indicator=.Dashed)
+        },
+      )
+      shadcn::Bar(bc, data_key="desktop", radius=4.0)
+      shadcn::Bar(bc, data_key="mobile", radius=4.0)
+    })
+  })
+}
+
+fn chart_bar_card(parent : view::View) -> Unit {
+  shadcn::Card(parent, children=fn(card : view::View) {
+    shadcn::CardHeader(card, children=fn(hd : view::View) {
+      shadcn::CardTitle(hd, text="Bar Chart - Multiple")
+      shadcn::CardDescription(hd, text="January - June 2024")
+    })
+    shadcn::CardContent(card, children=fn(bd : view::View) {
+      chart_bar_plot(bd, Option::None)
+    })
+    shadcn::CardFooter(card, children=fn(ft : view::View) {
+      ft.box(fn(col : view::View) {
+        col.gap(8.0)
+        col.box(fn(r : view::View) {
+          r.row(true).gap(8.0).lines_up(Some(view::Along::Middle))
+          say(r, "Trending up by 5.2% this month", 14.0, 14.0, weight=500, wrap=false)
+          lucide::TrendingUp(r, size=16.0)
+        })
+        say(col, "Showing total visitors for the last 6 months", 14.0, 14.0, ink=fn(p) { p.muted_foreground }, wrap=false)
+      })
+    })
+  })
+}
+
 /// The data components' cases.
 fn data_cases() -> Array[ParityCase] {
   let basic_body = carousel_demo(384.0, 1.0, Option::None, .Center, 376.0, 36.0, 40.0)
+  let chart_w = 320.0
   [
     case_of("carousel", "basic", 520.0, 460.0, basic_body),
     case_of("carousel", "basic-next", 520.0, 460.0, basic_body, script="tap Next slide\nmove 1 1", at=800.0),
@@ -156,5 +228,8 @@ fn data_cases() -> Array[ParityCase] {
     case_of("calendar", "day-hover", 260.0, 290.0, cal_in_card, script="hover Monday, June 15, 2026", at=250.0),
     case_of("calendar", "day-focus", 260.0, 290.0, cal_in_card, script="key tab\nkey down\nkey down", at=250.0),
     case_of("calendar", "nav-next-hover", 260.0, 290.0, cal_in_card, script="hover Go to the Next Month", at=250.0),
+    case_of("chart", "bar", 460.0, 260.0, wide(chart_w, fn(p) { chart_bar_plot(p, Option::None) })),
+    case_of("chart", "bar-hover", 460.0, 260.0, wide(chart_w, fn(p) { chart_bar_plot(p, Some(1)) })),
+    case_of("chart", "bar-card", 460.0, 400.0, wide(352.0, chart_bar_card)),
   ]
 }

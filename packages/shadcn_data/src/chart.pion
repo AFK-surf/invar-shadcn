@@ -1,0 +1,746 @@
+// Chart: shadcn/ui's chart parts (`chart.tsx`) that read a chart's config and draw what a chart says about its data:
+// `ChartTooltipContent` (a reading's label, each series' indicator, name and value) and `ChartLegendContent` (each
+// series' swatch and name). A chart's config names each series (`chart_series`: its key, its label, its colour, its
+// icon, as shadcn's `ChartConfig`); the colours are its own (`#2563eb`), one for each theme (`theme: { light, dark }`)
+// or the theme's chart colours (`var(--chart-2)`).
+
+import "dmath"
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "text"
+import "ui"
+import "view"
+
+// @facade
+/// A series' colour: one of its own (`0x2563EBFFL`, both themes), one for each theme (`theme: { light, dark }`), or
+/// the theme's chart colour `n` (1 … 5, `var(--chart-n)`).
+#derive(Eq)
+pub enum ChartColor {
+  Own(Int64)
+  Themed(Int64, Int64)
+  Theme(Int)
+}
+
+// @facade
+/// A series of a chart's config: its key (the data's field, or a name a config gives a reading), what it is called
+/// (none: nothing), its colour (none: drawn in no colour of its own), its icon (drawn in place of a tooltip's indicator
+/// and a legend's swatch).
+pub struct ChartSeries {
+  key : String
+  label : String
+  color : Option[ChartColor]
+  icon : Option[(view::View) -> view::View]
+}
+
+// @facade
+/// A series `key` called `label`, coloured `color`, with `icon`: shadcn's `chartConfig.desktop = { label: "Desktop",
+/// color: "#2563eb", icon: Monitor }` is `chart_series("desktop", label="Desktop", color=.Own(0x2563EBFFL),
+/// icon=fn(v) { lucide::Monitor(v) })`.
+pub fn chart_series(key : String, label~ : String = "", color? : ChartColor, icon? : (view::View) -> view::View) -> ChartSeries {
+  ChartSeries::{ key, label, color, icon }
+}
+
+/// The colour `c` is drawn in on the theme `t`.
+pub fn chart_color(t : shadcn_tokens::ShadcnTokens, c : ChartColor) -> Int64 {
+  match c {
+    Own(x) => x
+    Themed(light, dark) => if t.mode == shadcn_tokens::ShadcnMode::Dark { dark } else { light }
+    Theme(n) =>
+    match n {
+      1 => t.palette.chart_1
+      2 => t.palette.chart_2
+      3 => t.palette.chart_3
+      4 => t.palette.chart_4
+      _ => t.palette.chart_5
+    }
+  }
+}
+
+/// The series of `config` keyed `key`, where there is one (`config[key]`).
+pub fn series_of(config : Array[ChartSeries], key : String) -> Option[ChartSeries] {
+  for s in config {
+    if s.key == key {
+      return Some(s)
+    }
+  }
+  None
+}
+
+/// What the series keyed `key` is called in `config`: its label, where it has one.
+fn label_of(config : Array[ChartSeries], key : String) -> Option[String] {
+  match series_of(config, key) {
+    Some(s) if s.label != "" => Some(s.label)
+    _ => None
+  }
+}
+
+// @facade
+/// One series in a reading (Recharts' payload item): the series keyed `key` (its `dataKey`, which is also its name), at
+/// `value` (none: no value shown), its indicator coloured `color` where given (else its series' colour: Recharts'
+/// `item.payload.fill ?? item.color`).
+#derive(Eq)
+pub struct ChartItem {
+  key : String
+  value : Option[Double]
+  color : Option[ChartColor]
+}
+
+// @facade
+/// A reading's item: series `key` at `value`, coloured `color` where given.
+pub fn chart_item(key : String, value? : Double, color? : ChartColor) -> ChartItem {
+  ChartItem::{ key, value, color }
+}
+
+// @facade
+/// How a tooltip marks each series: a square (`dot`), a bar as tall as its line (`line`), a dashed bar (`dashed`).
+#derive(Eq)
+pub enum ChartIndicator {
+  Dot
+  Line
+  Dashed
+}
+
+// @facade
+/// Where a legend stands by its chart (Recharts' `verticalAlign`): over it (`pb-3` under the legend), else under it
+/// (`pt-3` over it).
+#derive(Eq)
+pub enum ChartVerticalAlign {
+  Top
+  Middle
+  Bottom
+}
+
+/// Where `c` first is in `s`.
+fn char_at(s : String, c : String) -> Option[Int] {
+  for i in 0..<s.length() {
+    if s.slice(i, i + 1) == c {
+      return Some(i)
+    }
+  }
+  None
+}
+
+/// `v` as JavaScript's `toLocaleString()` writes it in English (`en-US`, Intl's defaults): the shortest decimal that
+/// reads back as `v`, rounded half away from zero to at most three decimals, trailing zeros dropped, its whole part
+/// grouped by threes with commas; a minus kept where `v` is below zero, −0 and what rounds to 0 included (`-0`).
+pub fn locale_number(v : Double) -> String {
+  if v.is_nan() {
+    return "NaN"
+  }
+  let neg = v < 0.0 || (v == 0.0 && 1.0 / v < 0.0)
+  let a = if neg { -v } else { v }
+  if !a.is_finite() {
+    return if neg { "-∞" } else { "∞" }
+  }
+  // the shortest text's digits, `point` of them before the decimal point
+  let text = dmath::format_double_shortest(a)
+  let (mantissa, exp) = match char_at(text, "e") {
+    Some(k) => {
+      let e = text.slice(k + 1, text.length())
+      let e = if e.slice(0, 1) == "+" { e.slice(1, e.length()) } else { e }
+      (text.slice(0, k), e.to_int().unwrap_or(0))
+    }
+    None => (text, 0)
+  }
+  let dot = match char_at(mantissa, ".") {
+    Some(k) => k
+    None => mantissa.length()
+  }
+  let mut digits = mantissa.slice(0, dot) + (if dot < mantissa.length() { mantissa.slice(dot + 1, mantissa.length()) } else { "" })
+  let mut point = dot + exp
+  while digits.length() > 0 && digits.slice(0, 1) == "0" {
+    digits = digits.slice(1, digits.length())
+    point = point - 1
+  }
+  // round half away from zero to three decimals
+  let keep = point + 3
+  if keep < 0 {
+    digits = ""
+  } else if keep < digits.length() {
+    let up = digits.slice(keep, keep + 1).to_int().unwrap_or(0) >= 5
+    let mut kept = digits.slice(0, keep)
+    if up {
+      let mut out = ""
+      let mut carry = true
+      let mut k = kept.length() - 1
+      while k >= 0 {
+        let d = kept.slice(k, k + 1).to_int().unwrap_or(0) + (if carry { 1 } else { 0 })
+        carry = d == 10
+        out = (if carry { "0" } else { d.to_string() }) + out
+        k = k - 1
+      }
+      if carry {
+        out = "1" + out
+        point = point + 1
+      }
+      kept = out
+    }
+    digits = kept
+  }
+  let zeros = fn(n : Int) -> String {
+    let mut z = ""
+    for _ in 0..<n {
+      z = z + "0"
+    }
+    z
+  }
+  let whole = if point <= 0 {
+    "0"
+  } else if point >= digits.length() {
+    digits + zeros(point - digits.length())
+  } else {
+    digits.slice(0, point)
+  }
+  let mut frac = if point >= digits.length() {
+    ""
+  } else if point < 0 {
+    zeros(-point) + digits
+  } else {
+    digits.slice(point, digits.length())
+  }
+  if frac.length() > 3 {
+    frac = frac.slice(0, 3)
+  }
+  while frac.length() > 0 && frac.slice(frac.length() - 1, frac.length()) == "0" {
+    frac = frac.slice(0, frac.length() - 1)
+  }
+  let whole = if whole == "" { "0" } else { whole }
+  let mut grouped = ""
+  let n = whole.length()
+  for i in 0..<n {
+    if i > 0 && (n - i) % 3 == 0 {
+      grouped = grouped + ","
+    }
+    grouped = grouped + whole.slice(i, i + 1)
+  }
+  (if neg { "-" } else { "" }) + grouped + (if frac == "" { "" } else { "." + frac })
+}
+
+/// A tooltip's label, as `ChartTooltipContent`'s `tooltipLabel` reads it: none where hidden or nothing is read; else
+/// `label` (the config's label of a series keyed so, when no `label_key` is said) or the config's label keyed
+/// `label_key`, through `formatter` where one is given (it is given the label, empty where there is none), none where
+/// it comes to nothing.
+pub fn chart_tooltip_label(
+  config : Array[ChartSeries],
+  items : Array[ChartItem],
+  label : String,
+  label_key~ : String = "",
+  hide_label~ : Bool = false,
+  formatter? : (String) -> String,
+) -> Option[String] {
+  if hide_label || items.length() == 0 {
+    return None
+  }
+  let value = if label_key == "" {
+    match label_of(config, label) {
+      Some(l) => l
+      None => label
+    }
+  } else {
+    match label_of(config, label_key) {
+      Some(l) => l
+      None => ""
+    }
+  }
+  match formatter {
+    Some(f) => Some(f(value))
+    None => if value == "" { None } else { Some(value) }
+  }
+}
+
+/// What a tooltip calls `item` (`itemConfig?.label ?? item.name`): the config's label keyed `name_key` (else its key),
+/// else its key.
+pub fn chart_item_name(config : Array[ChartSeries], item : ChartItem, name_key~ : String = "") -> String {
+  let key = if name_key == "" { item.key } else { name_key }
+  match label_of(config, key) {
+    Some(l) => l
+    None => item.key
+  }
+}
+
+/// The colour `item`'s indicator is drawn in on `t`: `color` over all, else the item's own, else its series', else the
+/// words' colour.
+fn indicator_ink(t : shadcn_tokens::ShadcnTokens, config : Array[ChartSeries], item : ChartItem, color : Option[ChartColor]) -> Int64 {
+  let c = match color {
+    Some(c) => Some(c)
+    None =>
+    match item.color {
+      Some(c) => Some(c)
+      None =>
+      match series_of(config, item.key) {
+        Some(s) => s.color
+        None => None
+      }
+    }
+  }
+  match c {
+    Some(c) => chart_color(t, c)
+    None => t.palette.foreground
+  }
+}
+
+/// The chart config provided by an enclosing `<ChartContainer>`.
+let chart_ctx : ui::Context[() -> Array[ChartSeries]] = ui::Context::new(fn() -> () -> Array[ChartSeries] { fn() -> Array[ChartSeries] { [] } }, same=fn(_a, _b) -> Bool { false })
+
+/// The chart config visible at `v` (from its enclosing `<ChartContainer>`, or empty).
+pub fn chart_config(v : view::View) -> Array[ChartSeries] {
+  (chart_ctx.get(v))()
+}
+
+/// Resolve `explicit` config, falling back to the enclosing `<ChartContainer>`'s config when empty.
+fn effective_config(v : view::View, explicit : () -> Array[ChartSeries]) -> () -> Array[ChartSeries] {
+  fn() -> Array[ChartSeries] {
+    let cfg = explicit()
+    if cfg.length() > 0 { cfg } else { chart_config(v) }
+  }
+}
+
+/// A chart container in `parent` (shadcn's `<ChartContainer config={...}>`): provides `config` to descendant chart
+/// parts (`ChartTooltipContent`, `ChartLegendContent`, bars/axes), sets `text-xs`, centres its content, and sizes to
+/// `aspect-video` (16:9) unless `height` is given or `aspect_video=false` (`min_height` floors the height, matching
+/// shadcn's `min-h-[200px]`).
+pub fn chart_container_node(
+  parent : view::View,
+  config : () -> Array[ChartSeries],
+  content : (view::View) -> Unit,
+  width? : Double,
+  height? : Double,
+  min_height? : Double,
+  aspect_video~ : Bool = true,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(c : view::View) -> Unit {
+    chart_ctx.provide_is(c, config)
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(c) }
+    let now = shadcn_tokens::tokens_now(c)
+    shadcn_parts::provide_text_style(c, fn() -> shadcn_tokens::TextStep { t().scale.data.chart.text }, now.scale.weight_normal)
+    shadcn_parts::provide_text_ink(c, fn() -> Int64 { t().palette.foreground })
+    c.fills_across(true).shrink(0.0).lies_along(view::Lies::Middle)
+    match width {
+      Some(w) => {
+        c.width(Some(w))
+        ()
+      }
+      None => ()
+    }
+    match height {
+      Some(h) => {
+        c.height(Some(h))
+        ()
+      }
+      None =>
+      if aspect_video {
+        let floor_h = match min_height {
+          Some(mh) => mh
+          None => 0.0
+        }
+        c.height(fn() -> Option[Double] {
+          let w = match width {
+            Some(sw) => sw
+            None =>
+            match c.laid_size_told() {
+              Some((lw, _)) => lw
+              None => 320.0
+            }
+          }
+          let h = w * 9.0 / 16.0
+          Some(if h > floor_h { h } else { floor_h })
+        })
+        ()
+      } else {
+        match min_height {
+          Some(mh) => {
+            c.min_height(Some(mh))
+            ()
+          }
+          None => ()
+        }
+      }
+    }
+    content(c)
+  })
+}
+
+/// `<ChartContainer config={config}>…</ChartContainer>`: shadcn's `<ChartContainer>`, providing `config` to its
+/// chart parts and sizing to `aspect-video` (16:9) by default.
+pub fn ChartContainer(
+  parent : view::View,
+  into config~ : view::Live[Array[ChartSeries]] = .Is([]),
+  config_by? : () -> Array[ChartSeries],
+  width? : Double,
+  height? : Double,
+  min_height? : Double,
+  aspect_video~ : Bool = true,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let content = match children {
+    Some(f) => f
+    None => fn(_v : view::View) -> Unit { () }
+  }
+  chart_container_node(
+    parent,
+    shadcn_parts::live_getter(config, config_by),
+    content,
+    width?=width,
+    height?=height,
+    min_height?=min_height,
+    aspect_video=aspect_video,
+    loc=loc,
+  )
+}
+
+/// A chart's tooltip as `ChartTooltipContent` draws a reading in `parent`: its label (`chart_tooltip_label`) over
+/// `items` (one item with a `line` or `dashed` indicator nests the label beside that item's name), each item's
+/// indicator (its config's icon in its place; `hide_indicator`: none), its name (`chart_item_name`) and its value as
+/// JavaScript's `toLocaleString()` writes it. `width`: as wide as said (`className="w-[150px]"`), else as wide as it
+/// takes, at least `min-w-32`. Nothing is drawn for no items.
+pub fn chart_tooltip_content_node(
+  parent : view::View,
+  label : () -> String,
+  items : () -> Array[ChartItem],
+  config~ : () -> Array[ChartSeries] = fn() -> Array[ChartSeries] { [] },
+  indicator~ : ChartIndicator = .Dot,
+  hide_label~ : Bool = false,
+  hide_indicator~ : Bool = false,
+  name_key~ : String = "",
+  label_key~ : String = "",
+  label_formatter? : (String) -> String,
+  color? : ChartColor,
+  width? : Double,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(holder : view::View) -> Unit {
+    let cfg = effective_config(holder, config)
+    holder.show(fn() -> Bool { items().length() > 0 }, fn(tip : view::View) -> Unit {
+      tooltip_body(tip, label, items, cfg, indicator, hide_label, hide_indicator, name_key, label_key, label_formatter, color, width)
+    }, at_once=true)
+    ()
+  })
+}
+
+fn tooltip_body(
+  tip : view::View,
+  label : () -> String,
+  items : () -> Array[ChartItem],
+  config : () -> Array[ChartSeries],
+  indicator : ChartIndicator,
+  hide_label : Bool,
+  hide_indicator : Bool,
+  name_key : String,
+  label_key : String,
+  label_formatter : Option[(String) -> String],
+  color : Option[ChartColor],
+  width : Option[Double],
+) -> Unit {
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(tip) }
+  let s = fn() -> shadcn_tokens::ChartScale { t().scale.data.chart }
+  let now = shadcn_tokens::tokens_now(tip)
+  let step = now.scale.data.chart.text
+  let medium = now.scale.weight_medium
+  let shown_label = fn() -> String {
+    let got = chart_tooltip_label(config(), items(), label(), label_key=label_key, hide_label=hide_label, formatter?=label_formatter)
+    match got {
+      Some(l) => l
+      None => ""
+    }
+  }
+  let nest = fn() -> Bool { items().length() == 1 && indicator != Dot }
+  tip
+  .shrink(0.0)
+  .gap(fn() -> Double { s().tooltip_gap })
+  .min_width(fn() -> Option[Double] { Some(s().tooltip_min_w) })
+  .width(fn() -> Option[Double] { width })
+  .padding(fn() -> (Double, Double, Double, Double) { (s().tooltip_pad_x, s().tooltip_pad_y, s().tooltip_pad_x, s().tooltip_pad_y) })
+  .radius(fn() -> Double { t().r(s().tooltip_radius) })
+  .ground(fn() -> Int64 { t().palette.background })
+  .edge(fn() -> (Double, Int64) { (t().scale.border, shadcn_tokens::alpha(t().palette.border, s().tooltip_edge_alpha)) })
+  .shadow(fn() -> (Double, Double, Int64) {
+    let k = s().tooltip_shadow[0]
+    (k.sigma, k.dy, k.ink)
+  })
+  .shadow_outside(true)
+  .lined_up(Some(view::Along::Start))
+  // (`font-medium`, the tooltip's `text-xs` line)
+  let label_words = fn(at : view::View) -> Unit {
+    at.show(fn() -> Bool { shown_label() != "" }, fn(w : view::View) -> Unit {
+      w.words(shown_label, look=shadcn_parts::text_look(step, weight=medium)).ink(fn() -> Int64 { t().palette.foreground })
+      ()
+    }, at_once=true)
+  }
+  tip.show(fn() -> Bool { !nest() }, fn(l : view::View) -> Unit { label_words(l) }, at_once=true)
+  tip.box(fn(list : view::View) -> Unit {
+    list.gap(fn() -> Double { s().row_gap })
+    list.each(items, fn(it : ChartItem) -> String { it.key }, fn(row : view::View, held : signals::Signal[ChartItem]) -> Unit {
+      // (a row is kept by its series' key: its value and colour follow the reading)
+      let now = fn() -> ChartItem { held.get() }
+      let icon_of = fn() -> Option[(view::View) -> view::View] {
+        match series_of(config(), if name_key == "" { now().key } else { name_key }) {
+          Some(sr) => sr.icon
+          None => None
+        }
+      }
+      let icon_gen = signals::ref_new(0)
+      let icon_entries = fn() -> Array[Int] {
+        match icon_of() {
+          Some(_) => {
+            icon_gen.v = icon_gen.v + 1
+            [icon_gen.v]
+          }
+          None => []
+        }
+      }
+      row
+      .row(true)
+      .wraps(fn() -> Option[Double] { Some(s().item_gap) })
+      .fills_across(true)
+      .gap(fn() -> Double { s().item_gap })
+      .lines_up(fn() -> Option[view::Along] { if indicator == Dot { Some(view::Along::Middle) } else { None } })
+      row.each(icon_entries, fn(e : Int) -> String { "\{e}" }, fn(at : view::View, _held_icon : signals::Signal[Int]) -> Unit {
+        // (`[&>svg]:h-2.5 [&>svg]:w-2.5 [&>svg]:text-muted-foreground`)
+        at.shrink(0.0).lined_up(Some(view::Along::Middle))
+        lucide::provide_size(at, fn() -> Double { s().icon_tooltip })
+        lucide::provide_ink(at, fn() -> Int64 { t().palette.muted_foreground })
+        match signals::untracked(icon_of) {
+          Some(draw) => {
+            draw(at)
+            ()
+          }
+          None => ()
+        }
+      })
+      row.show(fn() -> Bool { icon_of() is None && !hide_indicator }, fn(mark : view::View) -> Unit {
+        let ind = fn() -> Int64 { indicator_ink(t(), config(), now(), color) }
+        mark.shrink(0.0).radius(fn() -> Double { s().indicator_radius })
+        match indicator {
+          Dot => {
+            mark.width(fn() -> Option[Double] { Some(s().dot) }).height(fn() -> Option[Double] { Some(s().dot) }).ground(ind)
+            ()
+          }
+          Line => {
+            mark.width(fn() -> Option[Double] { Some(s().line_w) }).ground(ind)
+            ()
+          }
+          Dashed => {
+            mark
+            .width(fn() -> Option[Double] { Some(s().dashed_w) })
+            .margin(fn() -> (Double, Double, Double, Double) {
+              let m = if nest() { s().dashed_my } else { 0.0 }
+              (0.0, m, 0.0, m)
+            })
+            .shapes(fn() -> Array[paint::Shape] {
+              let sw = s().dashed_w
+              let h = match mark.laid_size_told() {
+                Some((_, lh)) if lh > 0.0 => lh
+                _ => s().text.size
+              }
+              let x = sw * 0.5
+              let segs = headless_core::dashes([(x, 0.0), (x, h)], [sw * 2.0, sw * 1.5])
+              let out : Array[paint::Shape] = []
+              let ink = ind()
+              for seg in segs {
+                let pts : Array[Double] = []
+                for pt in seg {
+                  pts.push(pt.0)
+                  pts.push(pt.1)
+                }
+                if pts.length() >= 4 {
+                  out.push(paint::shape_of([(pts, false)], stroke=ink, width=sw))
+                }
+              }
+              out
+            })
+            ()
+          }
+        }
+      }, at_once=true)
+      row.box(fn(body : view::View) -> Unit {
+        body
+        .row(true)
+        .grow(1.0)
+        .lies_along(view::Lies::Between)
+        .lines_up(fn() -> Option[view::Along] { Some(if nest() { view::Along::End } else { view::Along::Middle }) })
+        body.box(fn(names : view::View) -> Unit {
+          names.gap(fn() -> Double { s().row_gap })
+          names.show(fn() -> Bool { nest() }, fn(l : view::View) -> Unit { label_words(l) }, at_once=true)
+          let name = fn() -> String { chart_item_name(config(), now(), name_key=name_key) }
+          names.box(fn(w : view::View) -> Unit {
+            // (`leading-none`: a line as tall as the type)
+            w.words(name, look={ ..shadcn_parts::text_look(step), line: step.size }).ink(fn() -> Int64 { t().palette.muted_foreground })
+            ()
+          })
+          ()
+        })
+        // (`item.value != null`)
+        body.show(fn() -> Bool { now().value is Some(_) }, fn(vw : view::View) -> Unit {
+          vw.shrink(0.0)
+          let shown = fn() -> String {
+            match now().value {
+              Some(v) => locale_number(v)
+              None => ""
+            }
+          }
+          // (`font-mono font-medium text-foreground tabular-nums`)
+          vw.words_runs(fn() -> Array[text::Run] { [{ ..text::plain(shown()), mono: true }] }, look={
+            ..shadcn_parts::text_look(step, weight=medium, tabular=true),
+            line: step.size,
+          }).ink(fn() -> Int64 { t().palette.foreground })
+          ()
+        }, at_once=true)
+      })
+    })
+    ()
+  })
+}
+
+/// `<ChartTooltipContent label="Page Views" payload={[chart_item("desktop", value=186.0)]} config={config} />`:
+/// shadcn's `<ChartTooltipContent />` given the reading Recharts hands it (`label`, `payload`).
+pub fn ChartTooltipContent(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  into payload~ : view::Live[Array[ChartItem]] = .Is([]),
+  payload_by? : () -> Array[ChartItem],
+  into config~ : view::Live[Array[ChartSeries]] = .Is([]),
+  config_by? : () -> Array[ChartSeries],
+  indicator~ : ChartIndicator = .Dot,
+  hide_label~ : Bool = false,
+  hide_indicator~ : Bool = false,
+  name_key~ : String = "",
+  label_key~ : String = "",
+  label_formatter? : (String) -> String,
+  color? : ChartColor,
+  width? : Double,
+  loc~ : String = "",
+) -> view::View {
+  chart_tooltip_content_node(
+    parent,
+    shadcn_parts::live_getter(label, label_by),
+    shadcn_parts::live_getter(payload, payload_by),
+    config=shadcn_parts::live_getter(config, config_by),
+    indicator=indicator,
+    hide_label=hide_label,
+    hide_indicator=hide_indicator,
+    name_key=name_key,
+    label_key=label_key,
+    label_formatter?=label_formatter,
+    color?=color,
+    width?=width,
+    loc=loc,
+  )
+}
+
+/// A chart's legend as `ChartLegendContent` draws it in `parent`: a row of `items`, in the middle, `gap-4`, `pt-3` over
+/// it (`pb-3` under it where it stands over the chart, `vertical_align=.Top`), each its config's icon
+/// (`hide_icon`: none drawn, the swatch instead) or a swatch in its colour (`h-2 w-2 rounded-[2px]`), and its config's
+/// label keyed `name_key` (else its key; no label: no words). Nothing is drawn for no items.
+pub fn chart_legend_content_node(
+  parent : view::View,
+  items : () -> Array[ChartItem],
+  config~ : () -> Array[ChartSeries] = fn() -> Array[ChartSeries] { [] },
+  hide_icon~ : Bool = false,
+  vertical_align~ : ChartVerticalAlign = .Bottom,
+  name_key~ : String = "",
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(holder : view::View) -> Unit {
+    let cfg = effective_config(holder, config)
+    holder.show(fn() -> Bool { items().length() > 0 }, fn(legend : view::View) -> Unit {
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(legend) }
+      let s = fn() -> shadcn_tokens::ChartScale { t().scale.data.chart }
+      let step = shadcn_tokens::tokens_now(legend).scale.data.chart.text
+      legend
+      .row(true)
+      .lines_up(Some(view::Along::Middle))
+      .lies_along(view::Lies::Middle)
+      .gap(fn() -> Double { s().legend_gap })
+      .padding(fn() -> (Double, Double, Double, Double) {
+        let p = s().legend_pad
+        if vertical_align == Top { (0.0, 0.0, 0.0, p) } else { (0.0, p, 0.0, 0.0) }
+      })
+      legend.each(items, fn(it : ChartItem) -> String { it.key }, fn(entry : view::View, held : signals::Signal[ChartItem]) -> Unit {
+        let item = held.untracked()
+        let now = fn() -> ChartItem { held.get() }
+        let key = if name_key == "" { item.key } else { name_key }
+        let icon_of = fn() -> Option[(view::View) -> view::View] {
+          match series_of(cfg(), if name_key == "" { now().key } else { name_key }) {
+            Some(sr) if !hide_icon => sr.icon
+            _ => None
+          }
+        }
+        let icon_gen = signals::ref_new(0)
+        let icon_entries = fn() -> Array[Int] {
+          match icon_of() {
+            Some(_) => {
+              icon_gen.v = icon_gen.v + 1
+              [icon_gen.v]
+            }
+            None => []
+          }
+        }
+        entry.row(true).lines_up(Some(view::Along::Middle)).gap(fn() -> Double { s().legend_item_gap })
+        entry.each(icon_entries, fn(e : Int) -> String { "\{e}" }, fn(at : view::View, _held_icon : signals::Signal[Int]) -> Unit {
+          // (`[&>svg]:h-3 [&>svg]:w-3 [&>svg]:text-muted-foreground`)
+          at.shrink(0.0)
+          lucide::provide_size(at, fn() -> Double { s().legend_icon })
+          lucide::provide_ink(at, fn() -> Int64 { t().palette.muted_foreground })
+          match signals::untracked(icon_of) {
+            Some(draw) => {
+              draw(at)
+              ()
+            }
+            None => ()
+          }
+        })
+        entry.show(fn() -> Bool { icon_of() is None }, fn(swatch : view::View) -> Unit {
+          swatch
+          .shrink(0.0)
+          .width(fn() -> Option[Double] { Some(s().legend_swatch) })
+          .height(fn() -> Option[Double] { Some(s().legend_swatch) })
+          .radius(fn() -> Double { s().indicator_radius })
+          .ground(fn() -> Int64 { indicator_ink(t(), cfg(), now(), None) })
+          ()
+        }, at_once=true)
+        let name = fn() -> String {
+          match label_of(cfg(), key) {
+            Some(l) => l
+            None => ""
+          }
+        }
+        entry.show(fn() -> Bool { name() != "" }, fn(w : view::View) -> Unit {
+          w.words(name, look=shadcn_parts::text_look(step)).ink(fn() -> Int64 { t().palette.foreground })
+          ()
+        }, at_once=true)
+        ()
+      })
+      ()
+    }, at_once=true)
+    ()
+  })
+}
+
+/// `<ChartLegendContent payload={[chart_item("desktop"), chart_item("mobile")]} config={config} />`: shadcn's
+/// `<ChartLegendContent />` given the series Recharts hands it (`payload`).
+pub fn ChartLegendContent(
+  parent : view::View,
+  into payload~ : view::Live[Array[ChartItem]] = .Is([]),
+  payload_by? : () -> Array[ChartItem],
+  into config~ : view::Live[Array[ChartSeries]] = .Is([]),
+  config_by? : () -> Array[ChartSeries],
+  hide_icon~ : Bool = false,
+  vertical_align~ : ChartVerticalAlign = .Bottom,
+  name_key~ : String = "",
+  loc~ : String = "",
+) -> view::View {
+  chart_legend_content_node(
+    parent,
+    shadcn_parts::live_getter(payload, payload_by),
+    config=shadcn_parts::live_getter(config, config_by),
+    hide_icon=hide_icon,
+    vertical_align=vertical_align,
+    name_key=name_key,
+    loc=loc,
+  )
+}

@@ -1,5 +1,5 @@
-// The data components' parity cases (Carousel, Calendar): see scripts/shadcn_cases.mjs for what a case says. Their
-// Invar twins are in packages/shadcn_twins/src/parity_data.pion.
+// The data components' parity cases (Carousel, Calendar, Chart): see scripts/shadcn_cases.mjs for what a case says.
+// Their Invar twins are in packages/shadcn_twins/src/parity_data.pion.
 
 const nth = (example, slot, n) => ({ example, sel: `[data-slot=${slot}]`, nth: n });
 
@@ -57,11 +57,40 @@ const calendarCases = [
   },
 ];
 
+const chartCases = [
+  {
+    id: 'bar',
+    cell: [460, 260],
+    inViewport: true,
+    find: nth('Bar Chart', 'chart', 0),
+    steps: [{ wait: 1800 }],
+  },
+  {
+    id: 'bar-hover',
+    cell: [460, 260],
+    inViewport: true,
+    find: nth('Bar Chart', 'chart', 0),
+    steps: [
+      { wait: 1800 },
+      { hover: { example: 'Bar Chart', sel: '.recharts-bar-rectangle path', nth: 1 } },
+      { wait: 400 },
+    ],
+  },
+  {
+    id: 'bar-card',
+    cell: [460, 400],
+    inViewport: true,
+    find: nth('Bar Chart', 'card', 0),
+    steps: [{ wait: 1800 }],
+  },
+];
+
 export const CASES = {
   carousel: { example: 'carousel-example', cases: carouselCases },
   calendar: { example: 'calendar-example', clock: CALENDAR_CLOCK, timezone: 'UTC', cases: calendarCases },
+  chart: { example: 'chart-example', cases: chartCases },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its
 // docs/parity/<wave>.md take them in.
-export const WAVES = {"data": ["carousel", "calendar"]};
+export const WAVES = {"data": ["carousel", "calendar", "chart"]};
