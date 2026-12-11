@@ -211,6 +211,17 @@ const questionnaireCases = [
   { id: 'disabled', cell: [560, 400], find: qn('Disabled') },
 ];
 
+const formCases = [
+  { id: 'basic', cell: [400, 96], find: field('Input Fields', 0) },
+  { id: 'description', cell: [400, 128], find: field('Input Fields', 1) },
+  { id: 'invalid', cell: [400, 128], find: field('Input Fields', 6) },
+  { id: 'disabled', cell: [400, 128], find: field('Input Fields', 7) },
+  {
+    id: 'focus', cell: [400, 96], find: field('Input Fields', 0),
+    steps: [{ focus: { example: 'Input Fields', sel: 'input[data-slot=input]', nth: 0 } }, { eval: "document.documentElement.style.caretColor = 'transparent'" }],
+  },
+];
+
 export const CASES = {
   input: { example: 'input-example', docs: { order: ['input-demo', 'input-disabled'], skip: [] }, cases: inputCases },
   select: { example: 'select-example', docs: { order: ['select-demo'], skip: [] }, cases: selectCases },
@@ -221,6 +232,7 @@ export const CASES = {
   'radio-group': { example: 'radio-group-example', docs: { order: ['radio-group-demo'], skip: [] }, cases: radioCases },
   slider: { example: 'slider-example', docs: { order: ['slider-demo'], skip: [] }, cases: sliderCases },
   field: { example: 'field-example', docs: { order: ['field-demo'], skip: [] }, cases: fieldCases },
+  form: { example: 'field-example', cases: formCases },
   'input-group': { example: 'input-group-example', docs: { order: ['input-group-demo'], skip: [] }, cases: inputGroupCases },
   'input-otp': { example: 'input-otp-example', docs: { order: ['input-otp-demo'], skip: [] }, cases: otpCases },
   'native-select': { example: 'native-select-example', docs: { order: ['native-select-demo'], skip: [] }, cases: nativeCases },
@@ -229,4 +241,4 @@ export const CASES = {
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its
 // docs/parity/<wave>.md take them in.
-export const WAVES = {"w0": ["input", "select"], "forms": ["label", "textarea", "checkbox", "switch", "radio-group", "slider", "field", "input-group", "input-otp", "native-select", "questionnaire"]};
+export const WAVES = {"w0": ["input", "select"], "forms": ["label", "textarea", "checkbox", "switch", "radio-group", "slider", "field", "form", "input-group", "input-otp", "native-select", "questionnaire"]};

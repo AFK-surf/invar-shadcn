@@ -27,14 +27,80 @@ pub fn textarea_node(
   // In an input group, edgeless (`InputGroupTextarea`): the group draws the edge, ground and ring round it.
   let group = input_group_of(parent)
   let bare = group is Some(_)
-  let off = fn() -> Bool { disabled() || headless::form_disabled_inherited(parent) }
-  let tf = headless::TextField::new(label, description=description, invalid=invalid, disabled=off)
+  let fc = form_control_of(parent)
+  let off = fn() -> Bool {
+    disabled() || headless::form_disabled_inherited(parent) || (match fc {
+      Some(c) => (c.disabled)()
+      None => false
+    })
+  }
+  let eff_invalid = fn() -> Bool {
+    invalid() || (match fc {
+      Some(c) => (c.invalid)()
+      None => false
+    })
+  }
+  let invalid = eff_invalid
+  let eff_description = fn() -> String {
+    let d = description()
+    if d != "" {
+      d
+    } else {
+      match fc {
+        Some(c) => (c.described_by)()
+        None => ""
+      }
+    }
+  }
+  let eff_label = fn() -> String {
+    let n = label()
+    if n != "" {
+      n
+    } else {
+      match fc {
+        Some(c) => (c.label)()
+        None => ""
+      }
+    }
+  }
+  let label = eff_label
+  let tf = headless::TextField::new(label, description=eff_description, invalid=invalid, disabled=off)
+  let eff_on_value_change = match fc {
+    Some(c) =>
+    fn(s : String) -> Unit {
+      (c.on_change)(s)
+      let actual = signals::untracked(c.value)
+      if field.text() != actual {
+        field.set(actual)
+      }
+      on_value_change(actual)
+    }
+    None => on_value_change
+  }
   parent.box(loc=loc, fn(frame : view::View) -> Unit {
     bind_control(frame, id, fn() -> Unit { tf.focus() }, off)
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(frame) }
     let s = fn() -> shadcn_tokens::TextareaScale { t().scale.forms.textarea }
     let border = fn() -> Double { if bare { 0.0 } else { t().scale.border } }
     let focused = fn() -> Bool { tf.focused() }
+    match fc {
+      Some(c) => {
+        (c.register_focus)(frame, fn() -> Bool { tf.focus() })
+        frame.reacts(c.value, fn(v : String) -> Unit {
+          if field.text() != v {
+            field.set(v)
+          }
+        })
+        let was_focused = signals::ref_new(false)
+        frame.reacts(focused, fn(now : Bool) -> Unit {
+          if was_focused.v && !now {
+            (c.on_blur)()
+          }
+          was_focused.v = now
+        })
+      }
+      None => ()
+    }
     // (`w-full`: as wide as what holds it; along a row it takes the room there, down a column it keeps its own height)
     frame
     .fills_across(true)
@@ -95,7 +161,7 @@ pub fn textarea_node(
       label=signals::untracked(label),
       size_by=fn() -> Double { step().size },
       line_by=fn() -> Double { step().line },
-      edited=on_value_change,
+      edited=eff_on_value_change,
       colors_by=fn() -> (Int64, Int64, Int64) {
         let p = t().palette
         (p.foreground, p.muted_foreground, p.foreground)
@@ -105,6 +171,17 @@ pub fn textarea_node(
     .fills_across(true)
     .presses(fn() -> Bool { !off() })
     .focusable(fn() -> Bool { !off() }, keys=0)
+    match fc {
+      Some(c) => {
+        typed.says(fn() -> Option[view::Said] {
+          let l = label()
+          let lbl = if l != "" { l } else { placeholder() }
+          Some(view::said(view::Role::TextField, label=lbl, description=(c.described_by)(), value=field.composed_said(), actions=[view::Action::SetText("")]))
+        })
+        ()
+      }
+      None => ()
+    }
     tf.control_node(typed)
   })
 }
@@ -128,7 +205,17 @@ pub fn Textarea(
 ) -> view::View {
   let f = match field {
     Some(given) => given
-    None => ui::Field::new(text=default_value)
+    None => {
+      let init = if default_value != "" {
+        default_value
+      } else {
+        match form_control_of(parent) {
+          Some(c) => signals::untracked(c.value)
+          None => ""
+        }
+      }
+      ui::Field::new(text=init)
+    }
   }
   let ph = shadcn_parts::live_getter(placeholder, placeholder_by)
   let named = shadcn_parts::live_getter(label, label_by)

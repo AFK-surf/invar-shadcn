@@ -1,4 +1,4 @@
-# Forms parity: Label, Textarea, Checkbox, Switch, RadioGroup, Slider, Field, InputGroup, InputOTP, NativeSelect, Questionnaire
+# Forms parity: Label, Textarea, Checkbox, Switch, RadioGroup, Slider, Field, Form, InputGroup, InputOTP, NativeSelect, Questionnaire
 
 Every case below is the same control in the same state drawn twice: by ui.shadcn.com in Chrome and by Invar's native
 renderer, both at 3x, both set in Geist, compared pixel for pixel. Every difference left is listed with its measured
@@ -23,7 +23,7 @@ them, are set by script and marked `forced`: a textarea's value (`filled`), a ch
 (Radix keeps its indicator then), a switch told `aria-invalid` (none in its example), and the one-time code input's
 fake caret held still (its blink would put it in the picture or not by chance).
 
-174 cells: Label 4, Textarea 7, Checkbox 10, Switch 10, RadioGroup 6, Slider 6, Field 7, InputGroup 18, InputOTP 7,
+184 cells: Label 4, Textarea 7, Checkbox 10, Switch 10, RadioGroup 6, Slider 6, Field 7, Form 5, InputGroup 18, InputOTP 7,
 NativeSelect 6, Questionnaire 6, each light and dark.
 
 ## Results
@@ -37,6 +37,7 @@ NativeSelect 6, Questionnaire 6, each light and dark.
 | radio-group | 12 | 6.1 | 3 | `with-descriptions` dark 10 995 px |
 | slider | 12 | 0.1 | 0 | none |
 | field | 14 | 5.8 | 12 | `invalid` light 1 359 px |
+| form | 10 | 4.2 | 10 | `invalid` light 1 365 px |
 | input-group | 36 | 2.3 | 24 | `textarea-block-end` dark 1 215 px |
 | input-otp | 14 | 5.6 | 7 | `focus` dark 642 px |
 | native-select | 12 | 6.2 | 12 | `invalid` light 1 367 px |
