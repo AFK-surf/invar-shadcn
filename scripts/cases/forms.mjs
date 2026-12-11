@@ -235,7 +235,14 @@ export const CASES = {
     },
     cases: inputCases,
   },
-  select: { example: 'select-example', docs: { order: ['select-demo'], skip: [] }, cases: selectCases },
+  select: {
+    example: 'select-example',
+    docs: {
+      order: ['select-demo', 'select-align-item', 'select-groups', 'select-scrollable', 'select-disabled', 'select-invalid', 'select-rtl'],
+      skip: ['select-rtl'],
+    },
+    cases: selectCases,
+  },
   label: { example: 'label-example', docs: { order: ['label-demo', 'field-demo', 'label-rtl'], skip: ['label-rtl'] }, cases: labelCases },
   textarea: {
     example: 'textarea-example',
@@ -274,7 +281,18 @@ export const CASES = {
     },
     cases: sliderCases,
   },
-  field: { example: 'field-example', docs: { order: ['field-demo'], skip: [] }, cases: fieldCases },
+  field: {
+    example: 'field-example',
+    docs: {
+      order: [
+        'field-demo', 'field-input', 'field-textarea', 'field-select', 'field-slider',
+        'field-fieldset', 'field-checkbox', 'field-radio', 'field-switch',
+        'field-choice-card', 'field-group', 'field-rtl', 'field-responsive',
+      ],
+      skip: ['field-rtl'],
+    },
+    cases: fieldCases,
+  },
   form: {
     example: 'field-example',
     docs: {
@@ -303,7 +321,19 @@ export const CASES = {
     },
     cases: formCases,
   },
-  'input-group': { example: 'input-group-example', docs: { order: ['input-group-demo'], skip: [] }, cases: inputGroupCases },
+  'input-group': {
+    example: 'input-group-example',
+    docs: {
+      order: [
+        'input-group-demo', 'input-group-inline-start', 'input-group-inline-end',
+        'input-group-block-start', 'input-group-block-end', 'input-group-icon',
+        'input-group-text', 'input-group-button', 'input-group-kbd', 'input-group-dropdown',
+        'input-group-spinner', 'input-group-textarea', 'input-group-custom', 'input-group-rtl',
+      ],
+      skip: ['input-group-rtl'],
+    },
+    cases: inputGroupCases,
+  },
   'input-otp': {
     example: 'input-otp-example',
     docs: {

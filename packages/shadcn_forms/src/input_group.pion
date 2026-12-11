@@ -114,9 +114,14 @@ fn any_of(info : InputGroupInfo, f : (GroupControl) -> Bool) -> Bool {
   info.controls.any(f)
 }
 
+let input_group_takes : Array[tw::Field] = [tw::Field::Radius, tw::Field::Width, tw::Field::MaxWidth]
+
+let input_group_addon_takes : Array[tw::Field] = [tw::Field::Padding]
+
 /// An input group in `parent`, its control and addons made by `content`.
-pub fn input_group_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+pub fn input_group_node(parent : view::View, content : (view::View) -> Unit, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(g : view::View) -> Unit {
+    let said = shadcn_parts::take_cls(g, "InputGroup", cls, input_group_takes)
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(g) }
     let s = fn() -> shadcn_tokens::InputGroupScale { t().scale.forms.input_group }
     let border = fn() -> Double { t().scale.border }
@@ -145,7 +150,17 @@ pub fn input_group_node(parent : view::View, content : (view::View) -> Unit, loc
     let invalid = fn() -> Bool { any_of(info, fn(c : GroupControl) -> Bool { (c.invalid)() }) }
     let off = fn() -> Bool { any_of(info, fn(c : GroupControl) -> Bool { (c.disabled)() }) }
     let tall = fn() -> Bool { info.tall() }
-    let radius = fn() -> Double { t().r(s().radius) }
+    let radius = fn() -> Double {
+      match said {
+        Some(st) =>
+        match st.radius {
+          Some(tw::Corner::Full) => s().height / 2.0
+          Some(tw::Corner::Radius(r)) => r
+          None => t().r(s().radius)
+        }
+        None => t().r(s().radius)
+      }
+    }
     let edge = fn() -> (Double, Int64) {
       let tk = t()
       let p = tk.palette
@@ -180,6 +195,20 @@ pub fn input_group_node(parent : view::View, content : (view::View) -> Unit, loc
       (b - x, b - y, b, b)
     })
     .group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
+    match said {
+      Some(st) => {
+        match st.width {
+          Some(tw::Len::Pt(w)) => { g.width(Some(w)); () }
+          Some(tw::Len::Share(sh)) => { g.width_share(sh); () }
+          _ => ()
+        }
+        match st.max_width {
+          Some(mw) => { g.max_width(Some(mw)); () }
+          None => ()
+        }
+      }
+      None => ()
+    }
     let corners_of = fn(box : view::View) -> Unit {
       if seated is Some(_) {
         box.corners(fn() -> Option[(Double, Double, Double, Double)] { Some(shadcn_actions::seated_corners(seated, radius())) })
@@ -221,13 +250,14 @@ pub fn input_group_node(parent : view::View, content : (view::View) -> Unit, loc
 
 /// An addon: what `content` makes, in the muted ink (`text-sm font-medium`, 8 apart), where `align` says. A press on it
 /// (not on a button in it) gives the group's control the keys. `icon`: a Lucide icon before what it holds.
-pub fn input_group_addon_node(parent : view::View, content : (view::View) -> Unit, align~ : InputGroupAlign = InlineStart, loc~ : String = "") -> view::View {
+pub fn input_group_addon_node(parent : view::View, content : (view::View) -> Unit, align~ : InputGroupAlign = InlineStart, border~ : Bool = false, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
   let info = match input_group_of(parent) {
     Some(i) => i
     None => no_input_group(parent)
   }
   // Made where it is said, put first or last in the group's box by its order (`order-first` / `order-last`).
   parent.box(loc=loc, fn(a : view::View) -> Unit {
+    let said = shadcn_parts::take_cls(a, "InputGroupAddon", cls, input_group_addon_takes)
     let first = align == InlineStart || align == BlockStart
     a.order(if first { -1 } else { 1 })
     info.addons[align_index(align)].add(a, ())
@@ -247,11 +277,15 @@ pub fn input_group_addon_node(parent : view::View, content : (view::View) -> Uni
     .gap(fn() -> Double { s().addon_gap })
     .padding(fn() -> (Double, Double, Double, Double) {
       let k = s()
-      match align {
+      let base = match align {
         InlineStart => (k.addon_pad_inline, k.addon_pad_y, 0.0, k.addon_pad_y)
         InlineEnd => (0.0, k.addon_pad_y, k.addon_pad_inline, k.addon_pad_y)
         BlockStart => (k.addon_block_x, k.addon_block_y, k.addon_block_x, k.addon_pad_y)
         BlockEnd => (k.addon_block_x, k.addon_pad_y, k.addon_block_x, k.addon_block_y)
+      }
+      match said {
+        Some(st) => st.padding_over(base)
+        None => base
       }
     })
     // Round a button, pulled out toward the edge (`has-[>button]:ml-[-0.3rem]`).
@@ -265,6 +299,20 @@ pub fn input_group_addon_node(parent : view::View, content : (view::View) -> Uni
     })
     if block {
       a.fills_across(true)
+      if border {
+        a.box(fn(line : view::View) -> Unit {
+          let edges = if align == BlockStart {
+            (Some(0.0), None, Some(0.0), Some(0.0))
+          } else {
+            (Some(0.0), Some(0.0), Some(0.0), None)
+          }
+          line
+          .over(true, edges=edges)
+          .height(fn() -> Option[Double] { Some(shadcn_tokens::scale(line).border) })
+          .ground(fn() -> Int64 { shadcn_tokens::palette(line).border })
+          .points(false)
+        })
+      }
     }
     // A press on it (beside what it holds) gives the control the keys: a layer under what it holds, so a button in it
     // takes its own presses and keeps its own press room.
@@ -403,13 +451,13 @@ fn ig_kids(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {
 }
 
 /// `<InputGroup><InputGroupInput placeholder="Search" /><InputGroupAddon><lucide::Search /></InputGroupAddon></InputGroup>`
-pub fn InputGroup(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  input_group_node(parent, ig_kids(children), loc=loc)
+pub fn InputGroup(parent : view::View, cls? : Array[tw::Style], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  input_group_node(parent, ig_kids(children), cls?=cls, loc=loc)
 }
 
 /// `<InputGroupAddon align={.InlineEnd}><lucide::Info /></InputGroupAddon>`
-pub fn InputGroupAddon(parent : view::View, align~ : InputGroupAlign = .InlineStart, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  input_group_addon_node(parent, ig_kids(children), align=align, loc=loc)
+pub fn InputGroupAddon(parent : view::View, align~ : InputGroupAlign = .InlineStart, border~ : Bool = false, cls? : Array[tw::Style], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  input_group_addon_node(parent, ig_kids(children), align=align, border=border, cls?=cls, loc=loc)
 }
 
 /// `<InputGroupText text="https://" />`, or an icon (`<InputGroupText push><lucide::Info /></InputGroupText>`); `push` to the far end.
@@ -471,6 +519,8 @@ pub fn InputGroupInput(
   type_~ : InputType = .Text,
   into disabled~ : view::Live[Bool] = .Is(false),
   disabled_by? : () -> Bool,
+  into read_only~ : view::Live[Bool] = .Is(false),
+  read_only_by? : () -> Bool,
   into invalid~ : view::Live[Bool] = .Is(false),
   invalid_by? : () -> Bool,
   on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
@@ -489,6 +539,8 @@ pub fn InputGroupInput(
     type_=type_,
     disabled=disabled,
     disabled_by?=disabled_by,
+    read_only=read_only,
+    read_only_by?=read_only_by,
     invalid=invalid,
     invalid_by?=invalid_by,
     on_value_change=on_value_change,
@@ -512,6 +564,7 @@ pub fn InputGroupTextarea(
   into invalid~ : view::Live[Bool] = .Is(false),
   invalid_by? : () -> Bool,
   on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  min_height? : Double,
   id? : ControlId,
   loc~ : String = "",
 ) -> view::View {
@@ -528,6 +581,7 @@ pub fn InputGroupTextarea(
     invalid=invalid,
     invalid_by?=invalid_by,
     on_value_change=on_value_change,
+    min_height?=min_height,
     id?=id,
     loc=loc,
   )

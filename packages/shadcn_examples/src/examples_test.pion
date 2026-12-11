@@ -2204,3 +2204,393 @@ test "navigation_previews_r15_regressions" {
   debug_assert((stage_first_x - 144.0).abs() <= 2.0, "scroll-area-horizontal-demo in 638pt stage should centre first image at ~144pt, got \{stage_first_x}")
   t_sa_stage.dispose()
 }
+
+test "forms-c examples: select/field/input-group interactions, validation, menus, narrow 300pt and wide 638pt stage" {
+  let has_words = fn(t : ui::Tester, want : String) -> Bool {
+    for d in t.drawn() {
+      if d.words == want { return true }
+    }
+    false
+  }
+
+  // 1. FieldLabel htmlFor focus on FieldInput, FieldTextarea, FieldSelect, InputGroupInlineStart; FieldSwitch label toggles Switch.
+  for pair in [
+    ("Username", FieldInput),
+    ("Password", FieldInput),
+    ("Feedback", FieldTextarea),
+    ("Department", FieldSelect),
+    ("Input", InputGroupInlineStart),
+  ] {
+    let (label, make) = pair
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        make(p)
+        ()
+      })
+      ()
+    }, w=440.0, h=300.0)
+    t.draw()
+    t.click(view::Role::Text, label=label)
+    t.draw()
+    match t.focused() {
+      Some(f) => debug_assert(f.label == label, "clicking \{label} label should focus \{label}, got \{f.label}")
+      None => debug_assert(false, "clicking \{label} label left focus None")
+    }
+    t.dispose()
+  }
+  let t_sw = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      FieldSwitch(p)
+      ()
+    })
+    ()
+  }, w=400.0, h=120.0)
+  t_sw.draw()
+  debug_assert(t_sw.get(view::Role::Switch, label="Multi-factor authentication").check == Some(view::Check::Off), "FieldSwitch starts off")
+  t_sw.click(view::Role::Text, label="Multi-factor authentication")
+  t_sw.draw()
+  debug_assert(t_sw.get(view::Role::Switch, label="Multi-factor authentication").check == Some(view::Check::On), "clicking FieldSwitch label toggles switch on")
+  t_sw.dispose()
+
+  // 2. FieldResponsive form validation: empty Submit shows error and focuses Name; filled Name clears error.
+  let t_resp = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      FieldResponsive(p)
+      ()
+    })
+    ()
+  }, w=560.0, h=400.0)
+  t_resp.draw()
+  t_resp.click(view::Role::Button, label="Submit")
+  t_resp.draw()
+  debug_assert(has_words(t_resp, "Name is required."), "empty FieldResponsive submit reports Name is required.")
+  match t_resp.focused() {
+    Some(f) => debug_assert(f.label == "Name", "empty FieldResponsive submit focuses Name, got \{f.label}")
+    None => debug_assert(false, "empty FieldResponsive submit left focus None")
+  }
+  t_resp.type_text("Alice")
+  t_resp.click(view::Role::Button, label="Submit")
+  t_resp.draw()
+  debug_assert(!has_words(t_resp, "Name is required."), "filled FieldResponsive clears Name required error")
+  t_resp.dispose()
+
+  // 3. FieldGroupExample inline link has Role::Link and is Tab-focusable.
+  let t_fg = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      stage(p, "field-group", FieldGroupExample)
+      ()
+    })
+    ()
+  }, w=400.0, h=420.0)
+  t_fg.draw()
+  t_fg.frame()
+  t_fg.frame()
+  let manage = t_fg.get(view::Role::Link, label="Manage tasks")
+  let mut reached_manage = false
+  for _i in 0..<8 {
+    t_fg.tab()
+    t_fg.frame()
+    match t_fg.focused() {
+      Some(n) => if n.id == manage.id { reached_manage = true }
+      None => ()
+    }
+  }
+  debug_assert(reached_manage, "Tab should reach 'Manage tasks' Role::Link in FieldGroupExample")
+  t_fg.dispose()
+
+  // 4. Direct-mount ShadcnProvider(560x520) open: SelectGroups, InputGroupDropdown, InputGroupButtonExample Popover.
+  let t_sel = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      SelectGroups(p)
+      ()
+    })
+    ()
+  }, w=560.0, h=520.0)
+  t_sel.click(view::Role::Combobox, label="Fruit")
+  for _i in 0..<30 { t_sel.frame(ms=16.0) }
+  debug_assert(t_sel.all(view::Role::Option).length() == 6, "SelectGroups opens 6 options")
+  t_sel.dispose()
+
+  let t_dd = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      InputGroupDropdown(p)
+      ()
+    })
+    ()
+  }, w=560.0, h=520.0)
+  t_dd.click(view::Role::Button, label="More")
+  for _i in 0..<30 { t_dd.frame(ms=16.0) }
+  debug_assert(t_dd.all(view::Role::Menu).length() > 0, "InputGroupDropdown More opens menu")
+  t_dd.dispose()
+
+  let t_pop = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      InputGroupButtonExample(p)
+      ()
+    })
+    ()
+  }, w=560.0, h=520.0)
+  t_pop.click(view::Role::Button, label="Connection info")
+  for _i in 0..<30 { t_pop.frame(ms=16.0) }
+  debug_assert(has_words(t_pop, "Your connection is not secure."), "InputGroupButtonExample opens connection info popover")
+  t_pop.dispose()
+
+  // 5. Narrow 300pt Stage: all 30 forms-c examples fit without overflowing.
+  for pair in [
+    ("select-demo", SelectDemo),
+    ("select-align-item", SelectAlignItem),
+    ("select-groups", SelectGroups),
+    ("select-scrollable", SelectScrollable),
+    ("select-disabled", SelectDisabled),
+    ("select-invalid", SelectInvalid),
+    ("field-input", FieldInput),
+    ("field-textarea", FieldTextarea),
+    ("field-select", FieldSelect),
+    ("field-slider", FieldSlider),
+    ("field-fieldset", FieldFieldset),
+    ("field-checkbox", FieldCheckbox),
+    ("field-radio", FieldRadio),
+    ("field-switch", FieldSwitch),
+    ("field-choice-card", FieldChoiceCard),
+    ("field-group", FieldGroupExample),
+    ("field-responsive", FieldResponsive),
+    ("input-group-demo", InputGroupDemo),
+    ("input-group-inline-start", InputGroupInlineStart),
+    ("input-group-inline-end", InputGroupInlineEnd),
+    ("input-group-block-start", InputGroupBlockStart),
+    ("input-group-block-end", InputGroupBlockEnd),
+    ("input-group-icon", InputGroupIcon),
+    ("input-group-text", InputGroupTextExample),
+    ("input-group-button", InputGroupButtonExample),
+    ("input-group-kbd", InputGroupKbd),
+    ("input-group-dropdown", InputGroupDropdown),
+    ("input-group-spinner", InputGroupSpinner),
+    ("input-group-textarea", InputGroupTextareaExample),
+    ("input-group-custom", InputGroupCustom),
+  ] {
+    let (name, make) = pair
+    let tn = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        stage(p, name, make)
+        ()
+      })
+      ()
+    }, w=300.0, h=700.0)
+    tn.draw()
+    for d in tn.drawn() {
+      debug_assert(d.x >= -0.5 && d.x + d.w <= 300.5, "\{name} overflows 300pt stage: x=\{d.x} right=\{d.x + d.w}")
+    }
+    tn.dispose()
+  }
+
+  // 6. Wide 638pt Stage: max-w-* forms-c examples fill to max_width and centre horizontally.
+  for spec in [
+    ("select-demo", SelectDemo, 223.0, 192.0),
+    ("select-scrollable", SelectScrollable, 191.0, 256.0),
+    ("field-input", FieldInput, 159.0, 320.0),
+    ("field-fieldset", FieldFieldset, 127.0, 384.0),
+    ("field-responsive", FieldResponsive, 63.0, 512.0),
+    ("input-group-demo", InputGroupDemo, 159.0, 320.0),
+    ("input-group-inline-start", InputGroupInlineStart, 127.0, 384.0),
+    ("input-group-textarea", InputGroupTextareaExample, 95.0, 448.0),
+  ] {
+    let (name, make, want_x, want_w) = spec
+    let tw = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        stage(p, name, make)
+        ()
+      })
+      ()
+    }, w=638.0, h=640.0)
+    tw.draw()
+    let mut min_x = 1.0e9
+    let mut max_r = 0.0
+    for d in tw.drawn() {
+      if d.w > 0.0 && d.h > 0.0 && d.w < 600.0 {
+        if d.x < min_x { min_x = d.x }
+        if d.x + d.w > max_r { max_r = d.x + d.w }
+      }
+    }
+    debug_assert(
+      (min_x - want_x).abs() <= 2.0 && max_r <= want_x + want_w + 2.0,
+      "\{name} on 638pt stage should centre at x~\{want_x} within w=\{want_w}, got min_x=\{min_x} max_r=\{max_r}",
+    )
+    tw.dispose()
+  }
+
+  // 7. select-align-item: toggling Align Item switches SelectContent between ItemAligned and Popper positions.
+  {
+    let ta = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        stage(p, "select-align-item", SelectAlignItem)
+        ()
+      })
+      ()
+    }, w=638.0, h=700.0)
+    ta.draw()
+    let panel_y = fn() -> Double {
+      ta.click(view::Role::Combobox, label="Fruit")
+      for _i in 0..<20 { ta.frame(ms=16.0) }
+      for d in ta.drawn() {
+        if d.ring.0 == 1.0 && d.radius == 10.0 && d.shadow.0 > 0.0 {
+          return d.y
+        }
+      }
+      debug_assert(false, "select-align-item panel missing")
+      0.0
+    }
+    let y_aligned = panel_y()
+    ta.key(ui::key_escape)
+    for _i in 0..<20 { ta.frame(ms=16.0) }
+    ta.click(view::Role::Switch, label="Align Item")
+    ta.draw()
+    debug_assert(ta.get(view::Role::Switch, label="Align Item").check == Some(view::Check::Off), "Align Item switch off")
+    let y_popper = panel_y()
+    debug_assert((y_aligned - y_popper).abs() > 10.0, "ItemAligned vs Popper panel y must differ: aligned=\{y_aligned}, popper=\{y_popper}")
+    ta.dispose()
+  }
+
+  // 8. select-scrollable: default motion stays in 638x700 viewport, scrolls, and selects Chile Standard Time by pointer.
+  {
+    let ts = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        stage(p, "select-scrollable", SelectScrollable)
+        ()
+      })
+      ()
+    }, w=638.0, h=700.0)
+    ts.draw()
+    ts.click(view::Role::Combobox, label="Timezone")
+    for _i in 0..<20 { ts.frame(ms=16.0) }
+    let first = match ts.drawn_by_name("Eastern Standard Time", role=view::Role::Option) {
+      Some(d) => d
+      None => { debug_assert(false, "select-scrollable missing first option"); ts.drawn()[0] }
+    }
+    let mut py = -1.0
+    let mut ph = 0.0
+    for d in ts.drawn() {
+      if d.radius == 10.0 && d.ring.0 == 1.0 && d.shadow.0 > 0.0 {
+        py = d.y
+        ph = d.h
+      }
+    }
+    debug_assert(py >= 0.0 && py + ph <= 700.5, "select-scrollable panel overflows viewport: y=\{py} h=\{ph}")
+    for _i in 0..<12 {
+      ts.wheel(first.x + 10.0, first.y + 10.0, 160.0)
+      ts.frame(ms=16.0)
+    }
+    let last = match ts.drawn_by_name("Chile Standard Time", role=view::Role::Option) {
+      Some(d) => d
+      None => { debug_assert(false, "select-scrollable missing Chile Standard Time"); ts.drawn()[0] }
+    }
+    debug_assert(last.y >= py && last.y + last.h <= py + ph + 1.0, "Chile Standard Time not scrolled into panel: y=\{last.y} panel=\{py}..\{py + ph}")
+    ts.press_at(first.x + 12.0, last.y + last.h / 2.0)
+    ts.release(first.x + 12.0, last.y + last.h / 2.0)
+    for _i in 0..<20 { ts.frame(ms=16.0) }
+    debug_assert(ts.query(view::Role::Option, label="Chile Standard Time") is None, "select-scrollable menu should close after selecting last item")
+    debug_assert(ts.drawn_by_name("Chile Standard Time") is Some(_), "Chile Standard Time should be chosen on trigger")
+    ts.dispose()
+  }
+
+  // 9. input-group-button: Copy writes clipboard and URL field is read_only.
+  {
+    let tb = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        stage(p, "input-group-button", InputGroupButtonExample)
+        ()
+      })
+      ()
+    }, w=638.0, h=700.0)
+    tb.draw()
+    tb.click(view::Role::Button, label="Copy")
+    tb.frame()
+    debug_assert(tb.clipboard() == "https://x.com/shadcn", "Copy clipboard was <\{tb.clipboard()}>")
+    tb.click(view::Role::TextField, label="URL")
+    tb.type_text("changed")
+    tb.frame()
+    let f = tb.get(view::Role::TextField, label="URL")
+    debug_assert(f.value != "changed", "read_only URL input accepted typed text: \{f.value}")
+    for d in tb.drawn() {
+      debug_assert(d.words != "changed", "read_only URL input drew typed text")
+    }
+    tb.dispose()
+  }
+
+  // 10. input-group-spinner: all 4 indicators (3 Spinners + spinning lucide::Loader) rotate over time.
+  {
+    let tsp = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        stage(p, "input-group-spinner", InputGroupSpinner)
+        ()
+      })
+      ()
+    }, w=638.0, h=700.0)
+    tsp.draw()
+    tsp.frame(ms=100.0)
+    tsp.frame(ms=100.0)
+    let mut spinning = 0
+    for d in tsp.drawn() {
+      if d.shapes.length() > 0 && d.turn.abs() > 0.01 {
+        spinning = spinning + 1
+      }
+    }
+    debug_assert(spinning == 4, "input-group-spinner expected 4 spinning icons, got \{spinning}")
+    tsp.dispose()
+  }
+
+  // 11. read_only Input preserves programmatic field.set(...) updates when user later types.
+  {
+    let ext_f = ui::Field::new(text="old")
+    let tr = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        let _ = shadcn::Input(p, field=ext_f, label="URL", read_only=true)
+      })
+      ()
+    }, w=400.0, h=200.0)
+    tr.draw()
+    ext_f.set("new")
+    tr.frame()
+    debug_assert(tr.get(view::Role::TextField, label="URL").value == "new", "external field.set should be visible")
+    tr.tab()
+    tr.type_text("x")
+    tr.frame()
+    debug_assert(ext_f.text() == "new", "read_only field should preserve programmatic update, got \{ext_f.text()}")
+    tr.dispose()
+  }
+
+  // 12. SelectContent ItemAligned centers chosen item over trigger even with SelectLabel above it (<= 2pt).
+  {
+    let ti = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        <ui::Col in={p} pad={160.0}>
+          <shadcn::Select label="Fruit" default_value="banana">
+            <shadcn::SelectTrigger><shadcn::SelectValue /></shadcn::SelectTrigger>
+            <shadcn::SelectContent position={.ItemAligned}>
+              <shadcn::SelectGroup>
+                <shadcn::SelectLabel text="Fruits" />
+                <shadcn::SelectItem value="apple" text="Apple" />
+                <shadcn::SelectItem value="banana" text="Banana" />
+              </shadcn::SelectGroup>
+            </shadcn::SelectContent>
+          </shadcn::Select>
+        </ui::Col>
+        ()
+      })
+      ()
+    }, w=638.0, h=700.0)
+    ti.draw()
+    let tr = match ti.drawn_by_name("Fruit", role=view::Role::Combobox) {
+      Some(d) => d
+      None => { debug_assert(false, "trigger missing"); ti.drawn()[0] }
+    }
+    ti.click(view::Role::Combobox, label="Fruit")
+    for _i in 0..<20 { ti.frame(ms=16.0) }
+    let opt = match ti.drawn_by_name("Banana", role=view::Role::Option) {
+      Some(d) => d
+      None => { debug_assert(false, "option missing"); ti.drawn()[0] }
+    }
+    let delta = (opt.y + opt.h / 2.0) - (tr.y + tr.h / 2.0)
+    debug_assert(delta.abs() <= 2.0, "ItemAligned with SelectLabel off by \{delta}pt")
+    ti.dispose()
+  }
+}

@@ -27,6 +27,7 @@ pub fn input_node(
   placeholder~ : () -> String = fn() -> String { "" },
   type_~ : InputType = Text,
   disabled~ : () -> Bool = fn() -> Bool { false },
+  read_only~ : () -> Bool = fn() -> Bool { false },
   invalid~ : () -> Bool = fn() -> Bool { false },
   description~ : () -> String = fn() -> String { "" },
   on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
@@ -73,17 +74,30 @@ pub fn input_node(
   }
   let label = eff_label
   let tf = headless::TextField::new(label, description=eff_description, invalid=invalid, disabled=disabled)
-  let eff_on_value_change = match fc {
-    Some(c) =>
-    fn(s : String) -> Unit {
-      (c.on_change)(s)
-      let actual = signals::untracked(c.value)
-      if field.text() != actual {
-        field.set(actual)
+  let locked = signals::ref_new(signals::untracked(fn() -> String { field.text() }))
+  let in_edit = signals::ref_new(false)
+  let eff_on_value_change = fn(s : String) -> Unit {
+    if signals::untracked(read_only) {
+      in_edit.v = true
+      if field.text() != locked.v {
+        field.set(locked.v)
       }
-      on_value_change(actual)
+      in_edit.v = false
+      return
     }
-    None => on_value_change
+    locked.v = s
+    match fc {
+      Some(c) => {
+        (c.on_change)(s)
+        let actual = signals::untracked(c.value)
+        if field.text() != actual {
+          field.set(actual)
+        }
+        locked.v = actual
+        on_value_change(actual)
+      }
+      None => on_value_change(s)
+    }
   }
   let eff_on_submit = match fc {
     Some(c) =>
@@ -98,6 +112,12 @@ pub fn input_node(
   parent.box(loc=loc, fn(frame : view::View) -> Unit {
     // A press on its label gives it the keys (`<label htmlFor>`).
     bind_control(frame, id, fn() -> Unit { tf.focus() }, disabled)
+    // Track programmatic `field.set(...)` updates so `read_only` preserves the latest external value.
+    frame.reacts(fn() -> String { field.text() }, fn(v : String) -> Unit {
+      if !in_edit.v {
+        locked.v = v
+      }
+    })
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(frame) }
     let s = fn() -> shadcn_tokens::InputScale { t().scale.forms.input }
     let border = fn() -> Double { t().scale.border }
@@ -332,6 +352,8 @@ pub fn Input(
   type_~ : InputType = .Text,
   into disabled~ : view::Live[Bool] = .Is(false),
   disabled_by? : () -> Bool,
+  into read_only~ : view::Live[Bool] = .Is(false),
+  read_only_by? : () -> Bool,
   into invalid~ : view::Live[Bool] = .Is(false),
   invalid_by? : () -> Bool,
   on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
@@ -366,6 +388,7 @@ pub fn Input(
     placeholder=ph,
     type_=type_,
     disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    read_only=shadcn_parts::live_getter(read_only, read_only_by),
     invalid=shadcn_parts::live_getter(invalid, invalid_by),
     on_value_change=on_value_change,
     on_submit=on_submit,

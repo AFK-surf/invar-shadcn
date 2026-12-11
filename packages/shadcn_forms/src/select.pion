@@ -20,14 +20,24 @@ import "shadcn_actions"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
+
+let select_trigger_takes : Array[tw::Field] = [tw::Field::Width, tw::Field::MaxWidth]
 
 /// shadcn's select trigger `size`.
 #derive(Eq)
 pub enum SelectSize {
   Default
   Sm
+}
+
+/// shadcn's select content `position`.
+#derive(Eq)
+pub enum SelectPosition {
+  Popper
+  ItemAligned
 }
 
 /// Where a select's parts are being made: read for their items once (`Catalog`), the trigger and the content's frame
@@ -44,6 +54,15 @@ struct Entry {
   key : String
   label : () -> String
   off : () -> Bool
+}
+
+/// Structural entries recorded during the Catalog pass so `ItemAligned` places the chosen item's center
+/// directly over the trigger, accounting for group padding, `SelectLabel` headers, and `SelectSeparator`s.
+enum CatRow {
+  RowItem(String)
+  RowLabel
+  RowSep
+  RowGroupPad
 }
 
 fn cat_keys(cat : shadcn_parts::Registry[Entry]) -> Array[String] {
@@ -67,6 +86,7 @@ fn cat_find(cat : shadcn_parts::Registry[Entry], key : String) -> Option[Entry] 
 struct SelectInfo {
   pass : SelectPass
   cat : shadcn_parts::Registry[Entry]
+  rows : shadcn_parts::Registry[CatRow]
   sel : signals::Ref[Option[headless::Selector[String]]]
   trigger : signals::Ref[Option[view::View]]
   invalid : () -> Bool
@@ -78,10 +98,15 @@ fn no_catalog() -> shadcn_parts::Registry[Entry] {
   shadcn_parts::Registry::new()
 }
 
+fn no_rows() -> shadcn_parts::Registry[CatRow] {
+  shadcn_parts::Registry::new()
+}
+
 fn no_select() -> SelectInfo {
   SelectInfo::{
     pass: Catalog,
     cat: no_catalog(),
+    rows: no_rows(),
     sel: signals::ref_new(None),
     trigger: signals::ref_new(None),
     invalid: fn() -> Bool { false },
@@ -127,11 +152,12 @@ pub fn select_node(
 ) -> view::View {
   // The items a select has now, in the order its children hold them: those made in its catalogue and not yet let go.
   let cat : shadcn_parts::Registry[Entry] = shadcn_parts::Registry::new()
+  let rows : shadcn_parts::Registry[CatRow] = shadcn_parts::Registry::new()
   let sel : signals::Ref[Option[headless::Selector[String]]] = signals::ref_new(None)
   let trigger : signals::Ref[Option[view::View]] = signals::ref_new(None)
   let field = field_of(parent)
   let direct_field = field.is_direct(parent)
-  let info = fn(pass : SelectPass) -> SelectInfo { SelectInfo::{ pass, cat, sel, trigger, invalid, direct_field } }
+  let info = fn(pass : SelectPass) -> SelectInfo { SelectInfo::{ pass, cat, rows, sel, trigger, invalid, direct_field } }
   // The catalogue: the items, in a box laid out nowhere that draws nothing, kept as they come and go.
   parent.box(fn(c : view::View) -> Unit {
     select_ctx.provide_is(c, info(Catalog))
@@ -183,13 +209,14 @@ fn selector_of(v : view::View) -> Option[headless::Selector[String]] {
 }
 
 /// The trigger: the value (`SelectValue`, among what `content` makes) and the chevron, in a bordered box `size` high.
-pub fn select_trigger_node(parent : view::View, content : (view::View) -> Unit, size~ : SelectSize = SelectSize::Default, width? : Double, loc~ : String = "") -> Unit {
+pub fn select_trigger_node(parent : view::View, content : (view::View) -> Unit, size~ : SelectSize = SelectSize::Default, width? : Double, cls? : Array[tw::Style], loc~ : String = "") -> Unit {
   let info = select_ctx.untracked(parent)
   if info.pass != Live {
     return
   }
   guard selector_of(parent) is Some(s) else { return }
   let node = s.trigger(parent, fn(v : view::View, sl : headless::Selector[String]) -> Unit {
+    let said = shadcn_parts::take_cls(v, "SelectTrigger", cls, select_trigger_takes)
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
     let sc = fn() -> shadcn_tokens::SelectScale { t().scale.forms.select }
     let border = fn() -> Double { t().scale.border }
@@ -223,18 +250,35 @@ pub fn select_trigger_node(parent : view::View, content : (view::View) -> Unit, 
     let seated = shadcn_actions::seat(parent, v, ring=sring)
     let lead = fn() -> (Double, Double) { shadcn_actions::seated_lead(seated, border()) }
     let field = field_of(parent)
-    let fill_field = info.direct_field && width is None
+    let has_cls_w = match said {
+      Some(st) => st.width is Some(_)
+      None => false
+    }
+    let fill_field = info.direct_field && width is None && !has_cls_w
     v
     .row(true)
     .lines_up(Some(view::Along::Middle))
     .lies_along(view::Lies::Between)
     .shrink(0.0)
     .grow(fn() -> Double { if fill_field && !(field.across)() { 1.0 } else { 0.0 } })
-    .width(view::Live::Is(width))
     .height(fn() -> Option[Double] { Some(height() - lead().1) })
     .padding(fn() -> (Double, Double, Double, Double) { (border() - lead().0 + sc().pad_l, 0.0, border() + sc().pad_r, 0.0) })
     .gap(fn() -> Double { sc().gap })
     .group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
+    match said {
+      Some(st) => {
+        match st.width {
+          Some(tw::Len::Pt(w)) => { v.width(Some(w)); () }
+          Some(tw::Len::Share(sh)) => { v.width_share(sh); () }
+          _ => { v.width(view::Live::Is(width)); () }
+        }
+        match st.max_width {
+          Some(mw) => { v.max_width(Some(mw)); () }
+          None => ()
+        }
+      }
+      None => { v.width(view::Live::Is(width)); () }
+    }
     let corners_of = fn(box : view::View) -> Unit {
       if seated is Some(_) {
         box.corners(fn() -> Option[(Double, Double, Double, Double)] { Some(shadcn_actions::seated_corners(seated, radius())) })
@@ -303,8 +347,13 @@ pub fn select_value_node(parent : view::View, placeholder : () -> String, loc~ :
 }
 
 /// The content: while the select is open (and its 100 ms way out), its items (what `content` makes) floating under the
-/// trigger.
-pub fn select_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> Unit {
+/// trigger (or aligned with the chosen item when `position` is `ItemAligned`).
+pub fn select_content_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  position~ : () -> SelectPosition = fn() -> SelectPosition { SelectPosition::Popper },
+  loc~ : String = "",
+) -> Unit {
   let info = select_ctx.untracked(parent)
   match info.pass {
     Catalog => {
@@ -327,10 +376,42 @@ pub fn select_content_node(parent : view::View, content : (view::View) -> Unit, 
         let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
         let sc = fn() -> shadcn_tokens::SelectScale { t().scale.forms.select }
         let reduced = fn() -> Bool { t().reduced_motion }
+        let aligned = signals::untracked(position) == SelectPosition::ItemAligned
         // Where it goes (beside the trigger), apart from how it is drawn coming and going (the surface inside).
         match info.trigger.v {
           Some(tr) => {
-            place.beside(tr.id(), side=view::Side::Bottom, along=view::Along::Middle, offset=signals::untracked(sc).content_offset, padding=signals::untracked(sc).collision_pad)
+            let sc_now = signals::untracked(sc)
+            let offset = if aligned {
+              let chosen = signals::untracked(fn() -> Array[String] { s.selected_keys() })
+              let target_key = if chosen.length() > 0 { chosen[0] } else { "" }
+              let border_now = shadcn_tokens::tokens_now(place).scale.border
+              let item_h = sc_now.text.line + sc_now.item_pad_y * 2.0
+              let label_h = sc_now.label.line + sc_now.label_pad_y * 2.0
+              let sep_h = border_now + sc_now.separator_my * 2.0
+              let mut y_before = 0.0
+              let ordered = signals::untracked(fn() -> Array[CatRow] { info.rows.in_order() })
+              for r in ordered {
+                match r {
+                  RowGroupPad => y_before = y_before + sc_now.content_pad
+                  RowLabel => y_before = y_before + label_h
+                  RowSep => y_before = y_before + sep_h
+                  RowItem(k) => {
+                    if target_key == "" || k == target_key {
+                      break
+                    }
+                    y_before = y_before + item_h
+                  }
+                }
+              }
+              let tr_h = match signals::untracked(fn() -> Option[(Double, Double)] { tr.laid_size_told() }) {
+                Some((_, h)) => h
+                None => sc_now.height
+              }
+              -(tr_h / 2.0 + y_before + item_h / 2.0)
+            } else {
+              sc_now.content_offset
+            }
+            place.beside(tr.id(), side=view::Side::Bottom, along=view::Along::Middle, offset=offset, padding=sc_now.collision_pad)
             place.min_width(fn() -> Option[Double] {
               let tw = match tr.laid_size_told() {
                 Some((w, _)) => w
@@ -342,10 +423,21 @@ pub fn select_content_node(parent : view::View, content : (view::View) -> Unit, 
           }
           None => ()
         }
+        let max_panel_h = fn() -> Option[Double] {
+          let pad = sc().collision_pad
+          let vh = match layer.laid_size_told() {
+            Some((_, h)) => h
+            None => 0.0
+          }
+          let cap = if vh > 0.0 { shadcn_parts::dmax(120.0, vh - pad * 2.0) } else { 384.0 }
+          Some(shadcn_parts::dmin(384.0, cap))
+        }
         let shadow = signals::untracked(sc).shadow
         place.box(fn(panel : view::View) -> Unit {
           panel
           .fills_across(true)
+          .min_height(Some(0.0))
+          .max_height(max_panel_h)
           .radius(fn() -> Double { t().r(sc().content_radius) })
           .ground(fn() -> Int64 { t().palette.popover })
           .ink(fn() -> Int64 { t().palette.popover_foreground })
@@ -358,16 +450,20 @@ pub fn select_content_node(parent : view::View, content : (view::View) -> Unit, 
           .shadow_outside(true)
           .clips(true)
           .group_alpha(shown)
-          .scale(fn() -> Double { if reduced() { 1.0 } else { sc().zoom + (1.0 - sc().zoom) * shown() } }, about=view::Pivot::At(0.5, 0.0))
+          .scale(fn() -> Double { if reduced() || !entering() { 1.0 } else { sc().zoom + (1.0 - sc().zoom) * shown() } }, about=view::Pivot::At(0.5, 0.0))
           .offset(fn() -> (Double, Double) {
             // `slide-in-from-top-2` on the way in only.
             if reduced() || !entering() { (0.0, 0.0) } else { (0.0, -sc().slide * (1.0 - shown())) }
           })
           s.popup(panel, in_node=true, fn(pop : view::View) -> Unit {
-            s.listbox(pop, fn(list : view::View) -> Unit {
-              list.fills_across(true)
-              content(list)
+            pop.fills_across(true).min_height(Some(0.0)).shrink(1.0)
+            ui::scroll_box(pop, fill=false, bar=false, fn(sb : view::View) -> Unit {
+              s.listbox(sb, fn(list : view::View) -> Unit {
+                list.fills_across(true)
+                content(list)
+              })
             })
+            ()
           })
           ()
         })
@@ -380,7 +476,17 @@ pub fn select_content_node(parent : view::View, content : (view::View) -> Unit, 
 pub fn select_group_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> Unit {
   let info = select_ctx.untracked(parent)
   match info.pass {
-    Catalog => content(parent)
+    Catalog => {
+      parent.box(fn(e : view::View) -> Unit {
+        e.points(false)
+        info.rows.add(e, CatRow::RowGroupPad)
+      })
+      content(parent)
+      parent.box(fn(e : view::View) -> Unit {
+        e.points(false)
+        info.rows.add(e, CatRow::RowGroupPad)
+      })
+    }
     Live => ()
     Popup => {
       parent.box(loc=loc, fn(g : view::View) -> Unit {
@@ -398,8 +504,17 @@ pub fn select_group_node(parent : view::View, content : (view::View) -> Unit, lo
 
 /// A group's label (`text-xs text-muted-foreground px-1.5 py-1`).
 pub fn select_label_node(parent : view::View, text : () -> String, loc~ : String = "") -> Unit {
-  if select_ctx.untracked(parent).pass != Popup {
-    return
+  let info = select_ctx.untracked(parent)
+  match info.pass {
+    Catalog => {
+      parent.box(fn(e : view::View) -> Unit {
+        e.points(false)
+        info.rows.add(e, CatRow::RowLabel)
+      })
+      return
+    }
+    Live => return
+    Popup => ()
   }
   parent.box(loc=loc, fn(l : view::View) -> Unit {
     l.padding(fn() -> (Double, Double, Double, Double) {
@@ -418,8 +533,17 @@ pub fn select_label_node(parent : view::View, text : () -> String, loc~ : String
 
 /// A hairline between groups (`-mx-1 my-1 h-px bg-border`).
 pub fn select_separator_node(parent : view::View, loc~ : String = "") -> Unit {
-  if select_ctx.untracked(parent).pass != Popup {
-    return
+  let info = select_ctx.untracked(parent)
+  match info.pass {
+    Catalog => {
+      parent.box(fn(e : view::View) -> Unit {
+        e.points(false)
+        info.rows.add(e, CatRow::RowSep)
+      })
+      return
+    }
+    Live => return
+    Popup => ()
   }
   parent.box(loc=loc, fn(l : view::View) -> Unit {
     l
@@ -443,6 +567,7 @@ pub fn select_item_node(parent : view::View, value : String, text : () -> String
       parent.box(fn(e : view::View) -> Unit {
         e.points(false)
         info.cat.add(e, Entry::{ key: value, label: text, off: disabled })
+        info.rows.add(e, CatRow::RowItem(value))
       })
       return
     }
@@ -529,8 +654,8 @@ pub fn Select(
 }
 
 /// `<SelectTrigger size={.Sm}><SelectValue placeholder="Select a fruit" /></SelectTrigger>`
-pub fn SelectTrigger(parent : view::View, size~ : SelectSize = .Default, width? : Double, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  select_trigger_node(parent, kids(children), size=size, width?=width, loc=loc)
+pub fn SelectTrigger(parent : view::View, size~ : SelectSize = .Default, width? : Double, cls? : Array[tw::Style], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  select_trigger_node(parent, kids(children), size=size, width?=width, cls?=cls, loc=loc)
   parent
 }
 
@@ -541,8 +666,22 @@ pub fn SelectValue(parent : view::View, into placeholder~ : view::Live[String] =
 }
 
 /// `<SelectContent>…</SelectContent>`
-pub fn SelectContent(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  select_content_node(parent, kids(children), loc=loc)
+pub fn SelectContent(
+  parent : view::View,
+  position~ : SelectPosition = .Popper,
+  position_by? : () -> SelectPosition,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  select_content_node(
+    parent,
+    kids(children),
+    position=match position_by {
+      Some(f) => f
+      None => fn() -> SelectPosition { position }
+    },
+    loc=loc,
+  )
   parent
 }
 
