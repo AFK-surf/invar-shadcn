@@ -3,6 +3,7 @@ import "shadcn_actions"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -862,4 +863,36 @@ test "a_dialog_introduces_no_layout_box_or_gap_in_its_parent" {
   }
   debug_assert((cy - 150.0).abs() < 0.5, "dialog must not add a layout box or gap: button cy=\{cy} (expected 150.0)")
   t.dispose()
+}
+
+test "dialog_content_cls_max_width_and_unsupported_fault" {
+  // Positive: cls={[tw::max_w_md]} widens desktop dialog panel to 448pt.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <Dialog default_open>
+        <DialogContent cls={[tw::max_w_md]}>
+          <DialogTitle text="Wide Dialog" />
+        </DialogContent>
+      </Dialog>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  shadcn_parts::run_ms(t, 200.0)
+  let (_, _, w, _) = t.all(view::Role::Dialog)[0].rect
+  debug_assert((w - 448.0).abs() < 1.0, "DialogContent cls={[tw::max_w_md]} width=\{w} (expected 448)")
+  t.dispose()
+
+  // Negative: unsupported cls field raises fault.
+  let tbad = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <Dialog>
+        <DialogContent cls={[tw::bg(tw::amber_50)]}>
+          <DialogTitle text="Bad" />
+        </DialogContent>
+      </Dialog>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=300.0)
+  tbad.frame()
+  let faults = shadcn_parts::take_trigger_faults()
+  debug_assert(faults.length() == 1, "expected 1 unsupported cls fault on DialogContent, got \{faults.length()}")
+  tbad.dispose()
 }

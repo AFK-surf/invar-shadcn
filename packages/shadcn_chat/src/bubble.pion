@@ -242,8 +242,19 @@ fn bubble_content_look(
 /// A bubble's reactions (what `content` makes: emoji, a count, a button): over its `side` (top or foot), `align` (its
 /// start `left-3` or end `right-3`), three quarters out of it; a round chip on the muted ground ringed `ring-3` in the
 /// card's colour, `gap-1 px-1.5 py-0.5` (none round a button).
-pub fn bubble_reactions_node(parent : view::View, content : (view::View) -> Unit, side~ : BubbleSide = BubbleSide::Bottom, align~ : BubbleAlign = BubbleAlign::End, loc~ : String = "") -> view::View {
+pub fn bubble_reactions_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  side~ : BubbleSide = BubbleSide::Bottom,
+  align~ : BubbleAlign = BubbleAlign::End,
+  label~ : () -> String = fn() -> String { "" },
+  loc~ : String = "",
+) -> view::View {
   parent.box(loc=loc, fn(r : view::View) -> Unit {
+    r.says(fn() -> Option[view::Said] {
+      let l = label()
+      if l == "" { None } else { Some(view::said(view::Role::Image, label=l)) }
+    })
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(r) }
     let s = shadcn_tokens::tokens_now(r).scale.chat.bubble
     let buttons = shadcn_parts::holds(r, shadcn_parts::slot_button)
@@ -337,6 +348,14 @@ pub fn BubbleContent(
 }
 
 /// `<BubbleReactions side={.Top} align={.Start}>…</BubbleReactions>`.
-pub fn BubbleReactions(parent : view::View, side~ : BubbleSide = .Bottom, align~ : BubbleAlign = .End, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  bubble_reactions_node(parent, kids(children), side~, align~, loc~)
+pub fn BubbleReactions(
+  parent : view::View,
+  side~ : BubbleSide = .Bottom,
+  align~ : BubbleAlign = .End,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  bubble_reactions_node(parent, kids(children), side~, align~, label=shadcn_parts::live_getter(label, label_by), loc~)
 }

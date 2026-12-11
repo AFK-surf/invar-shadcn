@@ -13,6 +13,7 @@ import "lucide"
 import "shadcn_actions"
 import "shadcn_parts"
 import "shadcn_tokens"
+import "tw"
 import "ui"
 import "view"
 
@@ -98,9 +99,18 @@ pub fn attachment_node(
   state~ : () -> AttachmentState = fn() -> AttachmentState { AttachmentState::Done },
   size~ : AttachmentSize = AttachmentSize::Default,
   vertical~ : Bool = false,
+  cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
   parent.box(loc=loc, fn(a : view::View) -> Unit {
+    let st = shadcn_parts::take_cls(a, "Attachment", cls, [
+      tw::Field::Width,
+      tw::Field::MaxWidth,
+      tw::Field::Grow,
+      tw::Field::Shrink,
+      tw::Field::Basis,
+      tw::Field::Margin,
+    ])
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(a) }
     let m = fn() -> shadcn_tokens::AttachmentSize { attachment_size_of(t().scale.chat.attachment, size) }
     let words = shadcn_parts::holds(a, slot_attachment_content)
@@ -112,15 +122,73 @@ pub fn attachment_node(
     })
     attachment_ctx.provide_is(a, Some(AttachmentInfo::{ state, size, vertical, under: Some(under) }))
     shadcn_parts::provide_text_ink(a, fn() -> Int64 { t().palette.card_foreground })
+    let sh = match st {
+      Some(c) => c.shrink.unwrap_or(0.0)
+      None => 0.0
+    }
+    let has_w = match st {
+      Some(c) => c.width is Some(_)
+      None => false
+    }
     a
     .row(!vertical)
     .lines_up(if vertical { None } else { Some(view::Along::Middle) })
-    .shrink(0.0)
-    .min_width(fn() -> Option[Double] { if vertical { None } else { Some(t().scale.chat.attachment.least) } })
-    .width(fn() -> Option[Double] {
-      let s = t().scale.chat.attachment
-      if !vertical { None } else if words.any() { Some(s.column_words) } else { Some(s.column) }
-    })
+    .shrink(sh)
+    .min_width(fn() -> Option[Double] { if vertical || has_w { None } else { Some(t().scale.chat.attachment.least) } })
+    match st {
+      Some(c) => {
+        match c.width {
+          Some(tw::Len::Pt(w)) => {
+            a.width(Some(w))
+            ()
+          }
+          Some(tw::Len::Share(f)) => {
+            a.width_share(f)
+            ()
+          }
+          None => {
+            a.width(fn() -> Option[Double] {
+              let s = t().scale.chat.attachment
+              if !vertical { None } else if words.any() { Some(s.column_words) } else { Some(s.column) }
+            })
+            ()
+          }
+        }
+        match c.max_width {
+          Some(mx) => {
+            a.max_width(Some(mx))
+            ()
+          }
+          None => ()
+        }
+        match c.grow {
+          Some(gr) => {
+            a.grow(gr)
+            ()
+          }
+          None => ()
+        }
+        match c.basis {
+          Some(bs) => {
+            a.basis(Some(bs))
+            ()
+          }
+          None => ()
+        }
+        if c.margin_left is Some(_) || c.margin_top is Some(_) || c.margin_right is Some(_) || c.margin_bottom is Some(_) {
+          a.margin((c.margin_left.unwrap_or(0.0), c.margin_top.unwrap_or(0.0), c.margin_right.unwrap_or(0.0), c.margin_bottom.unwrap_or(0.0)))
+          ()
+        }
+      }
+      None => {
+        a.width(fn() -> Option[Double] {
+          let s = t().scale.chat.attachment
+          if !vertical { None } else if words.any() { Some(s.column_words) } else { Some(s.column) }
+        })
+        ()
+      }
+    }
+    a
     .gap(fn() -> Double { m().gap })
     .padding(fn() -> (Double, Double, Double, Double) {
       let k = t().scale.border
@@ -258,12 +326,51 @@ pub fn attachment_actions_node(parent : view::View, content : (view::View) -> Un
 }
 
 /// A group of attachments in `parent`, made by `content`: a row `gap-3 py-1` that scrolls across with no bar (`scrollbar-none`), each at its own width.
-pub fn attachment_group_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  ui::scroll_row(parent, fn(row : view::View) -> Unit {
+pub fn attachment_group_node(parent : view::View, content : (view::View) -> Unit, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
+  let v = ui::scroll_row(parent, fn(row : view::View) -> Unit {
     let s = shadcn_tokens::tokens_now(row).scale.chat.attachment
-    row.gap(s.group_gap).padding((0.0, s.group_pad_y, 0.0, s.group_pad_y)).lines_up(Some(view::Along::Start))
+    row.row(true).gap(s.group_gap).padding((0.0, s.group_pad_y, 0.0, s.group_pad_y)).lines_up(Some(view::Along::Start))
     content(row)
-  }, bar=false, loc=loc)
+  }, fill=false, bar=false, loc=loc)
+  let st = shadcn_parts::take_cls(v, "AttachmentGroup", cls, [tw::Field::Width, tw::Field::MaxWidth, tw::Field::Margin])
+  match st {
+    Some(c) => {
+      match c.width {
+        Some(tw::Len::Pt(w)) => {
+          v.width(Some(w))
+          ()
+        }
+        Some(tw::Len::Share(f)) => {
+          v.width_share(f)
+          ()
+        }
+        None =>
+        if c.max_width is Some(_) {
+          v.width_share(1.0)
+          ()
+        } else {
+          v.fills_across(true)
+          ()
+        }
+      }
+      match c.max_width {
+        Some(mx) => {
+          v.max_width(Some(mx))
+          ()
+        }
+        None => ()
+      }
+      if c.margin_left is Some(_) || c.margin_top is Some(_) || c.margin_right is Some(_) || c.margin_bottom is Some(_) {
+        v.margin((c.margin_left.unwrap_or(0.0), c.margin_top.unwrap_or(0.0), c.margin_right.unwrap_or(0.0), c.margin_bottom.unwrap_or(0.0)))
+        ()
+      }
+    }
+    None => {
+      v.fills_across(true)
+      ()
+    }
+  }
+  v
 }
 
 /// An attachment's trigger in `parent`: a button called `label` over the whole card (a link to `href` where one is
@@ -312,13 +419,14 @@ pub fn Attachment(
   state_by? : () -> AttachmentState,
   size~ : AttachmentSize = .Default,
   orientation~ : AttachmentOrientation = .Horizontal,
+  cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
   attachment_node(parent, kids(children), state=match state_by {
     Some(f) => f
     None => fn() -> AttachmentState { state }
-  }, size~, vertical=orientation == AttachmentOrientation::Vertical, loc~)
+  }, size~, vertical=orientation == AttachmentOrientation::Vertical, cls?=cls, loc~)
 }
 
 /// `<AttachmentMedia><lucide::FileText /></AttachmentMedia>`, or a picture as children (`variant={.Image}`).
@@ -377,8 +485,8 @@ pub fn AttachmentAction(
 }
 
 /// `<AttachmentGroup><Attachment>…</Attachment>…</AttachmentGroup>`.
-pub fn AttachmentGroup(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  attachment_group_node(parent, kids(children), loc~)
+pub fn AttachmentGroup(parent : view::View, cls? : Array[tw::Style], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  attachment_group_node(parent, kids(children), cls?=cls, loc~)
 }
 
 /// `<AttachmentTrigger label="Preview report.pdf" on_press=>{ open() }/>`, a link: `<AttachmentTrigger label="Open

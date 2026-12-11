@@ -2732,3 +2732,282 @@ test "carousel_previews_interactive_narrow_and_provider_steady" {
     tp.dispose()
   }
 }
+
+test "chat-a: all 23 previews fit 300pt narrow & 638pt wide stages and direct-mount dialogs/popovers/tooltips/collapsibles work" {
+  let all_chat_a : Array[(String, (view::View) -> view::View)] = [
+    ("attachment-image", AttachmentImage),
+    ("attachment-sizes", AttachmentSizes),
+    ("attachment-group", AttachmentGroupDemo),
+    ("attachment-trigger", AttachmentTriggerDemo),
+    ("bubble-alignment", BubbleAlignmentDemo),
+    ("bubble-group-demo", BubbleGroupDemo),
+    ("bubble-link-button", BubbleLinkButtonDemo),
+    ("bubble-reactions", BubbleReactionsDemo),
+    ("bubble-collapsible", BubbleCollapsible),
+    ("bubble-tooltip", BubbleTooltipDemo),
+    ("bubble-popover", BubblePopoverDemo),
+    ("marker-variants", MarkerVariantsDemo),
+    ("marker-status", MarkerStatusDemo),
+    ("marker-shimmer", MarkerShimmerDemo),
+    ("marker-separator", MarkerSeparatorDemo),
+    ("marker-border", MarkerBorderDemo),
+    ("marker-icon", MarkerIconDemo),
+    ("marker-link-button", MarkerLinkButtonDemo),
+    ("message-avatar", MessageAvatarDemo),
+    ("message-group", MessageGroupDemo),
+    ("message-header-footer", MessageHeaderFooterDemo),
+    ("message-actions", MessageActionsDemo),
+    ("message-attachment", MessageAttachmentDemo),
+  ]
+
+  // 1. All 23 previews fit inside a 300pt narrow stage without overflowing.
+  for pair in all_chat_a {
+    let (name, make) = pair
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+        stage(p, name, make)
+        ()
+      })
+      ()
+    }, w=300.0, h=700.0)
+    t.frame()
+    for d in t.drawn() {
+      // Horizontal scroll rows (`attachment-image`, `attachment-group`) clip overflowing cards inside their scrollport.
+      if name != "attachment-image" && name != "attachment-group" {
+        debug_assert(d.x >= -0.5 && d.x + d.w <= 300.5, "\{name} overflows 300pt stage: x=\{d.x} right=\{d.x + d.w}")
+      }
+    }
+    let pol = if name.starts_with("marker-") { { ..ui::AuditPolicy::default(), first_line: false } } else { ui::AuditPolicy::default() }
+    t.assert_audit_with(pol, label="chat-a narrow \{name}")
+    t.dispose()
+  }
+
+  // 2. All 23 previews render cleanly on 638pt wide stage.
+  for pair in all_chat_a {
+    let (name, make) = pair
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+        stage(p, name, make)
+        ()
+      })
+      ()
+    }, w=638.0, h=700.0)
+    t.frame()
+    if name == "attachment-image" {
+      let mut xs : Array[Double] = []
+      for d in t.drawn() {
+        if d.edge.0 == 1.0 && d.w > 100.0 && d.h > 100.0 {
+          xs.push(d.x)
+        }
+      }
+      debug_assert(xs.length() == 3 && xs[0] < xs[1] && xs[1] < xs[2], "attachment-image lays out 3 cards horizontally, got \{xs.length()}")
+    }
+    t.assert_audit_with(ui::AuditPolicy::default(), label="chat-a wide \{name}")
+    t.dispose()
+  }
+
+  // 3. Direct-mount AttachmentTriggerDemo: clicking card opens Dialog frame-by-frame, Esc closes.
+  let tat = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      AttachmentTriggerDemo(p)
+      ()
+    })
+    ()
+  }, w=560.0, h=520.0)
+  tat.frame()
+  tat.click(view::Role::Button, label="Preview research-summary.pdf")
+  for _i in 0..<25 {
+    tat.frame(ms=16.0)
+  }
+  let mut saw_desc = false
+  for d in tat.drawn() {
+    if d.words.contains("The attachment trigger fills the card") {
+      saw_desc = true
+    }
+  }
+  debug_assert(saw_desc, "AttachmentTriggerDemo dialog opened with description")
+  tat.key(ui::key_escape)
+  for _i in 0..<25 {
+    tat.frame(ms=16.0)
+  }
+  tat.dispose()
+
+  // 4. Direct-mount BubbleCollapsible: Show more expands and flips to Show less, then collapses.
+  let tbc = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      BubbleCollapsible(p)
+      ()
+    })
+    ()
+  }, w=560.0, h=520.0)
+  tbc.frame()
+  tbc.click(view::Role::Button, label="Show more")
+  for _i in 0..<25 {
+    tbc.frame(ms=16.0)
+  }
+  debug_assert(tbc.query(view::Role::Button, label="Show less") is Some(_), "BubbleCollapsible expanded to Show less")
+  tbc.click(view::Role::Button, label="Show less")
+  for _i in 0..<25 {
+    tbc.frame(ms=16.0)
+  }
+  debug_assert(tbc.query(view::Role::Button, label="Show more") is Some(_), "BubbleCollapsible collapsed back to Show more")
+  tbc.dispose()
+
+  // 5. Direct-mount BubblePopoverDemo: clicking info button opens Popover frame-by-frame, Esc closes.
+  let tbp = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      BubblePopoverDemo(p)
+      ()
+    })
+    ()
+  }, w=560.0, h=520.0)
+  tbp.frame()
+  tbp.click(view::Role::Button, label="Show error details")
+  for _i in 0..<25 {
+    tbp.frame(ms=16.0)
+  }
+  let mut saw_err = false
+  for d in tbp.drawn() {
+    if d.words == "Command failed with exit code 1" {
+      saw_err = true
+    }
+  }
+  debug_assert(saw_err, "BubblePopoverDemo opened error details popover")
+  tbp.key(ui::key_escape)
+  for _i in 0..<25 {
+    tbp.frame(ms=16.0)
+  }
+  tbp.dispose()
+
+  // 6. Direct-mount BubbleTooltipDemo: hovering read receipt shows tooltip.
+  let tbt = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      BubbleTooltipDemo(p)
+      ()
+    })
+    ()
+  }, w=560.0, h=520.0)
+  tbt.frame()
+  let (bx, by, bw, bh) = tbt.get(view::Role::Button, label="Read receipt").rect
+  tbt.move_to(bx + bw / 2.0, by + bh / 2.0)
+  for _i in 0..<80 {
+    tbt.frame(ms=16.0)
+  }
+  debug_assert(tbt.all(view::Role::Tooltip).length() >= 1, "BubbleTooltipDemo shows tooltip on hover")
+  tbt.dispose()
+
+  // 7. Interactive toast triggers in BubbleLinkButtonDemo & MarkerLinkButtonDemo.
+  let tbl = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      shadcn::Toaster(p)
+      BubbleLinkButtonDemo(p)
+      MarkerLinkButtonDemo(p)
+      ()
+    })
+    ()
+  }, w=560.0, h=640.0)
+  tbl.frame()
+  tbl.click(view::Role::Button, label="I forgot my password")
+  for _i in 0..<25 {
+    tbl.frame(ms=16.0)
+  }
+  tbl.click(view::Role::Button, label="Revert this change")
+  for _i in 0..<25 {
+    tbl.frame(ms=16.0)
+  }
+  let mut saw_toast = false
+  for d in tbl.drawn() {
+    if d.words == "You clicked the revert button" {
+      saw_toast = true
+    }
+  }
+  debug_assert(saw_toast, "MarkerLinkButtonDemo triggers revert toast")
+  tbl.dispose()
+
+  // 8. AttachmentImage links point to each image URL, emit via pointer & keyboard, and Remove button stays separate.
+  let tai = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      stage(p, "attachment-image", AttachmentImage)
+      ()
+    })
+    ()
+  }, w=638.0, h=700.0)
+  tai.frame()
+  let l1 = tai.get(view::Role::Link, label="Open workspace.png")
+  let l2 = tai.get(view::Role::Link, label="Open desk-reference.jpg")
+  let l3 = tai.get(view::Role::Link, label="Open office-reference.jpg")
+  debug_assert(l1.description.contains("header-1.png"), "workspace href=\{l1.description}")
+  debug_assert(l2.description.contains("header-2.png"), "desk href=\{l2.description}")
+  debug_assert(l3.description.contains("header-3.png"), "office href=\{l3.description}")
+  tai.click(view::Role::Button, label="Remove workspace.png")
+  tai.frame()
+  debug_assert(tai.opened().length() == 0, "Remove button must not open image link")
+  tai.click(view::Role::Link, label="Open workspace.png")
+  tai.frame()
+  debug_assert(tai.opened().join(",").contains("header-1.png"), "click opens header-1.png")
+  // Keyboard activation via Tab + Enter reaches desk-reference.jpg link and opens header-2.png.
+  let mut saw_h2 = false
+  for _i in 0..<8 {
+    tai.tab()
+    tai.frame()
+    match tai.focused() {
+      Some(f) => if f.label == "Open desk-reference.jpg" {
+        tai.key(ui::key_enter)
+        tai.frame()
+        saw_h2 = tai.opened().join(",").contains("header-2.png")
+      }
+      None => ()
+    }
+  }
+  debug_assert(saw_h2, "keyboard Enter opens header-2.png")
+  tai.dispose()
+
+  // 9. MarkerShimmerDemo exposes 2 Role::Status nodes.
+  let tms = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      stage(p, "marker-shimmer", MarkerShimmerDemo)
+      ()
+    })
+    ()
+  }, w=638.0, h=700.0)
+  tms.frame()
+  debug_assert(tms.all(view::Role::Status).length() == 2, "marker-shimmer Status nodes=\{tms.all(view::Role::Status).length()}")
+  tms.dispose()
+
+  // 10. BubbleReactionsDemo exposes all 3 Role::Image accessible names.
+  let tbr = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      stage(p, "bubble-reactions", BubbleReactionsDemo)
+      ()
+    })
+    ()
+  }, w=638.0, h=700.0)
+  tbr.frame()
+  for lbl in ["Reactions: thumbs up, surprised", "Reactions: eyes, rocket, and 2 more", "Reactions: party popper, clapping hands"] {
+    debug_assert(tbr.query(view::Role::Image, label=lbl) is Some(_), "missing Role::Image \{lbl}")
+  }
+  tbr.dispose()
+
+  // 11. AttachmentTriggerDemo opens 448pt desktop Dialog at 800x700 and actions do not open Dialog.
+  let tad = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      stage(p, "attachment-trigger", AttachmentTriggerDemo)
+      ()
+    })
+    ()
+  }, w=800.0, h=700.0)
+  tad.frame()
+  for lbl in ["Copy link", "Remove research-summary.pdf"] {
+    tad.click(view::Role::Button, label=lbl)
+    for _i in 0..<25 { tad.frame(ms=16.0) }
+    debug_assert(tad.all(view::Role::Dialog).length() == 0, "action opened dialog: \{lbl}")
+  }
+  tad.click(view::Role::Button, label="Preview research-summary.pdf")
+  for _i in 0..<30 { tad.frame(ms=16.0) }
+  let (_, _, dw, _) = tad.all(view::Role::Dialog)[0].rect
+  debug_assert((dw - 448.0).abs() < 1.0, "desktop dialog width=\{dw} (expected 448)")
+  tad.key(ui::key_escape)
+  for _i in 0..<25 { tad.frame(ms=16.0) }
+  debug_assert(tad.all(view::Role::Dialog).length() == 0, "Esc closes attachment-trigger dialog")
+  tad.dispose()
+}

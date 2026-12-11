@@ -98,3 +98,72 @@ test "a_small_attachments_description_takes_text_xs_own_line" {
   shadcn_parts::assert_craft(t, "small attachment")
   t.dispose()
 }
+
+test "attachment_and_group_cls_widths_and_unsupported_faults" {
+  // Positive: w_full, w_px, w_pct (0.5 in 400pt -> 200pt), max_width (preserves narrower card & caps wider card), and AttachmentGroup w_full.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col width={400.0} gap={12.0}>
+        <Attachment cls={[tw::w_full]}>
+          <AttachmentMedia><lucide::FileText /></AttachmentMedia>
+          <AttachmentContent><AttachmentTitle text="Full" /></AttachmentContent>
+        </Attachment>
+        <Attachment cls={[tw::w_px(256.0)]}>
+          <AttachmentMedia><lucide::FileText /></AttachmentMedia>
+          <AttachmentContent><AttachmentTitle text="Fixed" /></AttachmentContent>
+        </Attachment>
+        <Attachment cls={[tw::w_pct(0.5)]}>
+          <AttachmentMedia><lucide::FileText /></AttachmentMedia>
+          <AttachmentContent><AttachmentTitle text="Half" /></AttachmentContent>
+        </Attachment>
+        <Attachment orientation={.Vertical}>
+          <AttachmentContent><AttachmentTitle text="PlainNarrow" /></AttachmentContent>
+        </Attachment>
+        <Attachment orientation={.Vertical} cls={[tw::max_w_xs]}>
+          <AttachmentContent><AttachmentTitle text="MaxNarrow" /></AttachmentContent>
+        </Attachment>
+        <Attachment cls={[tw::w_full, tw::max_w_xs]}>
+          <AttachmentMedia><lucide::FileText /></AttachmentMedia>
+          <AttachmentContent><AttachmentTitle text="MaxWide" /></AttachmentContent>
+        </Attachment>
+        <AttachmentGroup cls={[tw::w_full]}>
+          <Attachment cls={[tw::w(64.0)]}>
+            <AttachmentMedia><lucide::FileText /></AttachmentMedia>
+            <AttachmentContent><AttachmentTitle text="InGroup" /></AttachmentContent>
+          </Attachment>
+        </AttachmentGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=640.0)
+  let c_full = card_round(t, said(t, "Full"))
+  let c_fixed = card_round(t, said(t, "Fixed"))
+  let c_half = card_round(t, said(t, "Half"))
+  let c_plain = card_round(t, said(t, "PlainNarrow"))
+  let c_max_narrow = card_round(t, said(t, "MaxNarrow"))
+  let c_max_wide = card_round(t, said(t, "MaxWide"))
+  let c_grp = card_round(t, said(t, "InGroup"))
+  debug_assert((c_full.w - 400.0).abs() < 1.0, "w_full in 400pt: \{c_full.w}")
+  debug_assert((c_fixed.w - 256.0).abs() < 1.0, "w_px(256): \{c_fixed.w}")
+  debug_assert((c_half.w - 200.0).abs() < 1.0, "w_pct(0.5) in 400pt: \{c_half.w}")
+  debug_assert((c_max_narrow.w - c_plain.w).abs() < 0.5, "max_w_xs must preserve narrower card: plain=\{c_plain.w} capped=\{c_max_narrow.w}")
+  debug_assert((c_max_wide.w - 320.0).abs() < 1.0, "w_full + max_w_xs caps to 320pt: \{c_max_wide.w}")
+  debug_assert((c_grp.w - 256.0).abs() < 1.0, "w(64) in AttachmentGroup: \{c_grp.w}")
+  shadcn_parts::assert_craft(t, "attachment cls positive")
+  t.dispose()
+
+  // Negative: unsupported cls fields on Attachment & AttachmentGroup raise faults.
+  let tbad = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <AttachmentGroup cls={[tw::bg(tw::amber_50)]}>
+        <Attachment cls={[tw::bg(tw::amber_50)]}>
+          <AttachmentContent><AttachmentTitle text="Bad" /></AttachmentContent>
+        </Attachment>
+      </AttachmentGroup>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=200.0)
+  tbad.frame()
+  let faults = shadcn_parts::take_trigger_faults()
+  let msg = faults.join(", ")
+  debug_assert(faults.length() == 2, "expected 2 unsupported cls faults, got \{faults.length()}: \{msg}")
+  tbad.dispose()
+}
