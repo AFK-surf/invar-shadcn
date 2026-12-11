@@ -30,6 +30,7 @@ done
 python3 scripts/gen_facade.py --check
 python3 scripts/gen_catalog.py --check
 python3 scripts/gen_catalog.py --self-test
+python3 scripts/audit_previews.py --self-test
 python3 scripts/check_hygiene.py --self-test
 python3 scripts/parity_report.py --self-test
 if [ -n "$COMMITS" ]; then

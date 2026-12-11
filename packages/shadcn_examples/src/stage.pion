@@ -11,19 +11,21 @@ pub enum StageAlign {
   Top
 }
 
-/// A stage: how far in from its edges an example sits (`p-10`: 40; `p-6`: 24) and where across its height.
+/// A stage: how far in from its edges an example sits (`p-10`: 40; `p-6`: 24), where across its height, and any
+/// container max-width the page's `previewClassName` puts around the example.
 pub struct Stage {
   pub pad : Double
   pub align : StageAlign
   pub height : Double
+  pub max_width : Option[Double]
 }
 
 /// The stage most examples have: 40 in, centred.
-pub let default_stage : Stage = Stage::{ pad: 40.0, align: Middle, height: 288.0 }
+pub let default_stage : Stage = Stage::{ pad: 40.0, align: Middle, height: 288.0, max_width: None }
 
 /// The stage example `name` is shown on: its category's word for it (`<category>_stage`), else the default.
 pub fn stage_of(name : String) -> Stage {
-  for f in [surfaces_stage, forms_stage, data_stage] {
+  for f in [surfaces_stage, forms_stage, data_stage, navigation_stage] {
     match f(name) {
       Some(s) => return s
       None => ()
@@ -42,6 +44,19 @@ pub fn stage(parent : view::View, name : String, make : (view::View) -> view::Vi
     } else {
       s.center()
     }
-    make(s)
+    match st.max_width {
+      Some(mw) => {
+        s.box(fn(slot : view::View) -> Unit {
+          slot.width_share(1.0).max_width(Some(mw)).shrink(0.0)
+          make(slot)
+          ()
+        })
+        ()
+      }
+      None => {
+        make(s)
+        ()
+      }
+    }
   })
 }
