@@ -24,11 +24,37 @@ fn data_stage(name : String) -> Option[Stage] {
   if name == "calendar-demo" || name == "calendar-range" {
     return Some(Stage::{ ..default_stage, pad: 24.0, align: Middle, height: Some(360.0) })
   }
+  if name == "calendar-basic"
+  || name == "calendar-caption"
+  || name == "calendar-booked-dates"
+  || name == "calendar-week-numbers" {
+    // `h-96`
+    return Some(Stage::{ ..default_stage, height: Some(384.0) })
+  }
+  if name == "calendar-custom-days" {
+    return Some(Stage::{ ..default_stage, height: Some(460.0) })
+  }
+  if name == "calendar-presets" {
+    // `h-[650px]`
+    return Some(Stage::{ ..default_stage, height: Some(650.0) })
+  }
+  if name == "calendar-time" {
+    // `h-[600px]`
+    return Some(Stage::{ ..default_stage, height: Some(600.0) })
+  }
   if name == "date-picker-demo" {
     return Some(Stage::{ ..default_stage, pad: 24.0, align: Top, height: Some(340.0) })
   }
   if name == "chart-demo" {
     return Some(Stage::{ ..default_stage, pad: 24.0, align: Middle, height: Some(340.0) })
+  }
+  if name == "chart-example"
+  || name == "chart-example-grid"
+  || name == "chart-example-axis"
+  || name == "chart-example-tooltip"
+  || name == "chart-example-legend" {
+    // `h-80`
+    return Some(Stage::{ ..default_stage, height: Some(320.0) })
   }
   if name == "data-table-demo" {
     // `items-start h-auto px-4 md:px-8`
@@ -613,6 +639,732 @@ pub fn ChartDemo(parent : view::View) -> view::View {
       <shadcn::Bar data_key="mobile" radius={4.0} />
     </shadcn::BarChart>
   </shadcn::ChartContainer>
+}
+// @end
+
+// @example calendar-basic
+pub fn CalendarBasic(parent : view::View) -> view::View {
+  let selected = signals::signal(if false { Some(shadcn::cal_date(2026, 6, 12)) } else { None })
+  <shadcn::Calendar
+    in={parent}
+    mode={.Single}
+    today={shadcn::cal_date(2026, 6, 12)}
+    default_month={shadcn::cal_date(2026, 6, 1)}
+    selected={fn() { selected.get() }}
+    on_selected={fn(d) { selected.set(d) }}
+    cls={[tw::rounded_lg, tw::border_1, tw::border_border]} />
+}
+// @end
+
+// @example calendar-caption
+pub fn CalendarCaption(parent : view::View) -> view::View {
+  let selected = signals::signal(if false { Some(shadcn::cal_date(2026, 6, 12)) } else { None })
+  <shadcn::Calendar
+    in={parent}
+    mode={.Single}
+    caption_layout={.Dropdown}
+    today={shadcn::cal_date(2026, 6, 12)}
+    default_month={shadcn::cal_date(2026, 6, 1)}
+    selected={fn() { selected.get() }}
+    on_selected={fn(d) { selected.set(d) }}
+    cls={[tw::rounded_lg, tw::border_1, tw::border_border]} />
+}
+// @end
+
+// @example calendar-presets
+pub fn CalendarPresets(parent : view::View) -> view::View {
+  let date = signals::signal(Some(shadcn::cal_date(shadcn::today_local().year, 2, 12)))
+  let current_month = signals::signal(shadcn::cal_date(shadcn::today_local().year, shadcn::today_local().month, 1))
+  <ui::Col in={parent} max_width={300.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Card size={.Sm}>
+      <shadcn::CardContent>
+        <shadcn::Calendar
+          mode={.Single}
+          selected={fn() { date.get() }}
+          on_selected={fn(d) { date.set(d) }}
+          month={fn() { current_month.get() }}
+          on_month={fn(m) { current_month.set(m) }}
+          fixed_weeks
+          cell_size={38.0}
+          cls={[tw::p(0.0)]}
+        />
+      </shadcn::CardContent>
+      <shadcn::CardFooter>
+        <ui::Row wrap gap={8.0} line_gap={8.0} fills_across>
+          <shadcn::Button
+            variant={.Outline}
+            size={.Sm}
+            label="Today"
+            on_press={fn() -> Unit {
+              let d = shadcn::add_days(shadcn::today_local(), 0)
+              date.set(Some(d))
+              current_month.set(shadcn::cal_date(d.year, d.month, 1))
+            }}
+          />
+          <shadcn::Button
+            variant={.Outline}
+            size={.Sm}
+            label="Tomorrow"
+            on_press={fn() -> Unit {
+              let d = shadcn::add_days(shadcn::today_local(), 1)
+              date.set(Some(d))
+              current_month.set(shadcn::cal_date(d.year, d.month, 1))
+            }}
+          />
+          <shadcn::Button
+            variant={.Outline}
+            size={.Sm}
+            label="In 3 days"
+            on_press={fn() -> Unit {
+              let d = shadcn::add_days(shadcn::today_local(), 3)
+              date.set(Some(d))
+              current_month.set(shadcn::cal_date(d.year, d.month, 1))
+            }}
+          />
+          <shadcn::Button
+            variant={.Outline}
+            size={.Sm}
+            label="In a week"
+            on_press={fn() -> Unit {
+              let d = shadcn::add_days(shadcn::today_local(), 7)
+              date.set(Some(d))
+              current_month.set(shadcn::cal_date(d.year, d.month, 1))
+            }}
+          />
+          <shadcn::Button
+            variant={.Outline}
+            size={.Sm}
+            label="In 2 weeks"
+            on_press={fn() -> Unit {
+              let d = shadcn::add_days(shadcn::today_local(), 14)
+              date.set(Some(d))
+              current_month.set(shadcn::cal_date(d.year, d.month, 1))
+            }}
+          />
+        </ui::Row>
+      </shadcn::CardFooter>
+    </shadcn::Card>
+  </ui::Col>
+}
+// @end
+
+// @example calendar-time
+pub fn CalendarTime(parent : view::View) -> view::View {
+  let date = signals::signal(Some(shadcn::cal_date(2026, 6, 12)))
+  let start_id = shadcn::ControlId::new()
+  let end_id = shadcn::ControlId::new()
+  let start_field = ui::Field::new(text="10:30:00")
+  let end_field = ui::Field::new(text="12:30:00")
+  let start_valid = signals::signal("10:30:00")
+  let end_valid = signals::signal("12:30:00")
+  <shadcn::Card in={parent} size={.Sm}>
+    <shadcn::CardContent>
+      <shadcn::Calendar
+        mode={.Single}
+        today={shadcn::cal_date(2026, 6, 12)}
+        default_month={shadcn::cal_date(2026, 6, 1)}
+        selected={fn() { date.get() }}
+        on_selected={fn(d) { date.set(d) }}
+        cls={[tw::p(0.0)]}
+      />
+    </shadcn::CardContent>
+    <shadcn::CardFooter>
+      <shadcn::FieldGroup>
+        <shadcn::Field>
+          <shadcn::FieldLabel text="Start Time" for_={start_id} />
+          <shadcn::InputGroup>
+            <shadcn::InputGroupInput
+              id={start_id}
+              field={start_field}
+              label="Start Time"
+              on_value_change={fn(v : String) -> Unit {
+                if shadcn::is_valid_time_hms(v) {
+                  start_valid.set(v)
+                } else if !shadcn::is_time_hms_prefix(v) {
+                  start_field.set(start_valid.get())
+                }
+              }}
+              on_submit={fn(v : String) -> Unit {
+                if v != "" && !shadcn::is_valid_time_hms(v) {
+                  start_field.set(start_valid.get())
+                }
+              }}
+              on_blur={fn() -> Unit {
+                let cur = start_field.text()
+                if cur != "" && !shadcn::is_valid_time_hms(cur) {
+                  start_field.set(start_valid.untracked())
+                }
+              }}
+            />
+            <shadcn::InputGroupAddon>
+              <lucide::Clock2 />
+            </shadcn::InputGroupAddon>
+          </shadcn::InputGroup>
+        </shadcn::Field>
+        <shadcn::Field>
+          <shadcn::FieldLabel text="End Time" for_={end_id} />
+          <shadcn::InputGroup>
+            <shadcn::InputGroupInput
+              id={end_id}
+              field={end_field}
+              label="End Time"
+              on_value_change={fn(v : String) -> Unit {
+                if shadcn::is_valid_time_hms(v) {
+                  end_valid.set(v)
+                } else if !shadcn::is_time_hms_prefix(v) {
+                  end_field.set(end_valid.get())
+                }
+              }}
+              on_submit={fn(v : String) -> Unit {
+                if v != "" && !shadcn::is_valid_time_hms(v) {
+                  end_field.set(end_valid.get())
+                }
+              }}
+              on_blur={fn() -> Unit {
+                let cur = end_field.text()
+                if cur != "" && !shadcn::is_valid_time_hms(cur) {
+                  end_field.set(end_valid.untracked())
+                }
+              }}
+            />
+            <shadcn::InputGroupAddon>
+              <lucide::Clock2 />
+            </shadcn::InputGroupAddon>
+          </shadcn::InputGroup>
+        </shadcn::Field>
+      </shadcn::FieldGroup>
+    </shadcn::CardFooter>
+  </shadcn::Card>
+}
+// @end
+
+// @example calendar-booked-dates
+pub fn CalendarBookedDates(parent : view::View) -> view::View {
+  let date = signals::signal(Some(shadcn::cal_date(2026, 2, 3)))
+  <shadcn::Card in={parent} cls={[tw::p(0.0)]}>
+    <shadcn::CardContent cls={[tw::p(0.0)]}>
+      <shadcn::Calendar
+        mode={.Single}
+        today={shadcn::cal_date(2026, 6, 12)}
+        default_month={shadcn::cal_date(2026, 2, 3)}
+        selected={fn() { date.get() }}
+        on_selected={fn(d) { date.set(d) }}
+        is_disabled={fn(d) -> Bool { d.year == 2026 && d.month == 2 && d.day >= 12 && d.day <= 26 }}
+        modifiers={[shadcn::calendar_modifier("booked", fn(d) -> Bool { d.year == 2026 && d.month == 2 && d.day >= 12 && d.day <= 26 }, line_through=true)]}
+      />
+    </shadcn::CardContent>
+  </shadcn::Card>
+}
+// @end
+
+// @example calendar-custom-days
+pub fn CalendarCustomDays(parent : view::View) -> view::View {
+  let range = signals::signal(Some(shadcn::date_range(shadcn::cal_date(2026, 12, 8), shadcn::cal_date(2026, 12, 18))))
+  let month = signals::signal(shadcn::cal_date(2026, 12, 1))
+  let is_md = signals::computed(fn(_p) -> Bool { ui::window_size_now().0 >= 768.0 })
+  <shadcn::Card in={parent} cls={[tw::p(0.0)]}>
+    <shadcn::CardContent cls={[tw::p(0.0)]}>
+      <ui::Show when={fn() { is_md.get() }} at_once>
+        <shadcn::Calendar
+          mode={.Range}
+          number_of_months={1}
+          caption_layout={.Dropdown}
+          month_format={.Long}
+          cell_size={48.0}
+          today={shadcn::cal_date(2026, 6, 12)}
+          month={fn() { month.get() }}
+          on_month={fn(m) { month.set(m) }}
+          range={fn() { range.get() }}
+          on_range={fn(r) { range.set(r) }}
+          modifiers={[shadcn::calendar_modifier("weekend", fn(d) -> Bool { d.weekday() == 0 || d.weekday() == 6 })]}
+          day_button={fn(btn : view::View, day : shadcn::CalendarDayInfo) -> Unit {
+            let _ = ui::Col(btn, align=.Middle, gap=2.0, children=fn(c : view::View) -> Unit {
+              let _ = shadcn::Span(c, text="\{day.date.day}")
+              if !day.outside {
+                let _ = shadcn::Span(c, text=if day.has_modifier("weekend") { "$120" } else { "$100" }, cls=[tw::text_xs, tw::text_muted_foreground])
+              }
+            })
+          }}
+        />
+      </ui::Show>
+      <ui::Show when={fn() { !is_md.get() }} at_once>
+        <shadcn::Calendar
+          mode={.Range}
+          number_of_months={1}
+          caption_layout={.Dropdown}
+          month_format={.Long}
+          cell_size={40.0}
+          today={shadcn::cal_date(2026, 6, 12)}
+          month={fn() { month.get() }}
+          on_month={fn(m) { month.set(m) }}
+          range={fn() { range.get() }}
+          on_range={fn(r) { range.set(r) }}
+          modifiers={[shadcn::calendar_modifier("weekend", fn(d) -> Bool { d.weekday() == 0 || d.weekday() == 6 })]}
+          day_button={fn(btn : view::View, day : shadcn::CalendarDayInfo) -> Unit {
+            let _ = ui::Col(btn, align=.Middle, gap=2.0, children=fn(c : view::View) -> Unit {
+              let _ = shadcn::Span(c, text="\{day.date.day}")
+              if !day.outside {
+                let _ = shadcn::Span(c, text=if day.has_modifier("weekend") { "$120" } else { "$100" }, cls=[tw::text_xs, tw::text_muted_foreground])
+              }
+            })
+          }}
+        />
+      </ui::Show>
+    </shadcn::CardContent>
+  </shadcn::Card>
+}
+// @end
+
+// @example calendar-week-numbers
+pub fn CalendarWeekNumbers(parent : view::View) -> view::View {
+  let date = signals::signal(Some(shadcn::cal_date(2026, 2, 3)))
+  <shadcn::Card in={parent} cls={[tw::p(0.0)]}>
+    <shadcn::CardContent cls={[tw::p(0.0)]}>
+      <shadcn::Calendar
+        mode={.Single}
+        today={shadcn::cal_date(2026, 6, 12)}
+        default_month={shadcn::cal_date(2026, 2, 3)}
+        selected={fn() { date.get() }}
+        on_selected={fn(d) { date.set(d) }}
+        show_week_number
+      />
+    </shadcn::CardContent>
+  </shadcn::Card>
+}
+// @end
+
+// @example chart-example
+pub fn ChartExample(parent : view::View) -> view::View {
+  <shadcn::ChartContainer
+    in={parent}
+    config={[
+      shadcn::chart_series("desktop", label="Desktop", color=.Own(0x2563EBFFL)),
+      shadcn::chart_series("mobile", label="Mobile", color=.Own(0x60A5FAFFL)),
+    ]}
+    min_height={200.0}
+    height={240.0}>
+    <shadcn::BarChart
+      data={[
+        shadcn::chart_datum("January", [("desktop", 186.0), ("mobile", 80.0)], meta=[("month", "January")]),
+        shadcn::chart_datum("February", [("desktop", 305.0), ("mobile", 200.0)], meta=[("month", "February")]),
+        shadcn::chart_datum("March", [("desktop", 237.0), ("mobile", 120.0)], meta=[("month", "March")]),
+        shadcn::chart_datum("April", [("desktop", 73.0), ("mobile", 190.0)], meta=[("month", "April")]),
+        shadcn::chart_datum("May", [("desktop", 209.0), ("mobile", 130.0)], meta=[("month", "May")]),
+        shadcn::chart_datum("June", [("desktop", 214.0), ("mobile", 140.0)], meta=[("month", "June")]),
+      ]}
+      accessibility_layer={true}
+    >
+      <shadcn::Bar data_key="desktop" radius={4.0} />
+      <shadcn::Bar data_key="mobile" radius={4.0} />
+    </shadcn::BarChart>
+  </shadcn::ChartContainer>
+}
+// @end
+
+// @example chart-example-grid
+pub fn ChartExampleGrid(parent : view::View) -> view::View {
+  <shadcn::ChartContainer
+    in={parent}
+    config={[
+      shadcn::chart_series("desktop", label="Desktop", color=.Own(0x2563EBFFL)),
+      shadcn::chart_series("mobile", label="Mobile", color=.Own(0x60A5FAFFL)),
+    ]}
+    min_height={200.0}
+    height={240.0}>
+    <shadcn::BarChart
+      data={[
+        shadcn::chart_datum("January", [("desktop", 186.0), ("mobile", 80.0)], meta=[("month", "January")]),
+        shadcn::chart_datum("February", [("desktop", 305.0), ("mobile", 200.0)], meta=[("month", "February")]),
+        shadcn::chart_datum("March", [("desktop", 237.0), ("mobile", 120.0)], meta=[("month", "March")]),
+        shadcn::chart_datum("April", [("desktop", 73.0), ("mobile", 190.0)], meta=[("month", "April")]),
+        shadcn::chart_datum("May", [("desktop", 209.0), ("mobile", 130.0)], meta=[("month", "May")]),
+        shadcn::chart_datum("June", [("desktop", 214.0), ("mobile", 140.0)], meta=[("month", "June")]),
+      ]}
+      accessibility_layer={true}
+    >
+      <shadcn::CartesianGrid vertical={false} />
+      <shadcn::Bar data_key="desktop" radius={4.0} />
+      <shadcn::Bar data_key="mobile" radius={4.0} />
+    </shadcn::BarChart>
+  </shadcn::ChartContainer>
+}
+// @end
+
+// @example chart-example-axis
+pub fn ChartExampleAxis(parent : view::View) -> view::View {
+  <shadcn::ChartContainer
+    in={parent}
+    config={[
+      shadcn::chart_series("desktop", label="Desktop", color=.Own(0x2563EBFFL)),
+      shadcn::chart_series("mobile", label="Mobile", color=.Own(0x60A5FAFFL)),
+    ]}
+    min_height={200.0}
+    height={240.0}>
+    <shadcn::BarChart
+      data={[
+        shadcn::chart_datum("January", [("desktop", 186.0), ("mobile", 80.0)], meta=[("month", "January")]),
+        shadcn::chart_datum("February", [("desktop", 305.0), ("mobile", 200.0)], meta=[("month", "February")]),
+        shadcn::chart_datum("March", [("desktop", 237.0), ("mobile", 120.0)], meta=[("month", "March")]),
+        shadcn::chart_datum("April", [("desktop", 73.0), ("mobile", 190.0)], meta=[("month", "April")]),
+        shadcn::chart_datum("May", [("desktop", 209.0), ("mobile", 130.0)], meta=[("month", "May")]),
+        shadcn::chart_datum("June", [("desktop", 214.0), ("mobile", 140.0)], meta=[("month", "June")]),
+      ]}
+      accessibility_layer={true}
+    >
+      <shadcn::CartesianGrid vertical={false} />
+      <shadcn::XAxis
+        data_key="month"
+        tick_line={false}
+        axis_line={false}
+        tick_margin={10.0}
+        tick_formatter={fn(v : String) -> String { if v.length() > 3 { v.slice(0, 3) } else { v } }}
+      />
+      <shadcn::Bar data_key="desktop" radius={4.0} />
+      <shadcn::Bar data_key="mobile" radius={4.0} />
+    </shadcn::BarChart>
+  </shadcn::ChartContainer>
+}
+// @end
+
+// @example chart-example-tooltip
+pub fn ChartExampleTooltip(parent : view::View) -> view::View {
+  <shadcn::ChartContainer
+    in={parent}
+    config={[
+      shadcn::chart_series("desktop", label="Desktop", color=.Own(0x2563EBFFL)),
+      shadcn::chart_series("mobile", label="Mobile", color=.Own(0x60A5FAFFL)),
+    ]}
+    min_height={200.0}
+    height={240.0}>
+    <shadcn::BarChart
+      data={[
+        shadcn::chart_datum("January", [("desktop", 186.0), ("mobile", 80.0)], meta=[("month", "January")]),
+        shadcn::chart_datum("February", [("desktop", 305.0), ("mobile", 200.0)], meta=[("month", "February")]),
+        shadcn::chart_datum("March", [("desktop", 237.0), ("mobile", 120.0)], meta=[("month", "March")]),
+        shadcn::chart_datum("April", [("desktop", 73.0), ("mobile", 190.0)], meta=[("month", "April")]),
+        shadcn::chart_datum("May", [("desktop", 209.0), ("mobile", 130.0)], meta=[("month", "May")]),
+        shadcn::chart_datum("June", [("desktop", 214.0), ("mobile", 140.0)], meta=[("month", "June")]),
+      ]}
+      accessibility_layer={true}
+    >
+      <shadcn::CartesianGrid vertical={false} />
+      <shadcn::XAxis
+        data_key="month"
+        tick_line={false}
+        axis_line={false}
+        tick_margin={10.0}
+        tick_formatter={fn(v : String) -> String { if v.length() > 3 { v.slice(0, 3) } else { v } }}
+      />
+      <shadcn::ChartTooltip />
+      <shadcn::Bar data_key="desktop" radius={4.0} />
+      <shadcn::Bar data_key="mobile" radius={4.0} />
+    </shadcn::BarChart>
+  </shadcn::ChartContainer>
+}
+// @end
+
+// @example chart-example-legend
+pub fn ChartExampleLegend(parent : view::View) -> view::View {
+  <shadcn::ChartContainer
+    in={parent}
+    config={[
+      shadcn::chart_series("desktop", label="Desktop", color=.Own(0x2563EBFFL)),
+      shadcn::chart_series("mobile", label="Mobile", color=.Own(0x60A5FAFFL)),
+    ]}
+    min_height={200.0}
+    height={240.0}>
+    <shadcn::BarChart
+      data={[
+        shadcn::chart_datum("January", [("desktop", 186.0), ("mobile", 80.0)], meta=[("month", "January")]),
+        shadcn::chart_datum("February", [("desktop", 305.0), ("mobile", 200.0)], meta=[("month", "February")]),
+        shadcn::chart_datum("March", [("desktop", 237.0), ("mobile", 120.0)], meta=[("month", "March")]),
+        shadcn::chart_datum("April", [("desktop", 73.0), ("mobile", 190.0)], meta=[("month", "April")]),
+        shadcn::chart_datum("May", [("desktop", 209.0), ("mobile", 130.0)], meta=[("month", "May")]),
+        shadcn::chart_datum("June", [("desktop", 214.0), ("mobile", 140.0)], meta=[("month", "June")]),
+      ]}
+      accessibility_layer={true}
+    >
+      <shadcn::CartesianGrid vertical={false} />
+      <shadcn::XAxis
+        data_key="month"
+        tick_line={false}
+        axis_line={false}
+        tick_margin={10.0}
+        tick_formatter={fn(v : String) -> String { if v.length() > 3 { v.slice(0, 3) } else { v } }}
+      />
+      <shadcn::ChartTooltip />
+      <shadcn::ChartLegend />
+      <shadcn::Bar data_key="desktop" radius={4.0} />
+      <shadcn::Bar data_key="mobile" radius={4.0} />
+    </shadcn::BarChart>
+  </shadcn::ChartContainer>
+}
+// @end
+
+// @example date-picker-basic
+pub fn DatePickerBasic(parent : view::View) -> view::View {
+  let date = signals::signal(if false { Some(shadcn::cal_date(2026, 6, 12)) } else { None })
+  let open = signals::signal(false)
+  let id = shadcn::ControlId::new()
+  <ui::Col in={parent} max_width={176.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Field>
+      <shadcn::FieldLabel text="Date" for_={id} />
+      <shadcn::Popover open_by=>{ open.get() } on_open_change={fn(v : Bool) -> Unit { open.set(v) }}>
+        <shadcn::PopoverTrigger as_child>
+          <shadcn::Button variant={.Outline} cls={[tw::w_full]} label="Pick a date">
+            <shadcn::Span
+              cls={[tw::font_normal]}
+              text_by=>{
+                match date.get() {
+                  Some(d) => shadcn::format_date(d)
+                  None => "Pick a date"
+                }
+              }
+            />
+            <ui::Spacer />
+          </shadcn::Button>
+        </shadcn::PopoverTrigger>
+        <shadcn::PopoverContent align={.Start}>
+          <shadcn::Calendar
+            mode={.Single}
+            today={shadcn::cal_date(2026, 6, 12)}
+            default_month={shadcn::cal_date(2026, 6, 1)}
+            selected={fn() { date.get() }}
+            on_selected={fn(d) {
+              date.set(d)
+              open.set(false)
+            }}
+          />
+        </shadcn::PopoverContent>
+      </shadcn::Popover>
+    </shadcn::Field>
+  </ui::Col>
+}
+// @end
+
+// @example date-picker-range
+pub fn DatePickerRange(parent : view::View) -> view::View {
+  let range = signals::signal(Some(shadcn::date_range(shadcn::cal_date(2026, 1, 20), shadcn::cal_date(2026, 2, 9))))
+  <ui::Col in={parent} max_width={240.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Field>
+      <shadcn::FieldLabel text="Date Picker Range" />
+      <shadcn::Popover>
+        <shadcn::PopoverTrigger as_child>
+          <shadcn::Button variant={.Outline} cls={[tw::w_full, tw::px(2.5)]} label="Date Picker Range">
+            <lucide::Calendar ref_view={shadcn::inline_start} />
+            <shadcn::Span
+              cls={[tw::font_normal]}
+              text_by=>{
+                match range.get() {
+                  Some(r) => shadcn::format_date(r.start, fmt=.Short) + " - " + shadcn::format_date(r.end, fmt=.Short)
+                  None => "Pick a date"
+                }
+              }
+            />
+          </shadcn::Button>
+        </shadcn::PopoverTrigger>
+        <shadcn::PopoverContent align={.Start}>
+          <shadcn::Calendar
+            mode={.Range}
+            number_of_months={2}
+            today={shadcn::cal_date(2026, 6, 12)}
+            default_month={shadcn::cal_date(2026, 1, 20)}
+            range={fn() { range.get() }}
+            on_range={fn(r) { range.set(r) }}
+          />
+        </shadcn::PopoverContent>
+      </shadcn::Popover>
+    </shadcn::Field>
+  </ui::Col>
+}
+// @end
+
+// @example date-picker-dob
+pub fn DatePickerDob(parent : view::View) -> view::View {
+  let open = signals::signal(false)
+  let date = signals::signal(if false { Some(shadcn::cal_date(2026, 6, 12)) } else { None })
+  <ui::Col in={parent} max_width={176.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Field>
+      <shadcn::FieldLabel text="Date of birth" />
+      <shadcn::Popover open_by=>{ open.get() } on_open_change={fn(v : Bool) -> Unit { open.set(v) }}>
+        <shadcn::PopoverTrigger as_child>
+          <shadcn::Button variant={.Outline} cls={[tw::w_full]} label="Select date">
+            <shadcn::Span
+              cls={[tw::font_normal]}
+              text_by=>{
+                match date.get() {
+                  Some(d) => shadcn::format_date(d)
+                  None => "Select date"
+                }
+              }
+            />
+            <ui::Spacer />
+          </shadcn::Button>
+        </shadcn::PopoverTrigger>
+        <shadcn::PopoverContent align={.Start}>
+          <shadcn::Calendar
+            mode={.Single}
+            caption_layout={.Dropdown}
+            today={shadcn::cal_date(2026, 6, 12)}
+            default_month={shadcn::cal_date(2026, 6, 1)}
+            selected={fn() { date.get() }}
+            on_selected={fn(d) {
+              date.set(d)
+              open.set(false)
+            }}
+          />
+        </shadcn::PopoverContent>
+      </shadcn::Popover>
+    </shadcn::Field>
+  </ui::Col>
+}
+// @end
+
+// @example date-picker-input
+pub fn DatePickerInput(parent : view::View) -> view::View {
+  let open = signals::signal(false)
+  let date = signals::signal(Some(shadcn::cal_date(2025, 6, 1)))
+  let month = signals::signal(shadcn::cal_date(2025, 6, 1))
+  let field = ui::Field::new(text="June 01, 2025")
+  let id = shadcn::ControlId::new()
+  <ui::Col
+    in={parent}
+    max_width={192.0}
+    ref_view={fn(v : view::View) -> Unit {
+      let _ = v.width_share(1.0).on_key(fn(k : view::Key) -> Bool {
+        if v.has_focus_within() && k.code == ui::key_code_down {
+          open.set(true)
+          true
+        } else {
+          false
+        }
+      })
+    }}>
+    <shadcn::Field>
+      <shadcn::FieldLabel text="Subscription Date" for_={id} />
+      <shadcn::InputGroup>
+        <shadcn::InputGroupInput
+          id={id}
+          field={field}
+          label="Subscription Date"
+          placeholder="June 01, 2025"
+          on_value_change={fn(v : String) -> Unit {
+            match shadcn::parse_date(v) {
+              Some(d) => {
+                date.set(Some(d))
+                month.set(shadcn::cal_date(d.year, d.month, 1))
+              }
+              None => ()
+            }
+          }}
+        />
+        <shadcn::InputGroupAddon align={.InlineEnd}>
+          <shadcn::Popover open_by=>{ open.get() } on_open_change={fn(v : Bool) -> Unit { open.set(v) }}>
+            <shadcn::PopoverTrigger as_child>
+              <shadcn::InputGroupButton variant={.Ghost} size={.IconXs} label="Select date">
+                <lucide::Calendar />
+              </shadcn::InputGroupButton>
+            </shadcn::PopoverTrigger>
+            <shadcn::PopoverContent align={.End}>
+              <shadcn::Calendar
+                mode={.Single}
+                caption_layout={.Dropdown}
+                today={shadcn::cal_date(2026, 6, 12)}
+                month={fn() { month.get() }}
+                on_month={fn(m) { month.set(m) }}
+                selected={fn() { date.get() }}
+                on_selected={fn(d) {
+                  date.set(d)
+                  match d {
+                    Some(v) => field.set(shadcn::format_date(v, fmt=.Long))
+                    None => field.set("")
+                  }
+                  open.set(false)
+                }}
+              />
+            </shadcn::PopoverContent>
+          </shadcn::Popover>
+        </shadcn::InputGroupAddon>
+      </shadcn::InputGroup>
+    </shadcn::Field>
+  </ui::Col>
+}
+// @end
+
+// @example date-picker-time
+pub fn DatePickerTime(parent : view::View) -> view::View {
+  let open = signals::signal(false)
+  let date = signals::signal(if false { Some(shadcn::cal_date(2026, 6, 12)) } else { None })
+  let time_id = shadcn::ControlId::new()
+  let time_field = ui::Field::new(text="10:30:00")
+  let time_valid = signals::signal("10:30:00")
+  <ui::Col in={parent} max_width={320.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <ui::Row wrap gap={16.0} line_gap={12.0} fills_across>
+      <ui::Col grow={1.0} min_width={136.0}>
+        <shadcn::Field>
+          <shadcn::FieldLabel text="Date" />
+          <shadcn::Popover open_by=>{ open.get() } on_open_change={fn(v : Bool) -> Unit { open.set(v) }}>
+            <shadcn::PopoverTrigger as_child>
+              <shadcn::Button variant={.Outline} cls={[tw::w_full]} label="Select date">
+                <shadcn::Span
+                  cls={[tw::font_normal]}
+                  text_by=>{
+                    match date.get() {
+                      Some(d) => shadcn::format_date(d)
+                      None => "Select date"
+                    }
+                  }
+                />
+                <ui::Spacer />
+                <lucide::ChevronDown ref_view={shadcn::inline_end} />
+              </shadcn::Button>
+            </shadcn::PopoverTrigger>
+            <shadcn::PopoverContent align={.Start}>
+              <shadcn::Calendar
+                mode={.Single}
+                caption_layout={.Dropdown}
+                today={shadcn::cal_date(2026, 6, 12)}
+                default_month={shadcn::cal_date(2026, 6, 1)}
+                selected={fn() { date.get() }}
+                on_selected={fn(d) {
+                  date.set(d)
+                  open.set(false)
+                }}
+              />
+            </shadcn::PopoverContent>
+          </shadcn::Popover>
+        </shadcn::Field>
+      </ui::Col>
+      <ui::Col width={108.0}>
+        <shadcn::Field>
+          <shadcn::FieldLabel text="Time" for_={time_id} />
+          <shadcn::Input
+            id={time_id}
+            field={time_field}
+            label="Time"
+            on_value_change={fn(v : String) -> Unit {
+              if shadcn::is_valid_time_hms(v) {
+                time_valid.set(v)
+              } else if !shadcn::is_time_hms_prefix(v) {
+                time_field.set(time_valid.get())
+              }
+            }}
+            on_submit={fn(v : String) -> Unit {
+              if v != "" && !shadcn::is_valid_time_hms(v) {
+                time_field.set(time_valid.get())
+              }
+            }}
+            on_blur={fn() -> Unit {
+              let cur = time_field.text()
+              if cur != "" && !shadcn::is_valid_time_hms(cur) {
+                time_field.set(time_valid.untracked())
+              }
+            }}
+          />
+        </shadcn::Field>
+      </ui::Col>
+    </ui::Row>
+  </ui::Col>
 }
 // @end
 

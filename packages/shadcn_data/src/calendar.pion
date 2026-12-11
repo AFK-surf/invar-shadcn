@@ -32,12 +32,13 @@ pub enum CalendarMonthFormat {
 pub struct CalendarModifier {
   pub name : String
   pub matches : (headless_core::CalDate) -> Bool
+  pub line_through : Bool
 }
 
 // @facade
 /// Create a named calendar modifier (`CalendarModifier`).
-pub fn calendar_modifier(name : String, matches : (headless_core::CalDate) -> Bool) -> CalendarModifier {
-  CalendarModifier::{ name, matches }
+pub fn calendar_modifier(name : String, matches : (headless_core::CalDate) -> Bool, line_through~ : Bool = false) -> CalendarModifier {
+  CalendarModifier::{ name, matches, line_through }
 }
 
 /// State of a day cell passed to a custom `day_button` render slot.
@@ -444,6 +445,7 @@ pub fn calendar_node(
         tw::Field::Padding,
         tw::Field::Radius,
         tw::Field::Ground,
+        tw::Field::EdgeWidth,
         tw::Field::Edge,
         tw::Field::Opacity,
       ])
@@ -456,11 +458,12 @@ pub fn calendar_node(
           if s.shrink is Some(sh) { root.shrink(sh) } else { root.shrink(0.0) }
           if s.basis is Some(b) { root.basis(b) }
           if s.radius is Some(_) { root.radius(fn() -> Double { s.radius_over(0.0) }) }
-          if s.edge is Some(_) || shadcn_parts::cls_dark_said(s, shadcn_parts::edge_of) {
+          if s.edge is Some(_) || s.edge_width is Some(_) || shadcn_parts::cls_dark_said(s, shadcn_parts::edge_of) {
             root.edge(fn() -> (Double, Int64) {
+              let bw = s.edge_width.unwrap_or(t().scale.border)
               match shadcn_parts::cls_colour(root, s, shadcn_parts::edge_of) {
-                Some(c) => (t().scale.border, c)
-                None => (0.0, 0L)
+                Some(c) => (bw, c)
+                None => if s.edge_width is Some(_) { (bw, t().palette.border) } else { (0.0, 0L) }
               }
             })
           }
@@ -825,15 +828,37 @@ pub fn calendar_node(
                                   )
                                 })
                               }
-                              None =>
-                              shadcn_parts::words(
-                                btn,
-                                fn() -> String { "\{day.date().day}" },
-                                fn() -> shadcn_tokens::TextStep { sc().day_text },
-                                day_ink,
-                                weight=400,
-                                wrap=false,
-                              )
+                              None => {
+                                shadcn_parts::words(
+                                  btn,
+                                  fn() -> String { "\{day.date().day}" },
+                                  fn() -> shadcn_tokens::TextStep { sc().day_text },
+                                  day_ink,
+                                  weight=400,
+                                  wrap=false,
+                                )
+                                let has_strike = fn() -> Bool {
+                                  let d = day.date()
+                                  for m in modifiers {
+                                    if m.line_through && (m.matches)(d) {
+                                      return true
+                                    }
+                                  }
+                                  false
+                                }
+                                btn.show(
+                                  has_strike,
+                                  fn(over : view::View) -> Unit {
+                                    over.over(true, edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).center().points(false)
+                                    over.box(fn(line : view::View) -> Unit {
+                                      line.width(Some(14.0)).height(Some(1.0)).ground(day_ink).points(false)
+                                      ()
+                                    })
+                                    ()
+                                  },
+                                  at_once=true,
+                                )
+                              }
                             }
                           })
                           ()

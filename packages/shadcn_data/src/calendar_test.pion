@@ -529,3 +529,32 @@ test "calendar_modifier_key_preserves_element_boundaries" {
   debug_assert(rendered.get(), "Feb 29 custom cell distinguishes [\"a\",\"b\"] from [\"a\\u{1F}b\"]")
   t.dispose()
 }
+
+test "calendar_cls_border_width_and_unsupported_fault" {
+  // Positive: cls={[tw::rounded_lg, tw::border_1, tw::border_border]} applies 1pt border and rounded_lg radius.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <Calendar today={cal_date(2026, 6, 12)} cls={[tw::rounded_lg, tw::border_1, tw::border_border]} />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=400.0)
+  t.frame()
+  let mut saw_bordered = false
+  for d in t.drawn() {
+    if d.edge.0 == 1.0 && d.w > 200.0 && d.h > 200.0 {
+      saw_bordered = true
+    }
+  }
+  debug_assert(saw_bordered, "Calendar cls={[tw::border_1, tw::border_border]} draws 1pt outer border")
+  t.dispose()
+
+  // Negative: unsupported cls field raises fault.
+  let tbad = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <Calendar today={cal_date(2026, 6, 12)} cls={[tw::text_lg]} />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=400.0)
+  tbad.frame()
+  let faults = shadcn_parts::take_trigger_faults()
+  debug_assert(faults.length() == 1, "expected 1 unsupported cls fault on Calendar, got \{faults.length()}")
+  tbad.dispose()
+}

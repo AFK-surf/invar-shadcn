@@ -32,6 +32,7 @@ pub fn input_node(
   description~ : () -> String = fn() -> String { "" },
   on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
   on_submit~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  on_blur~ : () -> Unit = fn() -> Unit { () },
   id? : ControlId,
   loc~ : String = "",
 ) -> view::View {
@@ -122,6 +123,17 @@ pub fn input_node(
     let s = fn() -> shadcn_tokens::InputScale { t().scale.forms.input }
     let border = fn() -> Double { t().scale.border }
     let focused = fn() -> Bool { tf.focused() }
+    let was_focused = signals::ref_new(false)
+    frame.reacts(focused, fn(now : Bool) -> Unit {
+      if was_focused.v && !now {
+        match fc {
+          Some(c) => (c.on_blur)()
+          None => ()
+        }
+        on_blur()
+      }
+      was_focused.v = now
+    })
     match fc {
       Some(c) => {
         (c.register_focus)(frame, fn() -> Bool { tf.focus() })
@@ -129,13 +141,6 @@ pub fn input_node(
           if field.text() != v {
             field.set(v)
           }
-        })
-        let was_focused = signals::ref_new(false)
-        frame.reacts(focused, fn(now : Bool) -> Unit {
-          if was_focused.v && !now {
-            (c.on_blur)()
-          }
-          was_focused.v = now
         })
       }
       None => ()
@@ -358,6 +363,7 @@ pub fn Input(
   invalid_by? : () -> Bool,
   on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
   on_submit~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  on_blur~ : () -> Unit = fn() -> Unit { () },
   id? : ControlId,
   loc~ : String = "",
 ) -> view::View {
@@ -392,6 +398,7 @@ pub fn Input(
     invalid=shadcn_parts::live_getter(invalid, invalid_by),
     on_value_change=on_value_change,
     on_submit=on_submit,
+    on_blur=on_blur,
     id?=id,
     loc=loc,
   )

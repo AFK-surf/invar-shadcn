@@ -152,13 +152,6 @@ export const CASES = {
       ],
       skip: [
         'calendar-hijri',
-        'calendar-basic',
-        'calendar-caption',
-        'calendar-presets',
-        'calendar-time',
-        'calendar-booked-dates',
-        'calendar-custom-days',
-        'calendar-week-numbers',
         'calendar-rtl',
       ],
     },
@@ -179,11 +172,6 @@ export const CASES = {
         'date-picker-rtl',
       ],
       skip: [
-        'date-picker-basic',
-        'date-picker-range',
-        'date-picker-dob',
-        'date-picker-input',
-        'date-picker-time',
         'date-picker-natural-language',
         'date-picker-rtl',
       ],
@@ -204,11 +192,6 @@ export const CASES = {
         'chart-rtl',
       ],
       skip: [
-        'chart-example',
-        'chart-example-grid',
-        'chart-example-axis',
-        'chart-example-tooltip',
-        'chart-example-legend',
         'chart-tooltip',
         'chart-rtl',
       ],
@@ -224,4 +207,4 @@ export const CASES = {
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its
 // docs/parity/<wave>.md take them in.
-export const WAVES = {"data": ["carousel", "calendar", "chart", "data-table"]};
+export const WAVES = {"data": ["carousel", "calendar", "date-picker", "chart", "data-table"]};
