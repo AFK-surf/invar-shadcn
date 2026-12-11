@@ -75,11 +75,52 @@ const codeCases = [
 ];
 
 export const CASES = {
-  message: { example: 'message-example', cases: messageCases, docs: { order: ['message-demo'], skip: [] } },
-  bubble: { example: 'bubble-example', cases: bubbleCases, docs: { order: ['bubble-demo', 'bubble-variants'], skip: [] } },
-  marker: { example: 'marker-example', cases: markerCases, docs: { order: ['marker-demo'], skip: [] } },
+  message: {
+    example: 'message-example',
+    cases: messageCases,
+    docs: {
+      order: [
+        'message-demo', 'message-avatar', 'message-group',
+        'message-header-footer', 'message-actions', 'message-attachment',
+      ],
+      skip: [],
+    },
+  },
+  bubble: {
+    example: 'bubble-example',
+    cases: bubbleCases,
+    docs: {
+      order: [
+        'bubble-demo', 'bubble-variants', 'bubble-alignment',
+        'bubble-group-demo', 'bubble-link-button', 'bubble-reactions',
+        'bubble-collapsible', 'bubble-tooltip', 'bubble-popover',
+      ],
+      skip: [],
+    },
+  },
+  marker: {
+    example: 'marker-example',
+    cases: markerCases,
+    docs: {
+      order: [
+        'marker-demo', 'marker-variants', 'marker-status', 'marker-shimmer',
+        'marker-separator', 'marker-border', 'marker-icon', 'marker-link-button',
+      ],
+      skip: [],
+    },
+  },
   trace: { example: 'trace-example', cases: traceCases, docs: { order: ['trace-demo'], skip: [] } },
-  attachment: { example: 'attachment-example', cases: attachmentCases, docs: { order: ['attachment-demo', 'attachment-states'], skip: [] } },
+  attachment: {
+    example: 'attachment-example',
+    cases: attachmentCases,
+    docs: {
+      order: [
+        'attachment-demo', 'attachment-image', 'attachment-states',
+        'attachment-sizes', 'attachment-group', 'attachment-trigger',
+      ],
+      skip: [],
+    },
+  },
   'code-block': { example: 'code-block-example', cases: codeCases, docs: { order: ['code-block-demo', 'code-block-diff'], skip: [] } },
   'message-scroller': { example: 'message-scroller-example', cases: [], docs: { order: ['message-scroller-demo'], skip: [] } },
 };

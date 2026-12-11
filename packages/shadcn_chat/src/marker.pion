@@ -25,24 +25,32 @@ pub fn marker_node(
   parent : view::View,
   content : (view::View) -> Unit,
   variant~ : () -> MarkerVariant = fn() -> MarkerVariant { MarkerVariant::Default },
+  vertical~ : Bool = false,
   on_press? : () -> Unit,
   href? : () -> String,
   label~ : () -> String = fn() -> String { "" },
+  status~ : () -> Bool = fn() -> Bool { false },
   loc~ : String = "",
 ) -> view::View {
   match on_press {
     Some(press) =>
     chat_pressable(parent, label, press, href, fn(m : view::View, p : Pressed) -> Unit {
-      marker_look(m, content, variant, p.hovered, href is Some(_))
+      marker_look(m, content, variant, vertical, p.hovered, href is Some(_))
       shadcn_parts::focus_ring(m, p.focus_shown)
     }, loc)
-    None => parent.box(loc=loc, fn(m : view::View) -> Unit { marker_look(m, content, variant, fn() -> Bool { false }, false) })
+    None =>
+    parent.box(loc=loc, fn(m : view::View) -> Unit {
+      m.says(fn() -> Option[view::Said] {
+        if status() { Some(view::said(view::Role::Status, label=label())) } else { None }
+      })
+      marker_look(m, content, variant, vertical, fn() -> Bool { false }, false)
+    })
   }
 }
 
 /// A marker's own look in `m`: its words muted, the foreground while `hovered` (`[a]:hover:text-foreground`); a
 /// `link`'s words underlined (`[a]:underline`).
-fn marker_look(m : view::View, content : (view::View) -> Unit, variant : () -> MarkerVariant, hovered : () -> Bool, link : Bool) -> Unit {
+fn marker_look(m : view::View, content : (view::View) -> Unit, variant : () -> MarkerVariant, vertical : Bool, hovered : () -> Bool, link : Bool) -> Unit {
   {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(m) }
     let ink = fn() -> Int64 { if hovered() { t().palette.foreground } else { t().palette.muted_foreground } }
@@ -51,7 +59,7 @@ fn marker_look(m : view::View, content : (view::View) -> Unit, variant : () -> M
     lucide::provide_size(m, fn() -> Double { t().scale.chat.marker.icon })
     let sep = fn() -> Bool { variant() == MarkerVariant::Separator }
     m
-    .row(true)
+    .row(!vertical)
     .lines_up(Some(view::Along::Middle))
     .fills_across(true)
     .min_width(Some(0.0))
@@ -86,15 +94,16 @@ fn marker_look(m : view::View, content : (view::View) -> Unit, variant : () -> M
       }, at_once=true)
     }
     line(true)
-    marker_ctx.provide_is(m, Some(MarkerInfo::{ sep, link }))
+    marker_ctx.provide_is(m, Some(MarkerInfo::{ sep, vertical, link }))
     content(m)
     line(false)
   }
 }
 
-/// What a marker's words read of it: whether it is a separator, and whether it is a link (its words underlined).
+/// What a marker's words read of it: whether it is a separator, vertical (`flex-col`), and whether it is a link.
 struct MarkerInfo {
   sep : () -> Bool
+  vertical : Bool
   link : Bool
 }
 
@@ -124,9 +133,9 @@ pub fn marker_icon_node(parent : view::View, content : (view::View) -> Unit, loc
 /// A marker's words: `text`, then what `content` makes; in a separator marker as wide as they need, centred between
 /// its lines, else taking the rest of the row and wrapping.
 pub fn marker_content_node(parent : view::View, text : () -> String, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  let (sep, link) = match marker_ctx.untracked(parent) {
-    Some(i) => (i.sep, i.link)
-    None => (fn() -> Bool { false }, false)
+  let (sep, vertical, link) = match marker_ctx.untracked(parent) {
+    Some(i) => (i.sep, i.vertical, i.link)
+    None => (fn() -> Bool { false }, false, false)
   }
   parent.box(loc=loc, fn(c : view::View) -> Unit {
     let ink = shadcn_parts::text_ink(c)
@@ -136,8 +145,8 @@ pub fn marker_content_node(parent : view::View, text : () -> String, content? : 
     .row(true)
     .lines_up(Some(view::Along::Middle))
     .min_width(Some(0.0))
-    .grow(fn() -> Double { if sep() { 0.0 } else { 1.0 } })
-    .shrink(fn() -> Double { if sep() { 0.0 } else { 1.0 } })
+    .grow(fn() -> Double { if sep() || vertical { 0.0 } else { 1.0 } })
+    .shrink(fn() -> Double { if sep() || vertical { 0.0 } else { 1.0 } })
     c.show(fn() -> Bool { text() != "" }, fn(w : view::View) -> Unit {
       if link {
         // (`underline underline-offset-3`: the face's own offset, docs/invar-gaps.md)
@@ -165,18 +174,34 @@ pub fn Marker(
   parent : view::View,
   variant~ : MarkerVariant = .Default,
   variant_by? : () -> MarkerVariant,
+  vertical~ : Bool = false,
   on_press? : () -> Unit,
   href? : String,
   href_by? : () -> String,
   into label~ : view::Live[String] = .Is(""),
   label_by? : () -> String,
+  status~ : Bool = false,
+  status_by? : () -> Bool,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  marker_node(parent, kids(children), variant=match variant_by {
-    Some(f) => f
-    None => fn() -> MarkerVariant { variant }
-  }, on_press?=on_press, href?=shadcn_parts::opt_getter(href, href_by), label=shadcn_parts::live_getter(label, label_by), loc~)
+  marker_node(
+    parent,
+    kids(children),
+    variant=match variant_by {
+      Some(f) => f
+      None => fn() -> MarkerVariant { variant }
+    },
+    vertical~,
+    on_press?=on_press,
+    href?=shadcn_parts::opt_getter(href, href_by),
+    label=shadcn_parts::live_getter(label, label_by),
+    status=match status_by {
+      Some(f) => f
+      None => fn() -> Bool { status }
+    },
+    loc~,
+  )
 }
 
 /// `<MarkerIcon><Icon name="info" /></MarkerIcon>`.

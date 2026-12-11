@@ -13,6 +13,7 @@ import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -96,8 +97,26 @@ pub fn dialog_trigger_node(parent : view::View, content : (view::View) -> Unit, 
 /// The overlay and the panel of the nearest dialog, made while it is open (and its 100 ms way out): the panel holds
 /// what `content` makes (a header, the body, a footer) 16 points apart, and the ✕ at its top right unless
 /// `show_close_button` is false.
-pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, show_close_button~ : Bool = true, loc~ : String = "") -> Unit {
-  modal_layer(parent, content, show_close_button, headless::DialogKind::Dialog, true, fn(d : shadcn_tokens::DialogScale) -> Double { d.max_w }, loc)
+pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, show_close_button~ : Bool = true, cls? : Array[tw::Style], loc~ : String = "") -> Unit {
+  let st = shadcn_parts::take_cls(parent, "DialogContent", cls, [tw::Field::MaxWidth])
+  let custom_max_w = match st {
+    Some(c) => c.max_width
+    None => None
+  }
+  modal_layer(
+    parent,
+    content,
+    show_close_button,
+    headless::DialogKind::Dialog,
+    true,
+    fn(d : shadcn_tokens::DialogScale) -> Double {
+      match custom_max_w {
+        Some(w) => w
+        None => d.max_w
+      }
+    },
+    loc,
+  )
 }
 
 /// The overlay and the panel of the nearest dialog (or alert dialog: `kind`), made while it is open and on its way out:
@@ -376,8 +395,8 @@ fn trigger_made(
 }
 
 /// `<DialogContent show_close_button={false}>…</DialogContent>`
-pub fn DialogContent(parent : view::View, show_close_button~ : Bool = true, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  dialog_content_node(parent, kids(children), show_close_button=show_close_button, loc=loc)
+pub fn DialogContent(parent : view::View, show_close_button~ : Bool = true, cls? : Array[tw::Style], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  dialog_content_node(parent, kids(children), show_close_button=show_close_button, cls?=cls, loc=loc)
   parent
 }
 
