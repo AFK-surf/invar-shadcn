@@ -618,7 +618,7 @@ fn tells(v : view::View, said : () -> String, to : Told) -> Unit {
 
 /// `panel`'s id told to `to` while it lives (what a trigger's `controls` says).
 fn told_panel(panel : view::View, to : signals::Signal[Option[view::NodeId]]) -> Unit {
-  to.set(Some(panel.id()))
+  shadcn_parts::each_open(panel, fn() -> Unit { to.set(Some(panel.id())) })
   panel.owns(fn() -> Unit {
     if to.untracked() == Some(panel.id()) {
       to.set(None)
@@ -632,4 +632,38 @@ fn leaf_now(r : signals::Ref[Option[shadcn_parts::TriggerSlot]]) -> Option[view:
     Some(s) => signals::untracked(fn() -> Option[view::View] { s.node() })
     None => None
   }
+}
+
+/// The trigger leaf to anchor beside and return focus to:
+/// 1. the live trigger leaf matching `tree.acted_on_now()` (cause-scoped person act);
+/// 2. else the last trigger slot activated (`opened_by`), if its leaf is still live;
+/// 3. else the first live trigger leaf in tree order.
+fn trigger_leaf_now(
+  tree : view::Tree,
+  triggers : shadcn_parts::Registry[shadcn_parts::TriggerSlot],
+  opened_by : signals::Ref[Option[shadcn_parts::TriggerSlot]],
+) -> Option[view::View] {
+  let slots = signals::untracked(fn() -> Array[shadcn_parts::TriggerSlot] { triggers.in_order() })
+  match tree.acted_on_now() {
+    Some(acted_id) => {
+      for s in slots {
+        match signals::untracked(fn() -> Option[view::View] { s.node() }) {
+          Some(l) if l.id() == acted_id => return Some(l)
+          _ => ()
+        }
+      }
+    }
+    None => ()
+  }
+  match leaf_now(opened_by) {
+    Some(l) => return Some(l)
+    None => ()
+  }
+  for s in slots {
+    match signals::untracked(fn() -> Option[view::View] { s.node() }) {
+      Some(l) => return Some(l)
+      None => ()
+    }
+  }
+  None
 }
