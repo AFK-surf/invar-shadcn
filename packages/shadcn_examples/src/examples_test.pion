@@ -1753,6 +1753,7 @@ test "forms-b examples: input/slider/input-otp interactions, label focus, narrow
   debug_assert(reached_recovery, "Tab should reach recovery Role::Link in InputOTPForm")
   t_otp_narrow.dispose()
 }
+
 test "overlay batch-c combobox examples open frame-by-frame, filter, select, and fit narrow viewports" {
   // 1. Direct-mount in 560x520 (zero sizes_steady / sizes_across) for all interactive combobox examples.
   let direct_open : Array[(String, (view::View) -> view::View)] = [
@@ -2076,4 +2077,130 @@ test "overlay batch-c combobox examples open frame-by-frame, filter, select, and
     tf_pan.dispose()
   }
   debug_assert((panel_ws[0] - 100.0).abs() < 1.0 && (panel_ws[1] - 200.0).abs() < 1.0, "ComboboxContent w_pct(0.25/0.5) => \{panel_ws[0]}/\{panel_ws[1]}")
+}
+
+test "navigation_previews_r15_regressions" {
+  // 1. Breadcrumb links pointing to '/' wire through example_make_nav.
+  for name in ["breadcrumb-demo", "breadcrumb-link", "breadcrumb-separator", "breadcrumb-dropdown"] {
+    let calls = signals::signal(0)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+        match example_make_nav(name, fn(_s : String) -> Unit { calls.set(calls.get() + 1) }) {
+          Some(make) => { let _ = make(p) }
+          None => debug_assert(false, "missing \{name}")
+        }
+      })
+      ()
+    }, w=700.0, h=400.0)
+    t.draw()
+    t.click(view::Role::Link, label="Home")
+    t.frame()
+    debug_assert(calls.get() == 1, "\{name} Home navigation count=\{calls.get()}")
+    t.dispose()
+  }
+
+  // 2. CollapsibleFileTree: all 6 ui files, hooks/use-local-storage.ts, public/images present on expand.
+  let t_tree = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <CollapsibleFileTree />
+    </shadcn::ShadcnProvider>
+  }, w=700.0, h=900.0)
+  t_tree.draw()
+  t_tree.click(view::Role::Button, label="components")
+  for _i in 0..<20 { t_tree.frame(ms=16.0) }
+  t_tree.click(view::Role::Button, label="ui")
+  for _i in 0..<20 { t_tree.frame(ms=16.0) }
+  for file in ["button.tsx", "card.tsx", "dialog.tsx", "input.tsx", "select.tsx", "table.tsx"] {
+    debug_assert(t_tree.query(view::Role::Button, label=file) is Some(_), "missing ui file \{file}")
+  }
+  t_tree.click(view::Role::Button, label="hooks")
+  for _i in 0..<20 { t_tree.frame(ms=16.0) }
+  debug_assert(t_tree.query(view::Role::Button, label="use-local-storage.ts") is Some(_), "missing hooks/use-local-storage.ts")
+  t_tree.click(view::Role::Button, label="public")
+  for _i in 0..<20 { t_tree.frame(ms=16.0) }
+  debug_assert(t_tree.query(view::Role::Button, label="images") is Some(_), "missing public/images")
+  t_tree.dispose()
+
+  // 3. PaginationIconsOnly: Tailwind sm breakpoint (640pt) round-trip 700 / 640 / 639 / 375 / 640.
+  let t_pag = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <PaginationIconsOnly />
+    </shadcn::ShadcnProvider>
+  }, w=700.0, h=300.0)
+  for step in [(700.0, true), (640.0, true), (639.0, false), (375.0, false), (640.0, true)] {
+    let (w, expect_words) = step
+    t_pag.resize(w, 300.0)
+    t_pag.frame()
+    let mut saw_prev = false
+    let mut saw_next = false
+    for d in t_pag.drawn() {
+      if d.words == "Previous" { saw_prev = true }
+      if d.words == "Next" { saw_next = true }
+    }
+    debug_assert(saw_prev == expect_words && saw_next == expect_words, "w=\{w} expect_words=\{expect_words} saw_prev=\{saw_prev} saw_next=\{saw_next}")
+    let _ = t_pag.get(view::Role::Button, label="Go to previous page")
+    let _ = t_pag.get(view::Role::Button, label="Go to next page")
+  }
+  t_pag.dispose()
+
+  // 4. CollapsibleBasic: max-w-sm (384pt), open state paints muted ground.
+  let t_cb = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <CollapsibleBasic />
+    </shadcn::ShadcnProvider>
+  }, w=600.0, h=400.0)
+  t_cb.draw()
+  let mut card_w = 0.0
+  for d in t_cb.drawn() {
+    if d.ring.0 > 0.0 { card_w = d.w }
+  }
+  debug_assert((card_w - 384.0).abs() <= 1.0, "CollapsibleBasic card should be 384pt, got \{card_w}")
+  t_cb.click(view::Role::Button, label="Product details")
+  for _i in 0..<20 { t_cb.frame(ms=16.0) }
+  let muted = shadcn::ShadcnTokens::new().palette.muted
+  let mut saw_muted = false
+  for d in t_cb.drawn() {
+    if d.ground == muted && d.radius == 8.0 { saw_muted = true }
+  }
+  debug_assert(saw_muted, "open CollapsibleBasic should paint rounded-md muted ground")
+  t_cb.dispose()
+
+  // 5. ScrollAreaHorizontalDemo: matches upstream rendered 150x200 artwork boxes in 384pt ScrollArea and scrolls horizontally to last card.
+  let t_sa = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <ScrollAreaHorizontalDemo />
+    </shadcn::ShadcnProvider>
+  }, w=600.0, h=360.0)
+  t_sa.draw()
+  let mut img_count = 0
+  let mut first_x = 9999.0
+  let mut last_x = -9999.0
+  for d in t_sa.drawn() {
+    if d.image is Some(_) {
+      debug_assert((d.w - 150.0).abs() <= 0.5 && (d.h - 200.0).abs() <= 0.5, "artwork matches upstream rendered 150x200, got \{d.w}x\{d.h}")
+      img_count = img_count + 1
+      if d.x < first_x { first_x = d.x }
+      if d.x > last_x { last_x = d.x }
+    }
+  }
+  debug_assert(img_count == 3, "expected 3 artwork images, got \{img_count}")
+  debug_assert(last_x - first_x >= 300.0, "horizontal gallery span should exceed 300pt, got \{last_x - first_x}")
+  t_sa.dispose()
+
+  // 6. ScrollAreaHorizontalDemo in 638pt Stage is horizontally centred (first artwork at x ≈ 144pt).
+  let t_sa_stage = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      let _ = stage(p, "scroll-area-horizontal-demo", ScrollAreaHorizontalDemo)
+    })
+    ()
+  }, w=638.0, h=320.0)
+  t_sa_stage.draw()
+  let mut stage_first_x = 9999.0
+  for d in t_sa_stage.drawn() {
+    if d.image is Some(_) && d.x < stage_first_x {
+      stage_first_x = d.x
+    }
+  }
+  debug_assert((stage_first_x - 144.0).abs() <= 2.0, "scroll-area-horizontal-demo in 638pt stage should centre first image at ~144pt, got \{stage_first_x}")
+  t_sa_stage.dispose()
 }

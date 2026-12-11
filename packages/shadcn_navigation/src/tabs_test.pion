@@ -2,6 +2,7 @@ import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -265,4 +266,63 @@ test "tabs_line_mark_and_colours_ease_frame_by_frame" {
   }
   debug_assert(frames >= 5 && frames < 20, "the chosen ground eases in over ~150 ms: \{frames} frames")
   t.dispose()
+}
+
+test "TabsList cls stretches full width with equal triggers and rejects unsupported fields" {
+  // Positive: `tw::w_full` stretches TabsList to container width and equalizes triggers;
+  // default TabsList without `cls` stays natural width.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col width={240.0} gap={16.0}>
+        <Tabs default_value="a">
+          <TabsList label="Full" cls={[tw::w_full]}>
+            <TabsTrigger value="a" label="Explorer" />
+            <TabsTrigger value="b" label="Outline" />
+          </TabsList>
+        </Tabs>
+        <Tabs default_value="x">
+          <TabsList label="Natural">
+            <TabsTrigger value="x" label="One" />
+            <TabsTrigger value="y" label="Two" />
+          </TabsList>
+        </Tabs>
+        <Tabs default_value="p">
+          <TabsList label="Fixed" cls={[tw::w_px(240.0)]}>
+            <TabsTrigger value="p" label="First" />
+            <TabsTrigger value="q" label="Second" />
+          </TabsList>
+        </Tabs>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  let full_list = shadcn_parts::need(t, "Full", role=view::Role::TabList)
+  let nat_list = shadcn_parts::need(t, "Natural", role=view::Role::TabList)
+  let fixed_list = shadcn_parts::need(t, "Fixed", role=view::Role::TabList)
+  let exp_tab = tab(t, "Explorer")
+  let out_tab = tab(t, "Outline")
+  let first_tab = tab(t, "First")
+  let second_tab = tab(t, "Second")
+  debug_assert(full_list.w >= 238.0 && full_list.w <= 241.0, "full list width=\{full_list.w}")
+  debug_assert((exp_tab.w - out_tab.w).abs() <= 1.0, "equal triggers: \{exp_tab.w} vs \{out_tab.w}")
+  debug_assert((fixed_list.w - 240.0).abs() <= 0.5, "fixed list width=\{fixed_list.w}")
+  debug_assert((first_tab.w - 117.0).abs() < 1.0 && (second_tab.w - 117.0).abs() < 1.0, "fixed triggers equal ~117: \{first_tab.w}, \{second_tab.w}")
+  debug_assert(nat_list.w < 160.0, "natural list stays fit-content: \{nat_list.w}")
+  shadcn_parts::assert_craft(t, "tabs list cls full width")
+  t.dispose()
+
+  // Negative: unsupported field in TabsList cls records an explicit fault.
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <Tabs default_value="a">
+        <TabsList label="Bad" cls={[tw::text_sm]}>
+          <TabsTrigger value="a" label="A" />
+        </TabsList>
+      </Tabs>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t2.frame()
+  let faults = shadcn_parts::take_trigger_faults()
+  debug_assert(faults.length() == 1 && faults[0].contains("TabsList"), "expected 1 TabsList fault, got \{faults.length()}")
+  t2.dispose()
 }

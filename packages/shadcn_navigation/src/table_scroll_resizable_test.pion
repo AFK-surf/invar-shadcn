@@ -1,6 +1,7 @@
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -136,6 +137,94 @@ test "scroll_area_scrolls_by_wheel_and_shows_its_bar" {
     debug_assert(thumb, "the thumb\n\{shadcn_parts::dump(t)}")
     t.dispose()
   }
+}
+
+test "scroll_area_cls_applies_box_surface_and_rejects_unsupported_fields" {
+  // Positive: cls sets width, height, radius, border; default without cls keeps its explicit dimensions.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={12.0}>
+        <ScrollArea cls={[tw::w(96.0), tw::h(40.0), tw::rounded_md, tw::border_1, tw::border_border]}>
+          <ui::Text text="Styled area" />
+        </ScrollArea>
+        <ScrollArea width={192.0} height={120.0}>
+          <ui::Text text="Default area" />
+        </ScrollArea>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.draw()
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let mut styled_ok = false
+  let mut default_ok = false
+  for d in t.drawn() {
+    if (d.w - 384.0).abs() < 0.6 && (d.h - 160.0).abs() < 0.6 && d.edge.0 == 1.0 && d.edge.1 == p.border && (d.radius - 6.0).abs() < 0.6 {
+      styled_ok = true
+    }
+    if (d.w - 192.0).abs() < 0.6 && (d.h - 120.0).abs() < 0.6 && d.edge.0 == 0.0 {
+      default_ok = true
+    }
+  }
+  debug_assert(styled_ok, "ScrollArea cls width/height/radius/border applied\n\{shadcn_parts::dump(t)}")
+  debug_assert(default_ok, "ScrollArea default without cls unchanged")
+  shadcn_parts::assert_craft(t, "scroll area cls positive")
+  t.dispose()
+
+  // Negative: unsupported cls field (text_sm) triggers a cls fault.
+  let t_bad = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ScrollArea cls={[tw::text_sm]}>
+        <ui::Text text="Bad cls" />
+      </ScrollArea>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t_bad.draw()
+  let faults = shadcn_parts::take_trigger_faults()
+  debug_assert(faults.length() > 0 && faults[0].contains("ScrollArea"), "ScrollArea rejects unsupported cls field: " + faults.join("; "))
+  t_bad.dispose()
+}
+
+test "resizable_panel_group_cls_applies_border_radius_and_rejects_unsupported_fields" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={448.0} height={248.0}>
+        <ResizablePanelGroup cls={[tw::rounded_lg, tw::border_1, tw::border_border]}>
+          <ResizablePanel default_size={50.0}>
+            <ui::Text text="Left" />
+          </ResizablePanel>
+          <ResizableHandle />
+          <ResizablePanel default_size={50.0}>
+            <ui::Text text="Right" />
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.draw()
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let mut framed = false
+  for d in t.drawn() {
+    if (d.w - 400.0).abs() < 0.6 && (d.h - 200.0).abs() < 0.6 && d.edge.0 == 1.0 && d.edge.1 == p.border && (d.radius - 8.0).abs() < 0.6 {
+      framed = true
+    }
+  }
+  debug_assert(framed, "ResizablePanelGroup cls border and radius applied\n\{shadcn_parts::dump(t)}")
+  shadcn_parts::assert_craft(t, "resizable cls positive")
+  t.dispose()
+
+  let t_bad = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ResizablePanelGroup cls={[tw::text_sm]}>
+        <ResizablePanel default_size={100.0}>
+          <ui::Text text="Bad" />
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t_bad.draw()
+  let faults = shadcn_parts::take_trigger_faults()
+  debug_assert(faults.length() > 0 && faults[0].contains("ResizablePanelGroup"), "ResizablePanelGroup rejects unsupported cls field: " + faults.join("; "))
+  t_bad.dispose()
 }
 
 test "resizable_handle_drags_and_steps_panels_light_and_dark" {

@@ -10,6 +10,7 @@ import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -52,13 +53,15 @@ let tabs_ctx : ui::Context[TabsInfo] = ui::Context::new(no_tabs, same=same_tabs)
 struct ListInfo {
   group : Option[headless::RadioGroup[String]]
   variant : () -> TabsListVariant
+  full_width : Bool
 }
 
 fn no_list() -> ListInfo {
-  ListInfo::{ group: None, variant: fn() -> TabsListVariant { Default } }
+  ListInfo::{ group: None, variant: fn() -> TabsListVariant { Default }, full_width: false }
 }
 
 fn same_list(a : ListInfo, b : ListInfo) -> Bool {
+  a.full_width == b.full_width &&
   physical_equal(a.variant, b.variant) &&
   (match (a.group, b.group) {
     (Some(x), Some(y)) => physical_equal(x, y)
@@ -99,27 +102,59 @@ pub fn tabs_node(
   })
 }
 
+let tabs_list_takes : Array[tw::Field] = [
+  tw::Field::Width, tw::Field::MaxWidth, tw::Field::Grow, tw::Field::Shrink, tw::Field::Margin, tw::Field::Opacity,
+]
+
 /// The tabs' list in `parent`, called `label`, its triggers made by `content`: a muted pill (`Default`) or a bare row
-/// (`Line`), as wide as its triggers (`w-fit`).
+/// (`Line`), as wide as its triggers (`w-fit`), or stretching across with equal-width triggers when `cls` sets `w_full`.
 pub fn tabs_list_node(
   parent : view::View,
   content : (view::View) -> Unit,
   variant~ : () -> TabsListVariant = fn() -> TabsListVariant { TabsListVariant::Default },
   label~ : () -> String = fn() -> String { "" },
+  cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
   let info = tabs_ctx.untracked(parent)
+  let apply_list = fn(l : view::View, g : Option[headless::RadioGroup[String]]) -> Unit {
+    let said = shadcn_parts::take_cls(l, "TabsList", cls, tabs_list_takes)
+    let stretch_triggers = match said {
+      Some(c) => c.width is Some(_)
+      None => false
+    }
+    let full_width = match said {
+      Some(c) =>
+      match c.width {
+        Some(tw::Len::Share(_)) => true
+        _ => false
+      }
+      None => false
+    }
+    list_ctx.provide_is(l, ListInfo::{ group: g, variant, full_width: stretch_triggers })
+    list_look(l, info.orientation, variant)
+    match said {
+      Some(c) => {
+        c.apply_box(l)
+        if full_width {
+          l.fills_across(true)
+        }
+        if c.opacity is Some(op) {
+          l.group_alpha(op)
+        }
+      }
+      None => ()
+    }
+    content(l)
+  }
   match info.tabs {
     Some(tabs) =>
     tabs.list(parent, label, fn(l : view::View, g : headless::RadioGroup[String]) -> Unit {
-      list_ctx.provide_is(l, ListInfo::{ group: Some(g), variant })
-      list_look(l, info.orientation, variant)
-      content(l)
+      apply_list(l, Some(g))
     }, loc=loc)
     None =>
     parent.box(loc=loc, fn(l : view::View) -> Unit {
-      list_look(l, info.orientation, variant)
-      content(l)
+      apply_list(l, None)
     })
   }
 }
@@ -167,7 +202,7 @@ pub fn tabs_trigger_node(
   let info = tabs_ctx.untracked(parent)
   let list = list_ctx.untracked(parent)
   let look = fn(v : view::View, st : TriggerState) -> Unit {
-    trigger_look(v, st, info.orientation, list.variant, label, content)
+    trigger_look(v, st, info.orientation, list.variant, list.full_width, label, content)
   }
   match list.group {
     Some(g) =>
@@ -196,6 +231,7 @@ fn trigger_look(
   st : TriggerState,
   orientation : TabsOrientation,
   variant : () -> TabsListVariant,
+  full_width : Bool,
   label : () -> String,
   content : Option[(view::View) -> Unit],
 ) -> Unit {
@@ -252,7 +288,10 @@ fn trigger_look(
   let shadow = signals::untracked(s).active_shadow
   v
   .row(true)
-  .shrink(0.0)
+  .shrink(if full_width && across { 1.0 } else { 0.0 })
+  .grow(if full_width && across { 1.0 } else { 0.0 })
+  .basis(if full_width && across { Some(0.0) } else { None })
+  .min_width(if full_width && across { Some(0.0) } else { None })
   .lines_up(Some(view::Along::Middle))
   .lies_along(if across { view::Lies::Middle } else { view::Lies::Start })
   .padding(fn() -> (Double, Double, Double, Double) {
@@ -405,13 +444,14 @@ pub fn TabsList(
   variant_by? : () -> TabsListVariant,
   into label~ : view::Live[String] = .Is(""),
   label_by? : () -> String,
+  cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
   tabs_list_node(parent, children_or_none(children), variant=match variant_by {
     Some(f) => f
     None => fn() -> TabsListVariant { variant }
-  }, label=shadcn_parts::live_getter(label, label_by), loc=loc)
+  }, label=shadcn_parts::live_getter(label, label_by), cls?=cls, loc=loc)
 }
 
 /// `<TabsTrigger value="account" label="Account" />`; with an icon: `<TabsTrigger value="a"><lucide::AppWindow

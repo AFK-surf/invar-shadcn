@@ -132,7 +132,14 @@ const sidebarCases = [
 ];
 
 export const CASES = {
-  tabs: { example: 'tabs-example', cases: tabsCases, docs: { order: ['tabs-demo', 'tabs-line'], skip: [] } },
+  tabs: {
+    example: 'tabs-example',
+    cases: tabsCases,
+    docs: {
+      order: ['tabs-demo', 'tabs-line', 'tabs-vertical', 'tabs-disabled', 'tabs-icons', 'tabs-rtl'],
+      skip: ['tabs-rtl'],
+    },
+  },
   accordion: {
     example: 'accordion-example',
     cases: accordionCases,
@@ -141,13 +148,59 @@ export const CASES = {
       skip: ['accordion-rtl'],
     },
   },
-  collapsible: { example: 'collapsible-example', cases: collapsibleCases, docs: { order: ['collapsible-demo'], skip: [] } },
-  breadcrumb: { example: 'breadcrumb-example', cases: breadcrumbCases, docs: { order: ['breadcrumb-demo', 'breadcrumb-ellipsis'], skip: [] } },
-  pagination: { example: 'pagination-example', cases: paginationCases, docs: { order: ['pagination-demo'], skip: [] } },
-  'scroll-area': { example: 'scroll-area-example', cases: scrollCases, docs: { order: ['scroll-area-demo'], skip: [] } },
-  resizable: { example: 'resizable-example', cases: resizableCases, docs: { order: ['resizable-demo', 'resizable-vertical'], skip: [] } },
-  table: { example: 'table-example', cases: tableCases, docs: { order: ['table-demo'], skip: [] } },
-  'navigation-menu': { example: 'navigation-menu-example', cases: navigationMenuCases, docs: { order: ['navigation-menu-demo'], skip: [] } },
+  collapsible: {
+    example: 'collapsible-example',
+    cases: collapsibleCases,
+    docs: {
+      order: ['collapsible-demo', 'collapsible-basic', 'collapsible-settings', 'collapsible-file-tree', 'collapsible-rtl'],
+      skip: ['collapsible-rtl'],
+    },
+  },
+  breadcrumb: {
+    example: 'breadcrumb-example',
+    cases: breadcrumbCases,
+    docs: {
+      order: ['breadcrumb-demo', 'breadcrumb-basic', 'breadcrumb-separator', 'breadcrumb-dropdown', 'breadcrumb-ellipsis', 'breadcrumb-link', 'breadcrumb-rtl'],
+      skip: ['breadcrumb-rtl'],
+    },
+  },
+  pagination: {
+    example: 'pagination-example',
+    cases: paginationCases,
+    docs: {
+      order: ['pagination-demo', 'pagination-simple', 'pagination-icons-only', 'pagination-rtl'],
+      skip: ['pagination-rtl'],
+    },
+  },
+  'scroll-area': {
+    example: 'scroll-area-example',
+    cases: scrollCases,
+    docs: {
+      order: ['scroll-area-demo', 'scroll-area-horizontal-demo', 'scroll-area-rtl'],
+      skip: ['scroll-area-rtl'],
+    },
+  },
+  resizable: {
+    example: 'resizable-example',
+    cases: resizableCases,
+    docs: {
+      order: ['resizable-demo', 'resizable-vertical', 'resizable-handle', 'resizable-rtl'],
+      skip: ['resizable-rtl'],
+    },
+  },
+  table: {
+    example: 'table-example',
+    cases: tableCases,
+    docs: {
+      order: ['table-demo', 'table-footer', 'table-actions', 'table-rtl'],
+      skip: ['table-rtl'],
+    },
+  },
+  'navigation-menu': {
+    example: 'navigation-menu-example',
+    cases: navigationMenuCases,
+    docs: { order: ['navigation-menu-demo', 'navigation-menu-rtl'], skip: ['navigation-menu-rtl'] },
+  },
   sidebar: { example: 'sidebar-example', cases: sidebarCases, docs: { order: ['sidebar-demo'], skip: [] } },
 };
 
