@@ -6,17 +6,7 @@ import "signals"
 import "ui"
 import "view"
 
-extern "C" fn c_reg_str_from_cstr(data : Ptr, len : Int64) -> Ptr = "pion_str_from_cstr"
-extern "C" fn c_reg_world_println(w : Ptr, s : Ptr) -> Unit = "pion_world_println"
-extern "C" fn c_reg_rc_dec(p : Ptr) -> Unit = "pion_rc_dec"
-
-fn reg_println(s : String) -> Unit {
-  let ps = c_reg_str_from_cstr(s.as_cstr(), s.length().to_int64())
-  c_reg_world_println(ptr_null(), ps)
-  c_reg_rc_dec(ps)
-}
-
-fn build_rows(n : Int) -> Unit {
+fn build_rows(world : World, n : Int) -> Unit {
   let woke = signals::ref_new(0)
   let t0 = bench::now_ms()
   let reg : Registry[Int] = Registry::new()
@@ -34,14 +24,14 @@ fn build_rows(n : Int) -> Unit {
   t.frame()
   let ms = bench::now_ms() - t0
   debug_assert(woke.v == n, "each row told its place once: \{woke.v}")
-  reg_println("registry: \{n} rows each reading its place built and drawn in \{ms} ms, the order worked out \{reg.sorts.v} times")
+  io_println(world, "registry: \{n} rows each reading its place built and drawn in \{ms} ms, the order worked out \{reg.sorts.v} times")
   t.dispose()
 }
 
-test "registry_build_100_rows_each_reading_its_place" {
-  build_rows(100)
+test "registry_build_100_rows_each_reading_its_place" (world : World) {
+  build_rows(world, 100)
 }
 
-test "registry_build_1000_rows_each_reading_its_place" {
-  build_rows(1000)
+test "registry_build_1000_rows_each_reading_its_place" (world : World) {
+  build_rows(world, 1000)
 }
