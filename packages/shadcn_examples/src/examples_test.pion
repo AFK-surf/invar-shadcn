@@ -541,3 +541,71 @@ test "remaining_examples_interactive_and_accessible" {
   )
   t6.dispose()
 }
+
+test "DataTableDemo drives shared TableModel and TableColumns for selection, sorting, visibility, and row actions" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <DataTableDemo />
+    </shadcn::ShadcnProvider>
+  }, w=640.0, h=540.0)
+  let find_y = fn(word : String) -> Option[Double] {
+    for d in t.drawn() {
+      if d.words == word {
+        return Some(d.y)
+      }
+    }
+    None
+  }
+  debug_assert(find_y("0 of 5 row(s) selected.") is Some(_), "initial selection summary is 0 of 5")
+
+  // 1. Select all updates footer count.
+  t.click(view::Role::Checkbox, label="Select all")
+  t.frame(ms=16.0)
+  debug_assert(find_y("5 of 5 row(s) selected.") is Some(_), "Select all updates selection summary to 5 of 5")
+
+  // 2. Email sort button reorders rows (abe45@example.com moves above ken99@example.com).
+  guard find_y("ken99@example.com") is Some(ken_before) && find_y("abe45@example.com") is Some(abe_before) else {
+    debug_assert(false, "missing initial email rows")
+    t.dispose()
+    return
+  }
+  debug_assert(ken_before < abe_before, "initially ken99 precedes abe45")
+  t.click(view::Role::Button, label="Email")
+  t.frame(ms=16.0)
+  guard find_y("ken99@example.com") is Some(ken_after) && find_y("abe45@example.com") is Some(abe_after) else {
+    debug_assert(false, "missing sorted email rows")
+    t.dispose()
+    return
+  }
+  debug_assert(abe_after < ken_after, "sorting Email ascending puts abe45 above ken99")
+
+  // 3. Columns dropdown unchecking email hides the Email column.
+  t.click(view::Role::Button, label="Columns")
+  for _i in 0..<20 {
+    t.frame(ms=16.0)
+  }
+  t.click(view::Role::MenuItemCheckbox, label="email")
+  for _i in 0..<20 {
+    t.frame(ms=16.0)
+  }
+  debug_assert(find_y("ken99@example.com") is None && find_y("abe45@example.com") is None, "unchecking email hides Email column")
+
+  // 4. Row Open menu button opens the Actions DropdownMenu.
+  guard t.drawn_by_name("Open menu", role=view::Role::Button) is Some(b0) else {
+    debug_assert(false, "missing Open menu button")
+    t.dispose()
+    return
+  }
+  t.tap(b0.x + b0.w / 2.0, b0.y + b0.h / 2.0)
+  for _i in 0..<20 {
+    t.frame(ms=16.0)
+  }
+  debug_assert(
+    find_y("Copy payment ID") is Some(_) && find_y("View customer") is Some(_) && find_y("View payment details") is Some(_),
+    "row Open menu opens Actions DropdownMenu",
+  )
+  t.click(view::Role::MenuItem, label="Copy payment ID")
+  t.frame(ms=16.0)
+  debug_assert(t.clipboard() == "3u1reuv4", "Copy payment ID writes sorted first row id to clipboard, got \{t.clipboard()}")
+  t.dispose()
+}

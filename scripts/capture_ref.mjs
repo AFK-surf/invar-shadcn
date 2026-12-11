@@ -364,16 +364,19 @@ async function runDocsCase(page, slug, theme, name, docs) {
 }
 
 function pageUrl(example) {
+  if (example.startsWith('/')) return `https://ui.shadcn.com${example}`;
   return `https://ui.shadcn.com/preview/radix/${example}?${QUERY}`;
 }
 
 async function load(page, example, theme) {
   await page.goto(pageUrl(example));
   await page.eval('document.fonts.ready.then(() => true)');
-  await page.eval(`new Promise((r) => { const t0 = performance.now(); const tick = () => document.querySelector('[data-slot=example]') || performance.now() - t0 > 10000 ? r(true) : requestAnimationFrame(tick); tick(); })`);
+  const isDocs = example.startsWith('/');
+  const waitSel = isDocs ? '[data-slot=component-preview]' : '[data-slot=example]';
+  await page.eval(`new Promise((r) => { const t0 = performance.now(); const tick = () => document.querySelector('${waitSel}') || performance.now() - t0 > 10000 ? r(true) : requestAnimationFrame(tick); tick(); })`);
   await sleep(700);
   const ok = await page.eval(`({ style: document.body.className, dark: document.documentElement.classList.contains('dark'), font: getComputedStyle(document.body).fontFamily })`);
-  if (!/style-nova/.test(ok.style) || ok.dark !== (theme === 'dark')) {
+  if ((!isDocs && !/style-nova/.test(ok.style)) || ok.dark !== (theme === 'dark')) {
     throw new Error(`${example} ${theme}: the page is not Nova ${theme} (body "${ok.style}", dark ${ok.dark})`);
   }
   await page.eval(HELPERS);

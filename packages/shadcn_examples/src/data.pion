@@ -4,6 +4,7 @@
 import "lucide"
 import "shadcn"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -17,6 +18,10 @@ fn data_stage(name : String) -> Option[Stage] {
   }
   if name == "chart-demo" {
     return Some(Stage::{ pad: 24.0, align: Middle, height: 340.0 })
+  }
+  if name == "data-table-demo" {
+    // `items-start h-auto px-4 md:px-8`
+    return Some(Stage::{ pad: 32.0, align: Top, height: 451.0 })
   }
   None
 }
@@ -198,5 +203,194 @@ pub fn ChartDemo(parent : view::View) -> view::View {
       <shadcn::Bar data_key="mobile" radius={4.0} />
     </shadcn::BarChart>
   </shadcn::ChartContainer>
+}
+// @end
+
+// @example data-table-demo
+pub fn DataTableDemo(parent : view::View) -> view::View {
+  let (model, cols_model) = shadcn::data_table_models(
+    [
+      shadcn::data_table_column("select", fn(_c : view::View, _r : () -> (String, String, String, String)) -> Unit { () }, can_hide=false),
+      shadcn::data_table_column("status", fn(_c : view::View, _r : () -> (String, String, String, String)) -> Unit { () }),
+      shadcn::data_table_column(
+        "email",
+        fn(_c : view::View, _r : () -> (String, String, String, String)) -> Unit { () },
+        compare=fn(a : (String, String, String, String), b : (String, String, String, String)) -> Int { a.2.compare_val(b.2) },
+        filter=fn(r : (String, String, String, String), q : String) -> Bool { r.2.contains(q) },
+      ),
+      shadcn::data_table_column("amount", fn(_c : view::View, _r : () -> (String, String, String, String)) -> Unit { () }),
+      shadcn::data_table_column("actions", fn(_c : view::View, _r : () -> (String, String, String, String)) -> Unit { () }, can_hide=false),
+    ],
+    fn() -> Array[(String, String, String, String)] {
+      [
+        ("m5gr84i9", "Success", "ken99@example.com", "$316.00"),
+        ("3u1reuv4", "Success", "abe45@example.com", "$242.00"),
+        ("derv1ws0", "Processing", "monserrat44@example.com", "$837.00"),
+        ("5kma53ae", "Success", "silas22@example.com", "$874.00"),
+        ("bhqecj4p", "Failed", "carmella@example.com", "$721.00"),
+      ]
+    },
+    fn(r : (String, String, String, String)) -> String { r.0 },
+    owner=parent,
+  )
+  <ui::Col in={parent} width={574.0} pad_y={24.0} gap={16.0}>
+    <ui::Row align={.Middle} gap={8.0}>
+      <ui::Col width={384.0}>
+        <shadcn::Input
+          placeholder="Filter emails..."
+          on_value_change={fn(v : String) -> Unit { cols_model.set_filter_value("email", v) }}
+        />
+      </ui::Col>
+      <ui::Spacer />
+      <shadcn::DropdownMenu>
+        <shadcn::DropdownMenuTrigger as_child>
+          <shadcn::Button variant={.Outline} label="Columns">
+            <shadcn::Span text="Columns" />
+            <lucide::ChevronDown />
+          </shadcn::Button>
+        </shadcn::DropdownMenuTrigger>
+        <shadcn::DropdownMenuContent align={.End}>
+          <shadcn::DropdownMenuCheckboxItem
+            text="status"
+            checked_by=>{ cols_model.is_visible("status") }
+            on_checked_change={fn(v) { cols_model.set_visible("status", v) }}
+          />
+          <shadcn::DropdownMenuCheckboxItem
+            text="email"
+            checked_by=>{ cols_model.is_visible("email") }
+            on_checked_change={fn(v) { cols_model.set_visible("email", v) }}
+          />
+          <shadcn::DropdownMenuCheckboxItem
+            text="amount"
+            checked_by=>{ cols_model.is_visible("amount") }
+            on_checked_change={fn(v) { cols_model.set_visible("amount", v) }}
+          />
+        </shadcn::DropdownMenuContent>
+      </shadcn::DropdownMenu>
+    </ui::Row>
+    <shadcn::DataTable
+      columns={[
+        shadcn::data_table_column(
+          "select",
+          fn(c : view::View, row : () -> (String, String, String, String)) -> Unit {
+            let _ = shadcn::Checkbox(
+              c,
+              label="Select row",
+              checked_by=fn() -> Bool { model.is_selected(row().0) },
+              on_checked_change=fn(v : Bool) -> Unit { model.set_selected(row().0, v) },
+            )
+          },
+          header=fn(h : view::View) -> Unit {
+            let _ = shadcn::Checkbox(
+              h,
+              label="Select all",
+              checked_by=fn() -> Bool { model.all_checked() == .CheckedAll },
+              indeterminate_by=fn() -> Bool { model.all_checked() == .CheckedSome },
+              on_checked_change=fn(v : Bool) -> Unit { model.set_all_selected(v) },
+            )
+          },
+          can_hide=false,
+        ),
+        shadcn::data_table_column(
+          "status",
+          fn(c : view::View, row : () -> (String, String, String, String)) -> Unit {
+            let _ = shadcn::Span(c, text_by=fn() -> String { row().1 })
+          },
+          header_text="Status",
+        ),
+        shadcn::data_table_column(
+          "email",
+          fn(c : view::View, row : () -> (String, String, String, String)) -> Unit {
+            let _ = shadcn::Span(c, text_by=fn() -> String { row().2 })
+          },
+          header=fn(h : view::View) -> Unit {
+            let _ = shadcn::Button(
+              h,
+              variant=.Ghost,
+              label="Email",
+              on_press=fn() -> Unit { let _ = model.toggle_sort("email") },
+              children=fn(b : view::View) -> Unit {
+                let _ = shadcn::Span(b, text="Email")
+                let _ = lucide::ArrowUpDown(b)
+              },
+            )
+          },
+        ),
+        shadcn::data_table_column(
+          "amount",
+          fn(c : view::View, row : () -> (String, String, String, String)) -> Unit {
+            let _ = shadcn::Span(c, text_by=fn() -> String { row().3 })
+          },
+          header_text="Amount",
+          align=.End,
+        ),
+        shadcn::data_table_column(
+          "actions",
+          fn(c : view::View, row : () -> (String, String, String, String)) -> Unit {
+            let _ = shadcn::DropdownMenu(
+              c,
+              children=fn(dm : view::View) -> Unit {
+                let _ = shadcn::DropdownMenuTrigger(
+                  dm,
+                  as_child=true,
+                  children=fn(tr : view::View) -> Unit {
+                    let _ = shadcn::Button(
+                      tr,
+                      variant=.Ghost,
+                      size=.IconXs,
+                      label="Open menu",
+                      children=fn(b : view::View) -> Unit { let _ = lucide::MoreHorizontal(b) },
+                    )
+                  },
+                )
+                let _ = shadcn::DropdownMenuContent(
+                  dm,
+                  align=.End,
+                  children=fn(mc : view::View) -> Unit {
+                    let _ = shadcn::DropdownMenuLabel(mc, text="Actions")
+                    let _ = shadcn::DropdownMenuItem(
+                      mc,
+                      text="Copy payment ID",
+                      on_select=fn() -> Unit { ui::clipboard_set_then(row().0, fn(_ : Bool) -> Unit { () }) },
+                    )
+                    let _ = shadcn::DropdownMenuSeparator(mc)
+                    let _ = shadcn::DropdownMenuItem(mc, text="View customer")
+                    let _ = shadcn::DropdownMenuItem(mc, text="View payment details")
+                  },
+                )
+              },
+            )
+          },
+          can_hide=false,
+        ),
+      ]}
+      model={model}
+      column_model={cols_model}
+      row_id={fn(r : (String, String, String, String)) -> String { r.0 }}
+    />
+    <ui::Row align={.Middle} gap={8.0}>
+      <shadcn::Span
+        text_by=>{ "\{model.shown_selected_count()} of \{model.shown_count()} row(s) selected." }
+        cls={[tw::text_muted_foreground]}
+      />
+      <ui::Spacer />
+      <ui::Row align={.Middle} gap={8.0}>
+        <shadcn::Button
+          variant={.Outline}
+          size={.Sm}
+          label="Previous"
+          disabled_by=>{ !model.can_prev() }
+          on_press={fn() { model.prev_page() }}
+        />
+        <shadcn::Button
+          variant={.Outline}
+          size={.Sm}
+          label="Next"
+          disabled_by=>{ !model.can_next() }
+          on_press={fn() { model.next_page() }}
+        />
+      </ui::Row>
+    </ui::Row>
+  </ui::Col>
 }
 // @end

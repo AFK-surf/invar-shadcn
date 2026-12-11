@@ -85,6 +85,36 @@ const chartCases = [
   },
 ];
 
+const dataTableCases = [
+  {
+    id: 'basic',
+    cell: [640, 320],
+    inViewport: true,
+    find: { sel: '[data-slot=component-preview] .rounded-md.border', nth: 0 },
+  },
+  {
+    id: 'selected',
+    cell: [640, 320],
+    inViewport: true,
+    find: { sel: '[data-slot=component-preview] .rounded-md.border', nth: 0 },
+    steps: [
+      { click: { sel: '[data-slot=component-preview] tbody [data-slot=checkbox]', nth: 0 } },
+      { wait: 250 },
+    ],
+  },
+  {
+    id: 'empty',
+    cell: [640, 200],
+    inViewport: true,
+    find: { sel: '[data-slot=component-preview] .rounded-md.border', nth: 0 },
+    steps: [
+      { click: { sel: '[data-slot=component-preview] input[placeholder="Filter emails..."]', nth: 0 }, stay: true },
+      { type: 'zzz' },
+      { wait: 250 },
+    ],
+  },
+];
+
 export const CASES = {
   carousel: { example: 'carousel-example', cases: carouselCases, docs: { order: ['carousel-demo', 'carousel-sizes'], skip: [] } },
   calendar: {
@@ -170,8 +200,13 @@ export const CASES = {
     },
     cases: chartCases,
   },
+  'data-table': {
+    example: '/docs/components/radix/data-table',
+    cases: dataTableCases,
+    docs: { order: ['data-table-demo', 'data-table-rtl'], skip: ['data-table-rtl'] },
+  },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its
 // docs/parity/<wave>.md take them in.
-export const WAVES = {"data": ["carousel", "calendar", "chart"]};
+export const WAVES = {"data": ["carousel", "calendar", "chart", "data-table"]};

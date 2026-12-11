@@ -1,0 +1,870 @@
+// DataTable: shadcn/ui's `<DataTable>` recipe and its reusable parts (`DataTableColumnHeader`, `DataTablePagination`,
+// `DataTableViewOptions`), backed by `headless_core::TableModel` + `headless_core::TableColumns` and rendered with
+// `shadcn_navigation`'s `Table` parts.
+
+import "headless_core"
+import "lucide"
+import "shadcn_actions"
+import "shadcn_forms"
+import "shadcn_navigation"
+import "shadcn_overlays"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "view"
+
+// @facade
+/// One column of a `<DataTable>`: its `id`, its header (`header_text` for words alone, or `header` for a control such
+/// as `<DataTableColumnHeader>` or a select-all `<Checkbox>`), how a row's cell is drawn (`cell`, given a reactive
+/// getter for the row), horizontal alignment (`align`), optional fixed `width`, whether it can be sorted (`can_sort`,
+/// with `compare` for the built-in model), whether it can be hidden (`can_hide`), and an optional per-column `filter`
+/// predicate (`headless_core::filter_includes_string`, `filter_equals_string`, or custom).
+pub struct DataTableColumn[R] {
+  pub id : String
+  pub header_text : String
+  pub header : Option[(view::View) -> Unit]
+  pub cell : (view::View, () -> R) -> Unit
+  pub align : shadcn_navigation::TableAlign
+  pub width : Option[Double]
+  pub can_sort : Bool
+  pub can_hide : Bool
+  pub compare : Option[(R, R) -> Int]
+  pub filter : Option[(R, String) -> Bool]
+}
+
+// @facade
+/// A column `id` whose cells are drawn by `cell`, titled `header_text` (or drawn by `header`), aligned `align`, with
+/// optional `width`, `can_sort`, `can_hide`, `compare` and `filter`.
+pub fn data_table_column[R](
+  id : String,
+  cell : (view::View, () -> R) -> Unit,
+  header_text~ : String = "",
+  header? : (view::View) -> Unit,
+  align~ : shadcn_navigation::TableAlign = .Start,
+  width? : Double,
+  can_sort~ : Bool = false,
+  can_hide~ : Bool = true,
+  compare? : (R, R) -> Int,
+  filter? : (R, String) -> Bool,
+) -> DataTableColumn[R] {
+  let sortable = can_sort || compare is Some(_)
+  DataTableColumn::{ id, header_text, header, cell, align, width, can_sort: sortable, can_hide, compare, filter }
+}
+
+/// Parse a positive decimal integer from `s` (for page-size select values).
+fn parse_pos_int(s : String) -> Option[Int] {
+  if s.length() == 0 {
+    return None
+  }
+  let mut acc = 0
+  for i in 0..<s.length() {
+    let c = s.slice(i, i + 1)
+    let d = match c {
+      "0" => 0
+      "1" => 1
+      "2" => 2
+      "3" => 3
+      "4" => 4
+      "5" => 5
+      "6" => 6
+      "7" => 7
+      "8" => 8
+      "9" => 9
+      _ => return None
+    }
+    acc = acc * 10 + d
+  }
+  if acc > 0 { Some(acc) } else { None }
+}
+
+/// Compare two rows using the matching column's `compare` function, or 0 if none is registered.
+fn compare_by_columns[R](columns : Array[DataTableColumn[R]], col_id : String, a : R, b : R) -> Int {
+  for col in columns {
+    if col.id == col_id {
+      match col.compare {
+        Some(cmp) => return cmp(a, b)
+        None => return 0
+      }
+    }
+  }
+  0
+}
+
+/// Evaluate active `(column_id, query)` filters against `row` using each column's `filter` predicate.
+fn passes_column_filters[R](columns : Array[DataTableColumn[R]], filters : Array[(String, String)], row : R) -> Bool {
+  for pair in filters {
+    if pair.1.length() == 0 {
+      continue
+    }
+    for col in columns {
+      if col.id == pair.0 {
+        match col.filter {
+          Some(pred) => if !pred(row, pair.1) { return false }
+          None => ()
+        }
+        break
+      }
+    }
+  }
+  true
+}
+
+// @facade
+/// Convert `DataTableColumn[R]` definitions into `headless_core::TableColumn[R]` specs carrying `id`, `can_hide`, and
+/// `filter`.
+pub fn data_table_column_specs[R](columns : Array[DataTableColumn[R]]) -> Array[headless_core::TableColumn[R]] {
+  let out : Array[headless_core::TableColumn[R]] = []
+  for col in columns {
+    out.push(headless_core::TableColumn::new(col.id, can_hide=col.can_hide, filter?=col.filter))
+  }
+  out
+}
+
+// @facade
+/// Create one paired `(TableModel[R, String], TableColumns[R, String])` from `columns`, `data`, and `row_id`, wiring
+/// every column's `compare`, `can_hide`, and `filter` into the same shared model.
+pub fn data_table_models[R](
+  columns : Array[DataTableColumn[R]],
+  data : () -> Array[R],
+  row_id : (R) -> String,
+  page_size~ : Int = 10,
+  sorts? : () -> Array[headless_core::GridSortEntry],
+  on_sorts? : (Array[headless_core::GridSortEntry]) -> Unit,
+  selected? : () -> Array[String],
+  on_selected? : (Array[String]) -> Unit,
+  page? : () -> Int,
+  on_page? : (Int) -> Unit,
+  hidden? : () -> Array[String],
+  on_hidden? : (Array[String]) -> Unit,
+  filters? : () -> Array[(String, String)],
+  on_filters? : (Array[(String, String)]) -> Unit,
+  owner? : view::View,
+) -> (headless_core::TableModel[R, String], headless_core::TableColumns[R, String]) {
+  let model = headless_core::TableModel::new(
+    data,
+    row_id,
+    fn(col_id : String, a : R, b : R) -> Int { compare_by_columns(columns, col_id, a, b) },
+    page_size=page_size,
+    sorts?=sorts,
+    on_sorts?=on_sorts,
+    selected?=selected,
+    on_selected?=on_selected,
+    page?=page,
+    on_page?=on_page,
+  )
+  let cols = match owner {
+    Some(v) => {
+      // Upstream `TableColumns::new` installs a filter-change page-reset effect; bind its lifetime to `v.owns`.
+      let prev = signals::on_effect_in_view.v
+      signals::set_on_effect_in_view(None)
+      let c = headless_core::TableColumns::new(
+        data_table_column_specs(columns),
+        model,
+        hidden?=hidden,
+        on_hidden?=on_hidden,
+        filters?=filters,
+        on_filters?=on_filters,
+      )
+      signals::set_on_effect_in_view(prev)
+      v.owns(fn() { c.dispose() })
+      c
+    }
+    None =>
+    headless_core::TableColumns::new(
+      data_table_column_specs(columns),
+      model,
+      hidden?=hidden,
+      on_hidden?=on_hidden,
+      filters?=filters,
+      on_filters?=on_filters,
+    )
+  }
+  (model, cols)
+}
+
+/// A data table in `parent` (`overflow-hidden rounded-md border`) rendering `columns` over `model` and `column_model`
+/// (or built inside from `data` / `row_id` / `columns` / `filters` when `model` is omitted). Passing `column_model`
+/// without its paired `model` is rejected at entry (build both together via `data_table_models`). Hidden columns are
+/// unmounted from header and body; selected rows take `TableRow`'s `selected` state using `row_id`; an empty page
+/// shows `empty_text` centred in an `h-24` cell spanning every visible column.
+pub fn data_table_node[R](
+  parent : view::View,
+  columns : Array[DataTableColumn[R]],
+  row_id : (R) -> String,
+  data~ : () -> Array[R] = fn() -> Array[R] { [] },
+  model? : headless_core::TableModel[R, String],
+  column_model? : headless_core::TableColumns[R, String],
+  filters? : () -> Array[(String, String)],
+  page_size~ : Int = 10,
+  empty_text~ : () -> String = fn() -> String { "No results." },
+  label? : () -> String,
+  loc~ : String = "",
+) -> view::View {
+  if model is None && column_model is Some(_) {
+    abort("DataTable: column_model requires the TableModel it was created with (pass model=... or build both with data_table_models)")
+  }
+  let active_model = match model {
+    Some(m) => m
+    None => {
+      let m = headless_core::TableModel::new(
+        data,
+        row_id,
+        fn(col_id : String, a : R, b : R) -> Int { compare_by_columns(columns, col_id, a, b) },
+        page_size=page_size,
+      )
+      match filters {
+        Some(get_filters) => m.set_filter(Some(fn(r : R) -> Bool { passes_column_filters(columns, get_filters(), r) }))
+        None => ()
+      }
+      m
+    }
+  }
+  let local_hidden : signals::Signal[Array[String]] = signals::signal([])
+  let is_vis = fn(id : String) -> Bool {
+    match column_model {
+      Some(cm) => cm.is_visible(id)
+      None => !local_hidden.get().contains(id)
+    }
+  }
+  let hide_col = fn(id : String) -> Unit {
+    match column_model {
+      Some(cm) => cm.set_visible(id, false)
+      None => {
+        let cur = local_hidden.untracked()
+        if !cur.contains(id) {
+          let next : Array[String] = []
+          for x in cur {
+            next.push(x)
+          }
+          next.push(id)
+          local_hidden.set(next)
+        }
+      }
+    }
+  }
+  let vis_count = fn() -> Int {
+    match column_model {
+      Some(cm) => cm.visible().length()
+      None => {
+        let hid = local_hidden.get()
+        let mut n = 0
+        for col in columns {
+          if !hid.contains(col.id) {
+            n = n + 1
+          }
+        }
+        n
+      }
+    }
+  }
+  parent.box(loc=loc, fn(frame : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(frame) }
+    let s = fn() -> shadcn_tokens::DataTableScale { t().scale.data.data_table }
+    frame
+    .fills_across(true)
+    .shrink(0.0)
+    .clips(true)
+    .radius(fn() -> Double { t().r(s().frame_radius) })
+    .edge(fn() -> (Double, Int64) { (t().scale.border, t().palette.border) })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let b = t().scale.border
+      (b, b, b, b)
+    })
+    shadcn_navigation::table_node(frame, fn(tb : view::View) -> Unit {
+      shadcn_navigation::table_header_node(tb, fn(th : view::View) -> Unit {
+        shadcn_navigation::table_row_node(th, fn(tr : view::View) -> Unit {
+          for col in columns {
+            let col_id = col.id
+            let col_hide = col.can_hide
+            tr.show(fn() -> Bool { is_vis(col_id) }, fn(slot : view::View) -> Unit {
+              match col.header {
+                Some(make) =>
+                shadcn_navigation::table_head_node(slot, content=make, align=col.align, width?=col.width)
+                None =>
+                if col.can_sort {
+                  let col_title = col.header_text
+                  let hide_fn : Option[() -> Unit] = if col_hide {
+                    Some(fn() -> Unit { hide_col(col_id) })
+                  } else {
+                    None
+                  }
+                  shadcn_navigation::table_head_node(
+                    slot,
+                    content=fn(h : view::View) -> Unit {
+                      data_table_column_header_node(
+                        h,
+                        active_model,
+                        col_id,
+                        fn() -> String { col_title },
+                        can_sort=true,
+                        on_hide?=hide_fn,
+                      )
+                      ()
+                    },
+                    align=col.align,
+                    width?=col.width,
+                  )
+                } else {
+                  let col_title = col.header_text
+                  shadcn_navigation::table_head_node(
+                    slot,
+                    text=fn() -> String { col_title },
+                    align=col.align,
+                    width?=col.width,
+                  )
+                }
+              }
+              ()
+            }, at_once=true)
+          }
+        })
+        ()
+      })
+      shadcn_navigation::table_body_node(tb, fn(tbody : view::View) -> Unit {
+        tbody.show(fn() -> Bool { active_model.page_rows().length() > 0 }, fn(has : view::View) -> Unit {
+          has.fills_across(true).shrink(0.0)
+          let page_index : signals::Computed[(Array[String], Map[String, R])] = signals::computed_ref(
+            fn(_was : Option[(Array[String], Map[String, R])]) -> (Array[String], Map[String, R]) {
+              let rs = active_model.page_rows()
+              let keys : Array[String] = []
+              let by_key : Map[String, R] = Map::new()
+              for r in rs {
+                let k = row_id(r)
+                keys.push(k)
+                by_key.set(k, r)
+              }
+              (keys, by_key)
+            },
+          )
+          has.each(
+            fn() -> Array[String] { page_index.get().0 },
+            fn(k : String) -> String { k },
+            fn(row_host : view::View, key_sig : signals::Signal[String]) -> Unit {
+              row_host.fills_across(true).shrink(0.0)
+              let initial_k = key_sig.untracked()
+              let init_map = page_index.untracked().1
+              let fallback = match init_map.get(initial_k) {
+                Some(r) => r
+                None => abort("DataTable: missing row for key \{initial_k}")
+              }
+              let last_row = signals::ref_new(fallback)
+              let row_get = fn() -> R {
+                let k = key_sig.get()
+                match page_index.get().1.get(k) {
+                  Some(r) => {
+                    last_row.v = r
+                    r
+                  }
+                  None => last_row.v
+                }
+              }
+              shadcn_navigation::table_row_node(
+                row_host,
+                fn(tr : view::View) -> Unit {
+                  for col in columns {
+                    let col_id = col.id
+                    let render_cell = col.cell
+                    tr.show(fn() -> Bool { is_vis(col_id) }, fn(slot : view::View) -> Unit {
+                      shadcn_navigation::table_cell_node(
+                        slot,
+                        content=fn(c : view::View) -> Unit { render_cell(c, row_get) },
+                        align=col.align,
+                        width?=col.width,
+                      )
+                      ()
+                    }, at_once=true)
+                  }
+                },
+                selected=fn() -> Bool { active_model.is_selected(key_sig.get()) },
+              )
+              ()
+            },
+          )
+        }, at_once=true)
+        tbody.show(fn() -> Bool { active_model.page_rows().length() == 0 }, fn(empty : view::View) -> Unit {
+          empty.fills_across(true).shrink(0.0)
+          empty.pick(fn() -> Int {
+            let n = vis_count()
+            if n > 0 { n } else { 1 }
+          }, fn(slot : view::View, span : Int) -> Unit {
+            slot.fills_across(true).shrink(0.0)
+            shadcn_navigation::table_row_node(slot, fn(tr : view::View) -> Unit {
+              shadcn_navigation::table_cell_node(
+                tr,
+                content=fn(c : view::View) -> Unit {
+                  c.height(fn() -> Option[Double] {
+                    let pad = t().scale.navigation.table.cell_pad
+                    let h = s().empty_h - 2.0 * pad
+                    Some(if h > 0.0 { h } else { 0.0 })
+                  })
+                  c.box(fn(w : view::View) -> Unit {
+                    w
+                    .shrink(0.0)
+                    .words(empty_text, look=shadcn_parts::text_look(shadcn_tokens::tokens_now(w).scale.data.data_table.text))
+                    .ink(fn() -> Int64 { t().palette.foreground })
+                    ()
+                  })
+                  ()
+                },
+                align=.Center,
+                span=span,
+              )
+              ()
+            })
+            ()
+          }, at_once=true)
+        }, at_once=true)
+      })
+      ()
+    }, label?=label)
+    ()
+  })
+}
+
+/// `<DataTable columns={cols} data={rows} row_id={fn(r) { r.id }} />` (model built inside) or
+/// `<DataTable columns={cols} model={table} column_model={cols_model} row_id={fn(r) { r.id }} />` (controlled).
+pub fn DataTable[R](
+  parent : view::View,
+  columns~ : Array[DataTableColumn[R]],
+  row_id~ : (R) -> String,
+  data~ : Array[R] = [],
+  data_by? : () -> Array[R],
+  model? : headless_core::TableModel[R, String],
+  column_model? : headless_core::TableColumns[R, String],
+  filters~ : Array[(String, String)] = [],
+  filters_by? : () -> Array[(String, String)],
+  page_size~ : Int = 10,
+  into empty_text~ : view::Live[String] = .Is("No results."),
+  empty_text_by? : () -> String,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  loc~ : String = "",
+) -> view::View {
+  let rows_fn = match data_by {
+    Some(f) => f
+    None => fn() -> Array[R] { data }
+  }
+  let filters_fn : Option[() -> Array[(String, String)]] = match filters_by {
+    Some(f) => Some(f)
+    None => if filters.length() > 0 { Some(fn() -> Array[(String, String)] { filters }) } else { None }
+  }
+  let lbl : Option[() -> String] = match label_by {
+    Some(f) => Some(f)
+    None =>
+    match label {
+      view::Live::Is(w) => if w == "" { None } else { Some(fn() -> String { w }) }
+      other => Some(other.to_getter())
+    }
+  }
+  data_table_node(
+    parent,
+    columns,
+    row_id,
+    data=rows_fn,
+    model?=model,
+    column_model?=column_model,
+    filters?=filters_fn,
+    page_size=page_size,
+    empty_text=shadcn_parts::live_getter(empty_text, empty_text_by),
+    label?=lbl,
+    loc=loc,
+  )
+}
+
+/// A sortable column header in `parent` (shadcn's `DataTableColumnHeader`): plain words when `!can_sort`, else a
+/// ghost sm button (`-ml-3`) opening a menu with `Asc`, `Desc`, and (when `on_hide` is given) `Hide`.
+pub fn data_table_column_header_node[R, K](
+  parent : view::View,
+  model : headless_core::TableModel[R, K],
+  column : String,
+  title : () -> String,
+  can_sort~ : Bool = true,
+  on_hide? : () -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(root : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(root) }
+    let s = fn() -> shadcn_tokens::DataTableScale { t().scale.data.data_table }
+    root.row(true).shrink(0.0).lines_up(Some(view::Along::Middle))
+    if !can_sort {
+      root.box(fn(w : view::View) -> Unit {
+        let tk = shadcn_tokens::tokens_now(w)
+        w
+        .shrink(0.0)
+        .words(title, look=shadcn_parts::text_look(tk.scale.data.data_table.text, weight=tk.scale.weight_medium))
+        .ink(fn() -> Int64 { t().palette.foreground })
+        ()
+      })
+      return
+    }
+    root
+    .gap(fn() -> Double { s().header_gap })
+    .margin(fn() -> (Double, Double, Double, Double) { (s().header_nudge_x, 0.0, 0.0, 0.0) })
+    shadcn_overlays::DropdownMenu(root, children=fn(m : view::View) -> Unit {
+      shadcn_overlays::DropdownMenuTrigger(m, as_child=true, children=fn(tr : view::View) -> Unit {
+        shadcn_actions::Button(
+          tr,
+          variant=.Ghost,
+          size=.Sm,
+          label_by=title,
+          children=fn(b : view::View) -> Unit {
+            shadcn_parts::Span(b, text_by=title)
+            b.pick(fn() -> Option[headless_core::GridSortDir] { model.sort_of(column) }, fn(slot : view::View, dir : Option[headless_core::GridSortDir]) -> Unit {
+              slot.center().shrink(0.0)
+              match dir {
+                Some(headless_core::GridSortDir::Desc) => lucide::ArrowDown(slot)
+                Some(headless_core::GridSortDir::Asc) => lucide::ArrowUp(slot)
+                None => lucide::ChevronsUpDown(slot)
+              }
+              ()
+            }, at_once=true)
+          },
+        )
+        ()
+      })
+      shadcn_overlays::DropdownMenuContent(m, align=.Start, children=fn(c : view::View) -> Unit {
+        shadcn_overlays::DropdownMenuItem(
+          c,
+          text="Asc",
+          on_select=fn() -> Unit {
+            model.set_sorts([headless_core::GridSortEntry::{ col_id: column, dir: headless_core::GridSortDir::Asc }])
+          },
+          children=fn(it : view::View) -> Unit {
+            lucide::ArrowUp(it)
+            shadcn_parts::Span(it, text="Asc")
+            ()
+          },
+        )
+        shadcn_overlays::DropdownMenuItem(
+          c,
+          text="Desc",
+          on_select=fn() -> Unit {
+            model.set_sorts([headless_core::GridSortEntry::{ col_id: column, dir: headless_core::GridSortDir::Desc }])
+          },
+          children=fn(it : view::View) -> Unit {
+            lucide::ArrowDown(it)
+            shadcn_parts::Span(it, text="Desc")
+            ()
+          },
+        )
+        match on_hide {
+          Some(hide) => {
+            shadcn_overlays::DropdownMenuSeparator(c)
+            shadcn_overlays::DropdownMenuItem(
+              c,
+              text="Hide",
+              on_select=hide,
+              children=fn(it : view::View) -> Unit {
+                lucide::EyeOff(it)
+                shadcn_parts::Span(it, text="Hide")
+                ()
+              },
+            )
+            ()
+          }
+          None => ()
+        }
+      })
+      ()
+    })
+    ()
+  })
+}
+
+/// `<DataTableColumnHeader model={table} column="email" title="Email" />`
+pub fn DataTableColumnHeader[R, K](
+  parent : view::View,
+  model~ : headless_core::TableModel[R, K],
+  column~ : String,
+  into title~ : view::Live[String] = .Is(""),
+  title_by? : () -> String,
+  can_sort~ : Bool = true,
+  on_hide? : () -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  data_table_column_header_node(
+    parent,
+    model,
+    column,
+    shadcn_parts::live_getter(title, title_by),
+    can_sort=can_sort,
+    on_hide?=on_hide,
+    loc=loc,
+  )
+}
+
+/// A pagination bar in `parent` (shadcn's `DataTablePagination`): selection count (`n of m row(s) selected.`),
+/// `Rows per page` select, `Page x of y`, and first / previous / next / last icon buttons.
+pub fn data_table_pagination_node[R, K : Eq](
+  parent : view::View,
+  model : headless_core::TableModel[R, K],
+  page_sizes~ : Array[Int] = [10, 20, 25, 30, 40, 50],
+  selected_count? : () -> Int,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(bar : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(bar) }
+    let s = fn() -> shadcn_tokens::DataTableScale { t().scale.data.data_table }
+    bar
+    .row(true)
+    .fills_across(true)
+    .shrink(0.0)
+    .lines_up(Some(view::Along::Middle))
+    .lies_along(view::Lies::Between)
+    .padding(fn() -> (Double, Double, Double, Double) { (s().bar_pad_x, s().bar_pad_y, s().bar_pad_x, s().bar_pad_y) })
+    // Selection summary (`flex-1 text-sm text-muted-foreground`).
+    bar.box(fn(sel : view::View) -> Unit {
+      sel.grow(1.0).shrink(1.0).min_width(Some(0.0))
+      sel.box(fn(w : view::View) -> Unit {
+        w
+        .shrink(0.0)
+        .words(fn() -> String {
+          let n = match selected_count {
+            Some(f) => f()
+            None => model.shown_selected_count()
+          }
+          let m = model.shown_count()
+          n.to_string() + " of " + m.to_string() + " row(s) selected."
+        }, look=shadcn_parts::text_look(shadcn_tokens::tokens_now(w).scale.data.data_table.text))
+        .ink(fn() -> Int64 { t().palette.muted_foreground })
+        ()
+      })
+      ()
+    })
+    // Controls group (`flex items-center space-x-6`).
+    bar.box(fn(ctrl : view::View) -> Unit {
+      ctrl.row(true).shrink(0.0).lines_up(Some(view::Along::Middle)).gap(fn() -> Double { s().group_gap })
+      // Rows per page (`flex items-center space-x-2`).
+      ctrl.box(fn(ps : view::View) -> Unit {
+        ps.row(true).shrink(0.0).lines_up(Some(view::Along::Middle)).gap(fn() -> Double { s().control_gap })
+        ps.box(fn(lbl : view::View) -> Unit {
+          let tk = shadcn_tokens::tokens_now(lbl)
+          lbl
+          .shrink(0.0)
+          .words("Rows per page", look=shadcn_parts::text_look(tk.scale.data.data_table.text, weight=tk.scale.weight_medium))
+          .ink(fn() -> Int64 { t().palette.foreground })
+          ()
+        })
+        shadcn_forms::Select(
+          ps,
+          label="Rows per page",
+          value_by=fn() -> String { model.page_size().to_string() },
+          on_value_change=fn(v : String) -> Unit {
+            match parse_pos_int(v) {
+              Some(n) => model.set_page_size(n)
+              None => ()
+            }
+          },
+          children=fn(sel : view::View) -> Unit {
+            shadcn_forms::SelectTrigger(
+              sel,
+              size=.Sm,
+              width=signals::untracked(s).page_size_w,
+              children=fn(tr : view::View) -> Unit {
+                shadcn_forms::SelectValue(tr, placeholder_by=fn() -> String { model.page_size().to_string() })
+                ()
+              },
+            )
+            shadcn_forms::SelectContent(sel, children=fn(c : view::View) -> Unit {
+              for n in page_sizes {
+                let text = n.to_string()
+                shadcn_forms::SelectItem(c, value=text, text=text)
+                ()
+              }
+            })
+            ()
+          },
+        )
+        ()
+      })
+      // Page indicator (`flex w-[100px] items-center justify-center text-sm font-medium`).
+      ctrl.box(fn(pg : view::View) -> Unit {
+        pg
+        .row(true)
+        .shrink(0.0)
+        .width(fn() -> Option[Double] { Some(s().page_label_w) })
+        .lines_up(Some(view::Along::Middle))
+        .lies_along(view::Lies::Middle)
+        pg.box(fn(w : view::View) -> Unit {
+          let tk = shadcn_tokens::tokens_now(w)
+          w
+          .shrink(0.0)
+          .words(fn() -> String {
+            "Page " + (model.page() + 1).to_string() + " of " + model.page_count().to_string()
+          }, look=shadcn_parts::text_look(tk.scale.data.data_table.text, weight=tk.scale.weight_medium))
+          .ink(fn() -> Int64 { t().palette.foreground })
+          ()
+        })
+        ()
+      })
+      // Navigation buttons (`flex items-center space-x-2`).
+      ctrl.box(fn(nav : view::View) -> Unit {
+        nav.row(true).shrink(0.0).lines_up(Some(view::Along::Middle)).gap(fn() -> Double { s().control_gap })
+        shadcn_actions::Button(
+          nav,
+          label="Go to first page",
+          variant=.Outline,
+          size=.IconSm,
+          disabled_by=fn() -> Bool { !model.can_prev() },
+          on_press=fn() -> Unit { model.set_page(0) },
+          children=fn(b : view::View) -> Unit {
+            lucide::ChevronsLeft(b)
+            ()
+          },
+        )
+        shadcn_actions::Button(
+          nav,
+          label="Go to previous page",
+          variant=.Outline,
+          size=.IconSm,
+          disabled_by=fn() -> Bool { !model.can_prev() },
+          on_press=fn() -> Unit { model.prev_page() },
+          children=fn(b : view::View) -> Unit {
+            lucide::ChevronLeft(b)
+            ()
+          },
+        )
+        shadcn_actions::Button(
+          nav,
+          label="Go to next page",
+          variant=.Outline,
+          size=.IconSm,
+          disabled_by=fn() -> Bool { !model.can_next() },
+          on_press=fn() -> Unit { model.next_page() },
+          children=fn(b : view::View) -> Unit {
+            lucide::ChevronRight(b)
+            ()
+          },
+        )
+        shadcn_actions::Button(
+          nav,
+          label="Go to last page",
+          variant=.Outline,
+          size=.IconSm,
+          disabled_by=fn() -> Bool { !model.can_next() },
+          on_press=fn() -> Unit { model.set_page(model.page_count() - 1) },
+          children=fn(b : view::View) -> Unit {
+            lucide::ChevronsRight(b)
+            ()
+          },
+        )
+        ()
+      })
+      ()
+    })
+    ()
+  })
+}
+
+/// `<DataTablePagination model={table} />`
+pub fn DataTablePagination[R, K : Eq](
+  parent : view::View,
+  model~ : headless_core::TableModel[R, K],
+  page_sizes~ : Array[Int] = [10, 20, 25, 30, 40, 50],
+  selected_count? : () -> Int,
+  loc~ : String = "",
+) -> view::View {
+  data_table_pagination_node(parent, model, page_sizes=page_sizes, selected_count?=selected_count, loc=loc)
+}
+
+fn capitalize_id(s : String) -> String {
+  if s.length() == 0 {
+    return s
+  }
+  let c = s.code_unit_at(0)
+  if c >= 97 && c <= 122 {
+    let sb = StringBuilder()
+    sb.write_char((c - 32).unsafe_to_char())
+    sb.write_string(s.slice(1, s.length()))
+    sb.to_string()
+  } else {
+    s
+  }
+}
+
+fn view_option_label(id : String, labels : Array[(String, String)]) -> String {
+  for pair in labels {
+    if pair.0 == id {
+      return pair.1
+    }
+  }
+  capitalize_id(id)
+}
+
+/// A column-visibility menu in `parent` (shadcn's `DataTableViewOptions`): an outline `sm` button with `Settings2`
+/// opening a dropdown listing every hideable column in `columns` as a checkbox item.
+pub fn data_table_view_options_node[R, K](
+  parent : view::View,
+  columns : headless_core::TableColumns[R, K],
+  label~ : () -> String = fn() -> String { "View" },
+  labels~ : Array[(String, String)] = [],
+  align~ : shadcn_overlays::Align = .End,
+  width? : Double,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(root : view::View) -> Unit {
+    let s = fn() -> shadcn_tokens::DataTableScale { shadcn_tokens::tokens(root).scale.data.data_table }
+    let menu_w = match width {
+      Some(w) => w
+      None => signals::untracked(s).view_menu_w
+    }
+    root.shrink(0.0)
+    shadcn_overlays::DropdownMenu(root, children=fn(m : view::View) -> Unit {
+      shadcn_overlays::DropdownMenuTrigger(m, as_child=true, children=fn(tr : view::View) -> Unit {
+        shadcn_actions::Button(
+          tr,
+          variant=.Outline,
+          size=.Sm,
+          label_by=label,
+          children=fn(b : view::View) -> Unit {
+            lucide::Settings2(b)
+            shadcn_parts::Span(b, text_by=label)
+            ()
+          },
+        )
+        ()
+      })
+      shadcn_overlays::DropdownMenuContent(m, align=align, width=menu_w, children=fn(c : view::View) -> Unit {
+        shadcn_overlays::DropdownMenuLabel(c, text="Toggle columns")
+        shadcn_overlays::DropdownMenuSeparator(c)
+        for col in columns.all() {
+          if col.can_hide {
+            let cid = col.id
+            let text = view_option_label(cid, labels)
+            shadcn_overlays::DropdownMenuCheckboxItem(
+              c,
+              text=text,
+              checked_by=fn() -> Bool { columns.is_visible(cid) },
+              on_checked_change=fn(v : Bool) -> Unit { columns.set_visible(cid, v) },
+            )
+            ()
+          }
+        }
+      })
+      ()
+    })
+    ()
+  })
+}
+
+/// `<DataTableViewOptions columns={cols_model} />`
+pub fn DataTableViewOptions[R, K](
+  parent : view::View,
+  columns~ : headless_core::TableColumns[R, K],
+  into label~ : view::Live[String] = .Is("View"),
+  label_by? : () -> String,
+  labels~ : Array[(String, String)] = [],
+  align~ : shadcn_overlays::Align = .End,
+  width? : Double,
+  loc~ : String = "",
+) -> view::View {
+  data_table_view_options_node(
+    parent,
+    columns,
+    label=shadcn_parts::live_getter(label, label_by),
+    labels=labels,
+    align=align,
+    width?=width,
+    loc=loc,
+  )
+}

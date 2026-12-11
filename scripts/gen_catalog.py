@@ -248,7 +248,7 @@ EXAMPLE_HEAD = re.compile(
 # The statements an example may make before its root tag: its state, as upstream's `useState` / `useEffect` come
 # before its `return` (a signal, a value derived from one, a timer on the tree's clock). Nothing else: a view is a tag.
 STATE_STATEMENT = re.compile(
-    r"^(let [a-z_][a-z0-9_]* = (signals::(signal|computed)|shadcn::FormState::new)\(|ui::(after|after_active)\(parent, )"
+    r"^(let [a-z_][a-z0-9_]* = (signals::(signal|computed)|shadcn::FormState::new)\(|let \([a-z_][a-z0-9_]*, [a-z_][a-z0-9_]*\) = shadcn::data_table_models\(|ui::(after|after_active)\(parent, )"
 )
 
 
@@ -311,6 +311,8 @@ def example_problems(name, block):
     if root is None or any(not t.startswith("</") for t in tops[root + 1 :]):
         out.append(f"{name}: its body does not end with its root tag")
     for t in tops[: root if root is not None else len(tops)]:
+        if t.strip() == ")":
+            continue
         if not STATE_STATEMENT.match(t):
             out.append(f"{name}: `{t.strip()[:40]}` before the root tag: only state (a signal, a timer) comes before it")
     if any(l.strip() == "()" for l in block):
