@@ -182,6 +182,35 @@ const nativeCases = [
   { id: 'focus', cell: [240, 64], find: ns('Basic'), steps: [{ focus: { example: 'Basic', sel: 'select[data-slot=native-select]' } }] },
 ];
 
+const qn = (example) => ({ example, sel: '[data-slot=questionnaire]' });
+const questionnaireCases = [
+  { id: 'standalone', cell: [560, 460], find: qn('Standalone') },
+  {
+    id: 'selected',
+    cell: [560, 460],
+    find: qn('Standalone'),
+    steps: [{ click: { example: 'Standalone', sel: '[data-slot=questionnaire-choice]', text: 'Sub-agent delegation' } }],
+  },
+  {
+    id: 'error',
+    cell: [560, 480],
+    find: qn('Standalone'),
+    steps: [{ click: { example: 'Standalone', sel: '[data-slot=questionnaire-next]' } }],
+  },
+  {
+    id: 'multiple',
+    cell: [560, 340],
+    find: qn('Standalone'),
+    steps: [
+      { click: { example: 'Standalone', sel: '[data-slot=questionnaire-choice]', text: 'Sub-agent delegation' } },
+      { click: { example: 'Standalone', sel: '[data-slot=questionnaire-next]' } },
+      { click: { example: 'Standalone', sel: '[data-slot=questionnaire-choice]', text: 'Progress' } },
+    ],
+  },
+  { id: 'no-description', cell: [560, 340], find: qn('No description') },
+  { id: 'disabled', cell: [560, 400], find: qn('Disabled') },
+];
+
 export const CASES = {
   input: { example: 'input-example', cases: inputCases },
   select: { example: 'select-example', cases: selectCases },
@@ -195,8 +224,9 @@ export const CASES = {
   'input-group': { example: 'input-group-example', cases: inputGroupCases },
   'input-otp': { example: 'input-otp-example', cases: otpCases },
   'native-select': { example: 'native-select-example', cases: nativeCases },
+  questionnaire: { example: 'questionnaire-example', cases: questionnaireCases },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its
 // docs/parity/<wave>.md take them in.
-export const WAVES = {"w0": ["input", "select"], "forms": ["label", "textarea", "checkbox", "switch", "radio-group", "slider", "field", "input-group", "input-otp", "native-select"]};
+export const WAVES = {"w0": ["input", "select"], "forms": ["label", "textarea", "checkbox", "switch", "radio-group", "slider", "field", "input-group", "input-otp", "native-select", "questionnaire"]};

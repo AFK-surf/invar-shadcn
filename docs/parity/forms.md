@@ -1,4 +1,4 @@
-# Forms parity: Label, Textarea, Checkbox, Switch, RadioGroup, Slider, Field, InputGroup, InputOTP, NativeSelect
+# Forms parity: Label, Textarea, Checkbox, Switch, RadioGroup, Slider, Field, InputGroup, InputOTP, NativeSelect, Questionnaire
 
 Every case below is the same control in the same state drawn twice: by ui.shadcn.com in Chrome and by Invar's native
 renderer, both at 3x, both set in Geist, compared pixel for pixel. Every difference left is listed with its measured
@@ -23,8 +23,8 @@ them, are set by script and marked `forced`: a textarea's value (`filled`), a ch
 (Radix keeps its indicator then), a switch told `aria-invalid` (none in its example), and the one-time code input's
 fake caret held still (its blink would put it in the picture or not by chance).
 
-162 cells: Label 4, Textarea 7, Checkbox 10, Switch 10, RadioGroup 6, Slider 6, Field 7, InputGroup 18, InputOTP 7,
-NativeSelect 6, each light and dark.
+174 cells: Label 4, Textarea 7, Checkbox 10, Switch 10, RadioGroup 6, Slider 6, Field 7, InputGroup 18, InputOTP 7,
+NativeSelect 6, Questionnaire 6, each light and dark.
 
 ## Results
 
@@ -40,6 +40,7 @@ NativeSelect 6, each light and dark.
 | input-group | 36 | 2.3 | 24 | `textarea-block-end` dark 1 215 px |
 | input-otp | 14 | 5.6 | 7 | `focus` dark 642 px |
 | native-select | 12 | 6.2 | 12 | `invalid` light 1 367 px |
+| questionnaire | 12 | 9.2 | 12 | `error` light 40 739 px |
 
 Sizes, paddings, radii, borders, grounds, inks, type sizes and weights, icons, gaps, rings, disabled looks and
 placement match. The ground, edge and ink colours sampled in each control (`pixel_compare.py`'s `colours`) are equal to
@@ -92,6 +93,15 @@ drawn in the same place to a device pixel.
   `has-[[aria-invalid=true]]:border-destructive` has no dark `/50`.
 - An indeterminate checkbox drew its check in the foreground: it is `text-current`, the ink round it (an invalid
   field's destructive).
+- `QuestionnaireChoice` drew its 1 pt border inside `px-3 py-2.5` (making a described choice 2 pt short); padding now
+  adds the border width (`choice_pad + border`), bringing described choices to 62.5 pt.
+- `QuestionnaireActions` had `min-h-8` (32 pt) instead of the `min-h-11` (44 pt) height the reference renders on the
+  512 px preview stage.
+- `QuestionnaireError` sits below `QuestionnaireChoices` inside `<fieldset class="flex flex-col gap-4">`, so its top
+  margin is `item_gap + error_mt` (24 pt) rather than `mt-2` (8 pt) alone.
+- Validation triggered by a pointer click on `Next` / `Submit` moves focus to the first invalid control without forcing
+  `:focus-visible` (`visible=false`), keeping the destructive border visible as in Chrome while keyboard navigation keeps
+  `visible=true`.
 
 ## Differences kept
 
@@ -99,7 +109,7 @@ drawn in the same place to a device pixel.
 | --- | --- | --- |
 | The textarea's resize grip | Chrome draws its `<textarea>` grip in the bottom right corner (shadcn sets no `resize-none` on the bare textarea) | A browser's own widget, no part of shadcn's design; nothing to resize a box to in Invar's layout. |
 | Where a twin stands | 2 twins placed by hand (`place`): see "Placed by hand" below | The reference's own snapping to whole device pixels, measured; no size or gap of a component is placed away. |
-| A box at a fraction of a point | 24 cells whose control's layout box is a fraction of a point wide, high or across: the native selects (laid out at `x` 56.33, 55.33, 64.33), the radio `fieldset` (227.5 wide, at 86.33) and `invalid` (291.94 wide), the radio `with-descriptions` cards (64.25 points high at 0, 72.25 and 144.5: their top and bottom edges, each a whole row across, 1 device pixel off Chrome's, 10 995 px dark and 10 837 light outside words and icons, ten such rows; the radios beside them likewise), and the switch 18.39 points high (`default`, `focus`, `invalid`, the `basic` field: placed by the rule, its top edge on the reference's row and its bottom edge 1 device pixel lower, Chrome putting that edge on a whole pixel), light and dark | The rendering layer's one difference, `docs/invar-gaps.md` ("A box's painted edges are where it is laid out"): their box edges 1 device pixel off Chrome's, their words on them. |
+| A box at a fraction of a point | 36 cells whose control's layout box is a fraction of a point wide, high or across: the native selects (laid out at `x` 56.33, 55.33, 64.33), the radio `fieldset` (227.5 wide, at 86.33) and `invalid` (291.94 wide), the radio `with-descriptions` cards (64.25 points high at 0, 72.25 and 144.5: their top and bottom edges, each a whole row across, 1 device pixel off Chrome's, 10 995 px dark and 10 837 light outside words and icons, ten such rows; the radios beside them likewise), the switch 18.39 points high (`default`, `focus`, `invalid`, the `basic` field: placed by the rule, its top edge on the reference's row and its bottom edge 1 device pixel lower, Chrome putting that edge on a whole pixel), and the `questionnaire` described choice cards (62.5 pt = 187.5 px at 3x across 512 pt = 1 536 px: Chrome alternates 189 / 186 / 189 px while Invar draws 188 / 188 / 188 px, 1–2 device pixels on 1 536 px-wide horizontal edges, amplified in `error` by the high-contrast destructive border and `aria-invalid` ring), light and dark | The rendering layer's one difference, `docs/invar-gaps.md` ("A box's painted edges are where it is laid out"): their box edges 1–2 device pixels off Chrome's, their words on them. |
 | NativeSelect's menu | No system `<select>`: pressed, it opens this library's `SelectContent` under it (`headless::selector`) | Invar has no native menu to open; listed as a proposal. The box itself is drawn as shadcn's `<select>`. |
 | The one-time code caret | Held still in the reference (`forced`); Invar's blinks as `animate-caret-blink` does (shown but from 20 % to 50 % of each second), drawn at 100 ms in | Taken where both show it. |
 
@@ -116,7 +126,7 @@ the control's left edge (the rows of its top and bottom edges, 3x), light and da
 
 ## Every cell
 
-Median RMSE over the 162 cells: 3.7.
+Median RMSE over the 174 cells: 4.0.
 
 | Case | Theme | RMSE | Changed > 16 | Outside words and icons (px > 16, 3x) |
 | --- | --- | ---: | ---: | ---: |
@@ -282,3 +292,15 @@ Median RMSE over the 162 cells: 3.7.
 | `native-select/invalid` | light | 8.9 | 1.03 % | 1367 |
 | `native-select/sm` | dark | 6.1 | 0.71 % | 924 |
 | `native-select/sm` | light | 6.4 | 0.66 % | 855 |
+| `questionnaire/disabled` | dark | 8.3 | 1.60 % | 15596 |
+| `questionnaire/disabled` | light | 8.3 | 1.13 % | 6436 |
+| `questionnaire/error` | dark | 15.3 | 2.95 % | 39294 |
+| `questionnaire/error` | light | 20.4 | 2.99 % | 40739 |
+| `questionnaire/multiple` | dark | 5.7 | 0.62 % | 601 |
+| `questionnaire/multiple` | light | 5.8 | 0.59 % | 454 |
+| `questionnaire/no-description` | dark | 5.6 | 0.51 % | 453 |
+| `questionnaire/no-description` | light | 5.9 | 0.49 % | 249 |
+| `questionnaire/selected` | dark | 10.6 | 2.65 % | 33669 |
+| `questionnaire/selected` | light | 10.6 | 2.12 % | 21547 |
+| `questionnaire/standalone` | dark | 10.3 | 2.65 % | 33475 |
+| `questionnaire/standalone` | light | 10.0 | 1.99 % | 18330 |

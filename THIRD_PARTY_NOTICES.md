@@ -4,7 +4,7 @@
 
 The component measures, colours, motion and the names of components, parts and variants are restated from
 [shadcn/ui](https://github.com/shadcn-ui/ui) (`apps/v4/registry/bases/radix/ui/*.tsx`,
-`apps/v4/registry/styles/style-nova.css`, `apps/v4/registry/themes.ts`). The theme's CSS variables are kept verbatim in
+`apps/v4/registry/styles/style-nova.css`, `apps/v4/registry/themes.ts`, and `@shadcn/react/questionnaire`). The theme's CSS variables are kept verbatim in
 `scripts/upstream/*.css` and converted to sRGB by `scripts/gen_tokens.py`.
 
 ```

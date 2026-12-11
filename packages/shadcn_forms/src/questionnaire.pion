@@ -1,0 +1,1910 @@
+// Questionnaire: shadcn/ui's `<Questionnaire>` and its parts (`QuestionnaireProgress`, `QuestionnaireItem`,
+// `QuestionnaireTitle`, `QuestionnaireDescription`, `QuestionnaireChoices`, `QuestionnaireChoice`,
+// `QuestionnaireChoiceDescription`, `QuestionnaireInput`, `QuestionnaireError`, `QuestionnaireActions`,
+// `QuestionnairePrevious`, `QuestionnaireSkip`, `QuestionnaireNext`, `QuestionnaireSubmit`).
+// A multi-step questionnaire showing one question at a time, with single-choice (radio), multiple-choice (checkbox),
+// freeform text input, optional skippable items, letter/number keyboard shortcuts, validation, and submit callback.
+
+import "headless"
+import "lucide"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "text"
+import "ui"
+import "view"
+
+/// Keyboard shortcut mode for choices (`shortcuts="letters"` | `"numbers"`).
+// @facade
+#derive(Eq)
+pub enum QuestionnaireShortcuts {
+  Off
+  Letters
+  Numbers
+}
+
+/// Answer status of one questionnaire item (`"unanswered"` | `"answered"` | `"skipped"`).
+// @facade
+#derive(Eq)
+pub enum QuestionnaireItemStatus {
+  Unanswered
+  Answered
+  Skipped
+}
+
+/// Collected answer for one enabled questionnaire item passed to `on_submit`.
+// @facade
+#derive(Eq)
+pub struct QuestionnaireAnswer {
+  pub name : String
+  pub status : QuestionnaireItemStatus
+  pub values : Array[String]
+  pub input : String
+}
+
+let slot_q_description : shadcn_parts::SlotName = shadcn_parts::SlotName::slot("questionnaire-description")
+let slot_q_choice_description : shadcn_parts::SlotName = shadcn_parts::SlotName::slot("questionnaire-choice-description")
+
+/// A choice or freeform input control registered in an item (in tree order).
+struct QControlReg {
+  is_choice : Bool
+  is_radio : () -> Bool
+  disabled : () -> Bool
+  focus : (Bool) -> Unit
+  activate : () -> Unit
+  focused : () -> Bool
+  answered : () -> Bool
+  empty_input : () -> Bool
+}
+
+/// A choice registered in an item (for computing shortcut badges, validation, and submission in tree order).
+struct QChoiceReg {
+  id : Int
+  value : String
+  disabled : () -> Bool
+  checked : () -> Bool
+  clear_uncontrolled : () -> Unit
+  focus : (Bool) -> Unit
+  activate : () -> Unit
+}
+
+/// A freeform input registered in an item (single source of truth for validation and submission).
+struct QInputReg {
+  disabled : () -> Bool
+  value : () -> String
+  clear : () -> Unit
+}
+
+#derive(Eq)
+struct QProgressNums {
+  cur : Int
+  tot : Int
+}
+
+/// One item registered in the questionnaire root (in tree order).
+struct QItemReg {
+  name : String
+  required : () -> Bool
+  disabled : () -> Bool
+  status : () -> QuestionnaireItemStatus
+  validate : () -> Bool
+  skip : () -> Unit
+  focus_invalid : () -> Unit
+  answer : () -> QuestionnaireAnswer
+  step_focus : (Int) -> Bool
+  shortcut_activate : (String) -> Bool
+  focused_is_input : () -> Bool
+  focused_is_radio : () -> Bool
+  focused_is_answered : () -> Bool
+}
+
+struct QRoot {
+  active_name : () -> String
+  set_active : (String) -> Unit
+  shortcuts : () -> QuestionnaireShortcuts
+  disabled : () -> Bool
+  items : shadcn_parts::Registry[QItemReg]
+  on_submit : (Array[QuestionnaireAnswer]) -> Unit
+  pending_focus_invalid : signals::Ref[Option[String]]
+  id : signals::Ref[Int]
+}
+
+fn q_no_root() -> Option[QRoot] {
+  None
+}
+
+fn q_same_root(a : Option[QRoot], b : Option[QRoot]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.id, y.id)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let q_root_ctx : ui::Context[Option[QRoot]] = ui::Context::new(q_no_root, same=q_same_root)
+
+struct QItem {
+  name : String
+  multiple : () -> Bool
+  required : () -> Bool
+  disabled : () -> Bool
+  invalid : () -> Bool
+  status : () -> QuestionnaireItemStatus
+  has_desc : shadcn_parts::Holds
+  skipped : signals::Signal[Bool]
+  tried : signals::Signal[Bool]
+  controls : shadcn_parts::Registry[QControlReg]
+  choices : shadcn_parts::Registry[QChoiceReg]
+  inputs : shadcn_parts::Registry[QInputReg]
+  titles : shadcn_parts::Registry[() -> String]
+  descs : shadcn_parts::Registry[() -> String]
+  clear_other_choices : (Int) -> Unit
+  clear_inputs : () -> Unit
+  prefer_input : signals::Ref[Bool]
+  id : signals::Ref[Int]
+}
+
+fn q_no_item() -> Option[QItem] {
+  None
+}
+
+fn q_same_item(a : Option[QItem], b : Option[QItem]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.id, y.id)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let q_item_ctx : ui::Context[Option[QItem]] = ui::Context::new(q_no_item, same=q_same_item)
+
+let q_choice_seq : signals::Ref[Int] = signals::ref_new(0)
+
+fn q_scale(v : view::View) -> shadcn_tokens::QuestionnaireScale {
+  shadcn_tokens::scale(v).forms.questionnaire
+}
+
+fn q_enabled_items(root : QRoot) -> Array[QItemReg] {
+  let out : Array[QItemReg] = []
+  for it in root.items.in_order() {
+    if !(it.disabled)() {
+      out.push(it)
+    }
+  }
+  out
+}
+
+fn q_active_index(root : QRoot, enabled : Array[QItemReg]) -> Int {
+  let cur = (root.active_name)()
+  for i in 0..<enabled.length() {
+    if enabled[i].name == cur {
+      return i
+    }
+  }
+  if enabled.length() > 0 { 0 } else { -1 }
+}
+
+fn q_active_item(root : QRoot) -> Option[QItemReg] {
+  let enabled = q_enabled_items(root)
+  let idx = q_active_index(root, enabled)
+  if idx >= 0 && idx < enabled.length() { Some(enabled[idx]) } else { None }
+}
+
+fn q_go_previous(root : QRoot) -> Unit {
+  let enabled = signals::untracked(fn() -> Array[QItemReg] { q_enabled_items(root) })
+  let idx = signals::untracked(fn() -> Int { q_active_index(root, enabled) })
+  if idx > 0 {
+    root.pending_focus_invalid.v = None
+    (root.set_active)(enabled[idx - 1].name)
+  }
+}
+
+fn q_submit_all(root : QRoot) -> Unit {
+  let enabled = signals::untracked(fn() -> Array[QItemReg] { q_enabled_items(root) })
+  let cur_idx = signals::untracked(fn() -> Int { q_active_index(root, enabled) })
+  for i in 0..<enabled.length() {
+    if !(enabled[i].validate)() {
+      if i == cur_idx {
+        root.pending_focus_invalid.v = None
+        (enabled[i].focus_invalid)()
+      } else {
+        root.pending_focus_invalid.v = Some(enabled[i].name)
+        (root.set_active)(enabled[i].name)
+      }
+      return
+    }
+  }
+  root.pending_focus_invalid.v = None
+  let answers : Array[QuestionnaireAnswer] = []
+  for it in enabled {
+    answers.push((it.answer)())
+  }
+  (root.on_submit)(answers)
+}
+
+fn q_go_next(root : QRoot) -> Unit {
+  let enabled = signals::untracked(fn() -> Array[QItemReg] { q_enabled_items(root) })
+  let idx = signals::untracked(fn() -> Int { q_active_index(root, enabled) })
+  if idx < 0 || idx >= enabled.length() - 1 {
+    return
+  }
+  if !(enabled[idx].validate)() {
+    (enabled[idx].focus_invalid)()
+    return
+  }
+  root.pending_focus_invalid.v = None
+  (root.set_active)(enabled[idx + 1].name)
+}
+
+fn q_advance_or_submit(root : QRoot) -> Unit {
+  let enabled = signals::untracked(fn() -> Array[QItemReg] { q_enabled_items(root) })
+  let idx = signals::untracked(fn() -> Int { q_active_index(root, enabled) })
+  if idx < 0 || idx >= enabled.length() {
+    return
+  }
+  if !(enabled[idx].validate)() {
+    (enabled[idx].focus_invalid)()
+    return
+  }
+  if idx == enabled.length() - 1 {
+    q_submit_all(root)
+  } else {
+    root.pending_focus_invalid.v = None
+    (root.set_active)(enabled[idx + 1].name)
+  }
+}
+
+fn q_skip_current(root : QRoot) -> Unit {
+  let enabled = signals::untracked(fn() -> Array[QItemReg] { q_enabled_items(root) })
+  let idx = signals::untracked(fn() -> Int { q_active_index(root, enabled) })
+  if idx < 0 || idx >= enabled.length() {
+    return
+  }
+  if (enabled[idx].required)() {
+    return
+  }
+  (enabled[idx].skip)()
+  if idx < enabled.length() - 1 {
+    root.pending_focus_invalid.v = None
+    (root.set_active)(enabled[idx + 1].name)
+  } else {
+    q_submit_all(root)
+  }
+}
+
+fn q_shortcut_label(mode : QuestionnaireShortcuts, index : Int) -> Option[String] {
+  match mode {
+    Off => None
+    Letters => {
+      let letters = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"]
+      if index >= 0 && index < letters.length() { Some(letters[index]) } else { None }
+    }
+    Numbers => {
+      let nums = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+      if index >= 0 && index < nums.length() { Some(nums[index]) } else { None }
+    }
+  }
+}
+
+fn q_code_to_shortcut(mode : QuestionnaireShortcuts, c : Int) -> Option[String] {
+  if c < 1000 {
+    return None
+  }
+  let code = c - 1000
+  match mode {
+    Off => None
+    Letters => {
+      let letters = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"]
+      if code >= 65 && code <= 90 {
+        Some(letters[code - 65])
+      } else if code >= 97 && code <= 122 {
+        Some(letters[code - 97])
+      } else {
+        None
+      }
+    }
+    Numbers => {
+      let nums = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+      if code >= 49 && code <= 57 { Some(nums[code - 49]) } else { None }
+    }
+  }
+}
+
+fn q_non_blank(s : String) -> Bool {
+  s.trim().length() > 0
+}
+
+fn q_children(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {
+  match children {
+    Some(c) => c
+    None => fn(_v : view::View) -> Unit { () }
+  }
+}
+
+/// Multi-step questionnaire root (`flex w-full min-w-0 flex-col gap-4`).
+pub fn questionnaire_node(
+  parent : view::View,
+  item : () -> String,
+  on_item_change : (String) -> Unit,
+  content : (view::View) -> Unit,
+  shortcuts~ : () -> QuestionnaireShortcuts = fn() -> QuestionnaireShortcuts { Off },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  on_submit~ : (Array[QuestionnaireAnswer]) -> Unit = fn(_a : Array[QuestionnaireAnswer]) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  let off = fn() -> Bool { disabled() || headless::form_disabled_inherited(parent) }
+  parent.box(loc=loc, fn(v : view::View) -> Unit {
+    let items : shadcn_parts::Registry[QItemReg] = shadcn_parts::Registry::new()
+    let root = QRoot::{
+      active_name: item,
+      set_active: on_item_change,
+      shortcuts,
+      disabled: off,
+      items,
+      on_submit,
+      pending_focus_invalid: signals::ref_new(None),
+      id: signals::ref_new(0),
+    }
+    v
+    .fills_across(true)
+    .min_width(Some(0.0))
+    .gap(fn() -> Double { q_scale(v).gap })
+    q_root_ctx.provide_is(v, Some(root))
+    q_item_ctx.provide_is(v, None)
+    v.on_key(fn(k) -> Bool {
+      if !v.has_focus_within() || signals::untracked(off) {
+        return false
+      }
+      let active = match signals::untracked(fn() -> Option[QItemReg] { q_active_item(root) }) {
+        Some(it) => it
+        None => return false
+      }
+      let has_meta = (k.mods & ui::mod_cmd) != 0 || (k.mods & ui::mod_ctrl) != 0
+      let has_alt = (k.mods & ui::mod_alt) != 0
+      let has_shift = (k.mods & ui::mod_shift_key) != 0
+      if k.code == ui::key_code_enter && has_meta && !has_alt && !has_shift {
+        q_advance_or_submit(root)
+        return true
+      }
+      if has_meta || has_alt {
+        return false
+      }
+      if k.code == ui::key_code_up {
+        return (active.step_focus)(-1)
+      }
+      if k.code == ui::key_code_down {
+        return (active.step_focus)(1)
+      }
+      let editing = ui::field_has_keys() || (active.focused_is_input)()
+      if (k.code == ui::key_code_left || k.code == ui::key_code_right) && !editing && !(active.focused_is_radio)() {
+        if k.code == ui::key_code_left {
+          q_go_previous(root)
+        } else if signals::untracked(active.status) != Unanswered {
+          q_go_next(root)
+        }
+        return true
+      }
+      if k.code == ui::key_code_enter && !has_shift {
+        if (active.focused_is_answered)() {
+          q_advance_or_submit(root)
+          return true
+        }
+        return false
+      }
+      let mode = signals::untracked(shortcuts)
+      if mode != QuestionnaireShortcuts::Off && !editing {
+        match q_code_to_shortcut(mode, k.code) {
+          Some(sc) => return (active.shortcut_activate)(sc)
+          None => ()
+        }
+      }
+      false
+    })
+    content(v)
+  })
+}
+
+/// Progress indicator (`Question {current} of {total}`, `text-xs font-medium text-muted-foreground tabular-nums`).
+pub fn questionnaire_progress_node(parent : view::View, content? : (view::View, Int, Int) -> Unit, loc~ : String = "") -> view::View {
+  let root = q_root_ctx.untracked(parent)
+  parent.box(loc=loc, fn(v : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+    let s = fn() -> shadcn_tokens::QuestionnaireScale { q_scale(v) }
+    let nums = fn() -> QProgressNums {
+      match root {
+        Some(r) => {
+          let enabled = q_enabled_items(r)
+          let total = enabled.length()
+          let idx = q_active_index(r, enabled)
+          QProgressNums::{ cur: if idx >= 0 { idx + 1 } else { 0 }, tot: total }
+        }
+        None => QProgressNums::{ cur: 0, tot: 0 }
+      }
+    }
+    let text = fn() -> String {
+      let n = nums()
+      if n.tot > 0 { "Question \{n.cur} of \{n.tot}" } else { "" }
+    }
+    v
+    .shrink(0.0)
+    .min_height(fn() -> Option[Double] { Some(s().progress_text.line) })
+    .says(fn() -> Option[view::Said] {
+      let n = nums()
+      if n.tot > 0 {
+        Some(view::said(view::Role::ProgressBar, label="Questionnaire progress", value=text(), range=(1.0, n.cur.to_double(), n.tot.to_double())))
+      } else {
+        Some(view::said(view::Role::ProgressBar, label="Questionnaire progress"))
+      }
+    })
+    shadcn_parts::provide_text_ink(v, fn() -> Int64 { t().palette.muted_foreground })
+    shadcn_parts::provide_text_style(v, fn() -> shadcn_tokens::TextStep { s().progress_text }, shadcn_tokens::tokens_now(v).scale.weight_medium)
+    match content {
+      Some(make) => {
+        v.pick(nums, fn(host : view::View, n : QProgressNums) -> Unit {
+          make(host, n.cur, n.tot)
+        }, at_once=true)
+        ()
+      }
+      None =>
+      v.box(fn(w : view::View) -> Unit {
+        w
+        .words(text, look=view::WordsLook::of(
+          signals::untracked(s).progress_text.size,
+          weight=shadcn_tokens::tokens_now(w).scale.weight_medium,
+          line=signals::untracked(s).progress_text.line,
+          tabular=Some(true),
+        ))
+        .ink(fn() -> Int64 { t().palette.muted_foreground })
+        ()
+      })
+    }
+  })
+}
+
+/// One question step (`fieldset`): shown only while active, keeping its answers when stepped away from.
+pub fn questionnaire_item_node(
+  parent : view::View,
+  name : String,
+  content : (view::View) -> Unit,
+  multiple~ : () -> Bool = fn() -> Bool { false },
+  required~ : () -> Bool = fn() -> Bool { false },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  invalid~ : () -> Bool = fn() -> Bool { false },
+  on_status_change~ : (QuestionnaireItemStatus) -> Unit = fn(_s : QuestionnaireItemStatus) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  let root = q_root_ctx.untracked(parent)
+  parent.box(loc=loc, fn(v : view::View) -> Unit {
+    let off = fn() -> Bool {
+      let root_off = match root {
+        Some(r) => (r.disabled)()
+        None => false
+      }
+      disabled() || root_off
+    }
+    let skipped : signals::Signal[Bool] = signals::signal(false)
+    let tried : signals::Signal[Bool] = signals::signal(false)
+    let prefer_input : signals::Ref[Bool] = signals::ref_new(false)
+    let controls : shadcn_parts::Registry[QControlReg] = shadcn_parts::Registry::new()
+    let choices : shadcn_parts::Registry[QChoiceReg] = shadcn_parts::Registry::new()
+    let inputs : shadcn_parts::Registry[QInputReg] = shadcn_parts::Registry::new()
+    let titles : shadcn_parts::Registry[() -> String] = shadcn_parts::Registry::new()
+    let descs : shadcn_parts::Registry[() -> String] = shadcn_parts::Registry::new()
+    let has_desc = shadcn_parts::holds(v, slot_q_description)
+    let active_selected_values = fn() -> Array[String] {
+      if skipped.get() {
+        return []
+      }
+      let multi = multiple()
+      let out : Array[String] = []
+      for ch in choices.in_order() {
+        if (ch.disabled)() {
+          continue
+        }
+        if (ch.checked)() {
+          out.push(ch.value)
+          if !multi {
+            break
+          }
+        }
+      }
+      out
+    }
+    let active_input_value = fn() -> String {
+      if skipped.get() {
+        return ""
+      }
+      for inp in inputs.in_order() {
+        if (inp.disabled)() {
+          continue
+        }
+        let iv = (inp.value)()
+        if q_non_blank(iv) {
+          return iv
+        }
+      }
+      ""
+    }
+    let is_answered = fn() -> Bool {
+      active_selected_values().length() > 0 || q_non_blank(active_input_value())
+    }
+    let status = fn() -> QuestionnaireItemStatus {
+      if skipped.get() {
+        Skipped
+      } else if is_answered() {
+        Answered
+      } else {
+        Unanswered
+      }
+    }
+    let is_valid = fn() -> Bool {
+      let st = status()
+      off() || (st == Skipped && !required()) || (!invalid() && st == Answered)
+    }
+    let is_invalid = fn() -> Bool {
+      let st = status()
+      let skip_ok = st == Skipped && !required()
+      !off() && !skip_ok && (invalid() || (tried.get() && !is_valid()))
+    }
+    let active = fn() -> Bool {
+      if disabled() {
+        return false
+      }
+      match root {
+        Some(r) => {
+          let enabled = q_enabled_items(r)
+          let idx = q_active_index(r, enabled)
+          idx >= 0 && idx < enabled.length() && enabled[idx].name == name
+        }
+        None => true
+      }
+    }
+    let clear_other_choices = fn(keep_id : Int) -> Unit {
+      for ch in signals::untracked(fn() -> Array[QChoiceReg] { choices.in_order() }) {
+        if ch.id != keep_id {
+          (ch.clear_uncontrolled)()
+        }
+      }
+    }
+    let clear_inputs = fn() -> Unit {
+      for inp in signals::untracked(fn() -> Array[QInputReg] { inputs.in_order() }) {
+        (inp.clear)()
+      }
+    }
+    v.reacts(status, at_start=false, fn(st : QuestionnaireItemStatus) -> Unit { on_status_change(st) })
+    v.reacts(multiple, at_start=false, fn(m : Bool) -> Unit {
+      if !m {
+        let mut kept = false
+        for ch in signals::untracked(fn() -> Array[QChoiceReg] { choices.in_order() }) {
+          if (ch.disabled)() {
+            continue
+          }
+          if signals::untracked(ch.checked) {
+            if !kept {
+              kept = true
+            } else {
+              (ch.clear_uncontrolled)()
+            }
+          }
+        }
+        if kept {
+          clear_inputs()
+        }
+      }
+    })
+    let item = QItem::{
+      name,
+      multiple,
+      required,
+      disabled: off,
+      invalid: is_invalid,
+      status,
+      has_desc,
+      skipped,
+      tried,
+      controls,
+      choices,
+      inputs,
+      titles,
+      descs,
+      clear_other_choices,
+      clear_inputs,
+      prefer_input,
+      id: signals::ref_new(0),
+    }
+    let enabled_controls = fn() -> Array[QControlReg] {
+      let out : Array[QControlReg] = []
+      for c in controls.in_order() {
+        if !(c.disabled)() {
+          out.push(c)
+        }
+      }
+      out
+    }
+    let focus_invalid = fn() -> Unit {
+      let cs = signals::untracked(enabled_controls)
+      if cs.length() > 0 {
+        (cs[0].focus)(false)
+      }
+    }
+    let reg = QItemReg::{
+      name,
+      required,
+      disabled,
+      status,
+      validate: fn() -> Bool {
+        tried.set(true)
+        signals::untracked(is_valid)
+      },
+      skip: fn() -> Unit {
+        if !signals::untracked(required) {
+          clear_other_choices(-1)
+          clear_inputs()
+          skipped.set(true)
+        }
+      },
+      focus_invalid,
+      answer: fn() -> QuestionnaireAnswer {
+        let st = signals::untracked(status)
+        if st == Skipped {
+          QuestionnaireAnswer::{ name, status: Skipped, values: [], input: "" }
+        } else {
+          let multi = signals::untracked(multiple)
+          let mut vals = signals::untracked(active_selected_values)
+          let mut inp = signals::untracked(active_input_value)
+          if !multi && vals.length() > 0 && q_non_blank(inp) {
+            if prefer_input.v {
+              vals = []
+            } else {
+              inp = ""
+            }
+          }
+          QuestionnaireAnswer::{ name, status: st, values: vals, input: inp }
+        }
+      },
+      step_focus: fn(delta : Int) -> Bool {
+        let cs = signals::untracked(enabled_controls)
+        let n = cs.length()
+        if n == 0 {
+          return false
+        }
+        let mut at = -1
+        for i in 0..<n {
+          if (cs[i].focused)() {
+            at = i
+            break
+          }
+        }
+        if at < 0 {
+          if !v.focused() || ui::field_has_keys() {
+            return false
+          }
+        } else if !cs[at].is_choice && !(cs[at].empty_input)() {
+          return false
+        }
+        let next = if at < 0 {
+          if delta > 0 { 0 } else { n - 1 }
+        } else {
+          (at + delta + n) % n
+        }
+        (cs[next].focus)(true)
+        if cs[next].is_choice && (cs[next].is_radio)() {
+          (cs[next].activate)()
+        }
+        true
+      },
+      shortcut_activate: fn(sc : String) -> Bool {
+        let mode = match root {
+          Some(r) => signals::untracked(r.shortcuts)
+          None => QuestionnaireShortcuts::Off
+        }
+        let mut idx = 0
+        for ch in signals::untracked(fn() -> Array[QChoiceReg] { choices.in_order() }) {
+          if (ch.disabled)() {
+            continue
+          }
+          match q_shortcut_label(mode, idx) {
+            Some(lbl) if lbl == sc => {
+              (ch.focus)(true)
+              (ch.activate)()
+              return true
+            }
+            _ => ()
+          }
+          idx = idx + 1
+        }
+        false
+      },
+      focused_is_input: fn() -> Bool {
+        for c in signals::untracked(enabled_controls) {
+          if !c.is_choice && (c.focused)() {
+            return true
+          }
+        }
+        false
+      },
+      focused_is_radio: fn() -> Bool {
+        for c in signals::untracked(enabled_controls) {
+          if c.is_choice && (c.is_radio)() && (c.focused)() {
+            return true
+          }
+        }
+        false
+      },
+      focused_is_answered: fn() -> Bool {
+        for c in signals::untracked(enabled_controls) {
+          if (c.focused)() {
+            return (c.answered)()
+          }
+        }
+        false
+      },
+    }
+    match root {
+      Some(r) => r.items.add(v, reg)
+      None => ()
+    }
+    v
+    .fills_across(true)
+    .min_width(Some(0.0))
+    .laid_nowhere(fn() -> Bool { !active() })
+    .points(active)
+    .says(fn() -> Option[view::Said] {
+      if !active() {
+        return None
+      }
+      let ts = titles.in_order()
+      let lbl = if ts.length() > 0 { (ts[0])() } else { "" }
+      let ds = descs.in_order()
+      let desc = if ds.length() > 0 { (ds[0])() } else { "" }
+      if desc != "" {
+        Some(view::said(view::Role::Group, label=lbl, description=desc))
+      } else {
+        Some(view::said(view::Role::Group, label=lbl))
+      }
+    })
+    v.reacts(active, at_start=false, fn(on : Bool) -> Unit {
+      if on {
+        match root {
+          Some(r) =>
+          match r.pending_focus_invalid.v {
+            Some(target) if target == name => {
+              r.pending_focus_invalid.v = None
+              focus_invalid()
+              if !v.has_focus_within() {
+                ui::after(v, 1.0, fn() -> Unit {
+                  if signals::untracked(active) && !v.has_focus_within() {
+                    focus_invalid()
+                  }
+                })
+                ()
+              }
+            }
+            _ => ()
+          }
+          None => ()
+        }
+      }
+    })
+    q_item_ctx.provide_is(v, Some(item))
+    content(v)
+  })
+}
+
+/// Question title (`text-base leading-snug font-medium`, `mb-4` when the item has no description).
+pub fn questionnaire_title_node(parent : view::View, text : () -> String, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let item = q_item_ctx.untracked(parent)
+  parent.box(loc=loc, fn(v : view::View) -> Unit {
+    match item {
+      Some(it) => it.titles.add(v, text)
+      None => ()
+    }
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+    let s = fn() -> shadcn_tokens::QuestionnaireScale { q_scale(v) }
+    v
+    .fills_across(true)
+    .min_width(Some(0.0))
+    .margin(fn() -> (Double, Double, Double, Double) {
+      let has_d = match item {
+        Some(it) => it.has_desc.any()
+        None => false
+      }
+      (0.0, 0.0, 0.0, if has_d { 0.0 } else { s().title_no_desc_mb })
+    })
+    shadcn_parts::provide_text_ink(v, fn() -> Int64 { t().palette.foreground })
+    shadcn_parts::provide_text_style(v, fn() -> shadcn_tokens::TextStep { s().title_text }, shadcn_tokens::tokens_now(v).scale.weight_medium)
+    match content {
+      Some(make) => make(v)
+      None =>
+      v.box(fn(w : view::View) -> Unit {
+        w
+        .fills_across(true)
+        .min_width(Some(0.0))
+        .words(text, look=view::WordsLook::of(
+          signals::untracked(s).title_text.size,
+          weight=shadcn_tokens::tokens_now(w).scale.weight_medium,
+          line=signals::untracked(s).title_line,
+          wrap=true,
+          tabular=Some(false),
+        ))
+        .ink(fn() -> Int64 { t().palette.foreground })
+        ()
+      })
+    }
+  })
+}
+
+/// Question description (`text-sm text-muted-foreground`, followed by `gap-4` before choices).
+pub fn questionnaire_description_node(parent : view::View, text : () -> String, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let item = q_item_ctx.untracked(parent)
+  parent.box(loc=loc, fn(v : view::View) -> Unit {
+    shadcn_parts::mark(v, slot_q_description)
+    match item {
+      Some(it) => it.descs.add(v, text)
+      None => ()
+    }
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+    let s = fn() -> shadcn_tokens::QuestionnaireScale { q_scale(v) }
+    v
+    .fills_across(true)
+    .min_width(Some(0.0))
+    .margin(fn() -> (Double, Double, Double, Double) { (0.0, 0.0, 0.0, s().item_gap) })
+    shadcn_parts::provide_text_ink(v, fn() -> Int64 { t().palette.muted_foreground })
+    shadcn_parts::provide_text_style(v, fn() -> shadcn_tokens::TextStep { s().desc_text }, shadcn_tokens::tokens_now(v).scale.weight_normal)
+    match content {
+      Some(make) => make(v)
+      None =>
+      v.box(fn(w : view::View) -> Unit {
+        w
+        .fills_across(true)
+        .min_width(Some(0.0))
+        .words(text, look=shadcn_parts::text_look(signals::untracked(s).desc_text, wrap=true))
+        .ink(fn() -> Int64 { t().palette.muted_foreground })
+        ()
+      })
+    }
+  })
+}
+
+/// Vertical stack of choices and optional freeform input (`grid min-w-0 gap-2`).
+pub fn questionnaire_choices_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(v : view::View) -> Unit {
+    v.fills_across(true).min_width(Some(0.0)).gap(fn() -> Double { q_scale(v).choices_gap })
+    content(v)
+  })
+}
+
+/// One selectable choice card (`min-h-11 px-3 py-2.5 gap-2.5 rounded-lg border`): radio when single-choice,
+/// checkbox when `multiple`, with optional description and shortcut badge.
+pub fn questionnaire_choice_node(
+  parent : view::View,
+  value : String,
+  label : () -> String,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  checked? : () -> Bool,
+  default_checked~ : Bool = false,
+  on_checked_change~ : (Bool) -> Unit = fn(_c : Bool) -> Unit { () },
+  content? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let root = q_root_ctx.untracked(parent)
+  let item = q_item_ctx.untracked(parent)
+  q_choice_seq.v = q_choice_seq.v + 1
+  let cid = q_choice_seq.v
+  let off = fn() -> Bool {
+    let item_off = match item {
+      Some(it) => (it.disabled)()
+      None => false
+    }
+    disabled() || item_off
+  }
+  let is_multi = fn() -> Bool {
+    match item {
+      Some(it) => (it.multiple)()
+      None => false
+    }
+  }
+  let is_invalid = fn() -> Bool {
+    match item {
+      Some(it) => (it.invalid)()
+      None => false
+    }
+  }
+  let own_checked : signals::Signal[Bool] = signals::signal(default_checked)
+  let is_checked = fn() -> Bool {
+    match checked {
+      Some(f) =>
+      match item {
+        Some(it) => if it.skipped.get() { false } else { f() }
+        None => f()
+      }
+      None =>
+      match item {
+        Some(it) => if it.skipped.get() { false } else { own_checked.get() }
+        None => own_checked.get()
+      }
+    }
+  }
+  let clear_uncontrolled = fn() -> Unit {
+    match checked {
+      Some(f) =>
+      if signals::untracked(f) {
+        on_checked_change(false)
+      }
+      None =>
+      if own_checked.untracked() {
+        own_checked.set(false)
+      }
+    }
+  }
+  let toggle = fn() -> Unit {
+    if signals::untracked(off) {
+      return
+    }
+    let multi = signals::untracked(is_multi)
+    let was = signals::untracked(is_checked)
+    let next = if multi { !was } else { true }
+    match checked {
+      Some(_) =>
+      match item {
+        Some(it) => {
+          if it.skipped.untracked() {
+            it.skipped.set(false)
+          }
+          if !multi && was {
+            it.prefer_input.v = false
+            (it.clear_other_choices)(cid)
+            (it.clear_inputs)()
+          }
+        }
+        None => ()
+      }
+      None => {
+        match item {
+          Some(it) => {
+            it.skipped.set(false)
+            if !multi {
+              it.prefer_input.v = false
+              (it.clear_other_choices)(cid)
+              (it.clear_inputs)()
+            }
+          }
+          None => ()
+        }
+        own_checked.set(next)
+      }
+    }
+    on_checked_change(next)
+  }
+  let build_look = fn(v : view::View, multi_mode : Bool, hovered : () -> Bool, focus_shown : () -> Bool) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+    let s = fn() -> shadcn_tokens::QuestionnaireScale { q_scale(v) }
+    let has_desc = shadcn_parts::holds(v, slot_q_choice_description)
+    let shortcut = fn() -> Option[String] {
+      if off() {
+        return None
+      }
+      let mode = match root {
+        Some(r) => (r.shortcuts)()
+        None => QuestionnaireShortcuts::Off
+      }
+      if mode == QuestionnaireShortcuts::Off {
+        return None
+      }
+      match item {
+        Some(it) => {
+          let mut idx = 0
+          for reg in it.choices.in_order() {
+            if (reg.disabled)() {
+              continue
+            }
+            if reg.id == cid {
+              return q_shortcut_label(mode, idx)
+            }
+            idx = idx + 1
+          }
+          None
+        }
+        None => None
+      }
+    }
+    match item {
+      Some(it) => {
+        it.choices.add(v, QChoiceReg::{
+          id: cid,
+          value,
+          disabled: off,
+          checked: is_checked,
+          clear_uncontrolled,
+          focus: fn(vis : Bool) -> Unit {
+            v.ask_focus(visible=vis)
+            ()
+          },
+          activate: toggle,
+        })
+        it.controls.add(v, QControlReg::{
+          is_choice: true,
+          is_radio: fn() -> Bool { !signals::untracked(is_multi) },
+          disabled: off,
+          focus: fn(vis : Bool) -> Unit {
+            v.ask_focus(visible=vis)
+            ()
+          },
+          activate: toggle,
+          focused: fn() -> Bool { v.focused() },
+          answered: fn() -> Bool { signals::untracked(is_checked) },
+          empty_input: fn() -> Bool { false },
+        })
+      }
+      None => ()
+    }
+    let ground = shadcn_parts::eases_colour(v, fn() -> Int64 {
+      let tk = t()
+      let sc = s()
+      if is_checked() {
+        tk.palette.muted
+      } else if hovered() && !off() {
+        shadcn_tokens::alpha(tk.palette.muted, sc.choice_hover_alpha)
+      } else if tk.dark() {
+        shadcn_tokens::alpha(tk.palette.input, sc.choice_dark_ground)
+      } else {
+        0L
+      }
+    }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
+    let edge_colour = fn() -> Int64 {
+      let tk = t()
+      let sc = s()
+      if focus_shown() {
+        tk.palette.ring
+      } else if is_invalid() {
+        tk.palette.destructive
+      } else if is_checked() {
+        shadcn_tokens::alpha(tk.palette.primary, sc.choice_checked_border_alpha)
+      } else {
+        tk.palette.input
+      }
+    }
+    v
+    .row(true)
+    .fills_across(true)
+    .min_width(Some(0.0))
+    .min_height(fn() -> Option[Double] { Some(s().choice_min_h) })
+    .lines_up(Some(view::Along::Start))
+    .gap(fn() -> Double { s().choice_gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let sc = s()
+      let b = t().scale.border
+      (sc.choice_pad_x + b, sc.choice_pad_y + b, sc.choice_pad_x + b, sc.choice_pad_y + b)
+    })
+    .radius(fn() -> Double { t().r(s().choice_radius) })
+    .ground(ground)
+    .edge(fn() -> (Double, Int64) { (t().scale.border, edge_colour()) })
+    .group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
+    shadcn_parts::focus_ring(v, focus_shown)
+    // Indicator (`size-4`, circle for radio, rounded-[4px] for checkbox)
+    v.box(fn(ind : view::View) -> Unit {
+      ind
+      .shrink(0.0)
+      .points(false)
+      .width(fn() -> Option[Double] { Some(s().indicator) })
+      .height(fn() -> Option[Double] { Some(s().indicator) })
+      .center()
+      .offset(fn() -> (Double, Double) {
+        let sc = s()
+        (0.0, if has_desc.any() { sc.indicator_drop_desc } else { sc.indicator_drop })
+      })
+      .radius(fn() -> Double { if is_multi() { s().indicator_radius } else { s().indicator / 2.0 } })
+      .ground(fn() -> Int64 {
+        let tk = t()
+        if is_checked() {
+          tk.palette.primary
+        } else if tk.dark() {
+          shadcn_tokens::alpha(tk.palette.input, s().indicator_dark_ground)
+        } else {
+          0L
+        }
+      })
+      .edge(fn() -> (Double, Int64) {
+        let tk = t()
+        (tk.scale.border, if is_checked() { tk.palette.primary } else { tk.palette.input })
+      })
+      ind.show(is_checked, fn(mark : view::View) -> Unit {
+        mark.points(false).center()
+        if multi_mode {
+          lucide::Check(mark, size=signals::untracked(s).check_icon, color_by=fn() -> Int64 { t().palette.primary_foreground })
+          ()
+        } else {
+          mark.box(fn(dot : view::View) -> Unit {
+            let d = signals::untracked(s).dot
+            dot.width(Some(d)).height(Some(d)).radius(d / 2.0).ground(fn() -> Int64 { t().palette.primary_foreground })
+            ()
+          })
+          ()
+        }
+      }, at_once=true)
+      ()
+    })
+    // Content (`flex min-w-0 flex-1 flex-col gap-0.5 leading-snug`)
+    v.box(fn(body : view::View) -> Unit {
+      body
+      .grow(1.0)
+      .shrink(1.0)
+      .min_width(Some(0.0))
+      .gap(fn() -> Double { s().content_gap })
+      shadcn_parts::provide_text_ink(body, fn() -> Int64 { t().palette.foreground })
+      shadcn_parts::provide_text_style(body, fn() -> shadcn_tokens::TextStep { s().choice_text }, shadcn_tokens::tokens_now(body).scale.weight_normal)
+      body.box(fn(slot : view::View) -> Unit {
+        slot.fills_across(true).min_width(Some(0.0)).laid_nowhere(fn() -> Bool { label() == "" })
+        let make_lbl = fn(w : view::View, bold : Bool) -> Unit {
+          w
+          .fills_across(true)
+          .min_width(Some(0.0))
+          .words(label, look=view::WordsLook::of(
+            signals::untracked(s).choice_text.size,
+            weight=if bold {
+              shadcn_tokens::tokens_now(w).scale.weight_medium
+            } else {
+              shadcn_tokens::tokens_now(w).scale.weight_normal
+            },
+            line=signals::untracked(s).choice_line,
+            wrap=true,
+            tabular=Some(false),
+          ))
+          .ink(fn() -> Int64 { t().palette.foreground })
+          ()
+        }
+        slot.show(fn() -> Bool { label() != "" && has_desc.any() }, fn(w : view::View) -> Unit { make_lbl(w, true) }, at_once=true)
+        slot.show(fn() -> Bool { label() != "" && !has_desc.any() }, fn(w : view::View) -> Unit { make_lbl(w, false) }, at_once=true)
+        ()
+      })
+      match content {
+        Some(make) => make(body)
+        None => ()
+      }
+    })
+    // Optional shortcut badge (`size-5 rounded-md border bg-background font-mono text-[0.625rem] font-medium`)
+    v.show(fn() -> Bool { shortcut() is Some(_) }, fn(sc_box : view::View) -> Unit {
+      sc_box
+      .shrink(0.0)
+      .points(false)
+      .width(fn() -> Option[Double] { Some(s().shortcut) })
+      .height(fn() -> Option[Double] { Some(s().shortcut) })
+      .center()
+      .offset(fn() -> (Double, Double) {
+        let sc = s()
+        (0.0, if has_desc.any() { sc.shortcut_drop_desc } else { sc.shortcut_drop })
+      })
+      .radius(fn() -> Double { t().r(s().shortcut_radius) })
+      .ground(fn() -> Int64 { t().palette.background })
+      .edge(fn() -> (Double, Int64) { (t().scale.border, t().palette.input) })
+      sc_box.box(fn(w : view::View) -> Unit {
+        w
+        .words_runs(
+          fn() -> Array[text::Run] { [{ ..text::plain(shortcut().unwrap_or("")), mono: true }] },
+          look=view::WordsLook::of(
+            signals::untracked(s).shortcut_font,
+            weight=shadcn_tokens::tokens_now(w).scale.weight_medium,
+            line=signals::untracked(s).shortcut_font,
+          ),
+        )
+        .ink(fn() -> Int64 { t().palette.muted_foreground })
+        ()
+      })
+      ()
+    }, at_once=true)
+    ()
+  }
+  parent.box(loc=loc, fn(slot : view::View) -> Unit {
+    slot.fills_across(true).min_width(Some(0.0))
+    match (checked, item) {
+      (Some(f), Some(it)) =>
+      slot.reacts(fn() -> Bool { !off() && f() }, at_start=true, fn(on : Bool) -> Unit {
+        if on {
+          it.skipped.set(false)
+          if !signals::untracked(is_multi) {
+            it.prefer_input.v = false
+            (it.clear_other_choices)(cid)
+            (it.clear_inputs)()
+          }
+        }
+      })
+      _ => ()
+    }
+    slot.pick(is_multi, fn(host : view::View, multi : Bool) -> Unit {
+      host.fills_across(true).min_width(Some(0.0))
+      if multi {
+        headless::toggle(host, headless::ToggleKind::Checkbox, label, is_checked, fn(_on : Bool) -> Unit { toggle() }, fn(v : view::View, tg : headless::Toggle) -> Unit {
+          build_look(v, true, fn() -> Bool { tg.hovered() }, fn() -> Bool { tg.focus_shown() })
+        }, disabled=off, loc=loc)
+      } else {
+        headless::choice(host, headless::ChoiceKind::Radio, label, is_checked, fn(_v : view::View) -> Unit { toggle() }, fn(v : view::View, ch : headless::Choice) -> Unit {
+          build_look(v, false, fn() -> Bool { ch.hovered() }, fn() -> Bool { ch.focus_shown() })
+        }, disabled=off, loc=loc)
+      }
+      ()
+    }, at_once=true)
+    ()
+  })
+}
+
+/// Secondary description text inside a `QuestionnaireChoice` (`text-muted-foreground`).
+pub fn questionnaire_choice_description_node(parent : view::View, text : () -> String, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(v : view::View) -> Unit {
+    shadcn_parts::mark(v, slot_q_choice_description)
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+    let s = fn() -> shadcn_tokens::QuestionnaireScale { q_scale(v) }
+    v.fills_across(true).min_width(Some(0.0))
+    shadcn_parts::provide_text_ink(v, fn() -> Int64 { t().palette.muted_foreground })
+    match content {
+      Some(make) => make(v)
+      None =>
+      v.box(fn(w : view::View) -> Unit {
+        w
+        .fills_across(true)
+        .min_width(Some(0.0))
+        .words(text, look=view::WordsLook::of(
+          signals::untracked(s).choice_text.size,
+          weight=shadcn_tokens::tokens_now(w).scale.weight_normal,
+          line=signals::untracked(s).choice_line,
+          wrap=true,
+          tabular=Some(false),
+        ))
+        .ink(fn() -> Int64 { t().palette.muted_foreground })
+        ()
+      })
+    }
+  })
+}
+
+/// Freeform text input inside a `QuestionnaireChoices` block.
+pub fn questionnaire_input_node(
+  parent : view::View,
+  field : ui::Field,
+  label~ : () -> String = fn() -> String { "" },
+  placeholder~ : () -> String = fn() -> String { "" },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  let root = q_root_ctx.untracked(parent)
+  let item = q_item_ctx.untracked(parent)
+  let off = fn() -> Bool {
+    let item_off = match item {
+      Some(it) => (it.disabled)()
+      None => false
+    }
+    disabled() || item_off
+  }
+  let inv = fn() -> Bool {
+    match item {
+      Some(it) => (it.invalid)()
+      None => false
+    }
+  }
+  parent.box(loc=loc, fn(wrap : view::View) -> Unit {
+    wrap.fills_across(true).min_width(Some(0.0))
+    match item {
+      Some(it) => {
+        it.inputs.add(wrap, QInputReg::{
+          disabled: off,
+          value: fn() -> String { field.text() },
+          clear: fn() -> Unit {
+            if signals::untracked(fn() -> String { field.text() }) != "" {
+              field.set("")
+            }
+          },
+        })
+        wrap.reacts(fn() -> String { if off() { "" } else { field.text() } }, at_start=true, fn(text_v : String) -> Unit {
+          if q_non_blank(text_v) {
+            it.skipped.set(false)
+            if !signals::untracked(it.multiple) {
+              it.prefer_input.v = true
+              (it.clear_other_choices)(-1)
+            }
+          }
+        })
+        it.controls.add(wrap, QControlReg::{
+          is_choice: false,
+          is_radio: fn() -> Bool { false },
+          disabled: off,
+          focus: fn(_vis : Bool) -> Unit {
+            field.focus()
+            ()
+          },
+          activate: fn() -> Unit {
+            field.focus()
+            ()
+          },
+          focused: fn() -> Bool { wrap.has_focus_within() },
+          answered: fn() -> Bool { !signals::untracked(off) && q_non_blank(signals::untracked(fn() -> String { field.text() })) },
+          empty_input: fn() -> Bool { !q_non_blank(signals::untracked(fn() -> String { field.text() })) },
+        })
+      }
+      None => ()
+    }
+    input_node(
+      wrap,
+      field,
+      label~,
+      placeholder~,
+      disabled=off,
+      invalid=inv,
+      on_value_change=fn(text_v : String) -> Unit {
+        match item {
+          Some(it) =>
+          if !signals::untracked(off) && q_non_blank(text_v) {
+            it.skipped.set(false)
+            if !signals::untracked(it.multiple) {
+              it.prefer_input.v = true
+              (it.clear_other_choices)(-1)
+            }
+          }
+          None => ()
+        }
+        on_value_change(text_v)
+      },
+      on_submit=fn(text_v : String) -> Unit {
+        if q_non_blank(text_v) {
+          match root {
+            Some(r) => q_advance_or_submit(r)
+            None => ()
+          }
+        }
+      },
+      loc~,
+    )
+    ()
+  })
+}
+
+/// Validation error message for the current item (`mt-2 text-sm text-destructive`, `Role::Alert` when shown).
+pub fn questionnaire_error_node(parent : view::View, text : () -> String, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let item = q_item_ctx.untracked(parent)
+  let shown = fn() -> Bool {
+    match item {
+      Some(it) => (it.invalid)()
+      None => false
+    }
+  }
+  parent.box(loc=loc, fn(host : view::View) -> Unit {
+    host.fills_across(true).min_width(Some(0.0)).laid_nowhere(fn() -> Bool { !shown() })
+    host.show(shown, fn(v : view::View) -> Unit {
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+      let s = fn() -> shadcn_tokens::QuestionnaireScale { q_scale(v) }
+      let msg = fn() -> String {
+        let given = text()
+        if given != "" {
+          given
+        } else {
+          let req = match item {
+            Some(it) => (it.required)()
+            None => false
+          }
+          if req { "Choose an answer to continue." } else { "Choose an answer or skip this question." }
+        }
+      }
+      v
+      .fills_across(true)
+      .min_width(Some(0.0))
+      .margin(fn() -> (Double, Double, Double, Double) {
+        let sc = s()
+        (0.0, sc.item_gap + sc.error_mt, 0.0, 0.0)
+      })
+      .says(fn() -> Option[view::Said] { Some(view::said(view::Role::Alert, label=msg())) })
+      shadcn_parts::provide_text_ink(v, fn() -> Int64 { t().palette.destructive })
+      match content {
+        Some(make) => make(v)
+        None =>
+        v.box(fn(w : view::View) -> Unit {
+          w
+          .fills_across(true)
+          .min_width(Some(0.0))
+          .words(msg, look=shadcn_parts::text_look(signals::untracked(s).error_text, wrap=true))
+          .ink(fn() -> Int64 { t().palette.destructive })
+          ()
+        })
+      }
+    }, at_once=true)
+    ()
+  })
+}
+
+/// Actions bar (`grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 sm:min-h-8`).
+pub fn questionnaire_actions_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(v : view::View) -> Unit {
+    let s = fn() -> shadcn_tokens::QuestionnaireScale { q_scale(v) }
+    v
+    .row(true)
+    .fills_across(true)
+    .min_width(Some(0.0))
+    .min_height(fn() -> Option[Double] { Some(s().actions_min_h) })
+    .lines_up(Some(view::Along::Middle))
+    .gap(fn() -> Double { s().actions_gap })
+    content(v)
+  })
+}
+
+fn q_nav_button(
+  parent : view::View,
+  root : Option[QRoot],
+  visible : () -> Bool,
+  label : () -> String,
+  default_label : String,
+  variant : () -> shadcn_actions::ButtonVariant,
+  size : shadcn_actions::ButtonSize,
+  disabled : () -> Bool,
+  on_press : () -> Unit,
+  content : Option[(view::View) -> Unit],
+  push_right : Bool,
+  loc : String,
+) -> view::View {
+  let eff_disabled = fn() -> Bool {
+    disabled() || match root {
+      Some(r) => (r.disabled)()
+      None => false
+    }
+  }
+  parent.box(loc=loc, fn(slot : view::View) -> Unit {
+    if push_right {
+      slot.row(true).grow(1.0).shrink(1.0).min_width(Some(0.0)).lies_along(view::Lies::Start)
+    } else {
+      slot.shrink(0.0).laid_nowhere(fn() -> Bool { !visible() })
+    }
+    slot.show(visible, fn(b : view::View) -> Unit {
+      shadcn_actions::button_node(
+        b,
+        fn() -> String {
+          let l = label()
+          if l == "" { default_label } else { l }
+        },
+        on_press,
+        variant~,
+        size=size,
+        disabled=eff_disabled,
+        content?=content,
+      )
+      ()
+    }, at_once=true)
+    ()
+  })
+}
+
+/// Previous button (`variant=.Outline`, shown when `total > 1 && !first`, aligned to start).
+pub fn questionnaire_previous_node(
+  parent : view::View,
+  label~ : () -> String = fn() -> String { "" },
+  variant~ : () -> shadcn_actions::ButtonVariant = fn() -> shadcn_actions::ButtonVariant { shadcn_actions::ButtonVariant::Outline },
+  size~ : shadcn_actions::ButtonSize = shadcn_actions::ButtonSize::Default,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  content? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let root = q_root_ctx.untracked(parent)
+  let visible = fn() -> Bool {
+    match root {
+      Some(r) => {
+        let enabled = q_enabled_items(r)
+        enabled.length() > 1 && q_active_index(r, enabled) > 0
+      }
+      None => false
+    }
+  }
+  q_nav_button(parent, root, visible, label, "Previous", variant, size, disabled, fn() -> Unit {
+    on_press()
+    match root {
+      Some(r) => q_go_previous(r)
+      None => ()
+    }
+  }, content, true, loc)
+}
+
+/// Skip button (`variant=.Outline`, shown when the active item is not required).
+pub fn questionnaire_skip_node(
+  parent : view::View,
+  label~ : () -> String = fn() -> String { "" },
+  variant~ : () -> shadcn_actions::ButtonVariant = fn() -> shadcn_actions::ButtonVariant { shadcn_actions::ButtonVariant::Outline },
+  size~ : shadcn_actions::ButtonSize = shadcn_actions::ButtonSize::Default,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  content? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let root = q_root_ctx.untracked(parent)
+  let visible = fn() -> Bool {
+    match root {
+      Some(r) =>
+      match q_active_item(r) {
+        Some(it) => !(it.required)()
+        None => false
+      }
+      None => false
+    }
+  }
+  q_nav_button(parent, root, visible, label, "Skip", variant, size, disabled, fn() -> Unit {
+    on_press()
+    match root {
+      Some(r) => q_skip_current(r)
+      None => ()
+    }
+  }, content, false, loc)
+}
+
+/// Next button (`variant=.Default`, shown when `total > 1 && !last`).
+pub fn questionnaire_next_node(
+  parent : view::View,
+  label~ : () -> String = fn() -> String { "" },
+  variant~ : () -> shadcn_actions::ButtonVariant = fn() -> shadcn_actions::ButtonVariant { shadcn_actions::ButtonVariant::Default },
+  size~ : shadcn_actions::ButtonSize = shadcn_actions::ButtonSize::Default,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  content? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let root = q_root_ctx.untracked(parent)
+  let visible = fn() -> Bool {
+    match root {
+      Some(r) => {
+        let enabled = q_enabled_items(r)
+        let idx = q_active_index(r, enabled)
+        enabled.length() > 1 && idx >= 0 && idx < enabled.length() - 1
+      }
+      None => false
+    }
+  }
+  q_nav_button(parent, root, visible, label, "Next", variant, size, disabled, fn() -> Unit {
+    on_press()
+    match root {
+      Some(r) => q_go_next(r)
+      None => ()
+    }
+  }, content, false, loc)
+}
+
+/// Submit button (`variant=.Default`, shown when `total > 0 && last`).
+pub fn questionnaire_submit_node(
+  parent : view::View,
+  label~ : () -> String = fn() -> String { "" },
+  variant~ : () -> shadcn_actions::ButtonVariant = fn() -> shadcn_actions::ButtonVariant { shadcn_actions::ButtonVariant::Default },
+  size~ : shadcn_actions::ButtonSize = shadcn_actions::ButtonSize::Default,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  content? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let root = q_root_ctx.untracked(parent)
+  let visible = fn() -> Bool {
+    match root {
+      Some(r) => {
+        let enabled = q_enabled_items(r)
+        let idx = q_active_index(r, enabled)
+        enabled.length() > 0 && idx == enabled.length() - 1
+      }
+      None => false
+    }
+  }
+  q_nav_button(parent, root, visible, label, "Submit", variant, size, disabled, fn() -> Unit {
+    on_press()
+    match root {
+      Some(r) => q_submit_all(r)
+      None => ()
+    }
+  }, content, false, loc)
+}
+
+/// `<Questionnaire>…</Questionnaire>`
+pub fn Questionnaire(
+  parent : view::View,
+  item? : String,
+  item_by? : () -> String,
+  default_item~ : String = "",
+  on_item_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  shortcuts~ : QuestionnaireShortcuts = .Off,
+  shortcuts_by? : () -> QuestionnaireShortcuts,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  on_submit? : (Array[QuestionnaireAnswer]) -> Unit,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let (cur, change) = match shadcn_parts::opt_getter(item, item_by) {
+    Some(f) => (f, on_item_change)
+    None => {
+      let own = signals::signal(default_item)
+      (
+        fn() -> String { own.get() },
+        fn(s : String) -> Unit {
+          own.set(s)
+          on_item_change(s)
+        },
+      )
+    }
+  }
+  let sc = match shortcuts_by {
+    Some(f) => f
+    None => fn() -> QuestionnaireShortcuts { shortcuts }
+  }
+  let submit_cb = match on_submit {
+    Some(f) => f
+    None => fn(_a : Array[QuestionnaireAnswer]) -> Unit { () }
+  }
+  questionnaire_node(
+    parent,
+    cur,
+    change,
+    q_children(children),
+    shortcuts=sc,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    on_submit=submit_cb,
+    loc~,
+  )
+}
+
+/// `<QuestionnaireProgress />`
+pub fn QuestionnaireProgress(parent : view::View, children? : (view::View, Int, Int) -> Unit, loc~ : String = "") -> view::View {
+  questionnaire_progress_node(parent, content?=children, loc~)
+}
+
+/// `<QuestionnaireItem name="direction" required>…</QuestionnaireItem>`
+pub fn QuestionnaireItem(
+  parent : view::View,
+  name~ : String = "",
+  into multiple~ : view::Live[Bool] = .Is(false),
+  multiple_by? : () -> Bool,
+  into required~ : view::Live[Bool] = .Is(false),
+  required_by? : () -> Bool,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  into invalid~ : view::Live[Bool] = .Is(false),
+  invalid_by? : () -> Bool,
+  on_status_change? : (QuestionnaireItemStatus) -> Unit,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let status_cb = match on_status_change {
+    Some(f) => f
+    None => fn(_s : QuestionnaireItemStatus) -> Unit { () }
+  }
+  questionnaire_item_node(
+    parent,
+    name,
+    q_children(children),
+    multiple=shadcn_parts::live_getter(multiple, multiple_by),
+    required=shadcn_parts::live_getter(required, required_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    on_status_change=status_cb,
+    loc~,
+  )
+}
+
+/// `<QuestionnaireTitle text="…" />`
+pub fn QuestionnaireTitle(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  questionnaire_title_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+}
+
+/// `<QuestionnaireDescription text="…" />`
+pub fn QuestionnaireDescription(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  questionnaire_description_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+}
+
+/// `<QuestionnaireChoices>…</QuestionnaireChoices>`
+pub fn QuestionnaireChoices(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  questionnaire_choices_node(parent, q_children(children), loc~)
+}
+
+/// `<QuestionnaireChoice value="delegation" label="…" />`
+pub fn QuestionnaireChoice(
+  parent : view::View,
+  value~ : String = "",
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  checked? : Bool,
+  checked_by? : () -> Bool,
+  default_checked~ : Bool = false,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  on_checked_change~ : (Bool) -> Unit = fn(_c : Bool) -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  questionnaire_choice_node(
+    parent,
+    value,
+    shadcn_parts::live_getter(label, label_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    checked?=shadcn_parts::opt_getter(checked, checked_by),
+    default_checked~,
+    on_checked_change~,
+    content?=children,
+    loc~,
+  )
+}
+
+/// `<QuestionnaireChoiceDescription text="…" />`
+pub fn QuestionnaireChoiceDescription(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  questionnaire_choice_description_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+}
+
+/// `<QuestionnaireInput field={f} placeholder="…" />`
+pub fn QuestionnaireInput(
+  parent : view::View,
+  field? : ui::Field,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  into placeholder~ : view::Live[String] = .Is(""),
+  placeholder_by? : () -> String,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  let f = match field {
+    Some(given) => given
+    None => ui::Field::new()
+  }
+  questionnaire_input_node(
+    parent,
+    f,
+    label=shadcn_parts::live_getter(label, label_by),
+    placeholder=shadcn_parts::live_getter(placeholder, placeholder_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    on_value_change~,
+    loc~,
+  )
+}
+
+/// `<QuestionnaireError />`
+pub fn QuestionnaireError(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  questionnaire_error_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+}
+
+/// `<QuestionnaireActions>…</QuestionnaireActions>`
+pub fn QuestionnaireActions(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  questionnaire_actions_node(parent, q_children(children), loc~)
+}
+
+/// `<QuestionnairePrevious />`
+pub fn QuestionnairePrevious(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = shadcn_actions::ButtonVariant::Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = shadcn_actions::ButtonSize::Default,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let vf = match variant_by {
+    Some(f) => f
+    None => fn() -> shadcn_actions::ButtonVariant { variant }
+  }
+  questionnaire_previous_node(
+    parent,
+    label=shadcn_parts::live_getter(label, label_by),
+    variant=vf,
+    size~,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    on_press~,
+    content?=children,
+    loc~,
+  )
+}
+
+/// `<QuestionnaireSkip />`
+pub fn QuestionnaireSkip(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = shadcn_actions::ButtonVariant::Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = shadcn_actions::ButtonSize::Default,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let vf = match variant_by {
+    Some(f) => f
+    None => fn() -> shadcn_actions::ButtonVariant { variant }
+  }
+  questionnaire_skip_node(
+    parent,
+    label=shadcn_parts::live_getter(label, label_by),
+    variant=vf,
+    size~,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    on_press~,
+    content?=children,
+    loc~,
+  )
+}
+
+/// `<QuestionnaireNext />`
+pub fn QuestionnaireNext(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = shadcn_actions::ButtonVariant::Default,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = shadcn_actions::ButtonSize::Default,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let vf = match variant_by {
+    Some(f) => f
+    None => fn() -> shadcn_actions::ButtonVariant { variant }
+  }
+  questionnaire_next_node(
+    parent,
+    label=shadcn_parts::live_getter(label, label_by),
+    variant=vf,
+    size~,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    on_press~,
+    content?=children,
+    loc~,
+  )
+}
+
+/// `<QuestionnaireSubmit />`
+pub fn QuestionnaireSubmit(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  variant~ : shadcn_actions::ButtonVariant = shadcn_actions::ButtonVariant::Default,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = shadcn_actions::ButtonSize::Default,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let vf = match variant_by {
+    Some(f) => f
+    None => fn() -> shadcn_actions::ButtonVariant { variant }
+  }
+  questionnaire_submit_node(
+    parent,
+    label=shadcn_parts::live_getter(label, label_by),
+    variant=vf,
+    size~,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    on_press~,
+    content?=children,
+    loc~,
+  )
+}
