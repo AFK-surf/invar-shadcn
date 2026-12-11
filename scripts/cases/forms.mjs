@@ -223,7 +223,18 @@ const formCases = [
 ];
 
 export const CASES = {
-  input: { example: 'input-example', docs: { order: ['input-demo', 'input-disabled'], skip: [] }, cases: inputCases },
+  input: {
+    example: 'input-example',
+    docs: {
+      order: [
+        'input-demo', 'input-basic', 'input-field', 'input-fieldgroup', 'input-disabled',
+        'input-invalid', 'input-file', 'input-inline', 'input-grid', 'input-required',
+        'input-badge', 'input-input-group', 'input-button-group', 'input-form', 'input-rtl',
+      ],
+      skip: ['input-file', 'input-rtl'],
+    },
+    cases: inputCases,
+  },
   select: { example: 'select-example', docs: { order: ['select-demo'], skip: [] }, cases: selectCases },
   label: { example: 'label-example', docs: { order: ['label-demo', 'field-demo', 'label-rtl'], skip: ['label-rtl'] }, cases: labelCases },
   textarea: {
@@ -255,7 +266,14 @@ export const CASES = {
     },
     cases: radioCases,
   },
-  slider: { example: 'slider-example', docs: { order: ['slider-demo'], skip: [] }, cases: sliderCases },
+  slider: {
+    example: 'slider-example',
+    docs: {
+      order: ['slider-demo', 'slider-range', 'slider-multiple', 'slider-vertical', 'slider-controlled', 'slider-disabled', 'slider-rtl'],
+      skip: ['slider-multiple', 'slider-rtl'],
+    },
+    cases: sliderCases,
+  },
   field: { example: 'field-example', docs: { order: ['field-demo'], skip: [] }, cases: fieldCases },
   form: {
     example: 'field-example',
@@ -286,7 +304,18 @@ export const CASES = {
     cases: formCases,
   },
   'input-group': { example: 'input-group-example', docs: { order: ['input-group-demo'], skip: [] }, cases: inputGroupCases },
-  'input-otp': { example: 'input-otp-example', docs: { order: ['input-otp-demo'], skip: [] }, cases: otpCases },
+  'input-otp': {
+    example: 'input-otp-example',
+    docs: {
+      order: [
+        'input-otp-demo', 'input-otp-pattern', 'input-otp-separator', 'input-otp-disabled',
+        'input-otp-controlled', 'input-otp-invalid', 'input-otp-four-digits', 'input-otp-alphanumeric',
+        'input-otp-form', 'input-otp-rtl',
+      ],
+      skip: ['input-otp-rtl'],
+    },
+    cases: otpCases,
+  },
   'native-select': {
     example: 'native-select-example',
     docs: { order: ['native-select-demo', 'native-select-groups', 'native-select-disabled', 'native-select-invalid', 'native-select-rtl'], skip: ['native-select-rtl'] },

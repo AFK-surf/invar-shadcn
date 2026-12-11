@@ -127,6 +127,44 @@ pub fn FormState::char_count(s : String) -> Int {
   n
 }
 
+/// Whether `s` is a valid HTML single-address email (`<input type="email">` WHATWG spec).
+pub fn FormState::is_valid_email(s : String) -> Bool {
+  let parts = s.split("@")
+  if parts.length() != 2 || parts[0] == "" || parts[1] == "" {
+    return false
+  }
+  let alnum = fn(b : Int) -> Bool {
+    (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57)
+  }
+  let local = parts[0]
+  let mut i = 0
+  while i < local.length() {
+    let b = local.code_unit_at(i)
+    let ok = alnum(b)
+    || b == 33 || b == 35 || b == 36 || b == 37 || b == 38 || b == 39
+    || b == 42 || b == 43 || b == 45 || b == 46 || b == 47 || b == 61
+    || b == 63 || b == 94 || b == 95 || b == 96 || (b >= 123 && b <= 126)
+    if !ok {
+      return false
+    }
+    i = i + 1
+  }
+  for lbl in parts[1].split(".") {
+    if lbl.length() < 1 || lbl.length() > 63 || lbl.starts_with("-") || lbl.ends_with("-") {
+      return false
+    }
+    let mut j = 0
+    while j < lbl.length() {
+      let b = lbl.code_unit_at(j)
+      if !(alnum(b) || b == 45) {
+        return false
+      }
+      j = j + 1
+    }
+  }
+  true
+}
+
 fn FormState::default_of(self : FormState, name : String) -> String {
   if self.defaults_rev.get() < 0 { () }
   match self.defaults.get(name) {

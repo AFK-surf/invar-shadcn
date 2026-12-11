@@ -1573,3 +1573,183 @@ test "overlay batch-b context-menu, dropdown-menu, menubar, and sonner-position 
     td.dispose()
   }
 }
+
+test "forms-b examples: input/slider/input-otp interactions, label focus, narrow 300pt and wide 638pt stage" {
+  // 1. FieldLabel htmlFor focus on InputField, InputRequired, InputBadge.
+  for pair in [("Username", InputField), ("Required Field", InputRequired), ("Webhook URL", InputBadge)] {
+    let (label, make) = pair
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        make(p)
+        ()
+      })
+      ()
+    }, w=400.0, h=200.0)
+    t.draw()
+    t.click(view::Role::Text, label=label)
+    t.draw()
+    match t.focused() {
+      Some(f) => debug_assert(f.label == label, "clicking \{label} label should focus input \{label}, got \{f.label}")
+      None => debug_assert(false, "clicking \{label} label left focus None")
+    }
+    t.dispose()
+  }
+
+  // 2. InputOTPControlled shows prompt and updates caption on typing.
+  let t_otp = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      InputOTPControlled(p)
+      ()
+    })
+    ()
+  }, w=400.0, h=200.0)
+  t_otp.draw()
+  let has_words = fn(t : ui::Tester, want : String) -> Bool {
+    for d in t.drawn() {
+      if d.words == want { return true }
+    }
+    false
+  }
+  debug_assert(has_words(t_otp, "Enter your one-time password."), "initial OTP caption")
+  t_otp.tab()
+  t_otp.type_text("42")
+  t_otp.draw()
+  debug_assert(has_words(t_otp, "You entered: 42"), "controlled OTP updates caption")
+  t_otp.dispose()
+
+  // 3. SliderControlled shows initial range readout.
+  let t_sl = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      SliderControlled(p)
+      ()
+    })
+    ()
+  }, w=400.0, h=200.0)
+  t_sl.draw()
+  debug_assert(has_words(t_sl, "0.3, 0.7"), "initial slider readout")
+  t_sl.dispose()
+
+  // 4. Narrow 300pt container: max-w-* forms-b examples fit without overflowing.
+  for pair in [
+    ("input-grid", InputGrid),
+    ("input-form", InputForm),
+    ("slider-demo", SliderDemo),
+    ("slider-range", SliderRange),
+    ("slider-controlled", SliderControlled),
+    ("slider-disabled", SliderDisabled),
+  ] {
+    let (name, make) = pair
+    let tn = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        p.box(fn(col : view::View) -> Unit {
+          col.width(300.0)
+          make(col)
+          ()
+        })
+        ()
+      })
+      ()
+    }, w=300.0, h=640.0)
+    tn.draw()
+    for d in tn.drawn() {
+      debug_assert(d.x + d.w <= 300.5, "\{name} overflows 300pt container: right=\{d.x + d.w}")
+    }
+    tn.dispose()
+  }
+
+  // 5. Wide 638pt stage: max-w-* forms-b examples fill to max_width and centre horizontally.
+  for spec in [
+    ("input-grid", InputGrid, 127.0, 384.0),
+    ("input-form", InputForm, 127.0, 384.0),
+    ("slider-demo", SliderDemo, 159.0, 320.0),
+    ("slider-range", SliderRange, 159.0, 320.0),
+  ] {
+    let (name, make, want_x, want_w) = spec
+    let tw = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        stage(p, name, make)
+        ()
+      })
+      ()
+    }, w=638.0, h=560.0)
+    tw.draw()
+    let mut min_x = 1.0e9
+    let mut max_r = 0.0
+    for d in tw.drawn() {
+      if d.w > 0.0 && d.h > 0.0 && d.w < 600.0 {
+        if d.x < min_x { min_x = d.x }
+        if d.x + d.w > max_r { max_r = d.x + d.w }
+      }
+    }
+    debug_assert(
+      (min_x - want_x).abs() <= 2.0 && max_r <= want_x + want_w + 2.0,
+      "\{name} on 638pt stage should centre at x~\{want_x} within w=\{want_w}, got min_x=\{min_x} max_r=\{max_r}",
+    )
+    tw.dispose()
+  }
+
+  // 6. InputForm validation: empty Submit reports Name required and focuses Name; invalid Email reports format error; valid values clear errors.
+  let t_form = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      InputForm(p)
+      ()
+    })
+    ()
+  }, w=440.0, h=640.0)
+  t_form.draw()
+  t_form.click(view::Role::Button, label="Submit")
+  t_form.draw()
+  debug_assert(has_words(t_form, "Name is required."), "empty InputForm submit should show Name is required.")
+  match t_form.focused() {
+    Some(f) => debug_assert(f.label == "Name", "empty InputForm submit should focus Name, got \{f.label}")
+    None => debug_assert(false, "empty InputForm submit left focus None")
+  }
+  t_form.type_text("Alice")
+  for bad_email in ["@.", "alice@local_host", "ali,ce@localhost"] {
+    t_form.click(view::Role::Button, label="Cancel")
+    t_form.draw()
+    t_form.click(view::Role::Text, label="Name")
+    t_form.type_text("Alice")
+    t_form.click(view::Role::Text, label="Email")
+    t_form.type_text(bad_email)
+    t_form.click(view::Role::Button, label="Submit")
+    t_form.draw()
+    debug_assert(!has_words(t_form, "Name is required."), "filled Name clears required error")
+    debug_assert(has_words(t_form, "Please enter a valid email address."), "invalid Email '\{bad_email}' shows format error")
+  }
+  t_form.click(view::Role::Button, label="Cancel")
+  t_form.draw()
+  t_form.click(view::Role::Text, label="Name")
+  t_form.type_text("Alice")
+  t_form.click(view::Role::Text, label="Email")
+  t_form.type_text("alice@localhost")
+  t_form.click(view::Role::Button, label="Submit")
+  t_form.draw()
+  debug_assert(!has_words(t_form, "Please enter a valid email address."), "valid Email 'alice@localhost' clears format error")
+  t_form.dispose()
+
+  // 7. InputOTPForm on 300pt narrow Stage fits without overflowing, and recovery link has Role::Link + Tab focus.
+  let t_otp_narrow = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      stage(p, "input-otp-form", InputOTPForm)
+      ()
+    })
+    ()
+  }, w=300.0, h=640.0)
+  t_otp_narrow.draw()
+  for d in t_otp_narrow.drawn() {
+    debug_assert(d.x >= -0.5 && d.x + d.w <= 300.5, "input-otp-form overflows 300pt stage: x=\{d.x} right=\{d.x + d.w}")
+  }
+  let recovery = t_otp_narrow.get(view::Role::Link, label="I no longer have access to this email address.")
+  let mut reached_recovery = false
+  for _i in 0..<10 {
+    t_otp_narrow.tab()
+    t_otp_narrow.frame()
+    match t_otp_narrow.focused() {
+      Some(n) => if n.id == recovery.id { reached_recovery = true }
+      None => ()
+    }
+  }
+  debug_assert(reached_recovery, "Tab should reach recovery Role::Link in InputOTPForm")
+  t_otp_narrow.dispose()
+}
