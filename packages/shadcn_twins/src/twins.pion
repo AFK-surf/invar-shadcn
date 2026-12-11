@@ -50,11 +50,20 @@ fn docs_case(slug : String, name : String) -> ParityCase {
     None => panic("no example is marked \{name}")
   }
   let w = 638.0
-  let h = shadcn_examples::stage_of(name).height
+  let h = shadcn_examples::stage_of(name).height.unwrap_or(0.0)
   case_of(slug, "docs-" + name, w, h, fn(p : view::View) -> Unit {
     p.width(Some(w))
     shadcn_examples::stage(p, name, make)
   }, place=(0.0, 0.0))
+}
+
+/// The reference cell's height (`cell.h`) for a `h-auto` docs case (`c.h <= 0.0`), read from its metrics.json.
+pub fn case_box_height(c : ParityCase, theme : String) -> Option[Double] {
+  guard ref_case(c.slug, theme, c.id) is Some(rc) else { return None }
+  match json_field(rc, "cell") {
+    Some(cell) => json_number(json_field(cell, "h"))
+    None => None
+  }
 }
 
 /// The reference's metrics of each component in each theme ("<slug>/<theme>"), read once.

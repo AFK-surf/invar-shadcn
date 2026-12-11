@@ -170,8 +170,19 @@ pub fn provide_text_style(v : view::View, step : () -> shadcn_tokens::TextStep, 
 /// (`<Button><Spinner data-icon="inline-start" />Generating</Button>`), in the order written. `cls`: what an example's
 /// `<span>` / `<div>` of words says of them (`<Span cls={[tw::leading_none, tw::font_medium]} text="shadcn/ui" />`):
 /// their colour, size, weight, line and figures over what they take from where they are, and their box.
-pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, cls? : Array[tw::Style], heading~ : Bool = false, loc~ : String = "") -> view::View {
-  let words_of = live_getter(text, text_by)
+pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, pieces? : Array[WordsPiece], pieces_by? : () -> Array[WordsPiece], cls? : Array[tw::Style], heading~ : Bool = false, loc~ : String = "") -> view::View {
+  let pieces_of : Option[() -> Array[WordsPiece]] = match pieces_by {
+    Some(f) => Some(f)
+    None =>
+    match pieces {
+      Some(ps) => Some(fn() -> Array[WordsPiece] { ps })
+      None => None
+    }
+  }
+  let words_of = match pieces_of {
+    Some(by) => fn() -> String { pieces_words(by()) }
+    None => live_getter(text, text_by)
+  }
   let style = text_style_ctx.untracked(parent)
   let (step, weight, underline) = match style {
     Some(st) => (st.step, st.weight, st.underline)
@@ -186,8 +197,8 @@ pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text
     }
     let said = take_cls(w, "Span", cls, span_takes)
     let own = signals::untracked(step)
-    let (look_step, look_weight, tabular, tracking, is_italic, is_mono, balance) = match said {
-      None => (own, weight, false, 0.0, false, false, false)
+    let (look_step, look_weight, tabular, tracking, is_italic, is_mono, balance, center) = match said {
+      None => (own, weight, false, 0.0, false, false, false, false)
       Some(c) => {
         let size = match c.text {
           Some(t) => t.size
@@ -201,35 +212,45 @@ pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text
           c.italic.unwrap_or(false),
           c.mono.unwrap_or(false),
           c.balance.unwrap_or(false),
+          c.text_center.unwrap_or(false),
         )
       }
     }
-    let look = view::WordsLook::of(
-      look_step.size,
-      weight=look_weight,
-      line=look_step.line,
-      wrap=!in_part,
-      tracking=if tracking == 0.0 { view::letters_own } else { view::Spacing::Points(tracking * look_step.size) },
-      balance~,
-      tabular=Some(tabular),
-    )
-    match underline {
-      // (the words' own decoration, as a Button's label: where it sits is the text's)
-      Some(u) => w.words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(words_of()), italic: is_italic, mono: is_mono, underline: u() }] }, look~)
-      None =>
-      if is_italic || is_mono {
-        w.words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(words_of()), italic: is_italic, mono: is_mono }] }, look~)
-      } else {
-        w.words(words_of, look~)
+    let ink = colour_over(w, said, ink_of, text_ink(parent))
+    match pieces_of {
+      Some(by) => {
+        rich_words(w, words_of, fn() -> shadcn_tokens::TextStep { look_step }, ink, pieces=by, weight=look_weight, balance~, center~, tracking~, italic=is_italic, mono=is_mono, tabular~, wrap=!in_part, underline?=underline)
+        ()
+      }
+      None => {
+        let look = view::WordsLook::of(
+          look_step.size,
+          weight=look_weight,
+          line=look_step.line,
+          wrap=!in_part,
+          tracking=if tracking == 0.0 { view::letters_own } else { view::Spacing::Points(tracking * look_step.size) },
+          balance~,
+          tabular=Some(tabular),
+        )
+        match underline {
+          // (the words' own decoration, as a Button's label: where it sits is the text's)
+          Some(u) => w.words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(words_of()), italic: is_italic, mono: is_mono, underline: u() }] }, look~)
+          None =>
+          if is_italic || is_mono {
+            w.words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(words_of()), italic: is_italic, mono: is_mono }] }, look~)
+          } else {
+            w.words(words_of, look~)
+          }
+        }
+        w.ink(ink)
       }
     }
-    w.ink(colour_over(w, said, ink_of, text_ink(parent)))
     match said {
       Some(c) => {
         if c.opacity is Some(op) {
           w.group_alpha(op)
         }
-        if c.text_center == Some(true) {
+        if pieces_of is None && center {
           w.words_centered(true)
         }
         if c.pad_left is Some(_) || c.pad_top is Some(_) || c.pad_right is Some(_) || c.pad_bottom is Some(_) {
