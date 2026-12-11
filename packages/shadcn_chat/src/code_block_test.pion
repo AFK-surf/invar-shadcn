@@ -1,0 +1,132 @@
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+fn code_blocks(root : view::View, dark : Bool) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={16.0} width={440.0}>
+      <CodeBlock>
+        <CodeBlockHeader>
+          <CodeBlockTitle text="app.tsx"><lucide::FileCode /></CodeBlockTitle>
+          <CodeBlockActions><CodeBlockCopyButton value="const a = 1" /></CodeBlockActions>
+        </CodeBlockHeader>
+        <CodeBlockContent text={"const a = 1\nconst a = 1\n"} line_numbers start_line={7} />
+      </CodeBlock>
+      <CodeBlock>
+        <CodeBlockContent>
+          <CodeBlockLine text="kept" />
+          <CodeBlockLine variant={.Added} text="added" />
+          <CodeBlockLine variant={.Removed} text="removed" />
+        </CodeBlockContent>
+      </CodeBlock>
+      <CodeBlock variant={.Destructive} size={.Sm}>
+        <CodeBlockContent text="Error: something broke" />
+      </CodeBlock>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn edge_round(t : ui::Tester, d : view::Drawn) -> view::Drawn {
+  let mut found = d
+  for e in t.drawn() {
+    if e.edge.0 == 1.0 && e.radius == 10.0 && e.x <= d.x && e.y <= d.y && e.x + e.w >= d.x + d.w && e.y + e.h >= d.y + d.h {
+      found = e
+    }
+  }
+  found
+}
+
+fn runs_node(t : ui::Tester, w : String) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    let mut s = ""
+    for r in d.runs {
+      s = s + r.text
+    }
+    if s == w {
+      return Some(d)
+    }
+  }
+  None
+}
+
+fn need_runs(t : ui::Tester, w : String) -> view::Drawn {
+  match runs_node(t, w) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no runs \{w}\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+test "code_blocks_lay_out_and_pass_craft" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { code_blocks(root, dark) }, w=480.0, h=600.0)
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    shadcn_parts::assert_craft(t, "code blocks dark=\{dark}")
+    let title = said(t, "app.tsx")
+    let block = edge_round(t, title)
+    debug_assert(block.edge == (1.0, p.input) && block.ground == (if dark { shadcn_tokens::alpha(p.input, 0.3) } else { 0L }), "border-input, dark:bg-input/30")
+    debug_assert(title.ink == p.foreground && title.words_look.weight == 500 && title.y == block.y + 1.0 + 12.0, "the title font-medium, pt-3")
+    // Lines numbered from start_line, monospaced, leading-relaxed; two alike are two lines.
+    let n7 = need_runs(t, "7")
+    let n8 = need_runs(t, "8")
+    debug_assert(n8.y - n7.y == 22.75 && n7.runs[0].mono, "numbered 7, 8: leading-relaxed, mono")
+    debug_assert(n7.y == title.y + title.h + 8.0, "pt-2 under a header")
+    // Diff lines: a mark at start-1, the removed one on the destructive colour at 10 %.
+    let added = need_runs(t, "added")
+    let plus = need_runs(t, "+")
+    debug_assert(plus.x == added.x - 12.0 + 4.0, "+ at start-1: \{plus.x} \{added.x}")
+    let removed = need_runs(t, "removed")
+    debug_assert(view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.ground == shadcn_tokens::alpha(p.destructive, 0.1) && d.y <= removed.y && d.y + d.h >= removed.y + removed.h }), "removed: bg-destructive/10")
+    debug_assert(need_runs(t, "\u{2212}").ink == p.destructive, "− in the destructive colour")
+    // Destructive and small: text-xs, its words destructive, its edge destructive/30.
+    let err = need_runs(t, "Error: something broke")
+    debug_assert(err.words_look.size == 12.0 && err.ink == p.destructive, "text-xs text-destructive")
+    t.dispose()
+  }
+}
+
+test "a_code_blocks_copy_button_copies_and_says_so_for_two_seconds" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { code_blocks(root, false) }, w=480.0, h=600.0)
+  t.click(view::Role::Button, label="Copy")
+  t.frame(ms=100.0)
+  debug_assert(t.clipboard() == "const a = 1", "copied: \{t.clipboard()}")
+  debug_assert(t.all(view::Role::Button, label="Copied").length() == 1, "says Copied")
+  t.frame(ms=2100.0)
+  debug_assert(t.all(view::Role::Button, label="Copy").length() == 1, "Copy again after two seconds")
+  t.dispose()
+}
+
+test "a_code_blocks_copy_button_pressed_again_says_copied_two_seconds_from_then" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { code_blocks(root, false) }, w=480.0, h=600.0)
+  t.click(view::Role::Button, label="Copy")
+  t.frame(ms=1500.0)
+  t.click(view::Role::Button, label="Copied")
+  // 2.2 seconds after the first press, 0.7 after the second: still "Copied" (the first wait called off).
+  t.frame(ms=700.0)
+  debug_assert(t.all(view::Role::Button, label="Copied").length() == 1, "still Copied 0.7 s after the second press")
+  t.frame(ms=1500.0)
+  debug_assert(t.all(view::Role::Button, label="Copy").length() == 1, "Copy two seconds after the second press")
+  t.dispose()
+}
+
+test "a_code_blocks_content_takes_the_keys_and_rings_the_block" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { code_blocks(root, false) }, w=480.0, h=600.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  // Tab: the copy button, then the content.
+  t.tab()
+  t.tab()
+  t.frame()
+  let block = edge_round(t, said(t, "app.tsx"))
+  debug_assert(block.edge == (1.0, p.ring) && block.ring.0 == 3.0, "has-focus-visible: border-ring ring-3")
+  t.dispose()
+}
+
+test "code_block_measures_are_the_styles_data" {
+  let s = shadcn_tokens::ShadcnScale::of(.Nova).chat.code_block
+  debug_assert(s.md.pad_x == 12.0 && s.sm.pad_x == 10.0 && s.md.under_header == 8.0 && s.number_least == 24.0 && s.number_gap == 12.0 && s.copied_ms == 2000.0, "cn-code-block-*")
+}

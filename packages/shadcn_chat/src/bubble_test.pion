@@ -1,0 +1,105 @@
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+fn bubbles(root : view::View, dark : Bool) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={16.0} width={400.0}>
+      <BubbleGroup>
+        <Bubble><BubbleContent text="Default" /></Bubble>
+        <Bubble variant={.Secondary}><BubbleContent text="Secondary" /></Bubble>
+        <Bubble variant={.Muted}><BubbleContent text="Muted" /></Bubble>
+        <Bubble variant={.Tinted}><BubbleContent text="Tinted" /></Bubble>
+        <Bubble variant={.Outline}><BubbleContent text="Outline" /></Bubble>
+        <Bubble variant={.Ghost}><BubbleContent text="Ghost" /></Bubble>
+        <Bubble variant={.Destructive}><BubbleContent text="Destructive" /></Bubble>
+      </BubbleGroup>
+      <Bubble align={.End}><BubbleContent text="At the end" /></Bubble>
+      <Bubble variant={.Muted}>
+        <BubbleContent text="A long reply that has to wrap: it runs on well past the most a bubble may take of the row it is in." />
+      </Bubble>
+      <Bubble variant={.Muted}>
+        <BubbleContent text="Reacted to" />
+        <BubbleReactions><lucide::Heart /></BubbleReactions>
+      </Bubble>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+/// The box drawn round the words `w` with a ground or an edge (the bubble's content).
+fn content_of(t : ui::Tester, w : String) -> view::Drawn {
+  let d = match shadcn_parts::words_node(t, w) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no \{w}")
+      t.drawn()[0]
+    }
+  }
+  let mut found = d
+  for e in t.drawn() {
+    if e.edge.0 > 0.0 && e.x <= d.x && e.y <= d.y && e.x + e.w >= d.x + d.w && e.y + e.h >= d.y + d.h {
+      found = e
+    }
+  }
+  found
+}
+
+test "bubbles_paint_each_variant_and_pass_craft" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { bubbles(root, dark) }, w=480.0, h=700.0)
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    let b = tk.scale.chat.bubble
+    shadcn_parts::assert_craft(t, "bubbles dark=\{dark}")
+    let d = content_of(t, "Default")
+    debug_assert(d.ground == p.primary && d.radius == 14.0 && d.edge == (1.0, 0L), "default: bg-primary rounded-xl border-transparent")
+    let words = said(t, "Default")
+    debug_assert(words.ink == p.primary_foreground && words.x - d.x == 13.0 && words.y - d.y == 9.0 && words.words_look.line == 22.75, "px-3 py-2 leading-relaxed, text-primary-foreground")
+    debug_assert(content_of(t, "Secondary").ground == p.secondary, "secondary")
+    debug_assert(content_of(t, "Muted").ground == p.muted, "muted")
+    debug_assert(content_of(t, "Tinted").ground == relative_oklch(p.primary, tk.pick(b.tinted), b.tinted_chroma), "tinted")
+    debug_assert(content_of(t, "Outline").ground == p.background && content_of(t, "Outline").edge == (1.0, p.border), "outline: bg-background border-border")
+    debug_assert(content_of(t, "Destructive").ground == shadcn_tokens::alpha(p.destructive, tk.pick(b.destructive_ground)), "destructive/10, /20 dark")
+    debug_assert(said(t, "Destructive").ink == p.destructive, "text-destructive")
+    // Ghost: no ground, no padding.
+    let g = said(t, "Ghost")
+    debug_assert(g.x == 24.0, "ghost: p-0")
+    // gap-2 between bubbles of a group.
+    debug_assert(content_of(t, "Secondary").y - (d.y + d.h) == 8.0, "bubble-group gap-2")
+    // At the end of its row.
+    let e = content_of(t, "At the end")
+    debug_assert(e.x + e.w == 376.0, "align end: \{e.x + e.w}")
+    // At most 80 % of the row: a long one wraps there.
+    let long = content_of(t, "A long reply that has to wrap: it runs on well past the most a bubble may take of the row it is in.")
+    debug_assert((long.w - 352.0 * 0.8).abs() < 0.01 && long.h > 40.0, "max-w-[80%]: \{long.w}")
+    t.dispose()
+  }
+}
+
+test "a_bubbles_reactions_sit_three_quarters_out_of_its_foot" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { bubbles(root, false) }, w=480.0, h=700.0)
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let c = content_of(t, "Reacted to")
+  let mut chip : Option[view::Drawn] = None
+  for e in t.drawn() {
+    if e.ground == tk.palette.muted && e.ring.0 == 3.0 {
+      chip = Some(e)
+    }
+  }
+  match chip {
+    Some(r) => {
+      debug_assert(r.ring.2 == tk.palette.card && r.radius >= r.h / 2.0, "rounded-full ring-3 ring-card bg-muted")
+      debug_assert((r.x + r.w - (c.x + c.w - 12.0)).abs() < 0.01, "right-3")
+      debug_assert((r.y - (c.y + c.h - r.h + 0.75 * r.h)).abs() < 0.01, "bottom-0 translate-y-3/4: \{r.y}")
+    }
+    None => debug_assert(false, "no reactions\n\{shadcn_parts::dump(t)}")
+  }
+  t.dispose()
+}
+
+test "bubble_measures_are_the_styles_data" {
+  let b = shadcn_tokens::ShadcnScale::of(.Nova).chat.bubble
+  debug_assert(b.gap == 4.0 && b.most == 0.8 && b.pad_x == 12.0 && b.pad_y == 8.0 && b.text.line == 22.75 && b.reactions_inset == 12.0, "cn-bubble-*")
+}

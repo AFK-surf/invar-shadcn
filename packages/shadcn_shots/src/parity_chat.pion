@@ -1,0 +1,293 @@
+// The chat components' parity twins (Message, Bubble, Marker, Trace, Attachment, Code Block): every case of
+// scripts/cases/chat.mjs drawn as the reference draws it, in the room its example gives it (352 points across; a code
+// block 832).
+
+import "lucide"
+import "shadcn"
+import "shadcn_chat"
+import "ui"
+import "view"
+
+let error_text : String = "TypeError: Cannot read properties of undefined (reading 'map')\n    at MessageList (components/message-list.tsx:18:22)\n    at renderWithHooks (react-dom.development.js:16305:18)\n    at mountIndeterminateComponent (react-dom.development.js:20069:13)"
+
+let install_text : String = "$ pnpm add ai @ai-sdk/react zod\nProgress: resolved 412, reused 398, downloaded 14, added 14, done\ndependencies:\n+ @ai-sdk/react 3.0.12\n+ ai 6.0.12\n+ zod 4.1.12\nDone in 2.8s using pnpm v10.18.0"
+
+let build_text : String = "$ pnpm build\n> next build\n\n   \u{25B2} Next.js 16.0.0\n   Creating an optimized production build ...\n \u{2713} Compiled successfully in 4.2s\n \u{2713} Generating static pages (12/12)\n\nRoute (app)                Size  First Load JS\n\u{250C} \u{25CB} /                    1.9 kB         112 kB\n\u{251C} \u{25CB} /_not-found           993 B         103 kB\n\u{2514} \u{0192} /api/chat             141 B         102 kB"
+
+/// The reference's heights and places of these cases (their cells' `controlAt`, `metrics.json`): each twin is its
+/// example's room, not the control alone, so it stands where the control does.
+fn code_y(id : String) -> Double {
+  match id {
+    "plain" => 30.33
+    "wrap" => 21.33
+    "header" => 13.33
+    "destructive" => 27.33
+    "small" => 19.67
+    _ => 20.33
+  }
+}
+
+fn attachment_y(id : String) -> Double {
+  match id {
+    "size-sm" => 16.33
+    "size-xs" => 21.0
+    "idle" => 11.33
+    "trigger-focus" => 11.33
+    _ => 11.0
+  }
+}
+
+fn trace_x(id : String) -> Double {
+  match id {
+    "running" => 192.33
+    "read" => 156.0
+    "collapsible" => 84.0
+    "collapsible-open" => 84.0
+    _ => 131.67
+  }
+}
+
+fn trace_y(id : String) -> Double {
+  match id {
+    "collapsible-open" => 33.33
+    _ => 14.0
+  }
+}
+
+fn bubble_press_place(id : String) -> (Double, Double) {
+  match id {
+    "link" => (183.0, 40.0)
+    _ => (140.33, 40.0)
+  }
+}
+
+fn message_cases() -> Array[ParityCase] {
+  [
+    case_of("message", "end", 520.0, 120.0, wide(352.0, fn(p : view::View) -> Unit {
+      <shadcn::Message in={p} align={.End}>
+        <shadcn::MessageContent><shadcn::Bubble><shadcn::BubbleContent text="Deploying to prod real quick." /></shadcn::Bubble></shadcn::MessageContent>
+      </shadcn::Message>
+    })),
+    case_of("message", "start-muted", 520.0, 120.0, wide(352.0, fn(p : view::View) -> Unit {
+      <shadcn::Message in={p}>
+        <shadcn::MessageContent><shadcn::Bubble variant={.Muted}><shadcn::BubbleContent text="It's 4:55 PM. On a Friday." /></shadcn::Bubble></shadcn::MessageContent>
+      </shadcn::Message>
+    })),
+  ]
+}
+
+/// A bubble in a 352-point column, as its example lays it (the twin's top left the column's: `place` where the bubble
+/// stands at its end).
+fn bubble_case(id : String, variant : shadcn_chat::BubbleVariant, text : String, end~ : Bool = false, w~ : Double = 281.59, y~ : Double = 0.0) -> ParityCase {
+  let body = wide(352.0, fn(p : view::View) -> Unit {
+    <shadcn::Bubble in={p} variant={variant} align={if end { .End } else { .Start }}><shadcn::BubbleContent text={text} /></shadcn::Bubble>
+  })
+  if end {
+    case_of("bubble", id, 520.0, 120.0, body, place=((520.0 - w) / 2.0 - (352.0 - w), y))
+  } else {
+    case_of("bubble", id, 520.0, 120.0, body, place=((520.0 - w) / 2.0, y))
+  }
+}
+
+fn bubble_cases() -> Array[ParityCase] {
+  [
+    bubble_case("default", .Default, "Default bubbles use the primary color for the active user side of a chat.", y=28.33),
+    bubble_case("secondary", .Secondary, "Secondary bubbles are the standard neutral surface for assistant and conversation content.", y=17.33),
+    bubble_case("muted", .Muted, "Muted bubbles lower the emphasis for quiet system notes or for displaying supporting content.", y=17.0),
+    bubble_case("tinted-end", .Tinted, "Tinted bubbles use a softer primary tint when primary fill is too strong.", end=true, y=28.33),
+    bubble_case("outline", .Outline, "Outline bubbles can be used to frame message content and give it a border.", y=28.67),
+    bubble_case("destructive", .Destructive, "Destructive bubbles flag errors or failed actions in a conversation.", y=28.33),
+    bubble_case("align-end", .Default, "This bubble is aligned to the end.", end=true, w=235.47, y=39.67),
+    bubble_case("multiline-start", .Muted, "This multiline bubble is aligned to the start. The corners should adjust when the text wraps to show the grouped side of the conversation.", y=5.67),
+    pressed_bubble("link", .Default, "This bubble is a link.", true, ""),
+    pressed_bubble("button-hover", .Secondary, "This one is a button you can click.", false, "hover"),
+    pressed_bubble("button-focus", .Secondary, "This one is a button you can click.", false, "key tab"),
+  ]
+}
+
+/// A bubble whose content is a link or a button (the example's "Button & Links"), brought into its state by `script`
+/// ("hover": the pointer over its words).
+fn pressed_bubble(id : String, variant : shadcn_chat::BubbleVariant, text : String, link : Bool, script : String) -> ParityCase {
+  let (x, y) = bubble_press_place(id)
+  let body = wide(352.0, fn(p : view::View) -> Unit {
+    if link {
+      <shadcn::Bubble in={p} variant={variant}><shadcn::BubbleContent text={text} href="#" on_press=>{ () } /></shadcn::Bubble>
+    } else {
+      <shadcn::Bubble in={p} variant={variant}><shadcn::BubbleContent text={text} on_press=>{ () } /></shadcn::Bubble>
+    }
+  })
+  case_of("bubble", id, 520.0, 120.0, body, place=(x, y), script=if script == "hover" { "move \{x + 20.0} \{y + 18.0}" } else { script })
+}
+
+fn marker_cases() -> Array[ParityCase] {
+  let m = fn(id : String, h : Double, body : (view::View) -> Unit) -> ParityCase { case_of("marker", id, 520.0, h, wide(352.0, body)) }
+  [
+    m("default", 48.0, fn(p : view::View) -> Unit { <shadcn::Marker in={p}><shadcn::MarkerContent text="A default marker" /></shadcn::Marker> }),
+    m("icon", 48.0, fn(p : view::View) -> Unit {
+      <shadcn::Marker in={p}><shadcn::MarkerIcon><lucide::FileText /></shadcn::MarkerIcon><shadcn::MarkerContent text="Marker with icon" /></shadcn::Marker>
+    }),
+    m("spinner", 48.0, fn(p : view::View) -> Unit {
+      <shadcn::Marker in={p}><shadcn::MarkerIcon><shadcn::Spinner /></shadcn::MarkerIcon><shadcn::MarkerContent text="Marker with a spinner" /></shadcn::Marker>
+    }),
+    m("joined", 48.0, fn(p : view::View) -> Unit {
+      <shadcn::Marker in={p}><shadcn::MarkerIcon><lucide::CircleUser /></shadcn::MarkerIcon><shadcn::MarkerContent text="Rhea joined the chat" /></shadcn::Marker>
+    }),
+    m("border", 56.0, fn(p : view::View) -> Unit {
+      <shadcn::Marker in={p} variant={.Border}><shadcn::MarkerIcon><lucide::GitBranch /></shadcn::MarkerIcon><shadcn::MarkerContent text="Switched to release-candidate" /></shadcn::Marker>
+    }),
+    m("separator", 48.0, fn(p : view::View) -> Unit {
+      <shadcn::Marker in={p} variant={.Separator}><shadcn::MarkerContent text="Worked for 42s" /></shadcn::Marker>
+    }),
+    m("separator-icon", 48.0, fn(p : view::View) -> Unit {
+      <shadcn::Marker in={p} variant={.Separator}><shadcn::MarkerIcon><lucide::Check /></shadcn::MarkerIcon><shadcn::MarkerContent text="Conversation compacted" /></shadcn::Marker>
+    }),
+    m("link", 48.0, marker_link),
+    case_of("marker", "link-hover", 520.0, 48.0, wide(352.0, marker_link), script="move 100 24"),
+    m("button", 48.0, fn(p : view::View) -> Unit {
+      <shadcn::Marker in={p} label="Marker as a button" on_press=>{ () }>
+        <shadcn::MarkerIcon><lucide::Clock /></shadcn::MarkerIcon>
+        <shadcn::MarkerContent text="Marker as a button" />
+        <shadcn::MarkerIcon><lucide::ChevronRight /></shadcn::MarkerIcon>
+      </shadcn::Marker>
+    }),
+  ]
+}
+
+/// The example's marker that is a link.
+fn marker_link(p : view::View) -> Unit {
+  <shadcn::Marker in={p} label="Marker as a link" href="#" on_press=>{ () }>
+    <shadcn::MarkerIcon><lucide::GitBranch /></shadcn::MarkerIcon>
+    <shadcn::MarkerContent text="Marker as a link" />
+  </shadcn::Marker>
+}
+
+fn trace_cases() -> Array[ParityCase] {
+  let line = fn(id : String, status : shadcn_chat::TraceStatus, icon : (view::View) -> Unit, text : String, more : Bool) -> ParityCase {
+    case_of("trace", id, 520.0, 48.0, place=(trace_x(id), 14.0), fn(p : view::View) -> Unit {
+      <shadcn::Trace in={p}>
+        <shadcn::TraceLine status={status}>
+          <shadcn::TraceIcon children={icon} />
+          <shadcn::TraceTitle text={text} />
+          <ui::Show when=>{ more }><shadcn::TraceIcon><lucide::ChevronRight /></shadcn::TraceIcon></ui::Show>
+        </shadcn::TraceLine>
+      </shadcn::Trace>
+    })
+  }
+  let read = fn(p : view::View) -> Unit {
+    <shadcn::Trace in={p}>
+      <shadcn::TraceLine label="Read apps/v4/lib/docs.ts" href="#rows" on_press=>{ () }>
+        <shadcn::TraceIcon><lucide::FileText /></shadcn::TraceIcon>
+        <shadcn::TraceTitle text="Read apps/v4/lib/docs.ts" />
+        <shadcn::TraceIcon><lucide::ChevronRight /></shadcn::TraceIcon>
+      </shadcn::TraceLine>
+    </shadcn::Trace>
+  }
+  let ran = fn(p : view::View) -> Unit {
+    <shadcn::Trace in={p}>
+      <shadcn::TraceCollapsible>
+        <shadcn::TraceCollapsibleTrigger>
+          <shadcn::TraceLine><shadcn::TraceIcon><lucide::Terminal /></shadcn::TraceIcon><shadcn::TraceTitle text="Ran node --version" /></shadcn::TraceLine>
+        </shadcn::TraceCollapsibleTrigger>
+        <shadcn::TraceCollapsibleContent>
+          <shadcn::CodeBlock size={.Sm}><shadcn::CodeBlockContent text="v24.18.0" wrap /></shadcn::CodeBlock>
+        </shadcn::TraceCollapsibleContent>
+      </shadcn::TraceCollapsible>
+    </shadcn::Trace>
+  }
+  [
+    line("running", .Running, fn(v : view::View) -> Unit { <lucide::FileSearch in={v} /> }, "Scanning 52 files", false),
+    line("read", .Done, fn(v : view::View) -> Unit { <lucide::FileText in={v} /> }, "Read apps/v4/lib/docs.ts", true),
+    line("searched", .Done, fn(v : view::View) -> Unit { <lucide::Globe in={v} /> }, "Searched the web for cache keys", true),
+    case_of("trace", "read-hover", 520.0, 48.0, place=(trace_x("read"), 14.0), read, script="move \{trace_x("read") + 40.0} 24"),
+    case_of("trace", "read-focus", 520.0, 48.0, place=(trace_x("read"), 14.0), read, script="key tab"),
+    case_of("trace", "collapsible", 520.0, 48.0, place=(trace_x("collapsible"), 14.0), wide(352.0, ran)),
+    case_of("trace", "collapsible-hover", 520.0, 48.0, place=(trace_x("collapsible"), 14.0), wide(352.0, ran), script="move \{trace_x("collapsible") + 40.0} 24"),
+    case_of("trace", "collapsible-open", 520.0, 140.0, place=(trace_x("collapsible-open"), trace_y("collapsible-open")), wide(352.0, ran), script="tap Ran node --version\nmove 1 1"),
+  ]
+}
+
+fn attachment_cases() -> Array[ParityCase] {
+  let one = fn(id : String, state : shadcn_chat::AttachmentState, size : shadcn_chat::AttachmentSize, icon : (view::View) -> Unit, title : String, desc : String, remove : Bool) -> ParityCase {
+    case_of("attachment", id, 560.0, 80.0, place=(104.0, attachment_y(id)), wide(352.0, fn(p : view::View) -> Unit {
+      shadcn::Attachment(p, state~, size~, children=fn(a : view::View) -> Unit {
+        <shadcn::AttachmentMedia in={a} children={icon} />
+        <shadcn::AttachmentContent in={a}>
+          <shadcn::AttachmentTitle text={title} />
+          <ui::Show when=>{ desc != "" }><shadcn::AttachmentDescription text={desc} /></ui::Show>
+        </shadcn::AttachmentContent>
+        <ui::Show in={a} when=>{ remove }><shadcn::AttachmentActions><shadcn::AttachmentAction label={"Remove " + title}><lucide::X /></shadcn::AttachmentAction></shadcn::AttachmentActions></ui::Show>
+      }).fills_across(true)
+      ()
+    }))
+  }
+  [
+    one("file", .Done, .Default, fn(v : view::View) -> Unit { <lucide::FileText in={v} /> }, "sales-dashboard.pdf", "PDF \u{00B7} 2.4 MB", true),
+    one("idle", .Idle, .Default, fn(v : view::View) -> Unit { <lucide::Clock in={v} /> }, "selected-file.pdf", "Ready to upload", true),
+    one("size-default", .Done, .Default, fn(v : view::View) -> Unit { <lucide::FileText in={v} /> }, "Default attachment", "PDF \u{00B7} 2.4 MB", false),
+    one("size-sm", .Done, .Sm, fn(v : view::View) -> Unit { <lucide::FileText in={v} /> }, "Small attachment", "PDF \u{00B7} 2.4 MB", false),
+    one("size-xs", .Done, .Xs, fn(v : view::View) -> Unit { <lucide::FileText in={v} /> }, "Extra small attachment", "", false),
+    // The example's "Triggers": a link over the card, with the keys' focus (made first, under the card's parts, it is
+    // the first of them the keys reach: docs/parity/chat.md).
+    case_of("attachment", "trigger-focus", 560.0, 80.0, place=(104.0, attachment_y("trigger-focus")), wide(352.0, fn(p : view::View) -> Unit {
+      shadcn::Attachment(p, children=fn(a : view::View) -> Unit {
+        <shadcn::AttachmentMedia in={a}><lucide::FileText /></shadcn::AttachmentMedia>
+        <shadcn::AttachmentContent in={a}><shadcn::AttachmentTitle text="contract-review.pdf" /><shadcn::AttachmentDescription text="PDF \u{00B7} 820 KB" /></shadcn::AttachmentContent>
+        <shadcn::AttachmentActions in={a}>
+          <shadcn::AttachmentAction label="Download attachment"><lucide::Download /></shadcn::AttachmentAction>
+          <shadcn::AttachmentAction label="Remove attachment"><lucide::X /></shadcn::AttachmentAction>
+        </shadcn::AttachmentActions>
+        <shadcn::AttachmentTrigger in={a} label="Open contract-review.pdf" href="#" />
+      }).fills_across(true)
+      ()
+    }), script="key tab"),
+  ]
+}
+
+fn code_block_cases() -> Array[ParityCase] {
+  let c = fn(id : String, h : Double, body : (view::View) -> Unit) -> ParityCase { case_of("code-block", id, 880.0, h, wide(832.0, body), place=(24.0, code_y(id))) }
+  [
+    c("plain", 360.0, fn(p : view::View) -> Unit { <shadcn::CodeBlock in={p}><shadcn::CodeBlockContent text={build_text} /></shadcn::CodeBlock> }),
+    c("wrap", 160.0, fn(p : view::View) -> Unit { <shadcn::CodeBlock in={p}><shadcn::CodeBlockContent text={error_text} wrap /></shadcn::CodeBlock> }),
+    c("header", 240.0, fn(p : view::View) -> Unit {
+      <shadcn::CodeBlock in={p}>
+        <shadcn::CodeBlockHeader>
+          <shadcn::CodeBlockTitle text="Terminal"><lucide::Terminal /></shadcn::CodeBlockTitle>
+          <shadcn::CodeBlockActions><shadcn::CodeBlockCopyButton value={install_text} /></shadcn::CodeBlockActions>
+        </shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockContent text={install_text} />
+      </shadcn::CodeBlock>
+    }),
+    c("destructive", 200.0, fn(p : view::View) -> Unit {
+      <shadcn::CodeBlock in={p} variant={.Destructive}>
+        <shadcn::CodeBlockHeader>
+          <shadcn::CodeBlockTitle text="Error" />
+          <shadcn::CodeBlockActions><shadcn::CodeBlockCopyButton value={error_text} /></shadcn::CodeBlockActions>
+        </shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockContent text={error_text} wrap />
+      </shadcn::CodeBlock>
+    }),
+    c("small", 220.0, fn(p : view::View) -> Unit {
+      <shadcn::CodeBlock in={p} size={.Sm}>
+        <shadcn::CodeBlockHeader>
+          <shadcn::CodeBlockTitle text="pnpm add ai @ai-sdk/react zod"><lucide::Terminal /></shadcn::CodeBlockTitle>
+          <shadcn::CodeBlockActions><shadcn::CodeBlockCopyButton value={install_text} /></shadcn::CodeBlockActions>
+        </shadcn::CodeBlockHeader>
+        <shadcn::CodeBlockContent text={install_text} wrap />
+      </shadcn::CodeBlock>
+    }),
+    c("small-destructive", 140.0, fn(p : view::View) -> Unit {
+      <shadcn::CodeBlock in={p} size={.Sm} variant={.Destructive}><shadcn::CodeBlockContent text={error_text} wrap /></shadcn::CodeBlock>
+    }),
+  ]
+}
+
+/// The chat components' cases.
+fn chat_cases() -> Array[ParityCase] {
+  let all = message_cases()
+  for group in [bubble_cases(), marker_cases(), trace_cases(), attachment_cases(), code_block_cases()] {
+    for c in group {
+      all.push(c)
+    }
+  }
+  all
+}

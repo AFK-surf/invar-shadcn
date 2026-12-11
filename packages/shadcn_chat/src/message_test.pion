@@ -1,0 +1,134 @@
+import "shadcn_parts"
+import "shadcn_surfaces"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// The drawn node of `words`, or a failed assertion.
+fn said(t : ui::Tester, words : String) -> view::Drawn {
+  match shadcn_parts::words_node(t, words) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no words \{words}\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+/// The topmost drawn box with ground `g` holding `d`.
+fn ground_round(t : ui::Tester, d : view::Drawn, g : Int64) -> view::Drawn {
+  let mut found : Option[view::Drawn] = None
+  for e in t.drawn() {
+    if e.ground == g && e.x <= d.x && e.y <= d.y && e.x + e.w >= d.x + d.w && e.y + e.h >= d.y + d.h {
+      found = Some(e)
+    }
+  }
+  match found {
+    Some(e) => e
+    None => {
+      debug_assert(false, "no ground round \{d.words}\n\{shadcn_parts::dump(t)}")
+      d
+    }
+  }
+}
+
+fn messages(root : view::View, dark : Bool, footer : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={24.0} width={420.0}>
+      <MessageGroup>
+        <Message align={.End}>
+          <MessageContent>
+            <Bubble><BubbleContent text="Deploying to prod real quick." /></Bubble>
+          </MessageContent>
+        </Message>
+        <Message>
+          <MessageAvatar><shadcn_surfaces::Avatar><shadcn_surfaces::AvatarFallback text="AL" /></shadcn_surfaces::Avatar></MessageAvatar>
+          <MessageContent>
+            <MessageHeader text="Ada" />
+            <Bubble variant={.Muted}><BubbleContent text="It is 4:55 PM. On a Friday." /></Bubble>
+            <ui::Show when=>{ footer.get() }>
+              <MessageFooter text="Read 4:56 PM" />
+            </ui::Show>
+          </MessageContent>
+        </Message>
+        <Message>
+          <MessageContent>
+            <MessageHeader text="Assistant" />
+            <Bubble variant={.Ghost}><BubbleContent text="A ghost reply runs as wide as the message." /></Bubble>
+          </MessageContent>
+        </Message>
+      </MessageGroup>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+test "message_lays_out_its_parts_and_passes_craft" {
+  for dark in [false, true] {
+    let footer = signals::signal(true)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { messages(root, dark, footer) }, w=480.0, h=600.0)
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    shadcn_parts::assert_craft(t, "messages dark=\{dark}")
+    // The viewer's own: its bubble at the end of the row (the column is 420 wide, 24 in from the page's edge).
+    let mine = ground_round(t, said(t, "Deploying to prod real quick."), p.primary)
+    debug_assert((mine.x + mine.w - 396.0).abs() < 0.01, "align end: the bubble at the message's end: \{mine.x + mine.w}")
+    // The avatar: min-w-8, round, on the muted ground, before the content, gap-2.
+    let ada = said(t, "Ada")
+    let av = ground_round(t, said(t, "AL"), p.muted)
+    debug_assert(av.w >= 32.0 && av.x == 24.0, "min-w-8 at the row's start: \{av.x} \{av.w}")
+    // Header: text-xs medium muted, px-3; the content gap-2.5 down to the bubble.
+    debug_assert((ada.x - (av.x + av.w + 8.0 + 12.0)).abs() < 0.01, "gap-2 then px-3: \{ada.x}")
+    debug_assert(ada.ink == p.muted_foreground && ada.words_look.size == 12.0, "text-xs muted")
+    let muted = ground_round(t, said(t, "It is 4:55 PM. On a Friday."), p.muted)
+    debug_assert(muted.y - (ada.y + ada.h) >= 10.0 - 0.01, "gap-2.5 under the header")
+    // A ghost bubble's message: its header unpadded.
+    let asst = said(t, "Assistant")
+    let ghost = said(t, "A ghost reply runs as wide as the message.")
+    debug_assert(asst.x == ghost.x, "px-0 beside a ghost bubble: \{asst.x} \{ghost.x}")
+    t.dispose()
+  }
+}
+
+test "a_messages_avatar_lifts_over_its_footer_as_it_comes_and_goes" {
+  let footer = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { messages(root, false, footer) }, w=480.0, h=600.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  for round in 0..<4 {
+    let av = ground_round(t, said(t, "AL"), p.muted)
+    let muted = ground_round(t, said(t, "It is 4:55 PM. On a Friday."), p.muted)
+    if footer.get() {
+      // At the foot of the row, lifted 32 (-translate-y-8): its foot level with the footer's top area.
+      let f = said(t, "Read 4:56 PM")
+      debug_assert((av.y + av.h - (f.y + f.h - 32.0)).abs() < 2.0, "round \{round}: lifted over the footer: \{av.y + av.h} vs \{f.y + f.h}")
+    } else {
+      debug_assert((av.y + av.h - (muted.y + muted.h)).abs() < 0.01, "round \{round}: at the row's foot with no footer")
+    }
+    footer.set(!footer.get())
+    t.frame(ms=1000.0)
+  }
+  t.dispose()
+}
+
+test "message_measures_are_the_styles_data" {
+  let m = shadcn_tokens::ShadcnScale::of(.Nova).chat.message
+  debug_assert(m.gap == 8.0 && m.avatar_least == 32.0 && m.avatar_lift == 32.0 && m.content_gap == 10.0 && m.side_pad_x == 12.0, "cn-message-*")
+}
+
+test "an_end_messages_avatar_stays_where_it_is_said_until_view_order" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={420.0}>
+        <Message align={.End}>
+          <MessageAvatar><shadcn_surfaces::Avatar><shadcn_surfaces::AvatarFallback text="ME" /></shadcn_surfaces::Avatar></MessageAvatar>
+          <MessageContent><Bubble><BubbleContent text="Mine" /></Bubble></MessageContent>
+        </Message>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=300.0)
+  // Chrome draws it after the content (`flex-row-reverse`); here it stays first until `View::order` (docs/invar-gaps.md).
+  let me = said(t, "ME")
+  let mine = said(t, "Mine")
+  debug_assert(me.x < mine.x, "the avatar before the content, as said")
+  t.dispose()
+}

@@ -1,0 +1,146 @@
+import "lucide"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// Every prop of every tag, given as a value and followed as it changes (`x_by`).
+test "chat_tags_take_each_prop_and_follow_it" {
+  let words = signals::signal("one")
+  let end = signals::signal(MessageAlign::Start)
+  let bend = signals::signal(BubbleAlign::Start)
+  let bvar = signals::signal(BubbleVariant::Default)
+  let mvar = signals::signal(MarkerVariant::Default)
+  let status = signals::signal(TraceStatus::Done)
+  let state = signals::signal(AttachmentState::Done)
+  let avar = signals::signal(shadcn_actions::ButtonVariant::Ghost)
+  let off = signals::signal(false)
+  let cvar = signals::signal(CodeBlockVariant::Default)
+  let lvar = signals::signal(CodeBlockLineVariant::Default)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={12.0} width={440.0}>
+        <Message align_by=>{ end.get() }>
+          <MessageContent>
+            <MessageHeader text_by=>{ "head " + words.get() } />
+            <Bubble variant_by=>{ bvar.get() } align_by=>{ bend.get() }><BubbleContent text_by=>{ "bubble " + words.get() } /></Bubble>
+            <MessageFooter text_by=>{ "foot " + words.get() } />
+          </MessageContent>
+        </Message>
+        <Message align={.End}><MessageContent><MessageHeader text="given head" /><MessageFooter text="given foot" /></MessageContent></Message>
+        <Message align={.End}>
+          <MessageContent>
+            <MessageHeader><ui::Text text="child head" /></MessageHeader>
+            <Bubble><BubbleContent><ui::Text text="child bubble" /></BubbleContent></Bubble>
+            <Attachment size={.Xs}><AttachmentContent><AttachmentTitle text="child attachment" /></AttachmentContent></Attachment>
+            <MessageFooter><ui::Text text="child foot" /></MessageFooter>
+          </MessageContent>
+        </Message>
+        <Marker><MarkerContent><ui::Text text="child marker" /></MarkerContent></Marker>
+        <Bubble variant={.Muted} align={.End}><BubbleContent text="given bubble" /></Bubble>
+        <Marker variant_by=>{ mvar.get() }><MarkerContent text_by=>{ "marker " + words.get() } /></Marker>
+        <Marker variant={.Separator}><MarkerContent text="given marker" /></Marker>
+        <Trace>
+          <TraceLine status_by=>{ status.get() }><TraceTitle text_by=>{ "title " + words.get() } /><TraceDescription text_by=>{ "desc " + words.get() } /></TraceLine>
+          <TraceLine status={.Error}><TraceTitle text="given title" /><TraceDescription text="given desc" /></TraceLine>
+        </Trace>
+        <Attachment state_by=>{ state.get() }>
+          <AttachmentContent><AttachmentTitle text_by=>{ "file " + words.get() } /><AttachmentDescription text_by=>{ "size " + words.get() } /></AttachmentContent>
+          <AttachmentActions><AttachmentAction label_by=>{ "Remove " + words.get() } variant_by=>{ avar.get() } disabled_by=>{ off.get() }><lucide::X /></AttachmentAction></AttachmentActions>
+        </Attachment>
+        <Attachment state={.Error} size={.Sm}>
+          <AttachmentContent><AttachmentTitle text="given file" /><AttachmentDescription text="given size" /></AttachmentContent>
+          <AttachmentActions><AttachmentAction label="Given remove" variant={.Outline} disabled><lucide::X /></AttachmentAction></AttachmentActions>
+        </Attachment>
+        <CodeBlock variant_by=>{ cvar.get() }>
+          <CodeBlockHeader>
+            <CodeBlockTitle text_by=>{ "code " + words.get() } />
+            <CodeBlockActions><CodeBlockCopyButton value_by=>{ "v " + words.get() } variant_by=>{ avar.get() } /></CodeBlockActions>
+          </CodeBlockHeader>
+          <CodeBlockContent text_by=>{ "line " + words.get() } />
+          <CodeBlockContent><CodeBlockLine variant_by=>{ lvar.get() } text_by=>{ "dyn " + words.get() } /></CodeBlockContent>
+        </CodeBlock>
+        <CodeBlock variant={.Destructive} size={.Sm}>
+          <CodeBlockHeader><CodeBlockTitle text="given code"><lucide::File /></CodeBlockTitle></CodeBlockHeader>
+          <CodeBlockContent text="given line" />
+          <CodeBlockContent><CodeBlockLine variant={.Removed} text="given removed" /></CodeBlockContent>
+        </CodeBlock>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=520.0, h=1400.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  // Values given.
+  for w in ["given head", "given foot", "given bubble", "given marker", "given title", "given desc", "given file", "given size"] {
+    debug_assert(shadcn_parts::words_node(t, w) is Some(_), "given: \{w}")
+  }
+  debug_assert(said(t, "given title").ink == p.destructive, "status={.Error}")
+  debug_assert(said(t, "given size").ink == shadcn_tokens::alpha(p.destructive, 0.8), "state={.Error}")
+  debug_assert(said(t, "given file").words_look.size == 12.0, "size={.Sm}")
+  debug_assert(t.all(view::Role::Button, label="Given remove").length() == 1, "label given")
+  debug_assert(need_runs(t, "given line").ink == p.destructive && need_runs(t, "given line").words_look.size == 12.0, "variant={.Destructive} size={.Sm}")
+  debug_assert(said(t, "given code").ink == p.destructive, "the title destructive")
+  debug_assert(view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.ground == shadcn_tokens::alpha(p.destructive, 0.1) && d.h >= 19.0 }), "line variant={.Removed}")
+  let gb = said(t, "given bubble")
+  debug_assert(gb.x > 200.0, "bubble align={.End}: \{gb.x}")
+  for w in ["child head", "child bubble", "child foot", "child marker"] {
+    debug_assert(shadcn_parts::words_node(t, w) is Some(_), "children made: \{w}")
+  }
+  // The viewer's own message: what its content holds at its end (an attachment too).
+  let ca = said(t, "child attachment")
+  debug_assert(ca.x > 250.0, "content at its end: \{ca.x}")
+  debug_assert(shadcn_parts::group_alpha_over(t, shadcn_parts::need(t, "Given remove")) == 0.5, "disabled given")
+  let ga = shadcn_parts::need(t, "Given remove")
+  debug_assert(ga.edge.1 == p.border, "variant={.Outline} given")
+  // The idle attachment's edge dashed.
+  state.set(AttachmentState::Idle)
+  t.frame(ms=300.0)
+  let card = said(t, "file one")
+  let mut dashed = false
+  match ui::view_tree() {
+    Some(tr) => {
+      for d in t.drawn() {
+        if d.edge.0 == 1.0 && d.x <= card.x && d.y <= card.y && d.x + d.w >= card.x + card.w && tr.edge_dashed_of(d.id) {
+          dashed = true
+        }
+      }
+    }
+    None => ()
+  }
+  debug_assert(dashed, "state Idle: border-dashed")
+  // Followed as they change.
+  words.set("two")
+  end.set(MessageAlign::End)
+  bend.set(BubbleAlign::End)
+  bvar.set(BubbleVariant::Destructive)
+  mvar.set(MarkerVariant::Border)
+  status.set(TraceStatus::Error)
+  state.set(AttachmentState::Error)
+  avar.set(shadcn_actions::ButtonVariant::Outline)
+  off.set(true)
+  cvar.set(CodeBlockVariant::Destructive)
+  lvar.set(CodeBlockLineVariant::Highlighted)
+  t.frame(ms=500.0)
+  for w in ["head two", "foot two", "bubble two", "marker two", "title two", "desc two", "file two", "size two", "code two"] {
+    debug_assert(shadcn_parts::words_node(t, w) is Some(_), "followed: \{w}")
+  }
+  debug_assert(need_runs(t, "line two").ink == p.destructive, "code block variant_by, text_by")
+  let dyn = need_runs(t, "dyn two")
+  debug_assert(view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.ground == p.muted && d.w > 300.0 && d.y <= dyn.y && d.y + d.h >= dyn.y + dyn.h }), "line variant_by: its ground across the block")
+  debug_assert(need_runs(t, "dyn two").words_look.size == 14.0, "line text_by")
+  debug_assert(said(t, "bubble two").ink == p.destructive && said(t, "bubble two").x > 200.0, "bubble variant_by / align_by")
+  debug_assert(said(t, "foot two").x > 200.0, "message align_by: its footer at its end")
+  debug_assert(said(t, "title two").ink == p.destructive, "status_by")
+  debug_assert(said(t, "size two").ink == shadcn_tokens::alpha(p.destructive, 0.8), "state_by")
+  let mk = said(t, "marker two")
+  debug_assert(view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.h == 1.0 && d.ground == p.border && d.x == mk.x && (d.y - (mk.y + mk.h + 8.0)).abs() < 0.01 }), "marker variant_by: border")
+  debug_assert(t.all(view::Role::Button, label="Remove two").length() == 1, "label_by")
+  let rm = shadcn_parts::need(t, "Remove two")
+  debug_assert(shadcn_parts::group_alpha_over(t, rm) == 0.5 && rm.edge.1 == p.border, "disabled_by, variant_by")
+  debug_assert(shadcn_parts::need(t, "Copy").edge.1 == p.border, "copy button variant_by")
+  t.click(view::Role::Button, label="Copy")
+  t.frame(ms=100.0)
+  debug_assert(t.clipboard() == "v two", "value_by: \{t.clipboard()}")
+  t.dispose()
+}

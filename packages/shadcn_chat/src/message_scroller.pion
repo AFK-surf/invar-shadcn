@@ -1,0 +1,440 @@
+// Message Scroller: shadcn/ui's `<MessageScrollerProvider>`, `<MessageScroller>` and its parts (`Viewport`, `Content`,
+// `Item`, `Button`), on Invar's page's list (View::scrolls_window and its ListPlace): a conversation that scrolls,
+// windowed (only the rows near what shows are made), opening at its end, its start or its last anchored turn
+// (`default_scroll_position`), following its newest while the reader is there and `auto_scroll` says so, let go the
+// moment the reader moves it, brought to any message by its id, telling which messages show and which turn the reader
+// is in, and two buttons that come in while it can go toward an edge and take it there. Rows above what is read may
+// come or grow without moving what is read: the page's list keeps it (no `preserve_scroll_on_prepend` switch: it is
+// how the list is).
+//
+// Unlike upstream, which writes `scrollAnchor` on each `MessageScrollerItem` (every row is in the page there), the
+// rows here are made only near what shows, so which messages start a turn is data: `anchor` on the content, asked of
+// every message (`MessageScrollerItem` reads it of its own; it has no say of its own). A new turn anchored as it is
+// sent waits for Invar (docs/invar-gaps.md: `ListPlace::follow_from`).
+
+import "lucide"
+import "motion"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's message scroller `defaultScrollPosition`.
+#derive(Eq)
+pub enum MessageScrollerPosition {
+  End
+  Start
+  LastAnchor
+}
+
+/// shadcn's message scroller button `direction`.
+#derive(Eq)
+pub enum MessageScrollerDirection {
+  End
+  Start
+}
+
+/// A message scroller: what its provider holds and what its hooks read and ask (`useMessageScroller`,
+/// `useMessageScrollerVisibility`, `useMessageScrollerScrollable`).
+pub struct MessageScrollerState {
+  priv scroll : view::Scroll
+  priv place : view::ListPlace[String]
+  priv auto_scroll : () -> Bool
+  priv position : MessageScrollerPosition
+  priv peek : Double
+  priv edge : Double
+  priv messages : signals::Ref[() -> Array[String]]
+  priv anchor : signals::Ref[(String) -> Bool]
+  priv sight : signals::Signal[Option[view::Sight[String]]]
+}
+
+fn no_scroller() -> Option[MessageScrollerState] {
+  None
+}
+
+fn same_scroller(a : Option[MessageScrollerState], b : Option[MessageScrollerState]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.sight, y.sight)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let scroller_ctx : ui::Context[Option[MessageScrollerState]] = ui::Context::new(no_scroller, same=same_scroller)
+
+/// The message scroller `v` is in (its provider's), if any: what `useMessageScroller` gives.
+pub fn message_scroller_of(v : view::View) -> Option[MessageScrollerState] {
+  scroller_ctx.untracked(v)
+}
+
+/// Brings the message `id` to the top of what shows, gliding; false where it is not among the messages.
+pub fn MessageScrollerState::scroll_to_message(self : MessageScrollerState, id : String) -> Bool {
+  if !view::array_any((self.messages.v)(), fn(k : String) -> Bool { k == id }) {
+    return false
+  }
+  self.place.bring(id, glide=true)
+  true
+}
+
+/// At its end, however far that comes to be, so the list follows what comes there (`ListPlace::to_end`, at once: a
+/// number far down is only a place, and a `put` of +∞ before the list is laid out leaves it at its top).
+fn at_its_end(st : MessageScrollerState) -> Unit {
+  st.place.to_end(glide=false)
+}
+
+/// To the newest message (following it from there where the scroller follows): at once, not gliding (shadcn's
+/// `behavior: "smooth"`), while a list that glides to its end follows nothing after it (docs/invar-gaps.md).
+pub fn MessageScrollerState::scroll_to_end(self : MessageScrollerState) -> Unit {
+  self.place.to_end(glide=false)
+}
+
+/// To the first message, gliding.
+pub fn MessageScrollerState::scroll_to_start(self : MessageScrollerState) -> Unit {
+  let ms = (self.messages.v)()
+  if ms.length() > 0 {
+    self.place.bring(ms[0], glide=true)
+  }
+}
+
+/// The messages in sight now, in their order (followed).
+pub fn MessageScrollerState::visible_message_ids(self : MessageScrollerState) -> Array[String] {
+  let out : Array[String] = []
+  match self.sight.get() {
+    Some(s) => {
+      let ms = (self.messages.v)()
+      let mut on = false
+      for k in ms {
+        if k == s.first {
+          on = true
+        }
+        if on {
+          out.push(k)
+        }
+        if k == s.last {
+          on = false
+        }
+      }
+    }
+    None => ()
+  }
+  out
+}
+
+/// The anchored turn the reader is in: the last anchor at or above the first message in sight (followed); kept as that
+/// anchor goes up out of sight.
+pub fn MessageScrollerState::current_anchor_id(self : MessageScrollerState) -> Option[String] {
+  match self.sight.get() {
+    Some(s) => {
+      let mut found : Option[String] = None
+      for k in (self.messages.v)() {
+        if (self.anchor.v)(k) {
+          found = Some(k)
+        }
+        if k == s.first {
+          break
+        }
+      }
+      found
+    }
+    None => None
+  }
+}
+
+/// Whether it can still go toward its start (followed).
+pub fn MessageScrollerState::can_scroll_start(self : MessageScrollerState) -> Bool {
+  match self.sight.get() {
+    Some(s) => s.from_top > self.edge
+    None => false
+  }
+}
+
+/// Whether it can still go toward its end (followed).
+pub fn MessageScrollerState::can_scroll_end(self : MessageScrollerState) -> Bool {
+  match self.sight.get() {
+    Some(s) => s.from_foot > self.edge
+    None => false
+  }
+}
+
+/// A message scroller's provider in `parent`, what it holds made by `content`: following its newest where
+/// `auto_scroll`, opening at `default_scroll_position`; opened at its last anchor, that turn stands
+/// `scroll_previous_item_peek` under the top, the turn before it peeking above (a turn anchored as it is sent waits
+/// for Invar's `follow_from`: docs/invar-gaps.md).
+pub fn message_scroller_provider_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  auto_scroll~ : () -> Bool = fn() -> Bool { false },
+  default_scroll_position~ : MessageScrollerPosition = MessageScrollerPosition::End,
+  scroll_previous_item_peek? : Double,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(p : view::View) -> Unit {
+    let peek = match scroll_previous_item_peek {
+      Some(k) => k
+      None => shadcn_tokens::tokens_now(p).scale.chat.message_scroller.peek
+    }
+    let state = MessageScrollerState::{
+      scroll: view::Scroll::new(),
+      place: view::ListPlace::new(),
+      auto_scroll,
+      position: default_scroll_position,
+      peek,
+      edge: shadcn_tokens::tokens_now(p).scale.chat.message_scroller.edge,
+      messages: signals::ref_new(fn() -> Array[String] { [] }),
+      anchor: signals::ref_new(fn(_k : String) -> Bool { false }),
+      sight: signals::signal(None),
+    }
+    scroller_ctx.provide_is(p, Some(state))
+    p.fills_across(true).grow(1.0).min_height(Some(0.0))
+    content(p)
+  })
+}
+
+/// A message scroller: a column filling what holds it, what it holds cut to it (its viewport and its buttons).
+pub fn message_scroller_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(m : view::View) -> Unit {
+    m.fills_across(true).grow(1.0).basis(Some(0.0)).min_height(Some(0.0)).min_width(Some(0.0)).clips(true)
+    content(m)
+  })
+}
+
+/// A message scroller's viewport: the room its content scrolls in.
+pub fn message_scroller_viewport_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(v : view::View) -> Unit {
+    v.fills_across(true).grow(1.0).basis(Some(0.0)).min_height(Some(0.0)).min_width(Some(0.0))
+    content(v)
+  })
+}
+
+/// A message scroller's content: a row of `row` for each of `messages` (their ids), `gap-6`, made only near what
+/// shows; `anchor`: whether a message starts a turn (the turns the scroller opens at and tells the reader is in).
+pub fn message_scroller_content_node(
+  parent : view::View,
+  messages : () -> Array[String],
+  row : (view::View, String) -> Unit,
+  anchor~ : (String) -> Bool = fn(_k : String) -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  let state = scroller_ctx.untracked(parent)
+  parent.box(loc=loc, fn(c : view::View) -> Unit {
+    c.fills_across(true).grow(1.0).basis(Some(0.0)).min_height(Some(0.0))
+    match state {
+      Some(st) => {
+        st.messages.v = messages
+        st.anchor.v = anchor
+        st.place.on_sight(fn(s : view::Sight[String]) -> Unit { st.sight.set(Some(s)) })
+        // Where it opens.
+        match st.position {
+          End => at_its_end(st)
+          Start => ()
+          LastAnchor => {
+            let mut last : Option[String] = None
+            for k in signals::untracked(messages) {
+              if anchor(k) {
+                last = Some(k)
+              }
+            }
+            match last {
+              // (the turn before it peeking above: `scrollPreviousItemPeek` under the top)
+              Some(k) => st.place.bring(k, offset=-st.peek)
+              None => at_its_end(st)
+            }
+          }
+        }
+        // `auto_scroll` turned on while it is at its end: at its end however far that comes to be (`Scroll::to_foot`'s
+        // place), so it follows what comes there from now.
+        c.reacts(st.auto_scroll, fn(on : Bool) -> Unit {
+          if on && st.scroll.at_foot_now() {
+            at_its_end(st)
+          }
+        }, at_start=false)
+        c.scrolls_window(
+          st.scroll,
+          messages,
+          fn(r : view::View, k : String) -> Unit {
+            item_ctx.provide_is(r, Some(ItemInfo::{ id: k, anchor: anchor(k) }))
+            row(r, k)
+          },
+          est=shadcn_tokens::tokens_now(c).scale.text_sm.line * 3.0,
+          gap=shadcn_tokens::tokens_now(c).scale.chat.message_scroller.gap,
+          place=st.place,
+          follows=fn() -> Bool { (st.auto_scroll)() },
+          slop=ui::touch_slop(),
+          bar=ui::tree_scroll_bar(),
+        )
+        ()
+      }
+      None => {
+        // (outside a provider: a plain column of its rows)
+        c.gap(shadcn_tokens::tokens_now(c).scale.chat.message_scroller.gap)
+        for k in signals::untracked(messages) {
+          c.box(fn(r : view::View) -> Unit { row(r, k) })
+          ()
+        }
+      }
+    }
+  })
+}
+
+/// What a message scroller's row knows of itself.
+struct ItemInfo {
+  id : String
+  anchor : Bool
+}
+
+fn no_item() -> Option[ItemInfo] {
+  None
+}
+
+fn same_item(a : Option[ItemInfo], b : Option[ItemInfo]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => x.id == y.id
+    (None, None) => true
+    _ => false
+  }
+}
+
+let item_ctx : ui::Context[Option[ItemInfo]] = ui::Context::new(no_item, same=same_item)
+
+/// Whether the row `v` is in starts a turn (its content's `anchor` said so of its message).
+pub fn message_scroller_item_anchored(v : view::View) -> Bool {
+  match item_ctx.untracked(v) {
+    Some(i) => i.anchor
+    None => false
+  }
+}
+
+/// A message scroller's item: the row of message `message_id`, what `content` makes in it.
+pub fn message_scroller_item_node(parent : view::View, message_id : String, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(i : view::View) -> Unit {
+    i.fills_across(true).min_width(Some(0.0)).shrink(0.0)
+    let _id = message_id
+    content(i)
+  })
+}
+
+/// A message scroller's button toward `direction`: a secondary `icon-sm` Button centred at its foot (`bottom-4`; its top,
+/// `top-4`, toward the start), in while the scroller can go that way, out (`scale-95`, faded, a height away) else;
+/// pressed, it takes the scroller there.
+pub fn message_scroller_button_node(
+  parent : view::View,
+  direction~ : MessageScrollerDirection = MessageScrollerDirection::End,
+  variant~ : () -> shadcn_actions::ButtonVariant = fn() -> shadcn_actions::ButtonVariant { shadcn_actions::ButtonVariant::Secondary },
+  size~ : shadcn_actions::ButtonSize = shadcn_actions::ButtonSize::IconSm,
+  loc~ : String = "",
+) -> view::View {
+  let state = scroller_ctx.untracked(parent)
+  let toward_end = direction == MessageScrollerDirection::End
+  let active = fn() -> Bool {
+    match state {
+      Some(st) => if toward_end { st.can_scroll_end() } else { st.can_scroll_start() }
+      None => false
+    }
+  }
+  parent.box(loc=loc, fn(lane : view::View) -> Unit {
+    let s = shadcn_tokens::tokens_now(lane).scale.chat.message_scroller
+    lane
+    .over(true, edges=(Some(0.0), if toward_end { None } else { Some(s.button_inset) }, Some(0.0), if toward_end { Some(s.button_inset) } else { None }))
+    .row(true)
+    .lies_along(view::Lies::Middle)
+    .points(false)
+    let way = motion::NodeWay::new(if signals::untracked(active) { 1.0 } else { 0.0 })
+    let in_ = motion::tween_to(duration=s.in_ms, ease=motion::cubic_bezier(0.23, 1.0, 0.32, 1.0))
+    let out = motion::tween_to(duration=s.out_ms, ease=motion::cubic_bezier(0.7, 0.0, 0.84, 0.0))
+    lane.reacts(active, fn(on : Bool) -> Unit { way.go(lane, if on { 1.0 } else { 0.0 }, if on { in_ } else { out }) }, at_start=false)
+    let k = fn() -> Double { shadcn_parts::clamp01(way.shown(lane)) }
+    let b = shadcn_actions::button_node(
+      lane,
+      fn() -> String { if toward_end { "Scroll to end" } else { "Scroll to start" } },
+      fn() -> Unit {
+        match state {
+          Some(st) => if toward_end { st.scroll_to_end() } else { st.scroll_to_start() }
+          None => ()
+        }
+      },
+      variant~,
+      size~,
+      content=fn(i : view::View) -> Unit {
+        if toward_end {
+          lucide::ArrowDown(i)
+          ()
+        } else {
+          lucide::ArrowUp(i)
+          ()
+        }
+      },
+      disabled=fn() -> Bool { !active() },
+    )
+    b
+    .group_alpha(k)
+    .scale(fn() -> Double { s.out_scale + (1.0 - s.out_scale) * k() })
+    .offset(fn() -> (Double, Double) {
+      let h = shadcn_actions::button_size_of(shadcn_tokens::scale(b).actions.button, size).height
+      (0.0, (1.0 - k()) * (if toward_end { h } else { -h }))
+    })
+    ()
+  })
+}
+
+/// `<MessageScrollerProvider auto_scroll>…</MessageScrollerProvider>`.
+pub fn MessageScrollerProvider(
+  parent : view::View,
+  auto_scroll~ : Bool = false,
+  auto_scroll_by? : () -> Bool,
+  default_scroll_position~ : MessageScrollerPosition = .End,
+  scroll_previous_item_peek? : Double,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  message_scroller_provider_node(parent, kids(children), auto_scroll=match auto_scroll_by {
+    Some(f) => f
+    None => fn() -> Bool { auto_scroll }
+  }, default_scroll_position~, scroll_previous_item_peek?=scroll_previous_item_peek, loc~)
+}
+
+/// `<MessageScroller><MessageScrollerViewport>…</MessageScrollerViewport><MessageScrollerButton /></MessageScroller>`.
+pub fn MessageScroller(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  message_scroller_node(parent, kids(children), loc~)
+}
+
+/// `<MessageScrollerViewport><MessageScrollerContent … /></MessageScrollerViewport>`.
+pub fn MessageScrollerViewport(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  message_scroller_viewport_node(parent, kids(children), loc~)
+}
+
+/// `<MessageScrollerContent messages=>{ ids } row={fn(v, id) { … }} anchor={fn(id) { … }} />`.
+pub fn MessageScrollerContent(
+  parent : view::View,
+  messages~ : Array[String] = [],
+  messages_by? : () -> Array[String],
+  row~ : (view::View, String) -> Unit,
+  anchor~ : (String) -> Bool = fn(_k : String) -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  message_scroller_content_node(parent, match messages_by {
+    Some(f) => f
+    None => fn() -> Array[String] { messages }
+  }, row, anchor~, loc~)
+}
+
+/// `<MessageScrollerItem message_id={id}>…</MessageScrollerItem>`.
+pub fn MessageScrollerItem(parent : view::View, message_id~ : String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  message_scroller_item_node(parent, message_id, kids(children), loc~)
+}
+
+/// `<MessageScrollerButton />` (to the end), `<MessageScrollerButton direction={.Start} />`.
+pub fn MessageScrollerButton(
+  parent : view::View,
+  direction~ : MessageScrollerDirection = .End,
+  variant~ : shadcn_actions::ButtonVariant = .Secondary,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = .IconSm,
+  loc~ : String = "",
+) -> view::View {
+  message_scroller_button_node(parent, direction~, variant=match variant_by {
+    Some(f) => f
+    None => fn() -> shadcn_actions::ButtonVariant { variant }
+  }, size~, loc~)
+}

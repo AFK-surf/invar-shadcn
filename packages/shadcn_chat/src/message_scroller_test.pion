@@ -1,0 +1,187 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn ids(n : Int) -> Array[String] {
+  let out : Array[String] = []
+  for i in 0..<n {
+    out.push("m\{i}")
+  }
+  out
+}
+
+fn scroller(root : view::View, msgs : signals::Signal[Array[String]], auto : Bool, at : MessageScrollerPosition, got : signals::Ref[Option[MessageScrollerState]]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} ground>
+    <ui::Col height={400.0} width={360.0}>
+      <MessageScrollerProvider auto_scroll={auto} default_scroll_position={at}>
+        <MessageScroller>
+          <MessageScrollerViewport>
+            <MessageScrollerContent
+              messages_by=>{ msgs.get() }
+              row={fn(v : view::View, id : String) -> Unit {
+                got.v = message_scroller_of(v)
+                <MessageScrollerItem in={v} message_id={id}><MarkerContent text={"Message " + id} /></MessageScrollerItem>
+              }}
+              anchor={fn(id : String) -> Bool { id == "m10" || id == "m20" }}
+            />
+          </MessageScrollerViewport>
+          <MessageScrollerButton />
+        </MessageScroller>
+      </MessageScrollerProvider>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn y_of(t : ui::Tester, id : String) -> Double {
+  match shadcn_parts::words_node(t, "Message " + id) {
+    Some(d) => d.y
+    None => -1000.0
+  }
+}
+
+fn the(got : signals::Ref[Option[MessageScrollerState]]) -> MessageScrollerState {
+  match got.v {
+    Some(s) => s
+    None => {
+      debug_assert(false, "no scroller")
+      abort("no scroller")
+    }
+  }
+}
+
+test "a_message_scroller_opens_at_its_end_and_follows_only_where_it_auto_scrolls" {
+  for auto in [false, true] {
+    let msgs = signals::signal(ids(30))
+    let got : signals::Ref[Option[MessageScrollerState]] = signals::ref_new(None)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { scroller(root, msgs, auto, .End, got) }, w=360.0, h=400.0)
+    t.frame(ms=100.0)
+    shadcn_parts::assert_craft(t, "scroller auto=\{auto}")
+    debug_assert(y_of(t, "m29") > 300.0 && y_of(t, "m0") == -1000.0, "opens at its end, windowed: \{y_of(t, "m29")}")
+    let y = y_of(t, "m29")
+    msgs.set(ids(31))
+    t.frame(ms=1000.0)
+    if auto {
+      debug_assert(y_of(t, "m30") > 300.0 && y_of(t, "m29") < y, "auto_scroll: the newest followed")
+    } else {
+      debug_assert(y_of(t, "m29") == y, "no auto_scroll: what is read stays")
+    }
+    t.dispose()
+  }
+}
+
+test "a_message_scroller_is_let_go_by_the_wheel_and_taken_back_by_its_button" {
+  let msgs = signals::signal(ids(30))
+  let got : signals::Ref[Option[MessageScrollerState]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { scroller(root, msgs, true, .End, got) }, w=360.0, h=400.0)
+  t.frame(ms=100.0)
+  debug_assert(t.all(view::Role::Button, label="Scroll to end").length() == 0 || !the(got).can_scroll_end(), "at its end: the button out")
+  t.wheel(180.0, 200.0, -200.0)
+  t.frame(ms=1000.0)
+  let y = y_of(t, "m25")
+  msgs.set(ids(31))
+  t.frame(ms=1000.0)
+  debug_assert(y_of(t, "m25") == y, "the reader moved it: let go")
+  debug_assert(the(got).can_scroll_end(), "it can go toward its end")
+  shadcn_parts::assert_craft(t, "scroller with its button in")
+  t.click(view::Role::Button, label="Scroll to end")
+  t.frame(ms=2000.0)
+  debug_assert(y_of(t, "m30") > 300.0 && !the(got).can_scroll_end(), "the button takes it to its end")
+  // Taken back: what comes next is followed again. This pins the behaviour, not the upstream gap of a list gliding to
+  // its end (docs/invar-gaps.md): with `scroll_to_end` gliding (`glide=true`) it passes too here.
+  let y30 = y_of(t, "m30")
+  msgs.set(ids(32))
+  t.frame(ms=1000.0)
+  debug_assert(y_of(t, "m31") > 300.0 && y_of(t, "m30") < y30, "after its button the newest is followed again: \{y_of(t, "m31")}")
+  t.dispose()
+}
+
+test "a_message_scroller_brings_a_message_and_tells_what_shows_and_the_turn" {
+  let msgs = signals::signal(ids(30))
+  let got : signals::Ref[Option[MessageScrollerState]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { scroller(root, msgs, false, .Start, got) }, w=360.0, h=400.0)
+  t.frame(ms=100.0)
+  debug_assert(y_of(t, "m0") == 0.0, "opens at its start")
+  let st = the(got)
+  debug_assert(st.current_anchor_id() is None, "no turn yet")
+  debug_assert(!st.scroll_to_message("nope"), "an id it does not hold")
+  debug_assert(st.scroll_to_message("m15"), "m15 asked")
+  t.frame(ms=2000.0)
+  debug_assert(y_of(t, "m15").abs() < 1.0, "brought to the top: \{y_of(t, "m15")}")
+  let shown = st.visible_message_ids()
+  debug_assert(shown.length() > 2 && shown[0] == "m15", "what shows from m15: \{shown.length()}")
+  debug_assert(st.current_anchor_id() == Some("m10"), "the turn of m10")
+  st.scroll_to_start()
+  t.frame(ms=2000.0)
+  debug_assert(y_of(t, "m0").abs() < 1.0 && st.current_anchor_id() is None, "back to its start")
+  t.dispose()
+}
+
+test "a_message_scroller_opens_at_its_last_anchor" {
+  let msgs = signals::signal(ids(30))
+  let got : signals::Ref[Option[MessageScrollerState]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { scroller(root, msgs, false, .LastAnchor, got) }, w=360.0, h=400.0)
+  t.frame(ms=100.0)
+  // (`scrollPreviousItemPeek`, 64: the turn before it peeking above)
+  debug_assert((y_of(t, "m20") - 64.0).abs() < 1.0 && y_of(t, "m19") < 64.0 && y_of(t, "m19") > -40.0, "last-anchor: m20 64 under the top, m19 above it: \{y_of(t, "m20")} \{y_of(t, "m19")}")
+  t.dispose()
+}
+
+test "a_message_scrollers_peek_is_followed_as_said" {
+  let msgs = signals::signal(ids(30))
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col height={400.0} width={360.0}>
+        <MessageScrollerProvider default_scroll_position={.LastAnchor} scroll_previous_item_peek={24.0}>
+          <MessageScroller>
+            <MessageScrollerViewport>
+              <MessageScrollerContent
+                messages_by=>{ msgs.get() }
+                row={fn(v : view::View, id : String) -> Unit {
+                  <MessageScrollerItem in={v} message_id={id}><MarkerContent text={"Message " + id} /></MessageScrollerItem>
+                }}
+                anchor={fn(id : String) -> Bool { id == "m20" }}
+              />
+            </MessageScrollerViewport>
+          </MessageScroller>
+        </MessageScrollerProvider>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=360.0, h=400.0)
+  t.frame(ms=100.0)
+  debug_assert((y_of(t, "m20") - 24.0).abs() < 1.0, "scroll_previous_item_peek 24: m20 24 under the top: \{y_of(t, "m20")}")
+  t.dispose()
+}
+
+// Opened at its end (following there), a message that comes is brought in, frame by frame: the one before it moves up
+// over several frames, not at once. (Opened at a place far down, `put(1.0e18)`, it passes too here: it pins the
+// behaviour, not that difference.)
+test "a_message_that_comes_to_a_scroller_at_its_end_is_brought_in_frame_by_frame" {
+  let msgs = signals::signal(ids(30))
+  let got : signals::Ref[Option[MessageScrollerState]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { scroller(root, msgs, true, .End, got) }, w=360.0, h=400.0)
+  for _i in 0..<10 {
+    t.frame(ms=16.0)
+  }
+  let start = y_of(t, "m29")
+  view::transition(fn() { msgs.set(ids(31)) })
+  let ys : Array[Double] = []
+  for _i in 0..<30 {
+    t.frame(ms=16.0)
+    ys.push(y_of(t, "m29"))
+  }
+  let end = ys[ys.length() - 1]
+  let mut seen = ""
+  for y in ys {
+    seen = seen + " \{y}"
+  }
+  let mut between = 0
+  for y in ys {
+    if y < start - 0.5 && y > end + 0.5 {
+      between = between + 1
+    }
+  }
+  debug_assert(end < start - 1.0 && between >= 2 && ys[0] > end + 0.5, "brought in over frames: \{start} ->\{seen}")
+  t.dispose()
+}

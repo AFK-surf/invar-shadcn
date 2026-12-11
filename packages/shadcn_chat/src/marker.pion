@@ -1,0 +1,190 @@
+// Marker: shadcn/ui's `<Marker variant>` and its parts (`MarkerIcon`, `MarkerContent`). A line of a conversation that
+// is not a message (a status, a system note, a day): a row as wide as what holds it, `gap-2`, its words `text-sm` in
+// the muted foreground, its icons `size-4`. `separator`: a hairline each side of its words, which take only what they
+// need, centred; `border`: a hairline under it, `pb-2`. Given `on_press` it is a button, a link where an `href` is said
+// (shadcn's `asChild` on a `<button>` / an `<a>`): the foreground while hovered, a link's words underlined.
+
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "text"
+import "ui"
+import "view"
+
+/// shadcn's marker `variant`.
+#derive(Eq)
+pub enum MarkerVariant {
+  Default
+  Separator
+  Border
+}
+
+/// A marker in `parent`, its parts made by `content`, of `variant`; `on_press` makes it a button called `label`, a link
+/// to `href` where one is said (a leaf: said `as_child` in a trigger, that trigger's control).
+pub fn marker_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  variant~ : () -> MarkerVariant = fn() -> MarkerVariant { MarkerVariant::Default },
+  on_press? : () -> Unit,
+  href? : () -> String,
+  label~ : () -> String = fn() -> String { "" },
+  loc~ : String = "",
+) -> view::View {
+  match on_press {
+    Some(press) =>
+    chat_pressable(parent, label, press, href, fn(m : view::View, p : Pressed) -> Unit {
+      marker_look(m, content, variant, p.hovered, href is Some(_))
+      shadcn_parts::focus_ring(m, p.focus_shown)
+    }, loc)
+    None => parent.box(loc=loc, fn(m : view::View) -> Unit { marker_look(m, content, variant, fn() -> Bool { false }, false) })
+  }
+}
+
+/// A marker's own look in `m`: its words muted, the foreground while `hovered` (`[a]:hover:text-foreground`); a
+/// `link`'s words underlined (`[a]:underline`).
+fn marker_look(m : view::View, content : (view::View) -> Unit, variant : () -> MarkerVariant, hovered : () -> Bool, link : Bool) -> Unit {
+  {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(m) }
+    let ink = fn() -> Int64 { if hovered() { t().palette.foreground } else { t().palette.muted_foreground } }
+    shadcn_parts::provide_text_ink(m, ink)
+    // `[&_svg:not([class*='size-'])]:size-4`
+    lucide::provide_size(m, fn() -> Double { t().scale.chat.marker.icon })
+    let sep = fn() -> Bool { variant() == MarkerVariant::Separator }
+    m
+    .row(true)
+    .lines_up(Some(view::Along::Middle))
+    .fills_across(true)
+    .min_width(Some(0.0))
+    .min_height(fn() -> Option[Double] { Some(t().scale.chat.marker.least) })
+    .gap(fn() -> Double { t().scale.chat.marker.gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      if variant() == MarkerVariant::Border { (0.0, 0.0, 0.0, t().scale.chat.marker.border_pad + t().scale.border) } else { (0.0, 0.0, 0.0, 0.0) }
+    })
+    // `border-b`: a hairline at its foot.
+    m.show(fn() -> Bool { variant() == MarkerVariant::Border }, fn(b : view::View) -> Unit {
+      b
+      .over(true, edges=(Some(0.0), None, Some(0.0), Some(0.0)))
+      .height(fn() -> Option[Double] { Some(t().scale.border) })
+      .ground(fn() -> Int64 { t().palette.border })
+      .points(false)
+    }, at_once=true)
+    // `before:` / `after:`: a line each side of its words, `mr-1` / `ml-1` from them.
+    let line = fn(at_start : Bool) -> Unit {
+      m.show(sep, fn(l : view::View) -> Unit {
+        l
+        .grow(1.0)
+        .shrink(1.0)
+        .basis(Some(0.0))
+        .min_width(Some(0.0))
+        .height(fn() -> Option[Double] { Some(t().scale.chat.marker.line) })
+        .margin(fn() -> (Double, Double, Double, Double) {
+          let k = t().scale.chat.marker.line_gap
+          if at_start { (0.0, 0.0, k, 0.0) } else { (k, 0.0, 0.0, 0.0) }
+        })
+        .ground(fn() -> Int64 { t().palette.border })
+        .points(false)
+      }, at_once=true)
+    }
+    line(true)
+    marker_ctx.provide_is(m, Some(MarkerInfo::{ sep, link }))
+    content(m)
+    line(false)
+  }
+}
+
+/// What a marker's words read of it: whether it is a separator, and whether it is a link (its words underlined).
+struct MarkerInfo {
+  sep : () -> Bool
+  link : Bool
+}
+
+fn no_marker() -> Option[MarkerInfo] {
+  None
+}
+
+fn same_marker(a : Option[MarkerInfo], b : Option[MarkerInfo]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.sep, y.sep)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let marker_ctx : ui::Context[Option[MarkerInfo]] = ui::Context::new(no_marker, same=same_marker)
+
+/// A marker's icon: what `content` makes (a Lucide icon, a spinner), `size-4`, in the marker's ink.
+pub fn marker_icon_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(i : view::View) -> Unit {
+    let s = fn() -> Option[Double] { Some(shadcn_tokens::scale(i).chat.marker.icon) }
+    i.row(true).center().shrink(0.0).width(s).height(s).points(false)
+    content(i)
+  })
+}
+
+/// A marker's words: `text`, then what `content` makes; in a separator marker as wide as they need, centred between
+/// its lines, else taking the rest of the row and wrapping.
+pub fn marker_content_node(parent : view::View, text : () -> String, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let (sep, link) = match marker_ctx.untracked(parent) {
+    Some(i) => (i.sep, i.link)
+    None => (fn() -> Bool { false }, false)
+  }
+  parent.box(loc=loc, fn(c : view::View) -> Unit {
+    let ink = shadcn_parts::text_ink(c)
+    // (a `Span` among its children set as its own words)
+    shadcn_parts::provide_text_style(c, fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(c).chat.marker.text }, shadcn_tokens::tokens_now(c).scale.weight_normal, underline=fn() -> Bool { link })
+    c
+    .row(true)
+    .lines_up(Some(view::Along::Middle))
+    .min_width(Some(0.0))
+    .grow(fn() -> Double { if sep() { 0.0 } else { 1.0 } })
+    .shrink(fn() -> Double { if sep() { 0.0 } else { 1.0 } })
+    c.show(fn() -> Bool { text() != "" }, fn(w : view::View) -> Unit {
+      if link {
+        // (`underline underline-offset-3`: the face's own offset, docs/invar-gaps.md)
+        w.box(fn(x : view::View) -> Unit {
+          let step = shadcn_tokens::tokens_now(x).scale.chat.marker.text
+          x.words_runs(fn() -> Array[text::Run] { [text::span(text(), color=ink(), underline=true)] }, look=shadcn_parts::text_look(step)).min_width(Some(0.0))
+          ()
+        })
+        ()
+      } else {
+        shadcn_parts::words(w, text, fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(w).chat.marker.text }, ink)
+        ()
+      }
+    })
+    match content {
+      Some(make) => make(c)
+      None => ()
+    }
+  })
+}
+
+/// `<Marker variant={.Separator}><MarkerContent text="Today" /></Marker>`; a link: `<Marker label="View the branch"
+/// href="#" on_press=>{ open() }>…</Marker>`, a button without `href`.
+pub fn Marker(
+  parent : view::View,
+  variant~ : MarkerVariant = .Default,
+  variant_by? : () -> MarkerVariant,
+  on_press? : () -> Unit,
+  href? : String,
+  href_by? : () -> String,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  marker_node(parent, kids(children), variant=match variant_by {
+    Some(f) => f
+    None => fn() -> MarkerVariant { variant }
+  }, on_press?=on_press, href?=shadcn_parts::opt_getter(href, href_by), label=shadcn_parts::live_getter(label, label_by), loc~)
+}
+
+/// `<MarkerIcon><Icon name="info" /></MarkerIcon>`.
+pub fn MarkerIcon(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  marker_icon_node(parent, kids(children), loc~)
+}
+
+/// `<MarkerContent text="Marcus joined the chat" />`, or anything in it as children.
+pub fn MarkerContent(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  marker_content_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+}

@@ -5,7 +5,7 @@
 // `union`: a second element the picture also takes in; `inViewport`: taken without resizing the page's viewport (what a
 // resize closes stays open); `keep`: what stays visible when the rest is hidden.
 //
-// The cases live by category in scripts/cases/<category>.mjs (actions, forms, surfaces, overlays, navigation, data);
+// The cases live by category in scripts/cases/<category>.mjs (actions, forms, surfaces, overlays, navigation, data, chat);
 // a component adds its cases to its category's file only. Every case id has a twin cell in
 // packages/shadcn_shots/src/parity_<category>.pion drawn with the same words, icon, variant, size and state.
 
@@ -18,5 +18,6 @@ import { CASES as surfaces } from './cases/surfaces.mjs';
 import { CASES as overlays } from './cases/overlays.mjs';
 import { CASES as navigation } from './cases/navigation.mjs';
 import { CASES as data } from './cases/data.mjs';
+import { CASES as chat } from './cases/chat.mjs';
 
-export const CASES = { ...actions, ...forms, ...surfaces, ...overlays, ...navigation, ...data };
+export const CASES = { ...actions, ...forms, ...surfaces, ...overlays, ...navigation, ...data, ...chat };

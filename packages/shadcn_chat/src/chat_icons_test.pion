@@ -1,0 +1,58 @@
+// Every part of a chat that holds icons sizes those that say no size of their own, as Nova's stylesheet does
+// (`[&_svg:not([class*='size-'])]:size-*`); an icon's own `size` comes first. Lucide draws 24 where nothing says.
+
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+/// The widths of the icons drawn, in the tree's order.
+fn icon_widths(t : ui::Tester) -> Array[Double] {
+  let out : Array[Double] = []
+  for d in t.drawn() {
+    if d.shapes.length() > 0 {
+      out.push(d.w)
+    }
+  }
+  out
+}
+
+fn icons_one(t : ui::Tester) -> Double {
+  let ws = icon_widths(t)
+  debug_assert(ws.length() == 1, "one icon: \{ws.length()}")
+  ws[0]
+}
+
+fn sized(body : (view::View) -> Unit) -> Double {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={420.0} children={body} />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=300.0)
+  let w = icons_one(t)
+  t.dispose()
+  w
+}
+
+test "each_part_that_holds_icons_sizes_them" {
+  // A marker (`size-4`), its icon (`size-4`), a link marker's own icon.
+  debug_assert(sized(fn(p : view::View) -> Unit { <Marker in={p}><MarkerIcon><lucide::Info /></MarkerIcon><MarkerContent text="m" /></Marker> }) == 16.0, "MarkerIcon: size-4")
+  debug_assert(sized(fn(p : view::View) -> Unit { <Marker in={p}><lucide::Info /><MarkerContent text="m" /></Marker> }) == 16.0, "an icon right in a Marker: size-4")
+  // A trace's icon (`size-4`) and its collapsible's chevron.
+  debug_assert(sized(fn(p : view::View) -> Unit { <Trace in={p}><TraceLine><TraceIcon><lucide::Search /></TraceIcon><TraceTitle text="t" /></TraceLine></Trace> }) == 16.0, "TraceIcon: size-4")
+  debug_assert(sized(fn(p : view::View) -> Unit {
+    <Trace in={p}><TraceCollapsible><TraceCollapsibleTrigger><TraceLine><TraceTitle text="t" /></TraceLine></TraceCollapsibleTrigger></TraceCollapsible></Trace>
+  }) == 16.0, "the collapsible's chevron: size-4")
+  // An attachment's media: `size-4`, `size-3.5` extra small, `size-6` down a column.
+  debug_assert(sized(fn(p : view::View) -> Unit { <Attachment in={p}><AttachmentMedia><lucide::File /></AttachmentMedia></Attachment> }) == 16.0, "AttachmentMedia: size-4")
+  debug_assert(sized(fn(p : view::View) -> Unit { <Attachment in={p} size={.Xs}><AttachmentMedia><lucide::File /></AttachmentMedia></Attachment> }) == 14.0, "extra small: size-3.5")
+  debug_assert(sized(fn(p : view::View) -> Unit { <Attachment in={p} orientation={.Vertical}><AttachmentMedia><lucide::File /></AttachmentMedia></Attachment> }) == 24.0, "down a column: size-6")
+  // Its action: an `icon-xs` Button's (`size-3`).
+  debug_assert(sized(fn(p : view::View) -> Unit { <Attachment in={p}><AttachmentActions><AttachmentAction label="Remove"><lucide::X /></AttachmentAction></AttachmentActions></Attachment> }) == 12.0, "AttachmentAction: icon-xs's size-3")
+  // A code block's title (`size-3.5`) and its copy button (`icon-xs`'s).
+  debug_assert(sized(fn(p : view::View) -> Unit { <CodeBlock in={p}><CodeBlockHeader><CodeBlockTitle text="app.tsx"><lucide::FileCode /></CodeBlockTitle></CodeBlockHeader></CodeBlock> }) == 14.0, "CodeBlockTitle: size-3.5")
+  debug_assert(sized(fn(p : view::View) -> Unit { <CodeBlock in={p}><CodeBlockHeader><CodeBlockActions><CodeBlockCopyButton value="x" /></CodeBlockActions></CodeBlockHeader></CodeBlock> }) == 12.0, "CodeBlockCopyButton: icon-xs's size-3")
+  // An icon's own size first.
+  debug_assert(sized(fn(p : view::View) -> Unit { <Marker in={p}><MarkerIcon><lucide::Info size={20.0} /></MarkerIcon></Marker> }) == 20.0, "its own size first")
+}
