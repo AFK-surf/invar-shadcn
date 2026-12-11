@@ -1,0 +1,490 @@
+// Syntax highlighting, ANSI SGR parsing, streaming Markdown code-fence detection, and file download helpers
+// for CodeBlock and its examples.
+
+import "code_field"
+import "highlight"
+import "hostapi"
+import "markdown"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "terminal"
+import "text"
+import "ui"
+import "view"
+
+fn hl_color(kind : highlight::TokenKind, pal : code_field::CodePalette) -> Int64 {
+  match kind {
+    highlight::TokenKind::Keyword => pal.keyword
+    highlight::TokenKind::Type | highlight::TokenKind::Namespace | highlight::TokenKind::Tag => pal.type_name
+    highlight::TokenKind::Function => pal.function
+    highlight::TokenKind::String => pal.string_lit
+    highlight::TokenKind::Number | highlight::TokenKind::Constant => pal.number_lit
+    highlight::TokenKind::Comment => pal.comment
+    highlight::TokenKind::Operator => pal.operator
+    highlight::TokenKind::Punctuation => pal.punct
+    highlight::TokenKind::Attribute | highlight::TokenKind::Property => pal.type_name
+    highlight::TokenKind::Variable => pal.plain
+    highlight::TokenKind::DiffAdd => pal.string_lit
+    highlight::TokenKind::DiffDel => pal.number_lit
+    highlight::TokenKind::DiffHeader => pal.keyword
+    highlight::TokenKind::Plain => pal.plain
+  }
+}
+
+fn ansi_palette(tk : shadcn_tokens::ShadcnTokens) -> terminal::TermPalette {
+  if tk.dark() {
+    terminal::TermPalette::{
+      bg: 0L,
+      fg: tk.palette.foreground,
+      cursor: tk.palette.foreground,
+      selection: tk.palette.muted,
+      ansi: [
+        ui::c64(0x1E29, 0x3BFF), // 0 black
+        ui::c64(0xF871, 0x71FF), // 1 red
+        ui::c64(0x4ADE, 0x80FF), // 2 green
+        ui::c64(0xFACC, 0x15FF), // 3 yellow
+        ui::c64(0x60A5, 0xFAFF), // 4 blue
+        ui::c64(0xC084, 0xFCFF), // 5 magenta
+        ui::c64(0x22D3, 0xEEFF), // 6 cyan
+        ui::c64(0xCBD5, 0xE1FF), // 7 white
+        ui::c64(0x6474, 0x8BFF), // 8 bright black
+        ui::c64(0xFCA5, 0xA5FF), // 9 bright red
+        ui::c64(0x86EF, 0xACFF), // 10 bright green
+        ui::c64(0xFDE0, 0x47FF), // 11 bright yellow
+        ui::c64(0x93C5, 0xFDFF), // 12 bright blue
+        ui::c64(0xD8B4, 0xFEFF), // 13 bright magenta
+        ui::c64(0x67E8, 0xF9FF), // 14 bright cyan
+        ui::c64(0xF8FA, 0xFCFF), // 15 bright white
+      ],
+    }
+  } else {
+    terminal::TermPalette::{
+      bg: 0L,
+      fg: tk.palette.foreground,
+      cursor: tk.palette.foreground,
+      selection: tk.palette.muted,
+      ansi: [
+        ui::c64(0x0A0A, 0x0AFF), // 0 black
+        ui::c64(0xDC26, 0x26FF), // 1 red
+        ui::c64(0x16A3, 0x4AFF), // 2 green
+        ui::c64(0xCA8A, 0x04FF), // 3 yellow
+        ui::c64(0x2563, 0xEBFF), // 4 blue
+        ui::c64(0x9333, 0xEAFF), // 5 magenta
+        ui::c64(0x0891, 0xB2FF), // 6 cyan
+        ui::c64(0x5252, 0x5BFF), // 7 white
+        ui::c64(0x7171, 0x7AFF), // 8 bright black
+        ui::c64(0xEF44, 0x44FF), // 9 bright red
+        ui::c64(0x22C5, 0x5EFF), // 10 bright green
+        ui::c64(0xEAB3, 0x08FF), // 11 bright yellow
+        ui::c64(0x3B82, 0xF6FF), // 12 bright blue
+        ui::c64(0xA855, 0xF7FF), // 13 bright magenta
+        ui::c64(0x06B6, 0xD4FF), // 14 bright cyan
+        ui::c64(0x1818, 0x1BFF), // 15 bright white
+      ],
+    }
+  }
+}
+
+/// Convert a single ANSI SGR line into theme-aware monospace `text::Run`s using `terminal::TerminalModel`.
+// @facade
+pub fn code_ansi_runs(v : view::View, line : String) -> Array[text::Run] {
+  if line == "" {
+    return [{ ..text::plain(""), mono: true }]
+  }
+  let tk = shadcn_tokens::tokens(v)
+  let pal = ansi_palette(tk)
+  let cols = if line.length() + 16 > 120 { line.length() + 16 } else { 120 }
+  let term = terminal::TerminalModel::new(cols~, rows=1, palette=pal)
+  term.feed(line)
+  let cells = term.visible_row(0)
+  let n = cells.length()
+  let mut last = n - 1
+  while last >= 0 && cells[last].ch == " " && cells[last].bg == 0L && !cells[last].inverse && !cells[last].underline {
+    last -= 1
+  }
+  if last < 0 {
+    return [{ ..text::plain(""), mono: true }]
+  }
+  let runs : Array[text::Run] = []
+  let mut i = 0
+  while i <= last {
+    let head = cells[i]
+    let sb = StringBuilder::new()
+    sb.write_string(head.ch)
+    let mut j = i + 1
+    while j <= last &&
+    cells[j].fg == head.fg &&
+    cells[j].bg == head.bg &&
+    cells[j].bold == head.bold &&
+    cells[j].italic == head.italic &&
+    cells[j].underline == head.underline &&
+    cells[j].dim == head.dim &&
+    cells[j].inverse == head.inverse {
+      sb.write_string(cells[j].ch)
+      j += 1
+    }
+    let raw_fg = if head.inverse { head.bg } else { head.fg }
+    let fg = if head.dim {
+      tk.palette.muted_foreground
+    } else if raw_fg == pal.fg {
+      0L
+    } else {
+      raw_fg
+    }
+    runs.push(
+      text::Run::{
+        ..text::plain(sb.to_string()),
+        mono: true,
+        weight: if head.bold { 700 } else { 400 },
+        italic: head.italic,
+        underline: head.underline,
+        color: fg,
+      },
+    )
+    i = j
+  }
+  runs
+}
+
+/// Highlight a single line of code with an incoming incremental `highlight::LineState`, returning the
+/// styled monospace `text::Run`s and the next `LineState` for the following line.
+pub fn code_runs_with_state(
+  v : view::View,
+  lang : String,
+  line : String,
+  state : highlight::LineState,
+) -> (Array[text::Run], highlight::LineState) {
+  if lang == "ansi" {
+    return (code_ansi_runs(v, line), state)
+  }
+  let tk = shadcn_tokens::tokens(v)
+  let pal = if tk.dark() { code_field::CodePalette::dark() } else { code_field::CodePalette::light() }
+  if lang == "json" {
+    if line == "" {
+      return ([{ ..text::plain(""), mono: true }], state)
+    }
+    let raw = code_field::code_runs_for_line("json", line, pal)
+    let out : Array[text::Run] = []
+    for r in raw {
+      out.push({ ..r, mono: true })
+    }
+    return (out, state)
+  }
+  match highlight::resolve_language(lang) {
+    Some(hl_lang) => {
+      let (spans, next_state) = highlight::highlight_line(hl_lang, state, line)
+      if line == "" || spans.length() == 0 {
+        return ([{ ..text::plain(line), mono: true }], next_state)
+      }
+      let out : Array[text::Run] = []
+      for sp in spans {
+        if sp.end > sp.start && sp.end <= line.length() {
+          let fg = hl_color(sp.kind, pal)
+          let w = match sp.kind {
+            highlight::TokenKind::Keyword => 600
+            _ => 400
+          }
+          let it = match sp.kind {
+            highlight::TokenKind::Comment => true
+            _ => false
+          }
+          out.push(
+            text::Run::{
+              ..text::plain(line.slice(sp.start, sp.end)),
+              mono: true,
+              weight: w,
+              italic: it,
+              color: fg,
+            },
+          )
+        }
+      }
+      (if out.length() == 0 { [{ ..text::plain(line), mono: true }] } else { out }, next_state)
+    }
+    None => ([{ ..text::plain(line), mono: true }], state)
+  }
+}
+
+/// Highlight a single line of code into theme-aware monospace `text::Run`s.
+/// Uses `code_field::code_runs_for_line` for JSON, `terminal::TerminalModel` for ANSI,
+/// and `highlight::highlight_line` for CSS/Python/TypeScript/Bash/etc. (plain monochrome fallback for unknown languages).
+// @facade
+pub fn code_runs(v : view::View, lang : String, line : String) -> Array[text::Run] {
+  code_runs_with_state(v, lang, line, highlight::LineState::initial()).0
+}
+
+/// Parsed state of a streaming Markdown response containing an optional fenced code block.
+// @facade
+#derive(Eq)
+pub struct MarkdownCodeState {
+  pub before : String
+  pub has_code : Bool
+  pub code_lang : String
+  pub code_text : String
+  pub code_incomplete : Bool
+  pub after : String
+}
+
+/// Parse the first `count` characters of a Markdown stream using `markdown::parse_with_offsets` and
+/// `markdown::scan_code_fence_open` / `scan_code_fence_close` to distinguish incomplete vs closed code fences.
+// @facade
+pub fn markdown_code_state(src : String, count : Int) -> MarkdownCodeState {
+  let n = src.length()
+  let clamped = if count < 0 { 0 } else if count > n { n } else { count }
+  let visible = src.slice(0, clamped)
+  let events = markdown::parse_with_offsets(visible, markdown::Options::commonmark())
+  let before_sb = StringBuilder::new()
+  let code_sb = StringBuilder::new()
+  let after_sb = StringBuilder::new()
+  let mut in_code = false
+  let mut seen_code = false
+  let mut code_lang = ""
+  for oe in events {
+    match oe.event {
+      markdown::Event::Start(markdown::Tag::CodeBlock(kind)) => {
+        in_code = true
+        seen_code = true
+        match kind {
+          markdown::CodeBlockKind::Fenced(info) => code_lang = info
+          markdown::CodeBlockKind::Indented => code_lang = ""
+        }
+      }
+      markdown::Event::End(markdown::TagEnd::CodeBlock) => in_code = false
+      markdown::Event::Text(s) | markdown::Event::Code(s) => {
+        if in_code {
+          code_sb.write_string(s)
+        } else if seen_code {
+          after_sb.write_string(s)
+        } else {
+          before_sb.write_string(s)
+        }
+      }
+      markdown::Event::SoftBreak | markdown::Event::HardBreak => {
+        if in_code {
+          code_sb.write_string("\n")
+        } else if seen_code {
+          after_sb.write_string(" ")
+        } else {
+          before_sb.write_string(" ")
+        }
+      }
+      _ => ()
+    }
+  }
+  // Scan visible lines with markdown's fence scanners to know whether the opened fence is closed.
+  let mut fence_open = false
+  let mut fence_char = 0
+  let mut fence_len = 0
+  let mut fence_closed = false
+  let vlen = visible.length()
+  let mut pos = 0
+  while pos < vlen {
+    let mut end = pos
+    while end < vlen && visible.code_unit_at(end) != 10 {
+      end += 1
+    }
+    let line_end = if end > pos && visible.code_unit_at(end - 1) == 13 { end - 1 } else { end }
+    let mut lead = pos
+    while lead < line_end && lead - pos < 3 && visible.code_unit_at(lead) == 32 {
+      lead += 1
+    }
+    if !fence_open {
+      match markdown::scan_code_fence_open(visible, lead, line_end) {
+        Some((fc, fl, info)) => {
+          fence_open = true
+          fence_char = fc
+          fence_len = fl
+          fence_closed = false
+          if code_lang == "" {
+            code_lang = info
+          }
+        }
+        None => ()
+      }
+    } else if markdown::scan_code_fence_close(visible, lead, line_end, fence_char, fence_len) {
+      fence_open = false
+      fence_closed = true
+    }
+    pos = if end < vlen { end + 1 } else { vlen }
+  }
+  let code_incomplete = seen_code && (fence_open || !fence_closed)
+  let raw_code = code_sb.to_string()
+  let code_text = if raw_code.length() > 0 && raw_code.code_unit_at(raw_code.length() - 1) == 10 {
+    raw_code.slice(0, raw_code.length() - 1)
+  } else {
+    raw_code
+  }
+  MarkdownCodeState::{
+    before: before_sb.to_string(),
+    has_code: seen_code,
+    code_lang: if code_lang == "" { "text" } else { code_lang },
+    code_text,
+    code_incomplete,
+    after: after_sb.to_string(),
+  }
+}
+
+/// Return the streamed prefix of `src` starting at `offset` when `count` total characters have arrived.
+// @facade
+pub fn code_stream_slice(src : String, count : Int, offset : Int) -> String {
+  let take = count - offset
+  if take <= 0 {
+    ""
+  } else if take >= src.length() {
+    src
+  } else {
+    src.slice(0, take)
+  }
+}
+
+/// Strip leading `+`/`-`/` ` diff markers from each line of a streamed diff slice for copyable source.
+// @facade
+pub fn code_stream_diff_source(src : String, count : Int, offset : Int) -> String {
+  let sliced = code_stream_slice(src, count, offset)
+  if sliced == "" {
+    return ""
+  }
+  let rows = sliced.split("\n")
+  let sb = StringBuilder::new()
+  for i in 0..<rows.length() {
+    if i > 0 {
+      sb.write_string("\n")
+    }
+    let row = rows[i]
+    if row.length() > 0 {
+      sb.write_string(row.slice(1, row.length()))
+    }
+  }
+  sb.to_string()
+}
+
+/// Save `content` as UTF-8 bytes to `name` via the host's file-save hook (`hostapi::save_file`).
+// @facade
+pub fn download_text(name : String, content : String) -> Unit {
+  if hostapi::save_file(name, content.to_bytes()) {
+    ()
+  }
+}
+
+/// One styled prose segment from a Markdown paragraph (plain text or inline `code`).
+// @facade
+#derive(Eq)
+pub struct MarkdownRun {
+  pub text : String
+  pub is_code : Bool
+}
+
+/// Extract prose runs before (or after, when `after=true`) the first fenced code block in the first `count`
+/// characters of `src`, preserving inline `markdown::Event::Code` boundaries.
+// @facade
+pub fn markdown_prose_runs(src : String, count : Int, after~ : Bool = false) -> Array[MarkdownRun] {
+  let n = src.length()
+  let clamped = if count < 0 { 0 } else if count > n { n } else { count }
+  let visible = src.slice(0, clamped)
+  let events = markdown::parse_with_offsets(visible, markdown::Options::commonmark())
+  let out : Array[MarkdownRun] = []
+  let mut in_code = false
+  let mut seen_code = false
+  let push_plain = fn(s : String) -> Unit {
+    if s == "" {
+      return
+    }
+    let last = out.length() - 1
+    if last >= 0 && !out[last].is_code {
+      out[last] = MarkdownRun::{ text: out[last].text + s, is_code: false }
+    } else {
+      out.push(MarkdownRun::{ text: s, is_code: false })
+    }
+  }
+  for oe in events {
+    match oe.event {
+      markdown::Event::Start(markdown::Tag::CodeBlock(_)) => {
+        in_code = true
+        seen_code = true
+      }
+      markdown::Event::End(markdown::TagEnd::CodeBlock) => in_code = false
+      markdown::Event::Text(s) => {
+        if !in_code && seen_code == after {
+          push_plain(s)
+        }
+      }
+      markdown::Event::Code(s) => {
+        if !in_code && seen_code == after {
+          out.push(MarkdownRun::{ text: s, is_code: true })
+        }
+      }
+      markdown::Event::SoftBreak | markdown::Event::HardBreak => {
+        if !in_code && seen_code == after {
+          push_plain(" ")
+        }
+      }
+      _ => ()
+    }
+  }
+  out
+}
+
+/// Render Markdown prose runs (`text-sm`), styling inline `code` segments in monospace on `bg-muted`.
+pub fn markdown_prose_node(parent : view::View, runs : () -> Array[MarkdownRun], loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(w : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(w) }
+    let tk_now = shadcn_tokens::tokens_now(w)
+    w.fills_across(true).min_width(Some(0.0))
+    w
+    .words_runs(fn() -> Array[text::Run] {
+      let tk = t()
+      let items = runs()
+      if items.length() == 0 {
+        return [text::plain("")]
+      }
+      let out : Array[text::Run] = []
+      for r in items {
+        if r.is_code {
+          out.push(text::Run::{ ..text::plain(r.text), mono: true, code: true, scale: 0.9, bg: tk.palette.muted })
+        } else {
+          out.push(text::plain(r.text))
+        }
+      }
+      out
+    }, look=shadcn_parts::text_look(tk_now.scale.text_sm, wrap=true))
+    .ink(fn() -> Int64 { t().palette.foreground })
+    ()
+  })
+}
+
+/// `<MarkdownProse runs_by={...} />`.
+pub fn MarkdownProse(
+  parent : view::View,
+  runs? : Array[MarkdownRun],
+  runs_by? : () -> Array[MarkdownRun],
+  loc~ : String = "",
+) -> view::View {
+  let get_runs = match runs_by {
+    Some(f) => f
+    None => match runs {
+      Some(rs) => fn() -> Array[MarkdownRun] { rs }
+      None => fn() -> Array[MarkdownRun] { [] }
+    }
+  }
+  markdown_prose_node(parent, get_runs, loc~)
+}
+
+/// Reset `progress` to 0 and advance it by `step` every `ms` milliseconds until it reaches `total`.
+// @facade
+pub fn stream_replay(v : view::View, progress : signals::Signal[Int], total : Int, step : Int, ms : Double) -> Unit {
+  progress.set(0)
+  let tick_ref : signals::Ref[() -> Unit] = signals::ref_new(fn() -> Unit { () })
+  let cancel_ref : signals::Ref[() -> Unit] = signals::ref_new(fn() -> Unit { () })
+  tick_ref.v = fn() -> Unit {
+    let cur = signals::untracked(fn() -> Int { progress.get() })
+    if cur < total {
+      let next = cur + step
+      progress.set(if next > total { total } else { next })
+      if next < total {
+        cancel_ref.v = v.at_moment(v.cause_at() + ms, tick_ref.v)
+      }
+    }
+  }
+  cancel_ref.v = v.at_moment(v.cause_at() + ms, tick_ref.v)
+}

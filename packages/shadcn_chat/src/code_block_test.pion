@@ -1,6 +1,8 @@
 import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
+import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -129,4 +131,201 @@ test "a_code_blocks_content_takes_the_keys_and_rings_the_block" {
 test "code_block_measures_are_the_styles_data" {
   let s = shadcn_tokens::ShadcnScale::of(.Nova).chat.code_block
   debug_assert(s.md.pad_x == 12.0 && s.sm.pad_x == 10.0 && s.md.under_header == 8.0 && s.number_least == 24.0 && s.number_gap == 12.0 && s.copied_ms == 2000.0, "cn-code-block-*")
+}
+
+test "code_block_cls_width_variants_and_unsupported_fault" {
+  // Positive: w_full, w_px(240), w_pct(0.5) in a 400pt container, and max_w_xs (320pt).
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col width={400.0} gap={12.0}>
+        <CodeBlock cls={[tw::w_full]}>
+          <CodeBlockContent text="full" />
+        </CodeBlock>
+        <CodeBlock cls={[tw::w_px(240.0)]}>
+          <CodeBlockContent text="px240" />
+        </CodeBlock>
+        <CodeBlock cls={[tw::w_pct(0.5)]}>
+          <CodeBlockContent text="pct50" />
+        </CodeBlock>
+        <CodeBlock cls={[tw::w_full, tw::max_w_xs]}>
+          <CodeBlockContent text="max320" />
+        </CodeBlock>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=500.0)
+  shadcn_parts::assert_craft(t, "code block cls widths")
+  let b_full = edge_round(t, need_runs(t, "full"))
+  let b_px = edge_round(t, need_runs(t, "px240"))
+  let b_pct = edge_round(t, need_runs(t, "pct50"))
+  let b_max = edge_round(t, need_runs(t, "max320"))
+  debug_assert((b_full.w - 400.0).abs() <= 1.0, "w_full expected 400, got \{b_full.w}")
+  debug_assert((b_px.w - 240.0).abs() <= 1.0, "w_px expected 240, got \{b_px.w}")
+  debug_assert((b_pct.w - 200.0).abs() <= 1.0, "w_pct(0.5) expected 200, got \{b_pct.w}")
+  debug_assert((b_max.w - 320.0).abs() <= 1.0, "max_w_xs expected 320, got \{b_max.w}")
+  t.dispose()
+
+  // Negative: unsupported cls field emits a fault.
+  let _ = shadcn_parts::take_trigger_faults()
+  let tf = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col width={300.0}>
+        <CodeBlock cls={[tw::bg(tw::amber_50)]}>
+          <CodeBlockContent text="bad" />
+        </CodeBlock>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=200.0)
+  let faults = shadcn_parts::take_trigger_faults()
+  debug_assert(faults.length() >= 1 && faults[0].contains("[CLS] CodeBlock takes no background colour"), "expected CLS fault, got \{faults.length()}")
+  tf.dispose()
+}
+
+test "code_block_reactive_wrap_max_height_footer_center_and_copy_disabled" {
+  let wrap = signals::signal(false)
+  let expanded = signals::signal(false)
+  let off = signals::signal(true)
+  let long_line = "const message = 'a very long single line of code that wraps when wrap is enabled in a narrow container';"
+  let many_lines = "line 01\nline 02\nline 03\nline 04\nline 05\nline 06\nline 07\nline 08\nline 09\nline 10\nline 11\nline 12"
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={16.0} gap={12.0} width={300.0}>
+        <CodeBlock>
+          <CodeBlockHeader>
+            <CodeBlockTitle text="wrap.ts" />
+            <CodeBlockActions><CodeBlockCopyButton value="copied-val" disabled_by=>{ off.get() } /></CodeBlockActions>
+          </CodeBlockHeader>
+          <CodeBlockContent text={long_line} wrap_by=>{ wrap.get() } />
+        </CodeBlock>
+        <CodeBlock>
+          <CodeBlockContent
+            text={many_lines}
+            max_height_by=>{ if expanded.get() { None } else { Some(100.0) } }
+            clip_y_by=>{ !expanded.get() }
+          />
+          <CodeBlockFooter center>
+            <ui::Text text="Show more" />
+          </CodeBlockFooter>
+        </CodeBlock>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=360.0, h=600.0)
+  let b1_nowrap = edge_round(t, said(t, "wrap.ts")).h
+  wrap.set(true)
+  t.frame()
+  let b1_wrap = edge_round(t, said(t, "wrap.ts")).h
+  debug_assert(b1_wrap > b1_nowrap + 10.0, "reactive wrap should increase height: \{b1_nowrap} -> \{b1_wrap}")
+
+  // Disabled copy button does not copy.
+  t.click(view::Role::Button, label="Copy")
+  t.frame()
+  debug_assert(t.clipboard() == "", "disabled copy button should not copy")
+  off.set(false)
+  t.frame()
+  t.click(view::Role::Button, label="Copy")
+  t.frame()
+  debug_assert(t.clipboard() == "copied-val", "enabled copy button should copy")
+
+  // Collapsed max_height vs expanded + centered footer.
+  let footer_txt = said(t, "Show more")
+  let b2 = edge_round(t, footer_txt)
+  let h_collapsed = b2.h
+  let footer_mid = footer_txt.x + footer_txt.w / 2.0
+  let block_mid = b2.x + b2.w / 2.0
+  debug_assert((footer_mid - block_mid).abs() <= 2.0, "centered footer text mid=\{footer_mid} block_mid=\{block_mid}")
+  expanded.set(true)
+  t.frame()
+  let h_expanded = edge_round(t, said(t, "Show more")).h
+  debug_assert(h_expanded > h_collapsed + 50.0, "expanding should grow block: \{h_collapsed} -> \{h_expanded}")
+  t.dispose()
+}
+
+test "code_block_content_node_wrap_bool_compat_and_rich_runs_and_markdown_fence" {
+  // 1. Source compatibility: legacy `code_block_content_node(v, fn() -> String { "abc" }, wrap=true)`.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <CodeBlock>
+        <CodeBlockContent>
+          <CodeBlockLine runs_by=>{ code_runs(root, "json", "  \"temperature\": 18,") } />
+          <CodeBlockLine runs_by=>{ code_runs(root, "css", ":root { --radius: 0.625rem; }") } />
+          <CodeBlockLine runs_by=>{ code_runs(root, "python", "def greet(name: str) -> str:") } />
+          <CodeBlockLine runs_by=>{ code_ansi_runs(root, "\u{1b}[31mX\u{1b}[39mY\u{1b}[2mZ\u{1b}[22m") } />
+        </CodeBlockContent>
+      </CodeBlock>
+    </shadcn_tokens::ShadcnProvider>
+    let _ = code_block_content_node(root, fn() -> String { "abc" }, wrap=true)
+  }, w=480.0, h=400.0)
+  t.draw()
+  // Verify multi-color JSON, CSS, Python, and ANSI runs rendered with distinct colors.
+  let mut json_colored = false
+  let mut css_colored = false
+  let mut py_colored = false
+  let mut ansi_colored = false
+  for d in t.drawn() {
+    if d.runs.length() > 1 {
+      let mut joined = ""
+      let mut diff_c = false
+      for r in d.runs {
+        joined = joined + r.text
+        if r.color != d.runs[0].color {
+          diff_c = true
+        }
+      }
+      if joined.contains("temperature") && diff_c {
+        json_colored = true
+      }
+      if joined.contains("--radius") && diff_c {
+        css_colored = true
+      }
+      if joined.contains("def greet") && diff_c {
+        py_colored = true
+      }
+      if joined == "XYZ" && diff_c {
+        ansi_colored = true
+      }
+    }
+  }
+  debug_assert(json_colored, "JSON line should have multi-color runs")
+  debug_assert(css_colored, "CSS line should have multi-color runs")
+  debug_assert(py_colored, "Python line should have multi-color runs")
+  debug_assert(ansi_colored, "ANSI line should have multi-color/dim runs")
+  t.dispose()
+
+  // 2. Markdown stream fence open vs closed state.
+  let md_open = markdown_code_state("Hello\n\n```tsx\nconst x = 1\n", 999)
+  debug_assert(md_open.has_code && md_open.code_lang == "tsx" && md_open.code_incomplete, "unclosed fence must be incomplete")
+  let md_closed = markdown_code_state("Hello\n\n```tsx\nconst x = 1\n```\n\nDone.", 999)
+  debug_assert(md_closed.has_code && !md_closed.code_incomplete && md_closed.after.contains("Done."), "closed fence must be complete")
+
+  // 3. Multiline block comment state carries across lines and resets after `*/`.
+  let tc = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <CodeBlock>
+        <CodeBlockContent text={"/* begin\nreturn 42\n*/\nreturn 42"} language="ts" />
+      </CodeBlock>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=500.0, h=320.0)
+  tc.draw()
+  let mut comment_c = 0L
+  let mut seen_ret = 0
+  for d in tc.drawn() {
+    let mut joined = ""
+    for r in d.runs {
+      joined = joined + r.text
+    }
+    if joined == "/* begin" {
+      comment_c = d.runs[0].color
+    }
+    if joined == "return 42" {
+      seen_ret += 1
+      if seen_ret == 1 {
+        for r in d.runs {
+          debug_assert(r.color == comment_c, "line inside block comment must keep comment colour")
+        }
+      } else {
+        debug_assert(d.runs[0].color != comment_c, "line after closing */ must reset to code colour")
+      }
+    }
+  }
+  debug_assert(seen_ret == 2, "expected both return 42 lines")
+  tc.dispose()
 }
