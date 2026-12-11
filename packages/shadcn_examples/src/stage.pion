@@ -1,0 +1,50 @@
+// The stage an example is shown on, as the documentation's ComponentPreview sets it (`PreviewWrapper`: `flex h-72
+// w-full justify-center items-center p-10`, or what the page's `previewClassName` makes of it): the showcase's previews
+// and the parity twins both put an example here, on the stage its page gives it.
+
+import "view"
+
+/// Where an example sits on its stage across its height (`data-align`: centred, or at the top).
+#derive(Eq)
+pub enum StageAlign {
+  Middle
+  Top
+}
+
+/// A stage: how far in from its edges an example sits (`p-10`: 40; `p-6`: 24) and where across its height.
+pub struct Stage {
+  pub pad : Double
+  pub align : StageAlign
+  pub height : Double
+}
+
+/// The stage most examples have: 40 in, centred.
+pub let default_stage : Stage = Stage::{ pad: 40.0, align: Middle, height: 288.0 }
+
+/// Each category's word on its examples' stages (`<category>_stage`: none for an example its page shows on the default).
+let category_stages : Array[(String) -> Option[Stage]] = []
+
+/// The stage example `name` is shown on: its category's word for it (`<category>_stage`), else the default.
+pub fn stage_of(name : String) -> Stage {
+  for f in category_stages {
+    match f(name) {
+      Some(s) => return s
+      None => ()
+    }
+  }
+  default_stage
+}
+
+/// Example `name` on its stage: as high as its page says (288: `h-72`), as wide as what holds it.
+pub fn stage(parent : view::View, name : String, make : (view::View) -> view::View) -> view::View {
+  let st = stage_of(name)
+  parent.box(fn(s : view::View) -> Unit {
+    s.fills_across(true).height(Some(st.height)).padding((st.pad, st.pad, st.pad, st.pad))
+    if st.align == Top {
+      s.lines_up(Some(view::Along::Middle))
+    } else {
+      s.center()
+    }
+    make(s)
+  })
+}

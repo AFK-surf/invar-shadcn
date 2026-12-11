@@ -6,12 +6,22 @@
 // local Chrome over the DevTools protocol; no npm packages.
 //
 //   node scripts/capture_ref.mjs --slug button [--theme light|dark|both] [--out <dir>] [--force] [--only <case-id>]
+//   node scripts/capture_ref.mjs --page /docs/components/button [--name button-page] [--theme ...] [--out <dir>]
+//
+// `--page`: a page of the documentation site itself (the showcase's reference): the window (1440 x 900) and the page
+// down to 3000 points at 3x, and the shell's measures (page.json: the header, the sidebar and its links, the content
+// column, the title and its description, the preview frame and its tabs, the table of contents), into <out>/<name>/<theme>/.
+//
+// `docs` (a slug's in its category's cases: `order`, every example of its documentation page
+// `/docs/components/radix/<slug>` in the page's order, and `skip`, those not drawn here): each example drawn a case
+// `docs-<name>`, the preview's stage as the page shows it, the parity's
+// main reference (the documentation is what the showcase rebuilds one to one); the cases above are kept beside them.
 //
 // Output (default $HOME/.cache/invar-shadcn-ref/<slug>/<theme>/): <case>.png (the cell at 3x), metrics.json, and
 // img/<case>-<n>.png: every <img> of the case's element as the browser draws it, alone (metrics.json's `images`: its
 // source, box and styles), for the twin to draw the same picture. A capture already on disk is reused unless --force: taken once, compared many times.
-// Cases come from scripts/shadcn_cases.mjs. The reference's typeface (Geist 400 / 500 / 600) is kept in
-// $HOME/.cache/invar-shadcn-ref/fonts for the Invar parity cells (packages/shadcn_shots).
+// Cases come from scripts/shadcn_cases.mjs. The reference's typefaces (Geist 400 / 500 / 600, Geist Mono 400) are the
+// files in packages/shadcn_showcase/fonts, which the parity cells (packages/shadcn_shots) and the site both load.
 
 import { mkdirSync, existsSync, writeFileSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -33,6 +43,8 @@ function parseArgs(argv) {
     else if (k === '--out') a.out = next();
     else if (k === '--only') a.only = next();
     else if (k === '--force') a.force = true;
+    else if (k === '--page') a.page = next();
+    else if (k === '--name') a.name = next();
     else if (k === '--help' || k === '-h') a.help = true;
     else throw new Error(`unknown argument ${k}`);
   }
@@ -249,6 +261,60 @@ async function imagesOf(page, target, beyond) {
   return out;
 }
 
+// A documentation page's previews (its ComponentPreviews), the n-th the page's n-th example: `docs.order` lists them
+// all, in the page's order, as its .mdx names them (a collapsed preview shows its code's first lines only, and an
+// example's function is not always named after its file: the order is what says which preview it is).
+const DOCS_HELPERS = `(() => {
+  const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  window.__docsPreviews = () => [...document.querySelectorAll('[data-slot=component-preview]')];
+  window.__docsNamed = (n) => { const p = window.__docsPreviews()[n]; const code = p && p.querySelector('[data-slot=code]');
+    const m = ((code && code.textContent) || '').match(/function ([A-Z][A-Za-z0-9]*)/); return m ? norm(m[1]) : ''; };
+  window.__norm = norm;
+  return true;
+})()`;
+
+function docsUrl(slug) {
+  return `https://ui.shadcn.com/docs/components/radix/${slug}`;
+}
+
+// A docs case: the stage of the documentation page's preview of example `name` (`[data-slot=preview]`, the example as
+// the page shows it, without its frame or its code), taken whole at its own size: the twin draws the same example
+// function in a stage of that size (packages/shadcn_examples' `stage`).
+async function runDocsCase(page, slug, theme, name, order) {
+  await page.goto(docsUrl(slug));
+  await page.eval('document.fonts.ready.then(() => true)');
+  await page.eval(`new Promise((r) => { const t0 = performance.now(); const tick = () => document.querySelector('[data-slot=component-preview]') || performance.now() - t0 > 10000 ? r(true) : requestAnimationFrame(tick); tick(); })`);
+  await sleep(900);
+  const dark = await page.eval('document.documentElement.classList.contains("dark")');
+  if (dark !== (theme === 'dark')) throw new Error(`${slug} docs ${theme}: the page is not ${theme}`);
+  await page.eval(HELPERS);
+  await page.eval(DOCS_HELPERS);
+  const n = order.indexOf(name);
+  const count = await page.eval('window.__docsPreviews().length');
+  if (n < 0 || count !== order.length) throw new Error(`docs-${name}: the page has ${count} previews, the order ${order.length} (${docsUrl(slug)})`);
+  const target = `window.__docsPreviews()[${n}].querySelector('[data-slot=preview]')`;
+  await page.eval(`(() => { ${target}.scrollIntoView({ block: 'center' }); return true; })()`);
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
+  await sleep(400);
+  const metrics = await page.eval(`(() => window.__metrics(${target}))()`);
+  const rect = await page.eval(`(() => {
+    const e = ${target};
+    window.__isolate([e], []);
+    const b = e.getBoundingClientRect();
+    return [b.x, b.y, b.width, b.height, window.scrollX, window.scrollY];
+  })()`);
+  await sleep(120);
+  const x = Math.round(rect[0] * SCALE) / SCALE;
+  const y = Math.round(rect[1] * SCALE) / SCALE;
+  const w = Math.round(rect[2] * SCALE) / SCALE;
+  const h = Math.round(rect[3] * SCALE) / SCALE;
+  const png = await page.shot({ x: x + rect[4], y: y + rect[5], width: w, height: h }, true);
+  metrics.cell = { w, h, controlAt: { x: 0, y: 0 }, laidAt: { x: 0, y: 0 } };
+  const images = await imagesOf(page, target, true);
+  metrics.images = images.map(({ png: _, ...meta }) => meta);
+  return { png, metrics, images: images.map((i) => i.png) };
+}
+
 function pageUrl(example) {
   return `https://ui.shadcn.com/preview/radix/${example}?${QUERY}`;
 }
@@ -278,6 +344,22 @@ async function captureTheme(slug, theme, outDir, opts) {
     await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     const info = await load(page, spec.example, theme);
     const out = { slug, theme, url: pageUrl(spec.example), page: info, capturedAt: new Date().toISOString(), cases: opts.only ? { ...previous } : {} };
+    const docs = spec.docs || { order: [], skip: [] };
+    for (const name of docs.order.filter((x) => !docs.skip.includes(x))) {
+      const id = `docs-${name}`;
+      if (opts.only && id !== opts.only) continue;
+      try {
+        const { png, metrics, images } = await runDocsCase(page, slug, theme, name, docs.order);
+        writeFileSync(join(outDir, `${id}.png`), png);
+        if (images.length) mkdirSync(join(outDir, 'img'), { recursive: true });
+        images.forEach((img, n) => writeFileSync(join(outDir, 'img', `${id}-${n}.png`), img));
+        out.cases[id] = { note: `the documentation page's preview of ${name}`, forced: null, docs: name, url: docsUrl(slug), ...metrics };
+        process.stderr.write(`  ${slug}/${theme}/${id}: ${metrics.cell.w}x${metrics.cell.h}\n`);
+      } catch (e) {
+        out.cases[id] = { error: String(e.message || e) };
+        process.stderr.write(`  ${slug}/${theme}/${id}: FAILED ${e.message}\n`);
+      }
+    }
     for (const c of spec.cases) {
       if (opts.only && c.id !== opts.only) continue;
       await load(page, spec.example, theme);
@@ -300,44 +382,75 @@ async function captureTheme(slug, theme, outDir, opts) {
   }
 }
 
-// Geist's static faces and Geist Mono's as TrueType (what Core Text and the other hosts take; the files Google Fonts
-// serves, unmodified, as the documentation site sets its code in), fetched once.
-const FACES = [
-  { family: 'Geist', file: 'Geist', weights: [400, 500, 600] },
-  { family: 'Geist+Mono', file: 'GeistMono', weights: [400] },
-];
 
-async function ensureFonts(dir) {
-  const want = FACES.flatMap((f) => f.weights.map((w) => `${f.file}-${w}.ttf`));
-  if (want.every((n) => existsSync(join(dir, n)))) return;
-  mkdirSync(dir, { recursive: true });
-  for (const face of FACES) {
-    if (face.weights.every((w) => existsSync(join(dir, `${face.file}-${w}.ttf`)))) continue;
-    // A plain user agent is served TrueType rather than WOFF2.
-    const cssRes = await fetch(`https://fonts.googleapis.com/css2?family=${face.family}:wght@${face.weights.join(';')}`, { headers: { 'user-agent': 'Wget/1.21' } });
-    if (!cssRes.ok) throw new Error(`fonts: the stylesheet of ${face.family} answered ${cssRes.status}`);
-    const css = await cssRes.text();
-    for (const block of css.split('@font-face').slice(1)) {
-      const w = (block.match(/font-weight:\s*(\d+)/) || [])[1];
-      const url = (block.match(/url\(([^)]+)\)/) || [])[1];
-      if (!w || !url) continue;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`fonts: ${url} answered ${res.status}`);
-      writeFileSync(join(dir, `${face.file}-${w}.ttf`), Buffer.from(await res.arrayBuffer()));
-    }
+// The shell's measures of a documentation page: each part found by what it is (a landmark, a heading, a tab list),
+// its box and the styles that set its look.
+const PAGE_MEASURES = `(() => {
+  const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); const cs = getComputedStyle(el);
+    return { x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height, fontSize: cs.fontSize, lineHeight: cs.lineHeight,
+      fontWeight: cs.fontWeight, letterSpacing: cs.letterSpacing, color: cs.color, background: cs.backgroundColor,
+      border: cs.borderTopWidth + ' ' + cs.borderTopColor, radius: cs.borderTopLeftRadius, padding: cs.padding,
+      text: (el.innerText || '').trim().split('\\n')[0].slice(0, 80) }; };
+  const q = (s) => document.querySelector(s);
+  const all = (s) => [...document.querySelectorAll(s)];
+  const sideLinks = all('aside a, [data-slot=sidebar] a').slice(0, 12).map(box);
+  const tocLinks = all('[data-slot=toc] a, nav[aria-label*="contents" i] a, .toc a').slice(0, 8).map(box);
+  const tabs = all('[role=tablist]').slice(0, 2).map((t) => ({ list: box(t), tabs: [...t.querySelectorAll('[role=tab]')].map(box) }));
+  const h1 = q('main h1, h1');
+  return {
+    viewport: { w: innerWidth, h: innerHeight }, docHeight: document.documentElement.scrollHeight,
+    header: box(q('header')), sidebar: box(q('aside') || q('[data-slot=sidebar]')), sideLinks,
+    main: box(q('main')), article: box(h1 && h1.parentElement ? h1.closest('div[class*=max-w], article, main > div') : null),
+    breadcrumb: box(q('nav[aria-label=breadcrumb], [data-slot=breadcrumb]')),
+    h1: box(h1), lead: box(h1 && h1.parentElement ? h1.parentElement.querySelector('p') : null),
+    h2: all('main h2').slice(0, 6).map(box), tabs,
+    preview: all('[data-slot=tabs-content], [role=tabpanel]').slice(0, 3).map(box),
+    toc: box(q('[data-slot=toc]') || q('nav[aria-label*="contents" i]')), tocLinks,
+    search: box(q('header button[class*=search], header [data-slot=command-trigger], header button')),
+  };
+})()`;
+
+async function capturePage(path, name, theme, outRoot, force) {
+  const dir = join(outRoot, name, theme);
+  if (!force && existsSync(join(dir, 'page.json'))) {
+    process.stderr.write(`${name} ${theme}: cached at ${dir} (--force to take it again)\n`);
+    return { theme, dir, cached: true };
   }
-  const missing = want.filter((n) => !existsSync(join(dir, n)));
-  if (missing.length) throw new Error(`fonts: ${missing.join(', ')} not fetched into ${dir}`);
-  process.stderr.write(`fonts: Geist and Geist Mono kept in ${dir}\n`);
+  mkdirSync(dir, { recursive: true });
+  const page = await launch({ width: 1440, height: 900, scale: SCALE });
+  try {
+    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: initScript(theme) });
+    const url = `https://ui.shadcn.com${path}`;
+    await page.goto(url);
+    await page.eval('document.fonts.ready.then(() => true)');
+    await sleep(1500);
+    const dark = await page.eval('document.documentElement.classList.contains("dark")');
+    if (dark !== (theme === 'dark')) throw new Error(`${path} ${theme}: the page is not ${theme}`);
+    const m = await page.eval(PAGE_MEASURES);
+    writeFileSync(join(dir, 'window.png'), await page.shot({ x: 0, y: 0, width: 1440, height: 900 }, false));
+    const h = Math.min(m.docHeight, 3000);
+    writeFileSync(join(dir, 'page.png'), await page.shot({ x: 0, y: 0, width: 1440, height: h }, true));
+    writeFileSync(join(dir, 'page.json'), JSON.stringify({ url, theme, capturedAt: new Date().toISOString(), ...m }, null, 2));
+    return { theme, dir };
+  } finally {
+    await page.close();
+  }
 }
 
 async function main() {
   const a = parseArgs(process.argv.slice(2));
+  if (a.page) {
+    const name = a.name || a.page.replace(/^\/+|\/+$/g, '').replace(/[^a-z0-9]+/gi, '-') || 'home';
+    const themes = a.theme === 'both' ? ['light', 'dark'] : [a.theme];
+    const results = [];
+    for (const theme of themes) results.push(await capturePage(a.page, name, theme, a.out || join(ROOT, 'pages'), a.force));
+    process.stdout.write(JSON.stringify({ ok: true, page: a.page, results }, null, 2) + '\n');
+    return;
+  }
   if (a.help || !a.slug) {
     process.stdout.write(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 14).map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\n');
     process.exit(a.help ? 0 : 2);
   }
-  await ensureFonts(join(ROOT, 'fonts'));
   const themes = a.theme === 'both' ? ['light', 'dark'] : [a.theme];
   const results = [];
   for (const theme of themes) {

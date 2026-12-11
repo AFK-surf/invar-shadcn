@@ -4,7 +4,8 @@
 //
 //   SHADCN_SHOTS_ONLY=<slug>[/<case>]  one component (or one case)
 //   SHADCN_FONT_DIR=<dir>      Geist-400/500/600.ttf and GeistMono-400.ttf to set the words and the code in (the
-//                              reference's typefaces); default $HOME/.cache/invar-shadcn-ref/fonts
+//                              reference's typefaces); default packages/shadcn_showcase/fonts, the files the site
+//                              carries (run from the repository's root)
 //   SHADCN_REF_DIR=<dir>       the reference (scripts/capture_ref.mjs's output), for its pictures (`ref_image`);
 //                              default $HOME/.cache/invar-shadcn-ref
 
@@ -17,6 +18,7 @@ import "shadcn"
 import "shadcn_tokens"
 import "signals"
 import "ui"
+import "shadcn_examples"
 import "view"
 
 /// The scale every picture is drawn at.
@@ -42,6 +44,21 @@ struct ParityCase {
 /// dialog's trigger, a content drawn on its own), in the middle.
 fn case_of(slug : String, id : String, w : Double, h : Double, body : (view::View) -> Unit, script~ : String = "", at~ : Double = 600.0, place? : (Double, Double), centred~ : Bool = false) -> ParityCase {
   ParityCase::{ slug, id, w, h, body, script, at, place, centred }
+}
+
+/// A documentation example's case (`docs-<name>`): the example's function on the stage its page's preview shows it on
+/// (`shadcn_examples::stage`), the cell the stage itself (the docs' preview is 640 points wide inside a 1-point frame).
+fn docs_case(slug : String, name : String) -> ParityCase {
+  let make = match shadcn_examples::example_make(name) {
+    Some(f) => f
+    None => panic("no example is marked \{name}")
+  }
+  let w = 638.0
+  let h = shadcn_examples::stage_of(name).height
+  case_of(slug, "docs-" + name, w, h, fn(p : view::View) -> Unit {
+    p.width(Some(w))
+    shadcn_examples::stage(p, name, make)
+  }, place=(0.0, 0.0))
 }
 
 /// The reference's metrics of each component in each theme ("<slug>/<theme>"), read once.
@@ -229,7 +246,7 @@ pub fn set_reference_dirs() -> Unit {
   let given = ui::env("SHADCN_REF_DIR")
   ref_dir.v = if given != "" { given } else { ui::env("HOME") + "/.cache/invar-shadcn-ref" }
   let fonts = ui::env("SHADCN_FONT_DIR")
-  font_dir.v = if fonts != "" { fonts } else { ref_dir.v + "/fonts" }
+  font_dir.v = if fonts != "" { fonts } else { "packages/shadcn_showcase/fonts" }
 }
 
 /// Draws every parity cell into `<dir>/<slug>/<theme>/<id>.png`; the number of cells that failed.
@@ -256,6 +273,7 @@ pub fn parity_main(dir : String) -> Int {
       let path = "\{dir}/\{c.slug}/\{theme}/\{c.id}.png"
       drawing.v = (c.slug, theme, c.id)
       let body = c.body
+      let cell_tokens = if c.id.starts_with("docs-") { shadcn_examples::docs_tokens(dark) } else { tokens }
       let w = c.w
       let h = c.h
       let place = match c.place {
@@ -267,12 +285,13 @@ pub fn parity_main(dir : String) -> Int {
         if !use_reference_face() {
           face_lost.v = true
         }
-        <shadcn::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        // (a documentation page's preview is drawn in the documentation site's own theme, as the page draws it)
+        <shadcn::ShadcnProvider in={root} tokens={cell_tokens} ground>
           <Cell w={w} h={h} place={place} body={body} />
         </shadcn::ShadcnProvider>
       }
       let ok = film::picture(tree, path=path, w=w, h=h, scale=shot_scale, dark=dark, script=c.script, at=c.at, theme=fn() -> ui::Theme {
-        tokens.ui_theme()
+        cell_tokens.ui_theme()
       })
       if !ok || face_lost.v {
         film::say("shadcn_shots parity: \{path} failed\{if face_lost.v { " (Geist not loaded)" } else { "" }}")

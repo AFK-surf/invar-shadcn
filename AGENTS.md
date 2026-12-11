@@ -155,8 +155,9 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
      kept as the browser drew it, alone, in `<slug>/<theme>/img/<case>-<n>.png` (its source, box and styles in
      `metrics.json`'s `images`); the twin shows that file (`ref_image(n)` in `packages/shadcn_shots`).
   2. Add the twin of every case to `packages/shadcn_shots/src/parity_<category>.pion` (same words, icon, variant, size, state)
-     and draw them: `SHADCN_SHOTS_OUT=<dir> $PIONC run packages/shadcn_shots` (Geist and Geist Mono from the reference's
-     `fonts`, or `SHADCN_FONT_DIR`: without them nothing is drawn and the run fails). A twin's top left goes where the reference's
+     and draw them: `SHADCN_SHOTS_OUT=<dir> $PIONC run packages/shadcn_shots` (Geist and Geist Mono from
+     `packages/shadcn_showcase/fonts`, the files the site carries, or `SHADCN_FONT_DIR`: without them nothing is drawn and
+     the run fails). A twin's top left goes where the reference's
      control is in its cell: across where its words are (`laidAt`'s x) and down where its box is drawn (`controlAt`'s y), or where its box is drawn when it has no words (`case_place`); a body that is not the control measured says `centred=true` or `place`.
   3. Compare: `python3 scripts/parity_report.py --wave <wave> --cand <dir>`; it writes `shots/parity/` sheets
      (reference | Invar | heat map) and per-case metrics (an `INK` line where a word or icon box holds far less ink
@@ -190,3 +191,48 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   `packages/shadcn/src/shadcn.pion` and README.md's table of components (`scripts/gen_facade.py`). Edit the inputs,
   never the outputs.
 - One complete feature a pull request, its tests with it; run every local gate before pushing.
+
+## 4. The documentation site and its examples
+
+- **Invar alone, never HTML.** The showcase (`packages/shadcn_showcase`) rebuilds ui.shadcn.com's component
+  documentation one to one in Invar: its shell, every page's text and sections, its live examples with their code. No
+  HTML, no web view, no `NativeView` (`site`, `page`): the web build (`packages/shadcn_showcase_web`) is the same app
+  compiled to wasm32 and drawn on a canvas. The original's installation and CLI sections become this library's
+  `pion.toml` and `import "shadcn"`; its own site's items (blocks, charts, sponsors) are left out.
+- **An example is written once, in Pion-JSX, tag for tag as upstream writes it.** Every example a documentation page
+  shows is a tag of its own, `pub fn ButtonDemo(parent : view::View) -> view::View { <ui::Row in={parent} ...>...
+  </ui::Row> }` (upstream's `export function ButtonDemo()`), in `packages/shadcn_examples/src/<category>.pion` between
+  `// @example <name>` and `// @end`. Its tags follow `apps/v4/examples/radix/<name>.tsx` one for one: a `div`'s
+  flex classes are `ui::Row` / `ui::Col` props (`flex-wrap items-center gap-2`: `wrap align={.Middle} gap={8.0}`), bare
+  text a `<shadcn::Span>`, an icon its `lucide` tag (`<ArrowUpIcon />`: `<lucide::ArrowUp />`), a part of words alone its shorthand throughout a page: `label="..."` on a control, which is also what a screen reader calls it (Button, Toggle, a trigger), `text="..."` on content that is no control (Badge, Label, Kbd, Span); either is only the shorthand for one piece of words, and given children, the children are all it holds. Its body is the root tag, after
+  only the state it needs, as upstream's hooks come before its `return` (`let x = signals::signal(...)`, `signals::computed`,
+  `ui::after(parent, ...)`: `gen_catalog.py` knows these and refuses any other statement). No view
+  built by hand (`.box(fn`, `.row(`, `.gap(`), no `in={...}` but the root's, no loop (written out as upstream writes
+  it), no closing `()`: `gen_catalog.py` refuses them. What the tags cannot say yet is not built by hand either: write
+  the example as it should read and report the missing prop. The Code part shows the function whole with the imports
+  it uses, as upstream's shows its file. The showcase shows it live (`example("button-demo")`) and the parity twins draw
+  it beside the page's own preview, both taking it by its name from the one registry `gen_catalog.py` makes of the marks
+  (`shadcn_examples::example_make` / `example_source`, `examples_gen.pion`): a page or a twin naming an example's
+  function is refused, so what is shown, its Code and its twin cannot part. Dependencies
+  go one way: `shadcn_showcase` and `shadcn_shots` depend on `shadcn_examples`, which depends on the `shadcn` facade
+  and `view` / `ui` only; no component package depends on any of them.
+- **The documentation page is the main reference.** A component's `docs` in `scripts/cases/<category>.mjs` names every
+  example of its page in the page's order (`order`, as its `.mdx` lists them) and those not drawn here (`skip`);
+  `capture_ref.mjs` takes each drawn preview's stage as case
+  `docs-<name>`, and `parity_<category>.pion`'s `<category>_docs()` (the names: one for each example its pages show, in their order, held by `gen_catalog.py`) draws each on `shadcn_examples::stage`
+  (`docs_case`). The preview pages' cases and the single-state cells (hover, focus, forced states) stay beside them, in
+  the parity only.
+- **What cannot be drawn yet is said so.** An example that needs a component not built yet, or a layout Invar has
+  not (right to left), is a `Pending` block on its page with no parity cell; the PR of what it waits for adds both. An
+  example that restyles a component by class names (`className="rounded-full"`) is drawn as the component draws it,
+  and the difference is written in the category's parity doc until the library has a way to say it.
+- **How a category joins.** Its examples file in `packages/shadcn_examples/src/<category>.pion`; its pages in
+  `packages/shadcn_showcase/src/docs_<category>.pion` (`pages_<category>()`: each page's title, description and
+  sections from its `.mdx`, `Example(example("<name>"))` in the page's order); its components
+  `done` in `catalog/components.json`; then `python3 scripts/gen_catalog.py` (the index, the dispatch to
+  `pages_<category>()`, the examples' registry, `catalog.json`, `llms.txt`). Then its `docs` orders, its
+  `<category>_docs()` twins, one capture and the parity report, as section 2 says. `gen_catalog.py --check` holds
+  it all in CI.
+- **The site's tests.** `showcase_test.pion` drives the site with `ui::Tester` (the overview, a planned page, a
+  component's page and its code, the sidebar, the table of contents, the theme, the keyboard) and runs
+  `shadcn_parts::assert_craft` light and dark; a new page adds its sections to them.

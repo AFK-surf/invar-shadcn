@@ -1,0 +1,467 @@
+// The documentation site: the overview lists every component (the planned ones not pressed), a component's page
+// shows its sections and live examples with their code, the sidebar and the previous / next buttons move between
+// pages, "View Code" opens an example's whole source, the theme switches, the keyboard reaches the header, the sidebar
+// and the page, and the craft gate holds in both themes.
+
+import "shadcn_parts"
+import "ui"
+import "view"
+
+fn sc_assert(ok : Bool, msg : String) -> Unit {
+  if !ok {
+    panic("showcase_test: " + msg)
+  }
+}
+
+fn sc_tree(state : ShowcaseState) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) { showcase_page(root, state) }, w=1440.0, h=900.0, begun=fn() {
+    ui::set_web_lines(true)
+  })
+}
+
+fn sc_focused(t : ui::Tester) -> String {
+  match t.focused() {
+    Some(s) => s.label
+    None => "<none>"
+  }
+}
+
+/// Whether `s` is drawn on the page now, as one run of words; the runs that say " built", for a failing check.
+fn sc_words(t : ui::Tester, s : String) -> (Bool, String) {
+  let seen : Array[String] = []
+  let mut found = false
+  for w in t.words() {
+    if w.0 == s {
+      found = true
+    }
+    if w.0.contains(" built") || w.0.contains("in the library") {
+      seen.push(w.0)
+    }
+  }
+  (found, seen.join(" | "))
+}
+
+test "showcase: the overview lists every component; each opens its page, a planned one a page saying so" {
+  let state = ShowcaseState::new()
+  let t = sc_tree(state)
+  sc_assert(t.query(view::Role::Heading, label="Components") is Some(_), "the overview's title")
+  t.click(view::Role::Button, label="Accordion", within=t.get(view::Role::Region, label="All Components"))
+  t.draw()
+  sc_assert(state.route.get() == "accordion" && t.query(view::Role::Button, label="Open Accordion on ui.shadcn.com") is Some(_), "a page still to come")
+  // built, its page still to come: said to be in the library, never "not built"
+  let built = sc_words(t, "Accordion is in the library: <shadcn::Accordion>, in the shadcn_navigation package (an app imports \"shadcn\" alone). Its page here is still being written; until it is, its documentation is the original's.")
+  sc_assert(built.0, "a built component's page says it is built: " + built.1)
+  state.route.set("calendar")
+  t.draw()
+  let planned = sc_words(t, "Calendar is not built in Invar shadcn yet. Until it is, its documentation is the original's.")
+  sc_assert(planned.0, "a planned component's page says it is not built: " + planned.1)
+  state.route.set("")
+  t.draw()
+  shadcn_parts::assert_craft(t, "overview light")
+  t.click(view::Role::Button, label="Button", within=t.get(view::Role::Region, label="All Components"))
+  t.draw()
+  sc_assert(state.route.get() == "button", "the Button page")
+  t.dispose()
+}
+
+test "showcase: a component's page, its sections, examples and code" {
+  let state = ShowcaseState::new(route="button")
+  let t = sc_tree(state)
+  sc_assert(t.query(view::Role::Heading, label="Button") is Some(_), "the title")
+  for h in ["Installation", "Usage", "Size", "Outline", "API Reference"] {
+    sc_assert(t.query(view::Role::Heading, label=h) is Some(_), "the \{h} section")
+  }
+  sc_assert(t.query(view::Role::Group, label="Preview: button-demo") is Some(_), "the demo's frame")
+  // the sidebar marks the components ui.shadcn.com marks new (Code Block, Trace) with their blue dot, and no other
+  let mut dots = 0
+  for d in t.drawn() {
+    if d.ground == 0x3B82F6FFL && d.w == 8.0 && d.h == 8.0 {
+      dots = dots + 1
+    }
+  }
+  sc_assert(dots == 2, "the sidebar's two new-component dots: \{dots}")
+  // As Child: a link given the Button's look, a link still (read out as one, the Button's words its own)
+  sc_assert(t.query(view::Role::Link, label="Login", within=t.get(view::Role::Group, label="Preview: button-aschild")) is Some(_), "the As Child example's link")
+  sc_assert(t.query(view::Role::Button, label="Login", within=t.get(view::Role::Group, label="Preview: button-aschild")) is None, "no button round the link")
+  let want = "import \"shadcn\"\nimport \"view\"\n\npub fn ButtonDefault(parent : view::View) -> view::View {\n  <shadcn::Button in={parent} label=\"Button\" />\n}"
+  sc_assert(shadcn_examples::example_source("button-default") == want, "the example whole, with the imports it uses: " + shadcn_examples::example_source("button-default"))
+  shadcn_parts::assert_craft(t, "button page light")
+  t.click(view::Role::Button, label="View Code", within=t.get(view::Role::Group, label="Preview: button-demo"))
+  t.draw()
+  sc_assert(state.code_open.peek("button-demo"), "the demo's code opened")
+  t.dispose()
+  let dark = sc_tree(ShowcaseState::new(route="button", dark=true))
+  shadcn_parts::assert_craft(dark, "button page dark")
+  dark.dispose()
+}
+
+test "showcase: the sidebar moves between pages and the switch turns the page dark" {
+  // (a theme change tells every part that reads the theme, hundreds of them: the fan-out guard is lifted for this
+  // test until the theme context is a broadcast one in shadcn_tokens)
+  let state = ShowcaseState::new()
+  let t = ui::Tester::tree(fn(root : view::View) { showcase_page(root, state) }, w=1440.0, h=900.0, begun=fn() {
+    ui::set_web_lines(true)
+  }, fanout_limit=0)
+  t.click(view::Role::Button, label="Button", within=t.get(view::Role::Navigation, label="Docs"))
+  t.draw()
+  sc_assert(state.route.get() == "button", "Button")
+  t.click(view::Role::Button, label="Toggle theme")
+  t.draw()
+  sc_assert(state.dark.get(), "dark")
+  t.dispose()
+}
+
+test "showcase: the keyboard reaches the header, the sidebar and the page" {
+  let t = sc_tree(ShowcaseState::new(route="button"))
+  let seen : Array[String] = []
+  for _ in 0..<14 {
+    t.tab()
+    seen.push(sc_focused(t))
+  }
+  sc_assert(seen.contains("Invar shadcn") && seen.contains("Components"), "the header and the sidebar: " + seen.join(" | "))
+  t.dispose()
+}
+
+test "showcase: catalogue" {
+  let mut done = 0
+  for e in catalog_entries() {
+    if e.done {
+      done = done + 1
+    }
+    sc_assert(e.reference.contains("ui.shadcn.com/docs/components/radix/"), "\{e.slug}'s reference")
+  }
+  sc_assert(catalog_entries().length() == 68 && done > 0, "upstream's 68 entries, some done")
+  sc_assert(page_of("button") is Some(_) && page_of("accordion") is None, "pages")
+}
+
+test "showcase: the table of contents takes the page to a section and marks the one reached" {
+  let state = ShowcaseState::new(route="button")
+  let t = sc_tree(state)
+  t.draw()
+  sc_assert(!state.active.peek("Installation") && !state.active.peek("Spinner"), "none reached at the top")
+  // the sub-sections too, set in (as upstream's `data-[depth=3]:pl-4`): API Reference's Button
+  let toc_nav = t.get(view::Role::Navigation, label="On This Page")
+  let (ax, _, _, _) = t.get(view::Role::Button, label="API Reference", within=toc_nav).rect
+  let (bx, _, _, _) = t.get(view::Role::Button, label="Button", within=toc_nav).rect
+  sc_assert(bx - ax == 16.0, "the sub-section set in 16: \{bx - ax}")
+  // the list gives way to the card under it, as upstream's scrolls on its own: the card stays in the window
+  let (_, cy, _, ch) = t.get(view::Role::Button, label="Open ui.shadcn.com").rect
+  sc_assert(cy + ch <= 64.0 + 810.0, "the card's button in the column (90 % of the window): \{cy + ch}")
+  t.click(view::Role::Button, label="Spinner", within=t.get(view::Role::Navigation, label="On This Page"))
+  t.frame(ms=16.0)
+  t.draw()
+  let at = state.scroll.drawn_now()
+  sc_assert(at > 900.0, "the page scrolled down to Spinner: \{at}")
+  sc_assert(state.active.peek("Spinner") && !state.active.peek("Installation"), "Spinner is the section reached")
+  let (_, hy, _, _) = t.get(view::Role::Heading, label="Spinner").rect
+  sc_assert(hy > 64.0 && hy < 64.0 + 97.0 + 8.0, "its heading near the page's top: \{hy}")
+  t.click(view::Role::Button, label="Installation", within=t.get(view::Role::Navigation, label="On This Page"))
+  t.frame(ms=16.0)
+  t.draw()
+  sc_assert(state.active.peek("Installation") && !state.active.peek("Spinner"), "back up to Installation")
+  shadcn_parts::assert_craft(t, "button page scrolled")
+  t.dispose()
+}
+
+test "showcase: Copy Page gives the page as Markdown" {
+  let state = ShowcaseState::new(route="button")
+  let t = sc_tree(state)
+  t.click(view::Role::Button, label="Copy Page")
+  t.draw()
+  let md = page_markdown("Button", "Displays a button or a component that looks like a button.", "button")
+  sc_assert(md.contains("# Button\n") && md.contains("\n## Installation\n") && md.contains("pub fn ButtonDemo(parent : view::View)") && md.contains("| Prop | Type | Default |"), "the page as Markdown:\n" + md)
+  shadcn_parts::assert_craft(t, "copied")
+  t.dispose()
+}
+
+/// Whether a ring is drawn round the box at `rect` (the focused node's: half a point of slack).
+fn sc_ring_at(t : ui::Tester, rect : (Double, Double, Double, Double)) -> Bool {
+  let (x, y, w, h) = rect
+  for e in t.drawn() {
+    if e.ring.0 > 0.0 && (e.x - x).abs() < 0.5 && (e.y - y).abs() < 0.5 && (e.w - w).abs() < 0.5 && (e.h - h).abs() < 0.5 {
+      return true
+    }
+  }
+  false
+}
+
+/// Tab through every stop of the page on `route` (until the focus comes back round), each showing its ring: the
+/// links of the header, the sidebar, the overview's grid and On This Page among them. The labels reached.
+fn sc_every_stop_rings(route : String) -> Array[String] {
+  let t = sc_tree(ShowcaseState::new(route~))
+  let seen : Array[String] = []
+  let mut first = ""
+  for i in 0..<400 {
+    t.tab()
+    t.draw()
+    match t.focused() {
+      Some(s) => {
+        let key = s.label + "@" + s.rect.0.to_string() + "," + s.rect.1.to_string()
+        if i > 0 && key == first {
+          break
+        }
+        if i == 0 {
+          first = key
+        }
+        sc_assert(sc_ring_at(t, s.rect), "\{route}: \{s.label} has the focus and shows no ring")
+        seen.push(s.label)
+      }
+      None => ()
+    }
+  }
+  t.dispose()
+  seen
+}
+
+test "showcase: every stop of Tab's shows its ring, the site's own links too" {
+  let overview = sc_every_stop_rings("")
+  for l in ["Docs", "GitHub", "Search documentation...", "Toggle theme", "Accordion", "Calendar"] {
+    sc_assert(overview.contains(l), "the overview's stops hold \{l}: " + overview.join(" | "))
+  }
+  let page = sc_every_stop_rings("button")
+  for l in ["Usage", "Copy Page", "View Code"] {
+    sc_assert(page.contains(l), "the Button page's stops hold \{l}: " + page.join(" | "))
+  }
+}
+
+test "showcase: every entry opens a page of its own, an unknown route says there is none" {
+  let state = ShowcaseState::new()
+  let t = sc_tree(state)
+  for e in catalog_entries() {
+    state.route.set(e.slug)
+    t.draw()
+    // the page's own title, and not the overview's
+    sc_assert(t.query(view::Role::Heading, label=e.name) is Some(_), "\{e.slug}: its page, titled \{e.name}")
+    sc_assert(t.query(view::Role::Heading, label="Components") is None || e.name == "Components", "\{e.slug}: not the overview")
+    sc_assert(t.query(view::Role::Heading, label="Page not found") is None, "\{e.slug}: no page-not-found")
+  }
+  // Form leads elsewhere upstream: its page says where
+  state.route.set("form")
+  t.draw()
+  let form = sc_words(t, "Form is not built in Invar shadcn yet. Until it is, its documentation is the original's. On ui.shadcn.com its entry has no page of its own: it leads to https://ui.shadcn.com/docs/forms.")
+  sc_assert(form.0, "Form's page says where its entry leads: " + form.1)
+  // with no place in the lists, Form has no neighbours; a page with no sections shows no table of contents; the way to
+  // the original is a button as wide as its words
+  for s in t.semantics() {
+    sc_assert(!s.label.starts_with("Previous: ") && !s.label.starts_with("Next: "), "Form: no neighbour \{s.label}")
+  }
+  sc_assert(shadcn_parts::words_node(t, "On This Page") is None, "no table of contents on a page with no sections")
+  let (_, _, ow, _) = t.get(view::Role::Button, label="Open Form on ui.shadcn.com").rect
+  sc_assert(ow < 300.0, "the button fits its words: \{ow}")
+  // as upstream's lists, the sidebar and the overview leave Form out (it has no page of its own there)
+  state.route.set("")
+  t.draw()
+  sc_assert(t.query(view::Role::Button, label="Form") is None, "Form in no list")
+  sc_assert(t.query(view::Role::Button, label="Field", within=t.get(view::Role::Region, label="All Components")) is Some(_), "Field listed")
+  state.route.set("no-such-page")
+  t.draw()
+  sc_assert(t.query(view::Role::Heading, label="Page not found") is Some(_), "an unknown route: page not found")
+  sc_assert(t.query(view::Role::Region, label="All Components") is None, "not the overview")
+  shadcn_parts::assert_craft(t, "page not found")
+  t.click(view::Role::Button, label="See all components")
+  t.draw()
+  sc_assert(state.route.get() == "", "back to the components")
+  t.dispose()
+}
+
+test "showcase: the site is drawn in the documentation site's own theme, not the components' neutral one" {
+  let light = site_tokens(false).palette
+  let dark = site_tokens(true).palette
+  let neutral = shadcn_tokens::ShadcnTokens::new().palette
+  // ui.shadcn.com's globals.css: black words and primary in light, a lighter accent in dark (read off its pages too)
+  sc_assert(light.foreground == 0x000000FFL && light.primary == 0x000000FFL && light.card_foreground == 0x000000FFL, "light: black")
+  sc_assert(neutral.primary == 0x171717FFL && neutral.foreground == 0x0A0A0AFFL, "the components' own theme unchanged")
+  sc_assert(dark.accent == 0x404040FFL && dark.sidebar_ring == 0x525252FFL, "dark: accent and sidebar ring")
+  sc_assert(light.background == neutral.background && light.muted_foreground == neutral.muted_foreground, "the rest as neutral")
+  // and the page's title is set in that black
+  let t = sc_tree(ShowcaseState::new(route="button"))
+  let ink = match shadcn_parts::words_node(t, "Installation") {
+    Some(d) => d.ink
+    None => -1L
+  }
+  sc_assert(ink == 0x000000FFL, "a heading's words in the site's black: \{ink}")
+  t.dispose()
+}
+
+test "showcase: the sidebar fades its edges as scroll-fade does, nothing legible over its Components label" {
+  // scroll-fade: 40 at an edge it goes on past, the top's coming in over the first 96 scrolled, the foot's going over the
+  // last 96; none where nothing goes past
+  let (t0, f0) = scroll_fade_edges(0.0, 500.0)
+  sc_assert(t0 == 0.0 && f0 == 40.0, "at the top: a crisp top, a faded foot: \{t0} \{f0}")
+  let (t1, f1) = scroll_fade_edges(200.0, 500.0)
+  sc_assert(t1 == 40.0 && f1 == 40.0, "mid-way: both faded")
+  let (t2, f2) = scroll_fade_edges(500.0, 500.0)
+  sc_assert(t2 == 40.0 && f2 == 0.0, "at the foot: a crisp foot")
+  let (t3, f3) = scroll_fade_edges(0.0, 0.0)
+  sc_assert(t3 == 0.0 && f3 == 0.0, "nothing goes past: none")
+  // on a component's page the Sections group is scrolled by: what is left of it at the sidebar's top (73.6, under the
+  // header and its 9.6) lies within the top's fade, its words' foot a few points into it as upstream's last Sections link's
+  // is: hardly any of it shown
+  let t = sc_tree(ShowcaseState::new(route="button"))
+  let (top, _) = scroll_fade_edges(99.9, 1000.0)
+  for d in t.drawn() {
+    // (what lies over the Components label, whose words start some 46 under the sidebar's top)
+    if d.words != "" && d.x < 240.0 && d.y + d.h > 73.6 && d.y + d.h < 73.6 + 40.0 {
+      let shown = (d.y + d.h - 73.6) / top
+      sc_assert(shown <= 0.15, "\{d.words} at \{d.y}: \{shown} of it shown through the top's fade")
+    }
+  }
+  t.dispose()
+}
+
+/// What is laid out past the window's right edge in `t`, `w` wide: the controls, headings and regions read out, and the
+/// words drawn (none of the code, which scrolls across in its own block).
+fn sc_past_right(t : ui::Tester, w : Double) -> Array[String] {
+  let out : Array[String] = []
+  for s in t.semantics() {
+    if s.rect.2 > 0.0 && s.rect.0 + s.rect.2 > w + 0.5 {
+      out.push("\{s.label} to \{s.rect.0 + s.rect.2}")
+    }
+  }
+  // (a code block scrolls across: what it holds past its edge is scrolled to, not past the window)
+  let code : Array[(Double, Double, Double, Double)] = []
+  for s in t.semantics() {
+    if s.label == "Code" {
+      code.push(s.rect)
+    }
+  }
+  for d in t.words() {
+    let mut in_code = false
+    for r in code {
+      if d.2 >= r.1 && d.2 < r.1 + r.3 && d.1 >= r.0 {
+        in_code = true
+      }
+    }
+    if !in_code && d.3 > 0.0 && d.1 + d.3 > w + 0.5 {
+      out.push("\"\{d.0}\" to \{d.1 + d.3}")
+    }
+  }
+  out
+}
+
+test "showcase: the layout turns at the docs' breakpoints; View Code opens at every width, nothing past the window" {
+  for w in [390.0, 768.0, 1024.0, 1440.0] {
+    let state = ShowcaseState::new(route="button")
+    let t = ui::Tester::tree(fn(root : view::View) { showcase_page(root, state) }, w~, h=900.0, begun=fn() {
+      ui::set_web_lines(true)
+    })
+    t.draw()
+    // the sidebar from `lg`, the table of contents from `xl`, the header's links from `lg`, its search from `md`, Copy
+    // Page from `sm`
+    sc_assert((t.query(view::Role::Navigation, label="Docs") is Some(_)) == (w >= 1024.0), "\{w}: the sidebar from lg")
+    sc_assert((t.query(view::Role::Navigation, label="On This Page") is Some(_)) == (w >= 1280.0), "\{w}: the table of contents from xl")
+    sc_assert((t.query(view::Role::Navigation, label="Main") is Some(_)) == (w >= 1024.0), "\{w}: the main nav from lg")
+    sc_assert((t.query(view::Role::Button, label="Search documentation...") is Some(_)) == (w >= 768.0), "\{w}: the search from md")
+    sc_assert((t.query(view::Role::Button, label="Copy Page") is Some(_)) == (w >= 640.0), "\{w}: Copy Page from sm")
+    let past = sc_past_right(t, w)
+    sc_assert(past.length() == 0, "\{w}: past the window's right edge: " + past.join(" | "))
+    // the page's column: max-w-160 and centred where there is room, the window less px-4 where there is not
+    // (the page's title: the first heading "Button", the API reference's sub-section the second)
+    let mut title = (0.0, 0.0, 0.0, 0.0)
+    for s in t.semantics() {
+      if s.role == view::Role::Heading && s.label == "Button" && title.2 == 0.0 {
+        title = s.rect
+      }
+    }
+    sc_assert(title.0 >= 0.0 && title.2 > 0.0 && title.2 <= column_inner_w(w) + 0.5, "\{w}: the title within the column: \{title.0} \{title.2}")
+    // a press on the first preview's View Code opens its code
+    let r = t.get(view::Role::Button, label="View Code", within=t.get(view::Role::Group, label="Preview: button-demo")).rect
+    t.tap(r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+    t.draw()
+    sc_assert(state.code_open.peek("button-demo"), "\{w}: View Code opens button-demo's code")
+    shadcn_parts::assert_craft(t, "button page \{w}")
+    t.dispose()
+  }
+  // the content column's widths, as Tailwind lays the docs out
+  sc_assert(column_w(1440.0) == 640.0 && column_w(1024.0) == 640.0 && column_inner_w(390.0) == 342.0, "the column's widths")
+}
+
+/// The sidebar's link `label` (its rect) and the sidebar's scrolling box's top and foot.
+fn sc_side_link(t : ui::Tester, label : String) -> (Double, Double, Double, Double) {
+  t.get(view::Role::Button, label~, within=t.get(view::Role::Navigation, label="Docs")).rect
+}
+
+test "showcase: a sidebar link entered by the keyboard keeps the focus in view; a pressed one stays where it was" {
+  // the sidebar's scrolling box: under the header and its 9.6, the window less 160 tall
+  let top = 64.0 + 9.6
+  let foot = top + 900.0 - 160.0
+  let state = ShowcaseState::new()
+  let t = sc_tree(state)
+  let mut entered = false
+  for _i in 0..<300 {
+    t.tab()
+    t.draw()
+    if sc_focused(t) == "Typography" {
+      let before = sc_side_link(t, "Typography")
+      sc_assert(before.1 >= top - 0.5 && before.1 + before.3 <= foot + 0.5, "Typography in view as the focus comes to it: \{before.1}")
+      t.key(ui::key_enter)
+      t.draw()
+      t.draw()
+      sc_assert(state.route.get() == "typography" && sc_focused(t) == "Typography", "Typography's page, the focus still on it")
+      let after = sc_side_link(t, "Typography")
+      sc_assert(after.1 >= top - 0.5 && after.1 + after.3 <= foot + 0.5, "the focus left in view after Enter: \{before.1} then \{after.1}")
+      sc_assert((after.1 - before.1).abs() < 0.5, "the list kept where it was: \{before.1} then \{after.1}")
+      entered = true
+      break
+    }
+  }
+  sc_assert(entered, "the keyboard reaches Typography")
+  // a link pressed with the pointer: the list stays where it was
+  let b0 = sc_side_link(t, "Toggle")
+  sc_assert(b0.1 >= top && b0.1 + b0.3 <= foot, "Toggle in view: \{b0.1}")
+  t.click(view::Role::Button, label="Toggle", within=t.get(view::Role::Navigation, label="Docs"))
+  t.draw()
+  t.draw()
+  let b1 = sc_side_link(t, "Toggle")
+  sc_assert(state.route.get() == "toggle" && (b1.1 - b0.1).abs() < 0.5, "a pressed link stays where it was: \{b0.1} then \{b1.1}")
+  t.dispose()
+  // a page opened whose link is out of view: its link brought to the sidebar's middle (docs-sidebar.tsx); the last
+  // ones as near it as the list's foot lets them come
+  let t2 = sc_tree(ShowcaseState::new(route="navigation-menu"))
+  t2.draw()
+  let nm = sc_side_link(t2, "Navigation Menu")
+  let mid = nm.1 + nm.3 / 2.0
+  sc_assert((mid - (top + foot) / 2.0).abs() < 2.0, "the page's link in the sidebar's middle: \{mid}")
+  t2.dispose()
+  let t3 = sc_tree(ShowcaseState::new(route="typography"))
+  t3.draw()
+  let ty = sc_side_link(t3, "Typography")
+  sc_assert(ty.1 >= top && ty.1 + ty.3 <= foot, "the last link in view: \{ty.1}")
+  t3.dispose()
+}
+
+test "showcase: Copy Page's tables keep their columns, a page still to come says where it stands" {
+  let md = page_markdown("Button", "Displays a button or a component that looks like a button.", "button")
+  let mut rows = 0
+  let lines : Array[String] = []
+  let mut cur = StringBuilder()
+  for i in 0..<md.length() {
+    if md.code_unit_at(i) == 10 {
+      lines.push(cur.to_string())
+      cur = StringBuilder()
+    } else {
+      cur.write_char(md.code_unit_at(i).unsafe_to_char())
+    }
+  }
+  for l in lines {
+    if l.starts_with("| ") {
+      // (a cell's own `|` escaped: four bars a row of three columns)
+      let mut bars = 0
+      for i in 0..<l.length() {
+        if l.code_unit_at(i) == 124 && (i == 0 || l.code_unit_at(i - 1) != 92) {
+          bars = bars + 1
+        }
+      }
+      sc_assert(bars == 4, "a row of three columns: " + l)
+      rows = rows + 1
+    }
+  }
+  sc_assert(rows >= 3 && md.contains("\\|"), "the API table, its unions escaped:\n" + md)
+  let acc = page_markdown("Accordion", "x", "accordion")
+  match entry_of("accordion") {
+    Some(e) => sc_assert(acc.contains(pending_words(e)) && acc.contains("[Open Accordion on ui.shadcn.com](" + e.reference + ")"), "a page still to come:\n" + acc)
+    None => sc_assert(false, "accordion listed")
+  }
+  let form = page_markdown("Form", "x", "form")
+  sc_assert(form.contains("(https://ui.shadcn.com/docs/forms)"), "Form's leads to where its entry leads:\n" + form)
+}

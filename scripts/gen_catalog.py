@@ -1,0 +1,667 @@
+#!/usr/bin/env python3
+"""Generate catalog.json, llms.txt and the showcase's index from catalog/components.json. Standard library only.
+
+  python3 scripts/gen_catalog.py          # rewrite the generated files
+  python3 scripts/gen_catalog.py --check  # validate the source and fail when a generated file is stale
+
+Validation (both modes): every documentation example is written as AGENTS.md section 4 says (Pion-JSX tags only,
+`in={...}` on its root alone, no statement before it but its state, no loop, no closing `()`); every slug is unique, every category is one of the library's, a status is "done" or
+"planned", and a "done" entry names a package whose sources export its PascalCase tag (`pub fn <Tag>(`) and whose
+tests render it (`<Tag`): a component is never marked done on paper only.
+
+What it writes, and nothing else (README.md's table of packages and tags is gen_facade.py's):
+  catalog.json                                  the whole catalogue with its counts
+  llms.txt                                      what an agent needs to use the library, a line a component
+  packages/shadcn_showcase/src/catalog_gen.pion the showcase's index, its dispatch to the categories' pages
+                                                (`pages_<category>()` of each `docs_<category>.pion` there), and
+                                                each example's source: the body of the function between
+                                                `// @example <name>` and `// @end` in
+                                                packages/shadcn_examples/src/<category>.pion, as written
+"""
+import json
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SOURCE = os.path.join(ROOT, "catalog", "components.json")
+# ui.shadcn.com's component entries at a fixed revision, and where those that lead elsewhere land.
+UPSTREAM = os.path.join(ROOT, "scripts", "upstream", "components-meta.json")
+CATALOG = os.path.join(ROOT, "catalog.json")
+LLMS = os.path.join(ROOT, "llms.txt")
+SHOWCASE_SRC = os.path.join(ROOT, "packages", "shadcn_showcase", "src")
+SHOWCASE = os.path.join(SHOWCASE_SRC, "catalog_gen.pion")
+SHOTS_SRC = os.path.join(ROOT, "packages", "shadcn_shots", "src")
+# The documentation's examples, written once: a file a category (packages/shadcn_examples/src/<category>.pion).
+EXAMPLES_SRC = os.path.join(ROOT, "packages", "shadcn_examples", "src")
+# The examples by name, each its function and its source, made from their marks: what the pages and the parity twins
+# take an example by (they name it; they never name its function).
+EXAMPLES_GEN = os.path.join(EXAMPLES_SRC, "examples_gen.pion")
+# The categories, in the showcase's navigation order (each a package `shadcn_<category>`).
+CATEGORIES = ["actions", "forms", "surfaces", "overlays", "navigation", "chat", "data"]
+TITLES = {
+    "actions": "Actions",
+    "forms": "Forms",
+    "surfaces": "Surfaces",
+    "overlays": "Overlays",
+    "navigation": "Navigation",
+    "chat": "Chat",
+    "data": "Data",
+}
+
+
+def package_sources(pkg):
+    src = os.path.join(ROOT, "packages", pkg, "src")
+    out = {}
+    if not os.path.isdir(src):
+        return out
+    for name in sorted(os.listdir(src)):
+        if name.endswith(".pion"):
+            with open(os.path.join(src, name), encoding="utf-8") as f:
+                out[name] = f.read()
+    return out
+
+
+def validate(items):
+    errors = []
+    seen = set()
+    cache = {}
+    for e in items:
+        slug = e.get("slug", "")
+        if not slug or slug in seen:
+            errors.append(f"missing or duplicate slug: {slug!r}")
+        seen.add(slug)
+        for key in ("name", "category", "reference", "status", "description"):
+            if not e.get(key):
+                errors.append(f"{slug}: missing {key}")
+        if "lands" in e and not (isinstance(e["lands"], str) and e["lands"].startswith("https://")):
+            errors.append(f"{slug}: `lands` is where its entry leads upstream, a full URL")
+        if e.get("category") not in CATEGORIES:
+            errors.append(f"{slug}: category {e.get('category')!r} is not one of {CATEGORIES}")
+        status = e.get("status")
+        if status not in ("done", "planned"):
+            errors.append(f"{slug}: status must be done or planned, not {status!r}")
+        if status == "done":
+            pkg, tag = e.get("package"), e.get("tag")
+            if not pkg or not tag:
+                errors.append(f"{slug}: a done component names its package and tag")
+                continue
+            files = cache.setdefault(pkg, package_sources(pkg))
+            if not files:
+                errors.append(f"{slug}: package {pkg} has no sources")
+                continue
+            exported = any(
+                not n.endswith("_test.pion") and re.search(r"^pub fn " + re.escape(tag) + r"(\[[^\]]*\])?\(", s, re.M)
+                for n, s in files.items()
+            )
+            tested = any(n.endswith("_test.pion") and re.search(r"<" + re.escape(tag) + r"\b", s) for n, s in files.items())
+            if not exported:
+                errors.append(f"{slug}: {pkg} does not export pub fn {tag}(")
+            if not tested:
+                errors.append(f"{slug}: no test in {pkg} renders <{tag}>")
+    return errors
+
+
+def render_catalog(items):
+    written = pages_written()
+    cats = {c: {"done": 0, "planned": 0} for c in CATEGORIES}
+    for e in items:
+        cats[e["category"]][e["status"]] += 1
+    done = sum(1 for e in items if e["status"] == "done")
+    doc = {
+        "name": "invar-shadcn",
+        "total": len(items),
+        "done": done,
+        "planned": len(items) - done,
+        "categories": cats,
+        "components": [dict(e, docs=e["slug"] in written) for e in items],
+    }
+    return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+
+
+def render_llms(items):
+    done = [e for e in items if e["status"] == "done"]
+    planned = [e for e in items if e["status"] == "planned"]
+    written = [e["name"] for e in items if e["slug"] in pages_written()]
+    written_words = (
+        "Pages written with live examples and their code: " + ", ".join(written)
+        if written
+        else "No page is written with live examples yet"
+    )
+    out = [
+        "# Invar shadcn",
+        "",
+        "> shadcn/ui's components for Invar, in pure Pion: shadcn's names, parts, variants and sizes, the look",
+        "> ui.shadcn.com shows by default (the Nova style, the neutral theme), the behaviour of Invar's `headless`.",
+        f"> {len(done)} of {len(items)} components are implemented; the rest are listed as planned.",
+        "",
+        "## Using it",
+        "",
+        "- Import `shadcn` alone: it carries every tag (Pion-JSX, enum props as leading dots: `variant={.Outline}`).",
+        "  Each category is also a package of its own (`shadcn_actions`, `shadcn_forms`, `shadcn_surfaces`,",
+        "  `shadcn_overlays`, `shadcn_navigation`, `shadcn_chat`, `shadcn_data`), with the tags and, for most of them, a",
+        "  `*_node(parent, ...)` builder taking getters (a part made only inside another, as `<CardAction>`, has its tag alone).",
+        "- Call `ui::set_web_lines(true)` once as the app starts: shadcn's line heights are CSS's.",
+        "- Theme a subtree with `<shadcn::ShadcnProvider in={root} mode={.Dark} ground>`: every tag reads the nearest",
+        "  provider (light by default; `mode_by` to follow a signal, `reduced_motion_by` for reduced motion).",
+        "- Words: `label=` on a control (also what a screen reader calls it), `text=` on content (a Badge, a Label, a",
+        "  Kbd), `x_by=` to follow a signal; bare words among a part's children are `<shadcn::Span text=\"…\" />`.",
+        "  Presses: `on_press=`; state the caller holds goes in by `x_by=` getters and out by `on_x_change=`",
+        "  callbacks, as each component's doc comment says.",
+        "- Icons are Lucide's tags, children of what holds them: `import \"lucide\"`, `<lucide::ChevronDown />`; an",
+        "  icon at the start or end of a part's words says so with `ref_view={shadcn::inline_start}` /",
+        "  `ref_view={shadcn::inline_end}`.",
+        "- The documentation site (`$PIONC run packages/shadcn_showcase_app`, or `shadcn_showcase::showcase_page` to",
+        "  embed) lists every component.",
+        f"  {written_words};",
+        "  every other entry has a page saying whether it is built, linking to its reference.",
+        "- Each component's reference is its page on ui.shadcn.com.",
+        "",
+        "## Implemented",
+        "",
+    ]
+    for e in done:
+        parts = f" Parts: {', '.join('`<' + p + '>`' for p in e['parts'])}." if e.get("parts") else ""
+        out.append(f"- `<{e['tag']}>` ({e['package']}): {e['name']}.{parts} Reference: {e['reference']}")
+    out += ["", "## Planned", ""]
+    for cat in CATEGORIES:
+        rows = [e for e in planned if e["category"] == cat]
+        if not rows:
+            continue
+        out.append(f"### {TITLES[cat]}")
+        out.append("")
+        for e in rows:
+            note = f" ({e['note']})" if e.get("note") else ""
+            out.append(f"- {e['name']} (`{e['slug']}`){note}: {e['reference']}")
+        out.append("")
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def pion_str(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+
+
+def upstream_problems(items, upstream):
+    """Every entry of ui.shadcn.com's component list (`upstream`'s pages, at its fixed revision) is in the catalogue,
+    once, and none besides; an entry that leads elsewhere upstream says where (`lands`), and only such a one."""
+    out = []
+    slugs = [e["slug"] for e in items]
+    for p in upstream["pages"]:
+        if p not in slugs:
+            out.append(f"upstream's entry {p} is not in the catalogue")
+    for s in slugs:
+        if s not in upstream["pages"]:
+            out.append(f"{s} is no entry of upstream's list")
+    for e in items:
+        unlisted = e["slug"] in upstream.get("unlisted", [])
+        if e.get("listed", True) == unlisted:
+            out.append(f"{e['slug']}: upstream's lists {'leave it out' if unlisted else 'show it'}, the catalogue says otherwise (`listed`)")
+        want = upstream["lands"].get(e["slug"], "")
+        if e.get("lands", "") != want:
+            out.append(f"{e['slug']}: lands at {want or 'its own page'} upstream, the catalogue says {e.get('lands') or 'its own page'}")
+    return out
+
+
+def pages_written():
+    """The slugs whose documentation page the showcase has (a `DocPage` of a docs_<category>.pion file)."""
+    out = set()
+    for c in docs_present():
+        text = open(os.path.join(SHOWCASE_SRC, f"docs_{c}.pion"), encoding="utf-8").read()
+        out |= set(re.findall(r'slug: "([a-z0-9-]+)"', text))
+    return out
+
+
+def docs_present():
+    out = []
+    for c in CATEGORIES:
+        if os.path.exists(os.path.join(SHOWCASE_SRC, f"docs_{c}.pion")):
+            out.append(c)
+    return out
+
+
+# What an example's source may not hold: it is Pion-JSX tag for tag as upstream writes it (AGENTS.md section 4), not
+# a view built by hand.
+BUILDER_CALL = re.compile(
+    r"\.(box|row|col|gap|words|words_runs|ground|width|height|min_width|max_width|min_height|max_height|padding|"
+    r"margin|center|says|fill|grow|shrink|basis|lines_up|fills_across|radius|edge|ink|over|clips|each|pick|show|"
+    r"reacts|scroll_box|wraps|order|alpha|group_alpha)\("
+    r"|\b[a-z][a-z0-9_]*_node\("
+)
+
+
+# How an example's function begins (a tag of its own: its parent in, its view out): one place to change as the
+# language's rules for tags change.
+EXAMPLE_HEAD = re.compile(r"^pub fn [A-Z][A-Za-z0-9]*\(parent : view::View\) -> view::View \{$")
+
+# The statements an example may make before its root tag: its state, as upstream's `useState` / `useEffect` come
+# before its `return` (a signal, a value derived from one, a timer on the tree's clock). Nothing else: a view is a tag.
+STATE_STATEMENT = re.compile(
+    r"^(let [a-z_][a-z0-9_]* = signals::(signal|computed)\(|ui::(after|after_active)\(parent, )"
+)
+
+
+def root_opening(text):
+    """The opening tag of an example's root (`text`: its function, strings blanked): from its `<` at the body's own depth
+    to the `>` (or `/>`) that ends it, read as a tag is: a `>` inside `{...}` (an `=>`) or a string is no end. None where
+    there is no root tag."""
+    lines = text.split("\n")
+    at = next((i for i, l in enumerate(lines) if i > 0 and re.match(r"^  <[A-Za-z]", l)), None)
+    if at is None:
+        return None
+    rest = "\n".join(lines[at:])
+    depth = 0
+    quote = False
+    for i, ch in enumerate(rest):
+        if quote:
+            quote = ch != '"'
+        elif ch == '"':
+            quote = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        elif ch == ">" and depth == 0 and i > 0:
+            return rest[: i + 1]
+    return None
+
+
+def root_takes_parent(text):
+    """Whether the root tag of an example's function (`text`) says `in={parent}` in its own opening tag."""
+    head = root_opening(text)
+    return head is not None and "in={parent}" in head
+
+
+def example_problems(name, block):
+    """Why the example `name` (its function's lines) is not as AGENTS.md section 4 says an example is written."""
+    out = []
+    # (what the words of its strings say is no part of how it is written)
+    text = re.sub(r'"(\\.|[^"\\])*"', '""', "\n".join(block))
+    if not EXAMPLE_HEAD.match(block[0] if block else ""):
+        out.append(f"{name}: not `pub fn <PascalCase>(parent : view::View) -> view::View {{`")
+    for m in BUILDER_CALL.finditer(text):
+        out.append(f"{name}: a view built by hand (`{m.group(0)}`): write it as tags")
+    if text.count("in={") != 1:
+        out.append(f"{name}: `in={{...}}` {text.count('in={')} times: only the root tag takes it")
+    elif not root_takes_parent(text):
+        out.append(f"{name}: `in={{parent}}` is not on the root tag: only the root tag takes it")
+    if re.search(r"(^|\s)(for|while)\s", text):
+        out.append(f"{name}: a loop: write each tag out, as upstream does")
+    # its body at the function's own depth: state statements, then the root tag (its opening line, its closing one)
+    tops = [l[2:] for l in text.split("\n")[1:-1] if l.startswith("  ") and not l.startswith("   ") and l.strip()]
+    root = next((i for i, t in enumerate(tops) if t.startswith("<")), None)
+    if root is None or any(not t.startswith("</") for t in tops[root + 1 :]):
+        out.append(f"{name}: its body does not end with its root tag")
+    for t in tops[: root if root is not None else len(tops)]:
+        if not STATE_STATEMENT.match(t):
+            out.append(f"{name}: `{t.strip()[:40]}` before the root tag: only state (a signal, a timer) comes before it")
+    if any(l.strip() == "()" for l in block):
+        out.append(f"{name}: a closing `()`: the function ends with its tag")
+    return out
+
+
+def parse_examples(text, where):
+    """The examples of one examples file's `text`: [(name, the function's lines)], and what is wrong with how they are
+    marked (an example with no `// @end`, a name told twice)."""
+    lines = text.split("\n")
+    out = []
+    problems = []
+    seen = set()
+    i = 0
+    while i < len(lines):
+        m = re.match(r"^// @example ([a-z0-9-]+)$", lines[i])
+        if not m:
+            i += 1
+            continue
+        name = m.group(1)
+        j = i + 1
+        while j < len(lines) and lines[j] != "// @end" and not lines[j].startswith("// @example "):
+            j += 1
+        if j >= len(lines) or lines[j] != "// @end":
+            problems.append(f"{where}: example {name} has no `// @end` before the next example or the file's end")
+        if name in seen:
+            problems.append(f"{where}: example {name} is marked twice")
+        seen.add(name)
+        block = lines[i + 1 : j]
+        while block and not block[-1].strip():
+            block = block[:-1]
+        out.append((name, block))
+        i = j + 1 if j < len(lines) and lines[j] == "// @end" else j
+    return out, problems
+
+
+def example_sources():
+    """Each example's source as the Code part shows it: the imports its function uses, then the whole function, the
+    lines between its `// @example <name>` and `// @end`. Problems with how an example is written, too."""
+    out = []
+    problems = []
+    names = set()
+    for c in CATEGORIES:
+        path = os.path.join(EXAMPLES_SRC, f"{c}.pion")
+        if not os.path.exists(path):
+            continue
+        text = open(path, encoding="utf-8").read()
+        imports = [l for l in text.split("\n") if re.match(r'^import "[a-z_]+"$', l)]
+        found, marks = parse_examples(text, os.path.relpath(path, ROOT))
+        problems += marks
+        for name, block in found:
+            if name in names:
+                problems.append(f"example {name} is marked in two files")
+            names.add(name)
+            problems += example_problems(name, block)
+            body = "\n".join(block)
+            used = [l for l in imports if (l.split('"')[1] + "::") in body]
+            fn_name = re.match(r"^pub fn ([A-Z][A-Za-z0-9]*)\(", block[0]) if block else None
+            out.append((name, "\n".join(used) + "\n\n" + body, fn_name.group(1) if fn_name else ""))
+    return out, problems
+
+
+PENDING = re.compile(r'Pending\(\s*"((?:\\.|[^"\\])*)"\s*,\s*"([a-z0-9-]*)"\s*\)')
+EXAMPLE_REF = re.compile(r'example\(\s*"([a-z0-9-]+)"')
+# An example's function named where it is shown or drawn, not its name: the one registry (examples_gen.pion) bypassed
+EXAMPLE_FN = re.compile(r"shadcn_examples::([A-Z][A-Za-z0-9]*)\b")
+# The examples a category's parity twins draw: the names its `<category>_docs()` lists
+TWIN_NAMES = re.compile(r"fn [a-z]+_docs\(\) -> Array\[String\] \{(.*?)\n\}", re.S)
+
+
+def binding_problems(where, text, examples, functions):
+    """A page or a parity file that names an example's function (`shadcn_examples::ButtonGhost`) where it shows or
+    draws an example: it takes the example by name from the registry, so what is shown, its Code and its twin are one."""
+    out = []
+    for f in EXAMPLE_FN.findall(text):
+        if f in functions:
+            out.append(f"{where}: names the example function {f}: take the example by its name (`example(\"...\")`)")
+    for name in twin_names(text):
+        if name not in examples:
+            out.append(f"{where}: draws example {name}, which no examples file marks")
+    return out
+
+
+def twin_names(text):
+    """The examples a parity file's `<category>_docs()` lists, in its order ([] where it has none)."""
+    m = TWIN_NAMES.search(text)
+    return re.findall(r'"([a-z0-9-]+)"', m.group(1)) if m else []
+
+
+def twin_problems(where, shown, twins):
+    """The parity twins of a category (`twins`, its `<category>_docs()`) against the examples its pages show (`shown`):
+    one twin for each, in the pages' order, none twice, none the pages do not show."""
+    out = []
+    for name in sorted({n for n in twins if twins.count(n) > 1}):
+        out.append(f"{where}: example {name} is drawn {twins.count(name)} times")
+    for name in shown:
+        if name not in twins:
+            out.append(f"{where}: example {name} is shown on its page and has no twin")
+    for name in twins:
+        if name not in shown:
+            out.append(f"{where}: example {name} is drawn and no page shows it")
+    if not out and twins != shown:
+        out.append(f"{where}: the twins are not in the order the pages show them")
+    return out
+
+
+def page_problems(where, text, items, examples):
+    """What a docs_<category>.pion file says that is not so: an example it shows that no examples file marks, a
+    Pending block that waits for a component already built or one the catalogue does not list, or that names as not
+    built a component that is."""
+    out = []
+    by_slug = {e["slug"]: e for e in items}
+    by_name = {e["name"]: e for e in items}
+    for name in EXAMPLE_REF.findall(text):
+        if name not in examples:
+            out.append(f"{where}: shows example {name}, which no examples file marks")
+    for note, slug in PENDING.findall(text):
+        if slug:
+            if slug not in by_slug:
+                out.append(f"{where}: a Pending block waits for {slug}, which the catalogue does not list")
+            elif by_slug[slug]["status"] == "done":
+                out.append(f"{where}: a Pending block waits for {slug}, which is built")
+        m = re.match(r"^(.+?) (?:is|are) not built in Invar shadcn", note)
+        if m:
+            named = [n.strip() for n in re.split(r",| and ", m.group(1)) if n.strip()]
+            if named and all(n in by_name for n in named):
+                for n in named:
+                    if by_name[n]["status"] == "done":
+                        out.append(f"{where}: a Pending block says {n} is not built; it is")
+    return out
+
+
+FACADE_SRC = os.path.join(ROOT, "packages", "shadcn", "src", "shadcn.pion")
+LUCIDE_SRC = os.path.join(ROOT, "packages", "lucide", "src")
+
+
+def api_names():
+    """The names a program can write after `shadcn::` and after `lucide::`: what the facade and the lucide package
+    make public."""
+    facade = open(FACADE_SRC, encoding="utf-8").read()
+    shadcn = set(re.findall(r"^pub fn ([A-Za-z_][A-Za-z0-9_]*)", facade, re.M))
+    shadcn |= set(re.findall(r"^pub use [A-Za-z_:]+::([A-Za-z_][A-Za-z0-9_]*)", facade, re.M))
+    shadcn |= set(re.findall(r"^pub (?:struct|enum|type|let) ([A-Za-z_][A-Za-z0-9_]*)", facade, re.M))
+    lucide = set()
+    for n in sorted(os.listdir(LUCIDE_SRC)):
+        if n.endswith(".pion") and not n.endswith("_test.pion"):
+            text = open(os.path.join(LUCIDE_SRC, n), encoding="utf-8").read()
+            lucide |= set(re.findall(r"^pub (?:fn|struct|enum|let) ([A-Za-z_][A-Za-z0-9_]*)", text, re.M))
+    return {"shadcn": shadcn, "lucide": lucide}
+
+
+def stale_names(where, text, names):
+    """Each `shadcn::X` / `lucide::X` in `text` that the library does not have (a page or llms.txt naming an API
+    that is gone)."""
+    out = []
+    for pkg, name in sorted(set(re.findall(r"\b(shadcn|lucide)::([A-Za-z_][A-Za-z0-9_]*)", text))):
+        if name not in names[pkg]:
+            out.append(f"{where}: `{pkg}::{name}` is no part of the library")
+    return out
+
+
+def parts_problems(items, names):
+    """A built component whose tag or parts the facade does not carry."""
+    out = []
+    for e in items:
+        if e["status"] != "done":
+            continue
+        for t in [e.get("tag")] + list(e.get("parts") or []):
+            if t and t not in names["shadcn"]:
+                out.append(f"{e['slug']}: `<{t}>` is not in the shadcn facade")
+    return out
+
+
+def render_showcase(items):
+    present = docs_present()
+    out = [
+        "// Generated by scripts/gen_catalog.py from catalog/components.json, the docs_<category>.pion files here and",
+        "// packages/shadcn_examples: edit those and run the script.",
+        "",
+        "/// The categories, in the showcase's navigation order: (key, title).",
+        "pub fn catalog_categories() -> Array[(String, String)] {",
+        "  [" + ", ".join(f"({pion_str(c)}, {pion_str(TITLES[c])})" for c in CATEGORIES) + "]",
+        "}",
+        "",
+        "/// Every component of the catalogue, in its order.",
+        "pub fn catalog_entries() -> Array[ShowcaseEntry] {",
+        "  [",
+    ]
+    for e in items:
+        args = ", ".join(pion_str(e.get(k) or "") for k in ("slug", "name", "category", "package", "tag", "reference", "description", "lands"))
+        args += ", " + ("true" if e.get("listed", True) else "false")
+        out.append(f"    entry({args}, {'true' if e['status'] == 'done' else 'false'}),")
+    out += [
+        "  ]",
+        "}",
+        "",
+        "/// The pages of `category`'s components (none where the category has no docs file yet).",
+        "pub fn category_pages(category : String) -> Array[DocPage] {",
+        "  match category {",
+    ]
+    for c in present:
+        out.append(f"    {pion_str(c)} => pages_{c}()")
+    out += ["    _ => []", "  }", "}", ""]
+    return "\n".join(out)
+
+
+def render_examples():
+    found = example_sources()[0]
+    out = [
+        "// Generated by scripts/gen_catalog.py from the `// @example` marks of this package's sources: edit those and run",
+        "// the script.",
+        "",
+        'import "view"',
+        "",
+        "/// Every example marked here, by its name (upstream's, `button-demo`), in the order they are marked.",
+        "pub fn example_names() -> Array[String] {",
+        "  [",
+    ]
+    for name, _, _ in found:
+        out.append(f"    {pion_str(name)},")
+    out += [
+        "  ]",
+        "}",
+        "",
+        "/// The function of example `name`, the one its marks hold (None: no example of that name).",
+        "pub fn example_make(name : String) -> Option[(view::View) -> view::View] {",
+        "  match name {",
+    ]
+    for name, _, fn_name in found:
+        out.append(f"    {pion_str(name)} => Some({fn_name})")
+    out += [
+        "    _ => None",
+        "  }",
+        "}",
+        "",
+        "/// The source of example `name` as the Code part shows it: the imports its function uses, then the function whole",
+        "/// (\"\" for none).",
+        "pub fn example_source(name : String) -> String {",
+        "  match name {",
+    ]
+    for name, src, _ in found:
+        out.append(f"    {pion_str(name)} => {pion_str(src)}")
+    out += ["    _ => \"\"", "  }", "}", ""]
+    return "\n".join(out)
+
+
+def self_test():
+    """The checks above, each shown a case it must refuse (and a well-formed one it must take): run in CI beside
+    `--check`, so a check that stops refusing is seen."""
+    failed = []
+
+    def expect(what, problems, n=1):
+        if len(problems) != n:
+            failed.append(f"{what}: {len(problems)} problems, {n} expected: {problems}")
+
+    good = [
+        "pub fn Good(parent : view::View) -> view::View {",
+        "  let n = signals::signal(1.0)",
+        '  <ui::Row in={parent} gap={8.0}>',
+        '    <shadcn::Button label="A" />',
+        "  </ui::Row>",
+        "}",
+    ]
+    expect("a well-formed example", example_problems("good", good), 0)
+    nested = good[:3] + ['    shadcn::button_node(parent, fn() { "A" })'] + good[4:]
+    expect("a builder called inside the root tag", example_problems("nested", nested))
+    moved = good[:2] + ["  <ui::Row gap={8.0}>", '    <shadcn::Button in={parent} label="A" />'] + good[4:]
+    expect("`in={parent}` on a tag inside the root", example_problems("moved", moved))
+    inline = good[:2] + ['  <ui::Row gap={8.0}><shadcn::Button in={parent} label="A" /><shadcn::Button label="B" />'] + good[4:]
+    expect("`in={parent}` on a tag inside the root, on the root's own line", example_problems("inline", inline))
+    arrow = good[:2] + ['  <ui::Row in={parent} gap={8.0} on_tap=>{ 1 }>'] + good[3:]
+    expect("a root whose props hold `=>`", example_problems("arrow", arrow), 0)
+    shown = ["button-demo", "button-outline", "button-ghost"]
+    expect("twins one to one with the page", twin_problems("t", shown, list(shown)), 0)
+    expect("a twin drawn twice in place of another", twin_problems("t", shown, ["button-demo", "button-ghost", "button-ghost"]), 2)
+    expect("a twin missing", twin_problems("t", shown, shown[:2]))
+    expect("a twin of an example no page shows", twin_problems("t", shown, shown + ["button-link"]))
+    expect("twins out of the page's order", twin_problems("t", shown, [shown[1], shown[0], shown[2]]))
+    funcs = {"ButtonOutline", "ButtonGhost"}
+    expect("a page naming an example's function", binding_problems("t", 'Example(example("button-outline", shadcn_examples::ButtonGhost))', {"button-outline"}, funcs))
+    expect("a page taking an example by its name", binding_problems("t", 'Example(example("button-outline"))', {"button-outline"}, funcs), 0)
+    twins = 'fn actions_docs() -> Array[String] {\n  ["button-outline", "button-nope"]\n}'
+    expect("a twin of an example none marks", binding_problems("t", twins, {"button-outline"}, funcs))
+    expect("a twin drawing an example's function", binding_problems("t", 'docs_case("button", "button-outline", shadcn_examples::ButtonGhost)', {"button-outline"}, funcs))
+    text = "\n".join(["// @example a", *good, "// @end", "// @example b", *good])
+    expect("an example with no // @end", parse_examples(text, "t")[1])
+    text = "\n".join(["// @example a", *good, "// @end", "// @example a", *good, "// @end"])
+    expect("an example marked twice", parse_examples(text, "t")[1])
+    items = [
+        {"slug": "button", "name": "Button", "status": "done", "tag": "Button", "parts": ["ButtonPart"]},
+        {"slug": "dropdown-menu", "name": "Dropdown Menu", "status": "planned"},
+    ]
+    expect("a page showing an example none marks", page_problems("t", 'example("nope", f)', items, {"a"}))
+    expect("a Pending block waiting for a built component", page_problems("t", 'Pending("x", "button")', items, set()))
+    expect("a Pending block waiting for no listed component", page_problems("t", 'Pending("x", "nope")', items, set()))
+    expect(
+        "a Pending block naming a built component as not built",
+        page_problems("t", 'Pending("Button and Dropdown Menu are not built in Invar shadcn yet.", "")', items, set()),
+    )
+    expect("a well-formed Pending block", page_problems("t", 'Pending("Dropdown Menu is not built in Invar shadcn yet.", "dropdown-menu")', items, set()), 0)
+    names = {"shadcn": {"Button", "Span"}, "lucide": {"ChevronDown"}}
+    expect("a name the library does not have", stale_names("t", '<shadcn::Icon name="x" /> <lucide::ChevronDown />', names))
+    expect("a part the facade does not carry", parts_problems(items, names))
+    upstream = {"pages": ["button", "dropdown-menu", "form"], "lands": {"form": "https://x/docs/forms"}, "unlisted": ["form"]}
+    form = {"slug": "form", "name": "Form", "status": "planned", "lands": "https://x/docs/forms", "listed": False}
+    expect("the upstream entries all listed", upstream_problems(items + [form], upstream), 0)
+    expect("an upstream entry left out", upstream_problems(items, upstream))
+    expect("an entry upstream does not list", upstream_problems(items + [form, {"slug": "extra", "name": "X", "status": "planned"}], upstream))
+    expect("an entry that leads elsewhere not saying so", upstream_problems(items + [dict(form, lands="")], upstream))
+    expect("an entry upstream's lists leave out, listed", upstream_problems(items + [dict(form, listed=True)], upstream))
+    if failed:
+        print("\n".join("catalog self-test: " + f for f in failed), file=sys.stderr)
+        return 1
+    print("catalog self-test ok")
+    return 0
+
+
+def main():
+    if "--self-test" in sys.argv[1:]:
+        return self_test()
+    with open(SOURCE, encoding="utf-8") as f:
+        items = json.load(f)["components"]
+    errors = validate(items) + example_sources()[1]
+    errors += upstream_problems(items, json.load(open(UPSTREAM, encoding="utf-8")))
+    names = api_names()
+    errors += parts_problems(items, names)
+    errors += stale_names("llms.txt", render_llms(items), names)
+    examples = {n for n, _, _ in example_sources()[0]}
+    functions = {f for _, _, f in example_sources()[0]}
+    for c in docs_present():
+        path = os.path.join(SHOWCASE_SRC, f"docs_{c}.pion")
+        text = open(path, encoding="utf-8").read()
+        errors += stale_names(os.path.relpath(path, ROOT), text, names)
+        errors += page_problems(os.path.relpath(path, ROOT), text, items, examples)
+        errors += binding_problems(os.path.relpath(path, ROOT), text, examples, functions)
+    for c in CATEGORIES:
+        path = os.path.join(SHOTS_SRC, f"parity_{c}.pion")
+        twins = []
+        if os.path.exists(path):
+            text = open(path, encoding="utf-8").read()
+            errors += binding_problems(os.path.relpath(path, ROOT), text, examples, functions)
+            twins = twin_names(text)
+        page = os.path.join(SHOWCASE_SRC, f"docs_{c}.pion")
+        shown = EXAMPLE_REF.findall(open(page, encoding="utf-8").read()) if os.path.exists(page) else []
+        errors += twin_problems(os.path.relpath(path, ROOT), shown, twins)
+    if errors:
+        for e in errors:
+            print(f"catalog: {e}", file=sys.stderr)
+        return 1
+    outputs = {CATALOG: render_catalog(items), LLMS: render_llms(items), SHOWCASE: render_showcase(items), EXAMPLES_GEN: render_examples()}
+    if "--check" in sys.argv[1:]:
+        stale = []
+        for path, text in outputs.items():
+            cur = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
+            if cur != text:
+                stale.append(os.path.relpath(path, ROOT))
+        if stale:
+            print("catalog: stale " + ", ".join(stale) + ": run python3 scripts/gen_catalog.py", file=sys.stderr)
+            return 1
+        done = sum(1 for e in items if e["status"] == "done")
+        print(f"catalog ok: {done} done, {len(items) - done} planned, {len(items)} total")
+        return 0
+    os.makedirs(SHOWCASE_SRC, exist_ok=True)
+    for path, text in outputs.items():
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        print(f"wrote {os.path.relpath(path, ROOT)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

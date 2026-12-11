@@ -1,0 +1,28 @@
+// The showcase in a browser: wasm32 and WebGL2, through invar's web host (`host_web`). Built and served with invar's
+// CLI from an invar checkout at the revision this library pins:
+//
+//   python3 <invar>/scripts/invar web build --pkg packages/shadcn_showcase_web --out target/showcase-web
+//
+// then the site's typefaces beside it (the web build serves only what invar's CLI puts there):
+//
+//   cp -R packages/shadcn_showcase/fonts target/showcase-web/fonts
+//
+// `?dark=1` opens it dark, `?page=<slug>` on a component's page (`button`). Outside the workspace (a wasm32-only package).
+
+import "host_web"
+import "hostapi"
+import "shadcn_showcase"
+import "ui"
+import "view"
+
+fn main() -> Unit {
+  host_web::install()
+  ui::set_web_lines(true)
+  // (the same files the app loads, served beside the page)
+  for f in shadcn_showcase::site_fonts {
+    ui::face_add(if f.1 { hostapi::face_code } else { hostapi::face_ui }, "fonts/\{f.0}", weight=f.2)
+  }
+  let dark = ui::env("dark")
+  let state = shadcn_showcase::ShowcaseState::new(route=ui::env("page"), dark=dark == "1" || dark == "true" || dark == "dark")
+  ui::run("Invar shadcn", fn(root : view::View) { shadcn_showcase::showcase_page(root, state) })
+}

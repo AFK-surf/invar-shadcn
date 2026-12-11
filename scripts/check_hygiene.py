@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Public-repository hygiene gate: no machine-local paths, personal addresses or secrets in tracked files.
+"""Public-repository hygiene gate: no machine-local paths, personal addresses or secrets in tracked files; and in Pion
+sources none of what the repository's rules forbid that a line shows (`|> ignore`: AGENTS.md section 3).
 
 Sample data may use the reserved example domains (RFC 2606: example.com, example.org, example.net).
 
@@ -19,6 +20,11 @@ PATTERNS = [
     (re.compile(r"\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?:\.\d{1,3})?\b"), "a private IP"),
     # Names of the machines, tools and models a change was made with have no place in a public repository.
     (re.compile(r"(?i)\b(?:still\.fail|stillfail|monoid|pvg-office|tokyo-mac|office-host|tha-\d|afk-ap-pool|claude|anthropic|opus|gpt-\d|gemini|codex)\b"), "an internal or tool name"),
+]
+
+# What the repository's rules forbid in Pion sources, as a line shows it.
+PION_PATTERNS = [
+    (re.compile(r"\|>\s*ignore\b"), "`|> ignore` (write the call as a plain statement: AGENTS.md section 3)"),
 ]
 
 SKIP_SUFFIXES = (".png", ".jpg", ".gif", ".lock")
@@ -42,6 +48,10 @@ def main():
                     continue
                 if rx.search(line):
                     bad.append(f"{path}:{n}: {what}")
+            if path.endswith(".pion"):
+                for rx, what in PION_PATTERNS:
+                    if rx.search(line):
+                        bad.append(f"{path}:{n}: {what}")
     if bad:
         print("\n".join(bad), file=sys.stderr)
         return 1

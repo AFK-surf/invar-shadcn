@@ -1,0 +1,93 @@
+// The showcase as an app: every component of the library in one window, its categories, search and light / dark
+// switch live.
+//
+//   $PIONC run packages/shadcn_showcase_app   (macOS / Linux; it links Invar's native host, so it lives outside the
+//                                              workspace like shadcn_shots)
+//
+//   (the site's typefaces, Geist and Geist Mono, are packages/shadcn_showcase/fonts, read from the repository's root)
+//   SHADCN_FONT_DIR=<dir>          those files from another directory
+//   SHADCN_SHOWCASE_SHOTS=<dir>    draw the showcase's window offscreen at 3x instead (1440 x 900: the components'
+//                                  overview, the Button page, and that page with its first example's code
+//                                  open, light and dark: <dir>/<page>-<theme>.png; the Button page in a phone's
+//                                  390 x 844 too, button-page-390) and quit
+//   SHADCN_SHOWCASE_ROUTES=<a,b>   with SHADCN_SHOWCASE_SHOTS: those components' pages too (<slug>-page-<theme>.png)
+
+import "film"
+import "hostapi"
+import "shadcn_showcase"
+import "shadcn_tokens"
+import "host"
+import "ui"
+import "view"
+
+/// The site's typefaces from `dir`: whether every file was taken.
+fn use_fonts(dir : String) -> Bool {
+  let mut ok = true
+  for f in shadcn_showcase::site_fonts {
+    let face = if f.1 { hostapi::face_code } else { hostapi::face_ui }
+    ok = ui::face_add(face, "\{dir}/\{f.0}", weight=f.2) && ok
+  }
+  ok
+}
+
+/// The showcase drawn offscreen into `dir`: the whole page, then each category, light and dark. The pictures that
+/// failed.
+fn shots(dir : String, fonts : String) -> Int {
+  let mut failed = 0
+  for dark in [false, true] {
+    let theme = if dark { "dark" } else { "light" }
+    let tokens = shadcn_showcase::site_tokens(dark)
+    let pages : Array[(String, String, Double, Double)] = [
+      ("components-page", "", 1440.0, 900.0),
+      ("button-page", "button", 1440.0, 900.0),
+      ("button-code", "button", 1440.0, 900.0),
+      ("button-page-390", "button", 390.0, 844.0),
+    ]
+    // (more pages: SHADCN_SHOWCASE_ROUTES=alert,badge draws <route>-page-<theme>.png too)
+    let more = ui::env("SHADCN_SHOWCASE_ROUTES")
+    if more != "" {
+      for r in more.split(",") {
+        pages.push(("\{r}-page", r.to_string(), 1440.0, 900.0))
+      }
+    }
+    for v in pages {
+      let state = shadcn_showcase::ShowcaseState::new(route=v.1, dark~)
+      // (the Button page with its first example's code opened)
+      if v.0 == "button-code" {
+        state.code_open.add("button-demo")
+      }
+      let path = "\{dir}/\{v.0}-\{theme}.png"
+      // (a tree being drawn offscreen reads an environment of its own: its lines and faces are set in it)
+      let tree = fn(root : view::View) -> Unit {
+        ui::set_web_lines(true)
+        use_fonts(fonts)
+        shadcn_showcase::showcase_page(root, state)
+      }
+      let ok = film::picture(tree, path~, w=v.2, h=v.3, scale=3.0, dark~, theme=fn() -> ui::Theme {
+        tokens.ui_theme()
+      })
+      if !ok {
+        failed = failed + 1
+        film::say("shadcn_showcase_app: \{path} failed")
+      }
+    }
+  }
+  failed
+}
+
+fn main() -> Int {
+  host::install()
+  ui::set_web_lines(true)
+  let given = ui::env("SHADCN_FONT_DIR")
+  let fonts = if given != "" { given } else { "packages/shadcn_showcase/fonts" }
+  if !use_fonts(fonts) {
+    film::say("shadcn_showcase_app: the site's fonts not loaded from \{fonts}")
+  }
+  let out = ui::env("SHADCN_SHOWCASE_SHOTS")
+  if out != "" {
+    return if shots(out, fonts) == 0 { 0 } else { 1 }
+  }
+  let state = shadcn_showcase::ShowcaseState::new()
+  ui::run("Invar shadcn", fn(root : view::View) { shadcn_showcase::showcase_page(root, state) })
+  0
+}
