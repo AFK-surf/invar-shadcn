@@ -116,7 +116,22 @@ const dataTableCases = [
 ];
 
 export const CASES = {
-  carousel: { example: 'carousel-example', cases: carouselCases, docs: { order: ['carousel-demo', 'carousel-sizes'], skip: [] } },
+  carousel: {
+    example: 'carousel-example',
+    cases: carouselCases,
+    docs: {
+      order: [
+        'carousel-demo',
+        'carousel-size',
+        'carousel-spacing',
+        'carousel-orientation',
+        'carousel-api',
+        'carousel-plugin',
+        'carousel-rtl',
+      ],
+      skip: ['carousel-rtl'],
+    },
+  },
   calendar: {
     example: 'calendar-example',
     clock: CALENDAR_CLOCK,

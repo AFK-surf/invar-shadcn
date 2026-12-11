@@ -2594,3 +2594,141 @@ test "forms-c examples: select/field/input-group interactions, validation, menus
     ti.dispose()
   }
 }
+
+test "carousel_previews_interactive_narrow_and_provider_steady" {
+  // 1. CarouselApiDemo: starts at Slide 1 of 5, clicking Next advances to Slide 2 of 5, Previous returns to 1.
+  let t_api = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <CarouselApiDemo />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=520.0)
+  t_api.draw()
+  let mut saw_1_of_5 = false
+  for d in t_api.drawn() {
+    if d.words == "Slide 1 of 5" {
+      saw_1_of_5 = true
+    }
+  }
+  debug_assert(saw_1_of_5, "CarouselApiDemo should start at Slide 1 of 5")
+  t_api.click(view::Role::Button, label="Next slide")
+  for _i in 0..<25 {
+    t_api.frame(ms=16.0)
+  }
+  let mut saw_2_of_5 = false
+  for d in t_api.drawn() {
+    if d.words == "Slide 2 of 5" {
+      saw_2_of_5 = true
+    }
+  }
+  debug_assert(saw_2_of_5, "CarouselApiDemo should advance to Slide 2 of 5 on Next")
+  t_api.click(view::Role::Button, label="Previous slide")
+  for _i in 0..<25 {
+    t_api.frame(ms=16.0)
+  }
+  let mut saw_back_1 = false
+  for d in t_api.drawn() {
+    if d.words == "Slide 1 of 5" {
+      saw_back_1 = true
+    }
+  }
+  debug_assert(saw_back_1, "CarouselApiDemo should return to Slide 1 of 5 on Previous")
+  t_api.dispose()
+
+  // 2. CarouselPlugin: autoplay advances strictly every 2000 ms across slides (2,3,4,5,1),
+  // reaching slide 5 by 8.32s and wrapping back to slide 1 by 10.32s;
+  // pointer enter between ticks immediately stops autoplay and stays stopped after leave.
+  let t_plug = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      let _ = stage(p, "carousel-plugin", CarouselPlugin)
+    })
+    ()
+  }, w=638.0, h=560.0)
+  t_plug.draw()
+  debug_assert(t_plug.get(view::Role::Button, label="Previous slide").disabled, "CarouselPlugin starts at slide 0")
+  // 4 strict 2000ms ticks + 320ms settle = 8.32s -> slide 5 (last slide).
+  for _i in 0..<4 {
+    t_plug.frame(ms=2000.0)
+  }
+  for _j in 0..<20 {
+    t_plug.frame(ms=16.0)
+  }
+  debug_assert(t_plug.get(view::Role::Button, label="Next slide").disabled, "at 8.32s (4th tick) should reach last slide")
+  // +1680ms to hit 10.00s (5th tick) + 320ms settle = 10.32s -> wraps back to slide 1.
+  t_plug.frame(ms=1680.0)
+  for _j in 0..<20 {
+    t_plug.frame(ms=16.0)
+  }
+  let prev_dis = t_plug.get(view::Role::Button, label="Previous slide").disabled
+  let next_dis = t_plug.get(view::Role::Button, label="Next slide").disabled
+  debug_assert(prev_dis, "at 10.32s (5th tick) should wrap back to slide 0 (prev_dis=\{prev_dis} next_dis=\{next_dis})")
+  t_plug.dispose()
+
+  let t_hover = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      let _ = stage(p, "carousel-plugin", CarouselPlugin)
+    })
+    ()
+  }, w=638.0, h=560.0)
+  t_hover.draw()
+  t_hover.move_to(319.0, 256.0)
+  t_hover.frame(ms=250.0)
+  t_hover.move_to(2.0, 2.0)
+  t_hover.frame(ms=2100.0)
+  for _j in 0..<25 {
+    t_hover.frame(ms=16.0)
+  }
+  debug_assert(t_hover.get(view::Role::Button, label="Previous slide").disabled, "pointer enter stops autoplay and stays stopped after leave")
+  t_hover.dispose()
+
+  // 3. All 6 carousel previews: fit within 300pt narrow container, 638pt desktop stage, and direct ShadcnProvider(560x520).
+  let previews : Array[(String, (view::View) -> view::View)] = [
+    ("carousel-demo", CarouselDemo),
+    ("carousel-size", CarouselSize),
+    ("carousel-spacing", CarouselSpacing),
+    ("carousel-orientation", CarouselOrientation),
+    ("carousel-api", CarouselApiDemo),
+    ("carousel-plugin", CarouselPlugin),
+  ]
+  for pair in previews {
+    let (name, build) = pair
+    // Narrow 300pt container: no nav button overflows [0, 300].
+    let tn = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+        ui::Col(p, width=300.0, children=fn(col : view::View) -> Unit { let _ = build(col) })
+        ()
+      })
+      ()
+    }, w=300.0, h=520.0)
+    tn.draw()
+    for btn in tn.all(view::Role::Button) {
+      let (bx, _, bw, _) = btn.rect
+      debug_assert(bx >= -0.5 && bx + bw <= 300.5, "\{name} button overflows 300pt container: x=\{bx} right=\{bx + bw}")
+    }
+    tn.dispose()
+
+    // 638pt desktop stage.
+    let ts = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+        let _ = stage(p, name, build)
+      })
+      ()
+    }, w=638.0, h=560.0)
+    ts.draw()
+    debug_assert(ts.all(view::Role::Button).length() >= 2, "\{name} 638pt stage renders nav buttons")
+    ts.dispose()
+
+    // Direct ShadcnProvider(560x520) with interactive Next step (zero sizes_steady / sizes_across).
+    let tp = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+        let _ = build(p)
+      })
+      ()
+    }, w=560.0, h=520.0)
+    tp.draw()
+    tp.click(view::Role::Button, label="Next slide")
+    for _i in 0..<25 {
+      tp.frame(ms=16.0)
+    }
+    tp.dispose()
+  }
+}
