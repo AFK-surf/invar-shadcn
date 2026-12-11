@@ -100,6 +100,15 @@ const buttonGroupCases = [
 export const CASES = {
   button: {
     example: 'button-example',
+    // The documentation page's examples, in its order (button.mdx); those drawn here are in
+    // packages/shadcn_examples/src/actions.pion. button-group-demo, button-aschild and button-rtl wait for Button Group
+    // and Dropdown Menu, a link given a Button's look, and a right-to-left layout.
+    docs: {
+      order: ['button-demo', 'button-size', 'button-default', 'button-outline', 'button-secondary', 'button-ghost',
+        'button-destructive', 'button-link', 'button-icon', 'button-with-icon', 'button-rounded', 'button-spinner',
+        'button-group-demo', 'button-aschild', 'button-rtl'],
+      skip: ['button-group-demo', 'button-aschild', 'button-rtl'],
+    },
     cases: buttonCases,
   },
   toggle: { example: 'toggle-example', cases: toggleCases },

@@ -1,0 +1,781 @@
+// The showcase: ui.shadcn.com's component documentation, rebuilt one to one in Invar (apps/v4 of shadcn-ui/ui, MIT:
+// the docs layout, its site header, docs sidebar, page template, component preview and table of contents), drawn with
+// this library's own components and Invar's nodes alone. Its own name, never shadcn's mark; the card beside the table
+// of contents says what it is and links to the original.
+//
+// Measures (Tailwind's 4 pt spacing, the docs' 15 px body):
+//   header      h-(--header-height) 64, px-6, the nav's ghost `sm` buttons px-2.5
+//   sidebar     --sidebar-width 72 (288), its groups' labels text-xs, its links text-[0.8rem] in rows of 30, 2 apart
+//   content     max-w-160 (640) centred between the sidebar and the table of contents, pt 16 + py-8; the title
+//               text-3xl (30 / 36) semibold tracking-tight, its description text-base muted, gap 8, then gap 24
+//   preview     mt-4 mb-12 rounded-2xl border; its stage h-72 p-10 centred; its code under a border-t, cut short
+//               behind a fade to `--code` with a "View Code" outline `sm` button
+//   toc         w-(--sidebar-width) px-8, "On This Page" text-xs medium muted h-6, its links text-[0.8rem] muted
+
+import "lucide"
+import "shadcn"
+import "shadcn_examples"
+import "shadcn_parts"
+import "paint"
+import "shadcn_tokens"
+import "signals"
+import "text"
+import "ui"
+import "view"
+
+/// The sidebar's and the table of contents' width (`--sidebar-width`: 72 spacing units).
+pub let sidebar_w : Double = 288.0
+
+/// The header's height (`--header-height`).
+pub let header_h : Double = 64.0
+
+/// The content column's width (`max-w-160`).
+pub let content_w : Double = 640.0
+
+/// Words in `parent`: `text` in `size` / `line`, the foreground (`muted`: the muted foreground).
+fn say(parent : view::View, text : () -> String, size : Double, line : Double, weight~ : Int = 400, muted~ : Bool = false, tracking~ : Double = 0.0, balance~ : Bool = false) -> view::View {
+  parent.box(fn(w : view::View) -> Unit {
+    let look = if tracking == 0.0 {
+      view::WordsLook::of(size, weight=weight, line=line, balance~)
+    } else {
+      view::WordsLook::of(size, weight=weight, line=line, balance~, tracking=view::Spacing::Points(tracking))
+    }
+    w.words(text, look=look).min_width(Some(0.0)).ink(fn() {
+      let p = shadcn_tokens::palette(w)
+      if muted { p.muted_foreground } else { p.foreground }
+    })
+  })
+}
+
+/// `--code` (the docs' `--surface`): oklch(0.98 0 0) light, oklch(0.2 0 0) dark.
+fn code_ground(v : view::View) -> Int64 {
+  if shadcn_tokens::tokens(v).mode == shadcn_tokens::ShadcnMode::Dark { 0x161616FFL } else { 0xF8F8F8FFL }
+}
+
+/// The first `n` lines of `s` (all where `n` is 0).
+fn first_lines(s : String, n : Int) -> String {
+  if n <= 0 {
+    return s
+  }
+  let sb = StringBuilder()
+  let mut lines = 0
+  for i in 0..<s.length() {
+    let c = s.code_unit_at(i)
+    if c == 10 {
+      lines = lines + 1
+      if lines >= n {
+        break
+      }
+    }
+    sb.write_char(c.unsafe_to_char())
+  }
+  sb.to_string()
+}
+
+/// Example `name`'s code as the Code part shows it: the import an app writes, a blank line, then its source (the
+/// "View Code" button sits over that blank line while the code is cut short, as upstream's over its own).
+fn example_code(name : String) -> String {
+  example_source(name)
+}
+
+/// The code's colours (the docs' rehype-pretty-code themes, GitHub's default light and dark): a keyword, a string, a
+/// number or a `.Variant`, and the line numbers (`--code-number`: oklch(0.56 0 0) light, oklch(0.72 0 0) dark).
+fn code_colours(v : view::View) -> (Int64, Int64, Int64, Int64) {
+  if shadcn_tokens::tokens(v).mode == shadcn_tokens::ShadcnMode::Dark {
+    (0xFF7B72FFL, 0xA5D6FFFFL, 0x79C0FFFFL, 0xA1A1A1FFL)
+  } else {
+    (0xCF222EFFL, 0x0A3069FFL, 0x0550AEFFL, 0x737373FFL)
+  }
+}
+
+let code_keywords : Array[String] = ["import", "fn", "let", "for", "in", "if", "else", "match", "true", "false", "pub", "mut", "return", "while"]
+
+fn is_word_char(c : Int) -> Bool {
+  (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95
+}
+
+/// `line` as coloured runs: strings, keywords, numbers and `.Variant`s in their colours, the rest the foreground.
+fn code_runs(line : String, fg : Int64, colours : (Int64, Int64, Int64, Int64)) -> Array[text::Run] {
+  let (kw, st, nm, _) = colours
+  let out : Array[text::Run] = []
+  let n = line.length()
+  let mut i = 0
+  let plain = StringBuilder()
+  let flush = fn() {
+    let t = plain.to_string()
+    if t != "" {
+      out.push(text::span(t, mono=true, color=fg))
+    }
+    plain.reset()
+  }
+  while i < n {
+    let c = line.code_unit_at(i)
+    if c == 34 {
+      // a string, to its closing quote (a quote escaped kept in it)
+      let mut j = i + 1
+      while j < n && line.code_unit_at(j) != 34 {
+        if line.code_unit_at(j) == 92 {
+          j = j + 1
+        }
+        j = j + 1
+      }
+      let end = if j < n { j + 1 } else { n }
+      flush()
+      out.push(text::span(line.view(i, end).to_string(), mono=true, color=st))
+      i = end
+    } else if is_word_char(c) && (i == 0 || !is_word_char(line.code_unit_at(i - 1))) {
+      let mut j = i
+      while j < n && is_word_char(line.code_unit_at(j)) {
+        j = j + 1
+      }
+      let word = line.view(i, j).to_string()
+      let dotted = i > 0 && line.code_unit_at(i - 1) == 46
+      if code_keywords.contains(word) {
+        flush()
+        out.push(text::span(word, mono=true, color=kw))
+      } else if (c >= 48 && c <= 57) || dotted {
+        flush()
+        out.push(text::span(word, mono=true, color=nm))
+      } else {
+        plain.write_string(word)
+      }
+      i = j
+    } else {
+      plain.write_char(c.unsafe_to_char())
+      i = i + 1
+    }
+  }
+  flush()
+  out
+}
+
+/// A code block (the docs' `pre` under rehype-pretty-code): numbered lines in the code face, 14 / 26.5, coloured, on
+/// `--code`, px 16 py 14; `lines_max` the first lines alone (0: all).
+fn code_block(parent : view::View, source : () -> String, lines_max~ : Int = 0, numbers~ : Bool = true) -> view::View {
+  parent.box(fn(b : view::View) -> Unit {
+    b.fills_across(true).padding((16.0, 14.0, 16.0, 14.0)).ground(fn() { code_ground(b) })
+    b.says(Some(view::said(view::Role::Group, label="Code")))
+    let lines : Array[String] = []
+    for l in first_lines(source(), lines_max).split("\n") {
+      lines.push(l.to_string())
+    }
+    // (`overflow-x-auto`: a line longer than the column scrolls across, never cut short)
+    ui::scroll_row(b, fill=false, fn(across : view::View) -> Unit {
+      across.box(fn(col : view::View) -> Unit {
+        col.shrink(0.0)
+        for i, line in lines {
+          let l = line
+          let number = i + 1
+          col.box(fn(row : view::View) -> Unit {
+            row.row(true).height(Some(26.5)).lines_up(Some(view::Along::Middle)).gap(24.0)
+            if numbers {
+              row.box(fn(nb : view::View) -> Unit {
+                nb.width(Some(20.0)).row(true).lies_along(view::Lies::End)
+                nb.box(fn(t : view::View) -> Unit {
+                  t.words(fn() { number.to_string() }, look=view::WordsLook::of(14.0, line=26.5, wrap=false)).ink(fn() { code_colours(t).3 })
+                })
+              })
+            }
+            if l != "" {
+              row.box(fn(t : view::View) -> Unit {
+                t.shrink(0.0)
+                t.words_runs(fn() { code_runs(l, shadcn_tokens::palette(t).foreground, code_colours(t)) }, look=view::WordsLook::of(14.0, line=26.5, wrap=false))
+              })
+            }
+          })
+        }
+      })
+    }) |> ignore
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Header
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// A link of the header (MainNav: the new-york-v4 Button, ghost, sm, `px-2.5`: h-8, text-sm medium, rounded-md, the
+/// accent ground under the pointer).
+fn nav_item(parent : view::View, label : String, go : () -> Unit) -> Unit {
+  shadcn_parts::pressable(parent, fn() { label }, go, fn(b : view::View, press : shadcn_parts::Press) {
+    b.height(Some(32.0)).padding((10.0, 0.0, 10.0, 0.0)).radius(6.0).row(true).lines_up(Some(view::Along::Middle)).shrink(0.0)
+    b.ground(fn() { if press.hovered() { shadcn_tokens::palette(b).accent } else { 0x00000000L } })
+    b.box(fn(w : view::View) -> Unit {
+      w.words(fn() { label }, look=view::WordsLook::of(14.0, weight=500, line=20.0, wrap=false)).ink(fn() { shadcn_tokens::palette(w).foreground })
+    })
+  }) |> ignore
+}
+
+/// The header's rules between its parts (`**:data-[slot=separator]:h-4!`).
+fn header_rule(parent : view::View) -> Unit {
+  parent.box(fn(r : view::View) -> Unit {
+    r.height(Some(16.0)).row(true)
+    <shadcn::Separator in={r} orientation={.Vertical} />
+    ()
+  })
+}
+
+fn site_header(parent : view::View, state : ShowcaseState) -> Unit {
+  parent.box(fn(h : view::View) -> Unit {
+    h.height(Some(header_h)).shrink(0.0).fills_across(true).padding((24.0, 0.0, 24.0, 0.0)).row(true).lines_up(Some(view::Along::Middle))
+    h.ground(fn() { shadcn_tokens::palette(h).background })
+    h.box(fn(nav : view::View) -> Unit {
+      nav.row(true).lines_up(Some(view::Along::Middle)).says(Some(view::said(view::Role::Navigation, label="Main")))
+      for item in ["Invar shadcn", "Docs", "Components"] {
+        nav_item(nav, item, fn() { state.route.set("") })
+      }
+    })
+    h.box(fn(gap : view::View) -> Unit { gap.grow(1.0) })
+    h.box(fn(right : view::View) -> Unit {
+      right.row(true).gap(8.0).lines_up(Some(view::Along::Middle))
+      // the search (the docs' CommandMenu trigger): w-64 h-8 rounded-lg on the surface, its words medium
+      right.box(fn(b : view::View) -> Unit {
+        b.width(Some(256.0)).height(Some(32.0)).radius(8.0).padding((12.0, 0.0, 12.0, 0.0)).row(true).lines_up(Some(view::Along::Middle))
+        b.ground(fn() { code_ground(b) })
+        say(b, fn() { "Search documentation..." }, 14.0, 20.0, weight=500) |> ignore
+      })
+      header_rule(right)
+      nav_item(right, "GitHub", fn() { ui::open_url("https://github.com/AFK-surf/invar-shadcn") |> ignore })
+      header_rule(right)
+      <shadcn::Button in={right} label_by=>{ if state.dark.get() { "Light" } else { "Dark" } } variant={.Ghost} size={.IconSm} on_press={fn() { state.dark.toggle() }}>
+        <lucide::Moon />
+      </shadcn::Button>
+      ()
+    })
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Sidebar
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// A link of the sidebar (SidebarMenuButton as the docs set it: h-[30px] w-fit p-2 border border-transparent
+/// text-[0.8rem] font-medium, rounded-md; the page shown's border and ground the accent, a hovered one's ground the
+/// accent); a component still planned muted and not pressed.
+fn side_link(parent : view::View, state : ShowcaseState, label : String, route : String, able : Bool) -> Unit {
+  parent.box(fn(row : view::View) -> Unit {
+    row.row(true).fills_across(true)
+    shadcn_parts::pressable(row, fn() { label }, fn() { state.route.set(route) }, fn(b : view::View, press : shadcn_parts::Press) {
+      b.height(Some(30.0)).padding((8.0, 0.0, 8.0, 0.0)).radius(6.0).row(true).lines_up(Some(view::Along::Middle)).shrink(0.0)
+      b.ground(fn() {
+        let p = shadcn_tokens::palette(b)
+        if state.shown.has(route) || (press.hovered() && able) { p.accent } else { 0x00000000L }
+      })
+      b.edge(fn() {
+        let p = shadcn_tokens::palette(b)
+        (1.0, if state.shown.has(route) { p.accent } else { 0x00000000L })
+      })
+      b.box(fn(w : view::View) -> Unit {
+        w.words(fn() { label }, look=view::WordsLook::of(12.8, weight=500, line=18.2857, wrap=false)).ink(fn() {
+          let p = shadcn_tokens::palette(w)
+          if able { p.foreground } else { p.muted_foreground }
+        })
+      })
+    }, disabled=fn() { !able }) |> ignore
+  })
+}
+
+/// A group of the sidebar (SidebarGroup p-2, its label h-8 px-2 text-xs medium muted, its menu gap-0.5); `top`: the
+/// first group's pt-12.
+fn side_group(parent : view::View, label : String, top : Double, body : (view::View) -> Unit) -> Unit {
+  parent.box(fn(g : view::View) -> Unit {
+    g.padding((8.0, 8.0 + top, 8.0, 8.0)).fills_across(true)
+    g.box(fn(l : view::View) -> Unit {
+      l.height(Some(32.0)).padding((8.0, 0.0, 8.0, 0.0)).row(true).lines_up(Some(view::Along::Middle))
+      say(l, fn() { label }, 12.0, 16.0, weight=500, muted=true) |> ignore
+    })
+    // (the menu right under its label, its links gap-0.5 apart)
+    g.box(fn(menu : view::View) -> Unit {
+      menu.gap(2.0).fills_across(true)
+      body(menu)
+    })
+  })
+}
+
+fn docs_sidebar(parent : view::View, state : ShowcaseState) -> Unit {
+  parent.box(fn(s : view::View) -> Unit {
+    // (the top spacing 16, then pl-2.5)
+    s.width(Some(sidebar_w)).shrink(0.0).grow(0.0).min_height(Some(0.0)).padding((10.0, 16.0, 0.0, 0.0))
+    // (on a component's page the list opens at its Components group, as the docs keep the link shown in view: the
+    // Sections group above it, 8 + 40 + 32 + 2 + 30 + 8)
+    let scroll = view::Scroll::new()
+    s.reacts(fn() { state.route.get() }, fn(r : String) { scroll.put(if r == "" { 0.0 } else { 100.0 }) })
+    ui::scroll_box(s, scroll=scroll, fn(list : view::View) -> Unit {
+      list.fills_across(true).padding((0.0, 0.0, 0.0, 24.0)).says(Some(view::said(view::Role::Navigation, label="Docs")))
+      side_group(list, "Sections", 40.0, fn(g) { side_link(g, state, "Components", "", true) })
+      side_group(list, "Components", 0.0, fn(g) {
+        for e in catalog_entries() {
+          side_link(g, state, e.name, e.slug, true)
+        }
+      })
+    }) |> ignore
+    // the rule at its right (`absolute top-12 right-2 bottom-0 w-px`, the border fading in over its first tenth and
+    // out over its last)
+    s.box(fn(rule : view::View) -> Unit {
+      rule.over(true, edges=(None, Some(48.0), Some(8.0), Some(0.0))).width(Some(1.0))
+      for k in [0, 1, 2] {
+        rule.box(fn(part : view::View) -> Unit {
+          part.fills_across(true).basis(Some(0.0)).grow(if k == 1 { 8.0 } else { 1.0 })
+          if k == 1 {
+            part.ground(fn() { shadcn_tokens::palette(part).border })
+          } else {
+            part.gradient(fn() {
+              let b = shadcn_tokens::palette(part).border
+              Some(paint::linear_gradient(from=if k == 0 { b & 0xFFFFFF00L } else { b }, to=if k == 0 { b } else { b & 0xFFFFFF00L }, angle=180.0))
+            })
+          }
+        })
+      }
+    })
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Content
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// The preview of `ex` (the docs' ComponentPreview): its stage, then its code cut short with "View Code", or whole
+/// once asked.
+fn preview(parent : view::View, state : ShowcaseState, ex : DocExample) -> Unit {
+  parent.box(fn(frame : view::View) -> Unit {
+    frame.fills_across(true).radius(16.0).clips(true).margin((0.0, 16.0, 0.0, 18.0))
+    frame.edge(fn() { (1.0, shadcn_tokens::palette(frame).border) })
+    frame.says(Some(view::said(view::Role::Group, label="Preview: " + ex.name)))
+    shadcn_examples::stage(frame, ex.name, ex.make) |> ignore
+    shadcn_parts::hairline(frame, fn() { shadcn_tokens::palette(frame).border }, fn() { 1.0 }) |> ignore
+    frame.box(fn(code : view::View) -> Unit {
+      code.fills_across(true).ground(fn() { code_ground(code) })
+      code.pick(fn() { state.code_open.has(ex.name) }, fn(c : view::View, open : Bool) {
+        c.fills_across(true)
+        if open {
+          code_block(c, fn() { example_code(ex.name) }) |> ignore
+        } else {
+          c.height(Some(107.5)).clips(true)
+          code_block(c, fn() { example_code(ex.name) }, lines_max=3) |> ignore
+          c.box(fn(fade : view::View) -> Unit {
+            // (a fade from nothing at the top to `--code` at the foot, the button centred over it, pb-4)
+            fade.over(true).center().padding((0.0, 0.0, 0.0, 16.0))
+            fade.gradient(fn() {
+              let g = code_ground(fade)
+              Some(paint::linear_gradient(from=g & 0xFFFFFF00L, to=g, angle=180.0))
+            })
+
+            <shadcn::Button in={fade} label="View Code" variant={.Outline} size={.Sm} on_press={fn() { state.code_open.add(ex.name) }} />
+            ()
+          })
+        }
+      }, at_once=true)
+    })
+  })
+}
+
+/// A table (the docs' API reference): its first row the head, medium; rows ruled; text-sm.
+fn doc_table(parent : view::View, rows : Array[Array[String]]) -> Unit {
+  parent.box(fn(t : view::View) -> Unit {
+    t.fills_across(true).margin((0.0, 16.0, 0.0, 16.0))
+    for i, r in rows {
+      if i > 0 {
+        shadcn_parts::hairline(t, fn() { shadcn_tokens::palette(t).border }, fn() { 1.0 }) |> ignore
+      }
+      t.box(fn(row : view::View) -> Unit {
+        row.row(true).fills_across(true).padding((0.0, 8.0, 0.0, 8.0)).gap(16.0)
+        for j, cell in r {
+          row.box(fn(c : view::View) -> Unit {
+            c.grow(if j == 1 { 2.0 } else { 1.0 }).basis(Some(0.0)).min_width(Some(0.0))
+            say(c, fn() { cell }, 14.0, 20.0, weight=if i == 0 { 500 } else { 400 }) |> ignore
+          })
+        }
+      })
+    }
+  })
+}
+
+/// A section heading (the docs' `##`): text-xl at the 15 px body (18.75 / 26.25) semibold, its air above.
+fn doc_heading(parent : view::View, state : ShowcaseState, title : String, first~ : Bool = false) -> Unit {
+  parent.box(fn(h : view::View) -> Unit {
+    state.heads.push((title, h))
+    // (the typeset's h2: mt-8 mb-3, none above the first thing on the page)
+    h.fills_across(true).margin((0.0, if first { 0.0 } else { 32.0 }, 0.0, 12.0)).says(Some(view::said(view::Role::Heading, label=title)))
+    say(h, fn() { title }, 18.75, 26.25, weight=600) |> ignore
+  })
+}
+
+/// A page as Markdown, as the docs' Copy Page gives it: its title, description and sections, each example's code.
+fn page_markdown(title : String, description : String, slug : String) -> String {
+  let sb = StringBuilder()
+  sb.write_string("# \{title}\n\n\{description}\n")
+  match page_of(slug) {
+    Some(p) => {
+      for b in p.body {
+        match b {
+          Heading(t) => sb.write_string("\n## \{t}\n")
+          Subheading(t) => sb.write_string("\n### \{t}\n")
+          Para(t) => sb.write_string("\n\{t}\n")
+          Example(ex) => sb.write_string("\n```pion\n\{example_source(ex.name)}\n```\n")
+          Code(c) => sb.write_string("\n```pion\n\{c}\n```\n")
+          Table(rows) => {
+            sb.write_string("\n")
+            for i, r in rows {
+              sb.write_string("\n|")
+              for c in r {
+                sb.write_string(" \{c} |")
+              }
+              if i == 0 {
+                sb.write_string("\n|")
+                for _c in r {
+                  sb.write_string(" --- |")
+                }
+              }
+            }
+            sb.write_string("\n")
+          }
+          Pending(note, _) => sb.write_string("\n> \{note}\n")
+        }
+      }
+    }
+    None => ()
+  }
+  sb.to_string()
+}
+
+/// The pages written before and after `slug`, in the sidebar's order (None: none).
+fn neighbours(slug : String) -> (Option[ShowcaseEntry], Option[ShowcaseEntry]) {
+  let open : Array[ShowcaseEntry] = []
+  for e in catalog_entries() {
+    open.push(e)
+  }
+  let mut at = -1
+  for i, e in open {
+    if e.slug == slug {
+      at = i
+    }
+  }
+  if at < 0 {
+    return (None, if open.length() > 0 { Some(open[0]) } else { None })
+  }
+  (if at > 0 { Some(open[at - 1]) } else { None }, if at + 1 < open.length() { Some(open[at + 1]) } else { None })
+}
+
+fn page_head(parent : view::View, state : ShowcaseState, title : String, description : String, slug : String) -> Unit {
+  parent.box(fn(head : view::View) -> Unit {
+    head.gap(8.0).fills_across(true)
+    head.box(fn(row : view::View) -> Unit {
+      row.row(true).fills_across(true).lines_up(Some(view::Along::Start))
+      row.box(fn(t : view::View) -> Unit {
+        t.grow(1.0).says(Some(view::said(view::Role::Heading, label=title)))
+        // (text-3xl font-semibold tracking-tight: -0.025em)
+        say(t, fn() { title }, 30.0, 36.0, weight=600, tracking=-0.75) |> ignore
+      })
+      // the docs' nav: Copy Page (the page as Markdown), then previous / next (secondary icon buttons, size-7)
+      let (prev, next) = neighbours(slug)
+      row.box(fn(nav : view::View) -> Unit {
+        nav.row(true).gap(8.0).lines_up(Some(view::Along::Middle))
+        let copied = signals::signal(false)
+        <shadcn::Button in={nav} label="Copy Page" variant={.Secondary} size={.Sm} on_press={fn() {
+          ui::clipboard_set(page_markdown(title, description, slug))
+          copied.set(true)
+        }}>
+        <ui::Show when=>{ copied.get() } at_once>
+          <lucide::Check />
+        </ui::Show>
+        <ui::Show when=>{ !copied.get() } at_once>
+          <lucide::Copy />
+        </ui::Show>
+        <shadcn::Span text="Copy Page" />
+        </shadcn::Button>
+        match prev {
+          Some(e) => {
+            <shadcn::Button in={nav} label={"Previous: " + e.name} variant={.Secondary} size={.IconSm} on_press={fn() { state.route.set(e.slug) }}>
+              <lucide::ArrowLeft />
+            </shadcn::Button>
+            ()
+          }
+          None => ()
+        }
+        match next {
+          Some(e) => {
+            <shadcn::Button in={nav} label={"Next: " + e.name} variant={.Secondary} size={.IconSm} on_press={fn() { state.route.set(e.slug) }}>
+              <lucide::ArrowRight />
+            </shadcn::Button>
+            ()
+          }
+          None => ()
+        }
+        ()
+      })
+    })
+    head.box(fn(d : view::View) -> Unit {
+      d.max_width(Some(content_w * 0.8))
+      // (sm:text-base sm:text-balance)
+      say(d, fn() { description }, 16.0, 24.0, muted=true, balance=true) |> ignore
+    })
+  })
+}
+
+/// The docs' base switcher (`DocsBaseSwitcher`), with this library's one base: its tab is the active one, its words
+/// the foreground's, a 2-point rule of the foreground 4 points under its box (`after:bottom-[-4px] after:h-0.5`).
+fn base_switcher(parent : view::View) -> Unit {
+  parent.box(fn(bar : view::View) -> Unit {
+    bar.row(true).gap(24.0).fills_across(true).margin((0.0, 0.0, 0.0, 12.0))
+    bar.box(fn(tab : view::View) -> Unit {
+      tab.gap(2.0).says(Some(view::said(view::Role::Tab, label="Invar")))
+      tab.box(fn(w : view::View) -> Unit {
+        w.padding((0.0, 4.0, 0.0, 2.0))
+        say(w, fn() { "Invar" }, 16.0, 24.0, weight=500) |> ignore
+      })
+      tab.box(fn(rule : view::View) -> Unit {
+        rule.height(Some(2.0)).fills_across(true).ground(fn() { shadcn_tokens::palette(rule).foreground })
+      })
+    })
+  })
+}
+
+fn component_page(parent : view::View, state : ShowcaseState, page : DocPage) -> Unit {
+  page_head(parent, state, page.title, page.description, page.slug)
+  parent.box(fn(body : view::View) -> Unit {
+    body.fills_across(true)
+    base_switcher(body)
+    for b in page.body {
+      match b {
+        Heading(t) => doc_heading(body, state, t)
+        Subheading(t) =>
+        body.box(fn(h : view::View) -> Unit {
+          // (the typeset's h3: text-base font-semibold, mt-8 mb-3)
+          h.fills_across(true).margin((0.0, 24.0, 0.0, 12.0)).says(Some(view::said(view::Role::Heading, label=t)))
+          say(h, fn() { t }, 16.0, 24.0, weight=600) |> ignore
+        }) |> ignore
+        Para(t) =>
+        body.box(fn(p : view::View) -> Unit {
+          p.margin((0.0, 0.0, 0.0, 16.0)).fills_across(true)
+          say(p, fn() { t }, 15.0, 26.25) |> ignore
+        }) |> ignore
+        Example(ex) => preview(body, state, ex)
+        Code(src) =>
+        body.box(fn(c : view::View) -> Unit {
+          c.margin((0.0, 8.0, 0.0, 16.0)).fills_across(true).radius(12.0).clips(true)
+          code_block(c, fn() { src }, numbers=false) |> ignore
+        }) |> ignore
+        Table(rows) => doc_table(body, rows)
+        Pending(note, slug) => pending_block(body, state, note, slug)
+      }
+    }
+  })
+}
+
+/// An example that waits for what is not built yet: the preview's frame with the reason in it, and a way to the page
+/// of the component it waits for.
+fn pending_block(parent : view::View, state : ShowcaseState, note : String, slug : String) -> Unit {
+  parent.box(fn(f : view::View) -> Unit {
+    f.fills_across(true).margin((0.0, 16.0, 0.0, 48.0)).radius(16.0).edge(fn() { (1.0, shadcn_tokens::palette(f).border) })
+    f.padding((40.0, 40.0, 40.0, 40.0)).gap(16.0).lines_up(Some(view::Along::Middle))
+    f.box(fn(t : view::View) -> Unit {
+      t.max_width(Some(440.0))
+      say(t, fn() { note }, 14.0, 20.0, muted=true) |> ignore
+    })
+    match entry_of(slug) {
+      Some(e) => {
+        <shadcn::Button in={f} label={"See " + e.name} variant={.Outline} size={.Sm} on_press={fn() { state.route.set(e.slug) }} />
+        ()
+      }
+      None => ()
+    }
+  })
+}
+
+/// The page of a component not built here yet: its title and description, and a word on where it stands.
+fn pending_page(parent : view::View, state : ShowcaseState, e : ShowcaseEntry) -> Unit {
+  page_head(parent, state, e.name, e.description, e.slug)
+  parent.box(fn(p : view::View) -> Unit {
+    p.gap(16.0).fills_across(true)
+    base_switcher(p)
+    say(p, fn() { "This component is not built in Invar shadcn yet: its category is still on its way. Until it is, its documentation is the original's." }, 15.0, 26.25) |> ignore
+    <shadcn::Button in={p} label={"Open " + e.name + " on ui.shadcn.com"} variant={.Outline} size={.Sm} on_press={fn() { ui::open_url(e.reference) |> ignore }} />
+    ()
+  })
+}
+
+/// The components ui.shadcn.com marks new (its `PAGES_NEW`): listed under "New Components" and marked with a dot.
+let new_components : Array[String] = ["code-block", "trace"]
+
+/// A list of components (ComponentsList: `mt-8 grid md:grid-cols-3 lg:gap-y-6 xl:gap-x-20`, each a link
+/// `text-base font-medium`, a new one with its blue dot `size-2` `gap-2` after it).
+fn components_grid(parent : view::View, state : ShowcaseState, label : String, entries : Array[ShowcaseEntry], dots : Bool) -> Unit {
+  parent.box(fn(grid : view::View) -> Unit {
+    grid.row(true).wraps(24.0).gap(80.0).fills_across(true).margin((0.0, 20.0, 0.0, 0.0))
+    grid.says(Some(view::said(view::Role::Region, label~)))
+    for e in entries {
+      grid.box(fn(cell : view::View) -> Unit {
+        cell.width(Some((content_w - 160.0) / 3.0)).row(true).lines_up(Some(view::Along::Middle))
+        shadcn_parts::pressable(cell, fn() { e.name }, fn() { state.route.set(e.slug) }, fn(b : view::View, _press : shadcn_parts::Press) {
+          b.row(true).gap(8.0).lines_up(Some(view::Along::Middle))
+          b.box(fn(w : view::View) -> Unit {
+            w.words(fn() { e.name }, look=view::WordsLook::of(16.0, weight=500, line=24.0, wrap=false)).ink(fn() { shadcn_tokens::palette(w).foreground })
+          })
+          if dots && new_components.contains(e.slug) {
+            b.box(fn(d : view::View) -> Unit {
+              d.width(Some(8.0)).height(Some(8.0)).radius(4.0).ground(fn() { 0x3B82F6FFL })
+            })
+          }
+        }) |> ignore
+      })
+    }
+  })
+}
+
+fn overview_page(parent : view::View, state : ShowcaseState) -> Unit {
+  page_head(parent, state, "Components", "Here you can find all the components available in the library. We are working on adding more components.", "")
+  parent.box(fn(body : view::View) -> Unit {
+    body.fills_across(true)
+    let fresh : Array[ShowcaseEntry] = []
+    for slug in new_components {
+      match entry_of(slug) {
+        Some(e) => fresh.push(e)
+        None => ()
+      }
+    }
+    doc_heading(body, state, "New Components", first=true)
+    components_grid(body, state, "New Components", fresh, false)
+    doc_heading(body, state, "All Components")
+    components_grid(body, state, "All Components", catalog_entries(), true)
+  })
+}
+
+/// The headings of the page shown, in order: what the table of contents lists.
+fn headings_of(route : String) -> Array[String] {
+  if route == "" {
+    return ["New Components", "All Components"]
+  }
+  match page_of(route) {
+    Some(p) => {
+      let out : Array[String] = []
+      for b in p.body {
+        match b {
+          Heading(t) => out.push(t)
+          _ => ()
+        }
+      }
+      out
+    }
+    None => []
+  }
+}
+
+/// How near the page's top a heading comes for its section to be the one reached (the docs' `scroll-mt-24`).
+let toc_reach : Double = 96.0
+
+/// Scrolls the page to the heading `title`, its top `toc_reach` under the page's.
+fn toc_go(state : ShowcaseState, title : String) -> Unit {
+  for hv in state.heads {
+    if hv.0 == title {
+      match state.scroll.shown_by() {
+        Some(sv) => {
+          let to = state.scroll.at(sv.tree) + hv.1.rect().1 - sv.rect().1 - toc_reach + 1.0
+          state.scroll.put(if to < 0.0 { 0.0 } else { to })
+        }
+        None => ()
+      }
+      return
+    }
+  }
+}
+
+fn toc(parent : view::View, state : ShowcaseState) -> Unit {
+  parent.box(fn(t : view::View) -> Unit {
+    t.width(Some(sidebar_w)).shrink(0.0).padding((32.0, 32.0, 24.0, 0.0)).gap(32.0)
+    t.box(fn(list : view::View) -> Unit {
+      list.gap(8.0).says(Some(view::said(view::Role::Navigation, label="On This Page")))
+      list.box(fn(h : view::View) -> Unit {
+        h.height(Some(24.0))
+        say(h, fn() { "On This Page" }, 12.0, 16.0, weight=500, muted=true) |> ignore
+      })
+      list.each(fn() { headings_of(state.route.get()) }, fn(s : String) { s }, fn(row : view::View, item : signals::Signal[String]) {
+        let label = item.untracked()
+        // a TocItem: text-[0.8rem] muted, the section reached in the foreground; pressed, the page goes to it
+        shadcn_parts::pressable(row, fn() { label }, fn() { toc_go(state, label) }, fn(b : view::View, _press : shadcn_parts::Press) {
+          b.box(fn(w : view::View) -> Unit {
+            w.words(fn() { label }, look=view::WordsLook::of(12.8, line=18.43)).ink(fn() {
+              let p = shadcn_tokens::palette(w)
+              if state.active.has(label) { p.foreground } else { p.muted_foreground }
+            })
+          })
+        }) |> ignore
+      }, at_once=true)
+    })
+    // what this is: a replica, with the original a press away, where the docs keep their own card (OpenInV0Cta:
+    // rounded-2xl bg-surface p-6 text-sm, gap-2; its title text-base leading-tight semibold; an outline sm button mt-2)
+    t.box(fn(card : view::View) -> Unit {
+      card.padding((24.0, 24.0, 24.0, 24.0)).gap(8.0).radius(16.0).ground(fn() { code_ground(card) }).fills_across(true)
+      say(card, fn() { "shadcn/ui on Invar" }, 16.0, 20.0, weight=600) |> ignore
+      say(card, fn() { "A rebuild of shadcn/ui's component documentation in pure Pion." }, 14.0, 20.0, muted=true) |> ignore
+      say(card, fn() { "Every page drawn by Invar, every example live." }, 14.0, 20.0, muted=true) |> ignore
+      card.box(fn(b : view::View) -> Unit {
+        b.margin((0.0, 8.0, 0.0, 0.0))
+        <shadcn::Button in={b} label="Open ui.shadcn.com" variant={.Outline} size={.Sm} on_press={fn() { ui::open_url("https://ui.shadcn.com/docs/components") |> ignore }} />
+        ()
+      })
+    })
+  })
+}
+
+fn content(parent : view::View, state : ShowcaseState) -> Unit {
+  parent.box(fn(main : view::View) -> Unit {
+    main.grow(1.0).shrink(1.0).basis(Some(0.0)).min_width(Some(0.0)).min_height(Some(0.0))
+    // the section reached: the last heading whose top has come within `toc_reach` of the page's top (none at the top)
+    main.reacts(fn() { (state.route.get(), state.scroll.drawn_now()) }, fn(_ : (String, Double)) {
+      let top = main.rect().1
+      let mut at = ""
+      for hv in state.heads {
+        if hv.1.rect().1 - top <= toc_reach {
+          at = hv.0
+        }
+      }
+      state.active.set(if at == "" { [] } else { [at] })
+    })
+    ui::scroll_box(main, scroll=state.scroll, fn(body : view::View) -> Unit {
+      body.fills_across(true).padding((0.0, 48.0, 0.0, 32.0)).lines_up(Some(view::Along::Middle))
+      body.box(fn(col : view::View) -> Unit {
+        col.width(Some(content_w))
+        col.pick(fn() { state.route.get() }, fn(page : view::View, route : String) {
+          state.heads.clear()
+          state.scroll.put(0.0)
+          page.gap(24.0).fills_across(true)
+          if route == "" {
+            overview_page(page, state)
+          } else {
+            match page_of(route) {
+              Some(p) => component_page(page, state, p)
+              None =>
+              match entry_of(route) {
+                Some(e) => pending_page(page, state, e)
+                None => overview_page(page, state)
+              }
+            }
+          }
+        }, at_once=true)
+      })
+    }) |> ignore
+  })
+}
+
+/// The showcase in `parent`, as `state` says: themed as a whole (light or dark), the header over the sidebar, the
+/// page and its table of contents.
+pub fn showcase_page(parent : view::View, state : ShowcaseState) -> view::View {
+  shadcn_tokens::ShadcnProvider(parent, mode_by=fn() { if state.dark.get() { .Dark } else { .Light } }, ground=true, children=fn(
+    root : view::View,
+  ) {
+    root.fill()
+    root.reacts(fn() { state.route.get() }, fn(r : String) { state.shown.set([r]) })
+    site_header(root, state)
+    root.box(fn(row : view::View) -> Unit {
+      row.row(true).fill().padding((8.0, 0.0, 8.0, 0.0))
+      docs_sidebar(row, state)
+      content(row, state)
+      toc(row, state)
+    })
+  })
+}
+
+/// `<ShowcasePage state={s} />`: the showcase, its state the caller's (a new one where none is given).
+pub fn ShowcasePage(parent : view::View, state? : ShowcaseState, loc~ : String = "") -> view::View {
+  ignore(loc)
+  showcase_page(parent, state.unwrap_or(ShowcaseState::new()))
+}

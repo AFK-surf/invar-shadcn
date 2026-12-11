@@ -1,0 +1,138 @@
+// The showcase's state and the catalogue it shows: its entries (catalog_gen.pion, generated from
+// catalog/components.json), the category shown, the search and the theme.
+
+import "signals"
+import "view"
+
+/// One component of the catalogue as the showcase lists it.
+#derive(Eq)
+pub struct ShowcaseEntry {
+  pub slug : String
+  pub name : String
+  pub category : String
+  pub package : String
+  pub tag : String
+  pub reference : String
+  /// What it is, in a sentence (its page's description upstream).
+  pub description : String
+  pub done : Bool
+}
+
+/// An entry (the generated index's constructor).
+pub fn entry(slug : String, name : String, category : String, package : String, tag : String, reference : String, description : String, done : Bool) -> ShowcaseEntry {
+  ShowcaseEntry::{ slug, name, category, package, tag, reference, description, done }
+}
+
+/// An example of the documentation (a `<ComponentPreview name=...>` upstream): its name (upstream's, `button-demo`),
+/// what it makes, and its source as the Code part shows it (example_source, cut by gen_catalog.py from the same
+/// function: one text, never copied by hand). `align`: centred in its frame, or at its top.
+pub struct DocExample {
+  pub name : String
+  pub make : (view::View) -> view::View
+  pub top : Bool
+}
+
+/// An example `name` making `make`.
+pub fn example(name : String, make : (view::View) -> view::View, top~ : Bool = false) -> DocExample {
+  DocExample::{ name, make, top }
+}
+
+/// One block of a page's body, in the order the page says them: a section's heading (an `##`), a paragraph, an
+/// example's frame, a code block, a table's rows.
+pub enum DocBlock {
+  Heading(String)
+  /// A heading under a section (an `###`): not in the table of contents.
+  Subheading(String)
+  Para(String)
+  Example(DocExample)
+  Code(String)
+  Table(Array[Array[String]])
+  /// Where an example needs what is not built here yet: what it waits for, and the page of the component it
+  /// waits for ("" for none), which the reader can open.
+  Pending(String, String)
+}
+
+/// A component's page: its slug, title and description (upstream's front matter) and its body.
+pub struct DocPage {
+  pub slug : String
+  pub title : String
+  pub description : String
+  pub body : Array[DocBlock]
+}
+
+/// What the showcase shows: the page (`""`: the components' overview, else a component's slug), the search, whether
+/// it is drawn dark, and which examples show their whole code.
+pub struct ShowcaseState {
+  pub route : signals::Signal[String]
+  pub query : signals::Signal[String]
+  pub dark : signals::Signal[Bool]
+  pub code_open : signals::Keyed[String]
+  /// The route shown, keyed: what a sidebar link reads, told only as it is or stops being the page shown.
+  pub shown : signals::Keyed[String]
+  /// The page's scroll, and the section its table of contents marks: the last whose heading has reached the top.
+  pub scroll : view::Scroll
+  pub active : signals::Keyed[String]
+  /// The page's headings as they are made, in order: where the table of contents takes the reader.
+  pub heads : Array[(String, view::View)]
+}
+
+/// A state showing `route` (the overview by default), dark or light.
+pub fn ShowcaseState::new(route~ : String = "", query~ : String = "", dark~ : Bool = false) -> ShowcaseState {
+  ShowcaseState::{ route: signals::signal(route), query: signals::signal(query), dark: signals::signal(dark), code_open: signals::keyed(), shown: signals::keyed(), scroll: view::Scroll::new(), active: signals::keyed(), heads: [] }
+}
+
+/// `s` in lower case (ASCII), for a search that ignores case.
+fn lower(s : String) -> String {
+  let sb = StringBuilder()
+  for i in 0..<s.length() {
+    let c = s.code_unit_at(i)
+    if c >= 65 && c <= 90 {
+      sb.write_char((c + 32).unsafe_to_char())
+    } else {
+      sb.write_char(c.unsafe_to_char())
+    }
+  }
+  sb.to_string()
+}
+
+/// Whether `e` answers the search `query` (its name, slug or tag holds it, whatever the case; empty: every one).
+pub fn matches(e : ShowcaseEntry, query : String) -> Bool {
+  let q = lower(query)
+  q == "" || lower(e.name).contains(q) || lower(e.slug).contains(q) || lower(e.tag).contains(q)
+}
+
+/// The category that lists every one.
+pub let all_category : String = "all"
+
+/// The page of `slug` (None: none written yet, its category not merged).
+pub fn page_of(slug : String) -> Option[DocPage] {
+  for c in catalog_categories() {
+    for p in category_pages(c.0) {
+      if p.slug == slug {
+        return Some(p)
+      }
+    }
+  }
+  None
+}
+
+/// The entries of `category` (every one for `all_category`) that answer `query`, in the catalogue's order.
+pub fn entries_of(category : String, query : String) -> Array[ShowcaseEntry] {
+  let out : Array[ShowcaseEntry] = []
+  for e in catalog_entries() {
+    if (category == all_category || e.category == category) && matches(e, query) {
+      out.push(e)
+    }
+  }
+  out
+}
+
+/// The entry of `slug` (None: no such component).
+pub fn entry_of(slug : String) -> Option[ShowcaseEntry] {
+  for e in catalog_entries() {
+    if e.slug == slug {
+      return Some(e)
+    }
+  }
+  None
+}

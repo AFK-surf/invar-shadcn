@@ -1,0 +1,134 @@
+// The documentation site: the overview lists every component (the planned ones not pressed), a component's page
+// shows its sections and live examples with their code, the sidebar and the previous / next buttons move between
+// pages, "View Code" opens an example's whole source, the theme switches, the keyboard reaches the header, the sidebar
+// and the page, and the craft gate holds in both themes.
+
+import "shadcn_parts"
+import "ui"
+import "view"
+
+fn sc_assert(ok : Bool, msg : String) -> Unit {
+  if !ok {
+    panic("showcase_test: " + msg)
+  }
+}
+
+fn sc_tree(state : ShowcaseState) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) { showcase_page(root, state) |> ignore }, w=1440.0, h=900.0, begun=fn() {
+    ui::set_web_lines(true)
+  })
+}
+
+fn sc_focused(t : ui::Tester) -> String {
+  match t.focused() {
+    Some(s) => s.label
+    None => "<none>"
+  }
+}
+
+test "showcase: the overview lists every component; each opens its page, a planned one a page saying so" {
+  let state = ShowcaseState::new()
+  let t = sc_tree(state)
+  sc_assert(t.query(view::Role::Heading, label="Components") is Some(_), "the overview's title")
+  t.click(view::Role::Button, label="Accordion", within=t.get(view::Role::Region, label="All Components"))
+  t.draw()
+  sc_assert(state.route.get() == "accordion" && t.query(view::Role::Button, label="Open Accordion on ui.shadcn.com") is Some(_), "the planned page")
+  state.route.set("")
+  t.draw()
+  shadcn_parts::assert_craft(t, "overview light")
+  t.click(view::Role::Button, label="Button", within=t.get(view::Role::Region, label="All Components"))
+  t.draw()
+  sc_assert(state.route.get() == "button", "the Button page")
+  t.dispose()
+}
+
+test "showcase: a component's page, its sections, examples and code" {
+  let state = ShowcaseState::new(route="button")
+  let t = sc_tree(state)
+  sc_assert(t.query(view::Role::Heading, label="Button") is Some(_), "the title")
+  for h in ["Installation", "Usage", "Size", "Outline", "API Reference"] {
+    sc_assert(t.query(view::Role::Heading, label=h) is Some(_), "the \{h} section")
+  }
+  sc_assert(t.query(view::Role::Group, label="Preview: button-demo") is Some(_), "the demo's frame")
+  let want = "import \"shadcn\"\nimport \"view\"\n\npub fn ButtonDefault(parent : view::View) -> view::View {\n  <shadcn::Button in={parent} label=\"Button\" />\n}"
+  sc_assert(example_source("button-default") == want, "the example whole, with the imports it uses: " + example_source("button-default"))
+  shadcn_parts::assert_craft(t, "button page light")
+  t.click(view::Role::Button, label="View Code", within=t.get(view::Role::Group, label="Preview: button-demo"))
+  t.draw()
+  sc_assert(state.code_open.peek("button-demo"), "the demo's code opened")
+  t.dispose()
+  let dark = sc_tree(ShowcaseState::new(route="button", dark=true))
+  shadcn_parts::assert_craft(dark, "button page dark")
+  dark.dispose()
+}
+
+test "showcase: the sidebar moves between pages and the switch turns the page dark" {
+  // (a theme change tells every part that reads the theme, hundreds of them: the fan-out guard is lifted for this
+  // test until the theme context is a broadcast one in shadcn_tokens)
+  let state = ShowcaseState::new()
+  let t = ui::Tester::tree(fn(root : view::View) { showcase_page(root, state) |> ignore }, w=1440.0, h=900.0, begun=fn() {
+    ui::set_web_lines(true)
+  }, fanout_limit=0)
+  t.click(view::Role::Button, label="Button", within=t.get(view::Role::Navigation, label="Docs"))
+  t.draw()
+  sc_assert(state.route.get() == "button", "Button")
+  t.click(view::Role::Button, label="Dark")
+  t.draw()
+  sc_assert(state.dark.get(), "dark")
+  t.dispose()
+}
+
+test "showcase: the keyboard reaches the header, the sidebar and the page" {
+  let t = sc_tree(ShowcaseState::new(route="button"))
+  let seen : Array[String] = []
+  for _ in 0..<14 {
+    t.tab()
+    seen.push(sc_focused(t))
+  }
+  sc_assert(seen.contains("Invar shadcn") && seen.contains("Components"), "the header and the sidebar: " + seen.join(" | "))
+  t.dispose()
+}
+
+test "showcase: catalogue" {
+  let mut done = 0
+  for e in catalog_entries() {
+    if e.done {
+      done = done + 1
+    }
+    sc_assert(e.reference.contains("ui.shadcn.com/docs/components/radix/"), "\{e.slug}'s reference")
+  }
+  sc_assert(catalog_entries().length() == 67 && done > 0, "67 entries, some done")
+  sc_assert(page_of("button") is Some(_) && page_of("accordion") is None, "pages")
+}
+
+test "showcase: the table of contents takes the page to a section and marks the one reached" {
+  let state = ShowcaseState::new(route="button")
+  let t = sc_tree(state)
+  t.draw()
+  sc_assert(!state.active.peek("Installation") && !state.active.peek("Spinner"), "none reached at the top")
+  t.click(view::Role::Button, label="Spinner", within=t.get(view::Role::Navigation, label="On This Page"))
+  t.frame(ms=16.0)
+  t.draw()
+  let at = state.scroll.drawn_now()
+  sc_assert(at > 900.0, "the page scrolled down to Spinner: \{at}")
+  sc_assert(state.active.peek("Spinner") && !state.active.peek("Installation"), "Spinner is the section reached")
+  let (_, hy, _, _) = t.get(view::Role::Heading, label="Spinner").rect
+  sc_assert(hy > 64.0 && hy < 64.0 + 97.0 + 8.0, "its heading near the page's top: \{hy}")
+  t.click(view::Role::Button, label="Installation", within=t.get(view::Role::Navigation, label="On This Page"))
+  t.frame(ms=16.0)
+  t.draw()
+  sc_assert(state.active.peek("Installation") && !state.active.peek("Spinner"), "back up to Installation")
+  shadcn_parts::assert_craft(t, "button page scrolled")
+  t.dispose()
+}
+
+test "showcase: Copy Page gives the page as Markdown" {
+  let state = ShowcaseState::new(route="button")
+  let t = sc_tree(state)
+  t.click(view::Role::Button, label="Copy Page")
+  t.draw()
+  let md = page_markdown("Button", "Displays a button or a component that looks like a button.", "button")
+  sc_assert(md.contains("# Button\n") && md.contains("\n## Installation\n") && md.contains("pub fn ButtonDemo(parent : view::View)") && md.contains("| Prop | Type | Default |"), "the page as Markdown:\n" + md)
+  shadcn_parts::assert_craft(t, "copied")
+  t.dispose()
+}

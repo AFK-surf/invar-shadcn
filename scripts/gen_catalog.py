@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Generate catalog.json, llms.txt and the showcase's index from catalog/components.json. Standard library only.
+
+  python3 scripts/gen_catalog.py          # rewrite the generated files
+  python3 scripts/gen_catalog.py --check  # validate the source and fail when a generated file is stale
+
+Validation (both modes): every documentation example is written as AGENTS.md section 4 says (Pion-JSX tags only,
+`in={...}` on its root alone, no statement before it but its state, no loop, no closing `()`); every slug is unique, every category is one of the library's, a status is "done" or
+"planned", and a "done" entry names a package whose sources export its PascalCase tag (`pub fn <Tag>(`) and whose
+tests render it (`<Tag`): a component is never marked done on paper only.
+
+What it writes, and nothing else (README.md's table of packages and tags is gen_facade.py's):
+  catalog.json                                  the whole catalogue with its counts
+  llms.txt                                      what an agent needs to use the library, a line a component
+  packages/shadcn_showcase/src/catalog_gen.pion the showcase's index, its dispatch to the categories' pages
+                                                (`pages_<category>()` of each `docs_<category>.pion` there), and
+                                                each example's source: the body of the function between
+                                                `// @example <name>` and `// @end` in
+                                                packages/shadcn_examples/src/<category>.pion, as written
+"""
+import json
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SOURCE = os.path.join(ROOT, "catalog", "components.json")
+CATALOG = os.path.join(ROOT, "catalog.json")
+LLMS = os.path.join(ROOT, "llms.txt")
+SHOWCASE_SRC = os.path.join(ROOT, "packages", "shadcn_showcase", "src")
+SHOWCASE = os.path.join(SHOWCASE_SRC, "catalog_gen.pion")
+# The documentation's examples, written once: a file a category (packages/shadcn_examples/src/<category>.pion).
+EXAMPLES_SRC = os.path.join(ROOT, "packages", "shadcn_examples", "src")
+# The categories, in the showcase's navigation order (each a package `shadcn_<category>`).
+CATEGORIES = ["actions", "forms", "surfaces", "overlays", "navigation", "data"]
+TITLES = {
+    "actions": "Actions",
+    "forms": "Forms",
+    "surfaces": "Surfaces",
+    "overlays": "Overlays",
+    "navigation": "Navigation",
+    "data": "Data",
+}
+
+
+def package_sources(pkg):
+    src = os.path.join(ROOT, "packages", pkg, "src")
+    out = {}
+    if not os.path.isdir(src):
+        return out
+    for name in sorted(os.listdir(src)):
+        if name.endswith(".pion"):
+            with open(os.path.join(src, name), encoding="utf-8") as f:
+                out[name] = f.read()
+    return out
+
+
+def validate(items):
+    errors = []
+    seen = set()
+    cache = {}
+    for e in items:
+        slug = e.get("slug", "")
+        if not slug or slug in seen:
+            errors.append(f"missing or duplicate slug: {slug!r}")
+        seen.add(slug)
+        for key in ("name", "category", "reference", "status", "description"):
+            if not e.get(key):
+                errors.append(f"{slug}: missing {key}")
+        if e.get("category") not in CATEGORIES:
+            errors.append(f"{slug}: category {e.get('category')!r} is not one of {CATEGORIES}")
+        status = e.get("status")
+        if status not in ("done", "planned"):
+            errors.append(f"{slug}: status must be done or planned, not {status!r}")
+        if status == "done":
+            pkg, tag = e.get("package"), e.get("tag")
+            if not pkg or not tag:
+                errors.append(f"{slug}: a done component names its package and tag")
+                continue
+            files = cache.setdefault(pkg, package_sources(pkg))
+            if not files:
+                errors.append(f"{slug}: package {pkg} has no sources")
+                continue
+            exported = any(
+                not n.endswith("_test.pion") and re.search(r"^pub fn " + re.escape(tag) + r"(\[[^\]]*\])?\(", s, re.M)
+                for n, s in files.items()
+            )
+            tested = any(n.endswith("_test.pion") and re.search(r"<" + re.escape(tag) + r"\b", s) for n, s in files.items())
+            if not exported:
+                errors.append(f"{slug}: {pkg} does not export pub fn {tag}(")
+            if not tested:
+                errors.append(f"{slug}: no test in {pkg} renders <{tag}>")
+    return errors
+
+
+def render_catalog(items):
+    cats = {c: {"done": 0, "planned": 0} for c in CATEGORIES}
+    for e in items:
+        cats[e["category"]][e["status"]] += 1
+    done = sum(1 for e in items if e["status"] == "done")
+    doc = {
+        "name": "invar-shadcn",
+        "total": len(items),
+        "done": done,
+        "planned": len(items) - done,
+        "categories": cats,
+        "components": items,
+    }
+    return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+
+
+def render_llms(items):
+    done = [e for e in items if e["status"] == "done"]
+    planned = [e for e in items if e["status"] == "planned"]
+    out = [
+        "# Invar shadcn",
+        "",
+        "> shadcn/ui's components for Invar, in pure Pion: shadcn's names, parts, variants and sizes, the look",
+        "> ui.shadcn.com shows by default (the Nova style, the neutral theme), the behaviour of Invar's `headless`.",
+        f"> {len(done)} of {len(items)} components are implemented; the rest are listed as planned.",
+        "",
+        "## Using it",
+        "",
+        "- Import `shadcn` alone: it carries every tag (Pion-JSX, enum props as leading dots: `variant={.Outline}`).",
+        "  Each category is also a package of its own (`shadcn_actions`, `shadcn_forms`, `shadcn_surfaces`,",
+        "  `shadcn_overlays`, `shadcn_navigation`, `shadcn_data`) with a `*_node(parent, ...)` builder for each tag.",
+        "- Call `ui::set_web_lines(true)` once as the app starts: shadcn's line heights are CSS's.",
+        "- Theme a subtree with `<shadcn::ShadcnProvider in={root} mode={.Dark} ground>`: every tag reads the nearest",
+        "  provider (light by default; `mode_by` to follow a signal, `reduced_motion_by` for reduced motion).",
+        "- Words: `text=` (or `text_by=` to follow a signal); presses: `on_press=`; state the caller holds goes in by",
+        "  `x_by=` getters and out by `on_x_change=` callbacks, as each component's doc comment says.",
+        "- Icons by their Lucide name: `<shadcn::Icon name=\"chevron-down\" />`.",
+        "- See them all live: the showcase (`$PIONC run packages/shadcn_showcase_app`, or its page",
+        "  `shadcn_showcase::showcase_page` to embed); each component's reference is its page on ui.shadcn.com.",
+        "",
+        "## Implemented",
+        "",
+    ]
+    for e in done:
+        parts = f" Parts: {', '.join('`<' + p + '>`' for p in e['parts'])}." if e.get("parts") else ""
+        out.append(f"- `<{e['tag']}>` ({e['package']}): {e['name']}.{parts} Reference: {e['reference']}")
+    out += ["", "## Planned", ""]
+    for cat in CATEGORIES:
+        rows = [e for e in planned if e["category"] == cat]
+        if not rows:
+            continue
+        out.append(f"### {TITLES[cat]}")
+        out.append("")
+        for e in rows:
+            note = f" ({e['note']})" if e.get("note") else ""
+            out.append(f"- {e['name']} (`{e['slug']}`){note}: {e['reference']}")
+        out.append("")
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def pion_str(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+
+
+def docs_present():
+    out = []
+    for c in CATEGORIES:
+        if os.path.exists(os.path.join(SHOWCASE_SRC, f"docs_{c}.pion")):
+            out.append(c)
+    return out
+
+
+# What an example's source may not hold: it is Pion-JSX tag for tag as upstream writes it (AGENTS.md section 4), not
+# a view built by hand.
+BUILDER_CALL = re.compile(
+    r"\.(box|row|col|gap|words|words_runs|ground|width|height|min_width|max_width|min_height|max_height|padding|"
+    r"margin|center|says|fill|grow|shrink|basis|lines_up|fills_across|radius|edge|ink|over|clips|each|pick|show|"
+    r"reacts|scroll_box|wraps|order|alpha|group_alpha)\("
+)
+
+
+# How an example's function begins (a tag of its own: its parent in, its view out): one place to change as the
+# language's rules for tags change.
+EXAMPLE_HEAD = re.compile(r"^pub fn [A-Z][A-Za-z0-9]*\(parent : view::View\) -> view::View \{$")
+
+# The statements an example may make before its root tag: its state, as upstream's `useState` / `useEffect` come
+# before its `return` (a signal, a value derived from one, a timer on the tree's clock). Nothing else: a view is a tag.
+STATE_STATEMENT = re.compile(
+    r"^(let [a-z_][a-z0-9_]* = signals::(signal|computed)\(|ui::(after|after_active)\(parent, )"
+)
+
+
+def example_problems(name, block):
+    """Why the example `name` (its function's lines) is not as AGENTS.md section 4 says an example is written."""
+    out = []
+    # (what the words of its strings say is no part of how it is written)
+    text = re.sub(r'"(\\.|[^"\\])*"', '""', "\n".join(block))
+    if not EXAMPLE_HEAD.match(block[0] if block else ""):
+        out.append(f"{name}: not `pub fn <PascalCase>(parent : view::View) -> view::View {{`")
+    for m in BUILDER_CALL.finditer(text):
+        out.append(f"{name}: a view built by hand (`{m.group(0)}`): write it as tags")
+    if text.count("in={") != 1:
+        out.append(f"{name}: `in={{...}}` {text.count('in={')} times: only the root tag takes it")
+    if re.search(r"(^|\s)(for|while)\s", text):
+        out.append(f"{name}: a loop: write each tag out, as upstream does")
+    # its body at the function's own depth: state statements, then the root tag (its opening line, its closing one)
+    tops = [l[2:] for l in text.split("\n")[1:-1] if l.startswith("  ") and not l.startswith("   ") and l.strip()]
+    root = next((i for i, t in enumerate(tops) if t.startswith("<")), None)
+    if root is None or any(not t.startswith("</") for t in tops[root + 1 :]):
+        out.append(f"{name}: its body does not end with its root tag")
+    for t in tops[: root if root is not None else len(tops)]:
+        if not STATE_STATEMENT.match(t):
+            out.append(f"{name}: `{t.strip()[:40]}` before the root tag: only state (a signal, a timer) comes before it")
+    if any(l.strip() == "()" for l in block):
+        out.append(f"{name}: a closing `()`: the function ends with its tag")
+    return out
+
+
+def example_sources():
+    """Each example's source as the Code part shows it: the imports its function uses, then the whole function, the
+    lines between its `// @example <name>` and `// @end`. Problems with how an example is written, too."""
+    out = []
+    problems = []
+    for c in CATEGORIES:
+        path = os.path.join(EXAMPLES_SRC, f"{c}.pion")
+        if not os.path.exists(path):
+            continue
+        lines = open(path, encoding="utf-8").read().split("\n")
+        imports = [l for l in lines if re.match(r'^import "[a-z_]+"$', l)]
+        i = 0
+        while i < len(lines):
+            m = re.match(r"^// @example ([a-z0-9-]+)$", lines[i])
+            if not m:
+                i += 1
+                continue
+            name = m.group(1)
+            j = i + 1
+            while j < len(lines) and lines[j] != "// @end":
+                j += 1
+            block = lines[i + 1 : j]
+            while block and not block[-1].strip():
+                block = block[:-1]
+            problems += example_problems(name, block)
+            body = "\n".join(block)
+            used = [l for l in imports if (l.split('"')[1] + "::") in body]
+            out.append((name, "\n".join(used) + "\n\n" + body))
+            i = j + 1
+    return out, problems
+
+
+def render_showcase(items):
+    present = docs_present()
+    out = [
+        "// Generated by scripts/gen_catalog.py from catalog/components.json, the docs_<category>.pion files here and",
+        "// packages/shadcn_examples: edit those and run the script.",
+        "",
+        "/// The categories, in the showcase's navigation order: (key, title).",
+        "pub fn catalog_categories() -> Array[(String, String)] {",
+        "  [" + ", ".join(f"({pion_str(c)}, {pion_str(TITLES[c])})" for c in CATEGORIES) + "]",
+        "}",
+        "",
+        "/// Every component of the catalogue, in its order.",
+        "pub fn catalog_entries() -> Array[ShowcaseEntry] {",
+        "  [",
+    ]
+    for e in items:
+        args = ", ".join(pion_str(e.get(k) or "") for k in ("slug", "name", "category", "package", "tag", "reference", "description"))
+        out.append(f"    entry({args}, {'true' if e['status'] == 'done' else 'false'}),")
+    out += [
+        "  ]",
+        "}",
+        "",
+        "/// The pages of `category`'s components (none where the category has no docs file yet).",
+        "pub fn category_pages(category : String) -> Array[DocPage] {",
+        "  match category {",
+    ]
+    for c in present:
+        out.append(f"    {pion_str(c)} => pages_{c}()")
+    out += ["    _ => []", "  }", "}", ""]
+    out += [
+        "/// The source of example `name` as the Code part shows it (\"\" for none).",
+        "pub fn example_source(name : String) -> String {",
+        "  match name {",
+    ]
+    for name, src in example_sources()[0]:
+        out.append(f"    {pion_str(name)} => {pion_str(src)}")
+    out += ["    _ => \"\"", "  }", "}", ""]
+    return "\n".join(out)
+
+
+def main():
+    with open(SOURCE, encoding="utf-8") as f:
+        items = json.load(f)["components"]
+    errors = validate(items) + example_sources()[1]
+    if errors:
+        for e in errors:
+            print(f"catalog: {e}", file=sys.stderr)
+        return 1
+    outputs = {CATALOG: render_catalog(items), LLMS: render_llms(items), SHOWCASE: render_showcase(items)}
+    if "--check" in sys.argv[1:]:
+        stale = []
+        for path, text in outputs.items():
+            cur = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
+            if cur != text:
+                stale.append(os.path.relpath(path, ROOT))
+        if stale:
+            print("catalog: stale " + ", ".join(stale) + ": run python3 scripts/gen_catalog.py", file=sys.stderr)
+            return 1
+        done = sum(1 for e in items if e["status"] == "done")
+        print(f"catalog ok: {done} done, {len(items) - done} planned, {len(items)} total")
+        return 0
+    os.makedirs(SHOWCASE_SRC, exist_ok=True)
+    for path, text in outputs.items():
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        print(f"wrote {os.path.relpath(path, ROOT)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

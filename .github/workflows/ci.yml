@@ -100,6 +100,7 @@ jobs:
           python3 scripts/gen_tokens.py --check
           python3 packages/lucide/scripts/gen_lucide.py --check
           python3 scripts/gen_facade.py --check
+          python3 scripts/gen_catalog.py --check
           python3 scripts/check_hygiene.py
           # Read-only checks side by side; capture output first so a failing exit is never masked.
           (
@@ -114,16 +115,21 @@ jobs:
             printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
           ) &
           P_CHK=$!
-          # The offscreen evidence package lives outside the workspace (it links the native host): check it here (its tests
-          # run on macOS, where the host links).
+          # The packages that link the native host live outside the workspace (the offscreen evidence, the showcase app):
+          # check them here (the evidence's tests run on macOS, where the host links).
           (
             set -euo pipefail
-            for P in packages/shadcn_shots; do
+            for P in packages/shadcn_shots packages/shadcn_showcase_app; do
               OUT="$("$PIONC" check --json "$P")"
               printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
               OUT="$("$PIONC" fmt --check --json "$P")"
               printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
             done
+            # the showcase in a browser: wasm32 only
+            OUT="$("$PIONC" check --target wasm32 --json packages/shadcn_showcase_web)"
+            printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
+            OUT="$("$PIONC" fmt --check --json packages/shadcn_showcase_web)"
+            printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
           ) &
           P_SHOTS=$!
           # The tests run beside the checks (they share nothing but the content-addressed cache): the checks no
@@ -241,6 +247,7 @@ jobs:
           python3 scripts/gen_tokens.py --check
           python3 packages/lucide/scripts/gen_lucide.py --check
           python3 scripts/gen_facade.py --check
+          python3 scripts/gen_catalog.py --check
           python3 scripts/check_hygiene.py
           # Read-only checks side by side; capture output first so a failing exit is never masked.
           (
@@ -255,14 +262,16 @@ jobs:
             printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
           ) &
           P_CHK=$!
-          # The offscreen evidence package lives outside the workspace (it links the native host): check and test it here.
+          # The packages that link the native host live outside the workspace (the offscreen evidence, the showcase app):
+          # check them here, and test the evidence.
           (
             set -euo pipefail
-            for P in packages/shadcn_shots; do
+            for P in packages/shadcn_shots packages/shadcn_showcase_app; do
               OUT="$("$PIONC" check --json "$P")"
               printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
               OUT="$("$PIONC" fmt --check --json "$P")"
               printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
+              [ "$P" = packages/shadcn_shots ] || continue
               OUT="$("$PIONC" test --json "$P")"
               printf '%s' "$OUT" | grep -q '"failed":0' && printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT" | tail -c 2000; exit 1; }
             done
