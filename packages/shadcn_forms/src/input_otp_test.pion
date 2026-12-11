@@ -40,6 +40,16 @@ fn slots(t : ui::Tester, y : Double) -> Array[view::Drawn] {
       out.push(d)
     }
   }
+  // (left to right: the active slot's look is drawn last)
+  for i in 1..<out.length() {
+    let mut j = i
+    while j > 0 && out[j - 1].x > out[j].x {
+      let k = out[j - 1]
+      out[j - 1] = out[j]
+      out[j] = k
+      j = j - 1
+    }
+  }
   out
 }
 
@@ -231,5 +241,69 @@ test "input_otp_controlled_completes_only_when_the_callers_value_is_whole" {
   t.type_text("4")
   t.frame()
   debug_assert(held.get() == "1234" && done == ["1234"], "taken: complete once: \{held.get()} \{done.length()}")
+  t.dispose()
+}
+
+// `data-[active=true]:z-10`: the active slot's edge and ring are drawn over the slots after it (its group draws the
+// slots' looks in a layer made after them all).
+test "the_active_slots_ring_is_drawn_over_the_slots_after_it" {
+  let value = signals::signal("")
+  let done : signals::Ref[String] = signals::ref_new("")
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { codes(root, false, value, done, off) }, w=480.0, h=300.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  t.tab()
+  t.frame()
+  let drawn = t.drawn()
+  let mut look = -1
+  let mut after = -1
+  let mut first_x = 0.0
+  let mut first_y = 0.0
+  for i, d in drawn {
+    if look < 0 && d.h == 32.0 && d.edge.1 == p.ring && shadcn_parts::ring_on(t, d) is Some(_) {
+      look = i
+      first_x = d.x
+      first_y = d.y
+    }
+  }
+  // The second slot's own edge line (`border-r` of the slots after the first, 1 wide, 32 high) and its box.
+  for i, d in drawn {
+    if d.h == 32.0 && d.w == 1.0 && d.y == first_y && d.x > first_x + 33.0 && d.x < first_x + 66.0 {
+      after = i
+    }
+  }
+  debug_assert(look >= 0 && after >= 0 && look > after, "the active slot's look drawn after the next slot's edge: \{look} \{after}")
+  t.dispose()
+}
+
+// The active slot's look is drawn last, over an invalid slot after it too (`data-[active=true]:z-10`): its ring on top.
+test "the_active_slots_ring_is_over_an_invalid_slot_after_it" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <InputOTP max_length={3} label="Pin">
+          <InputOTPGroup>
+            <InputOTPSlot index={0} />
+            <InputOTPSlot index={1} invalid />
+            <InputOTPSlot index={2} />
+          </InputOTPGroup>
+        </InputOTP>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=200.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  t.tab()
+  t.frame()
+  let mut active = -1
+  let mut bad = -1
+  for i, d in t.drawn() {
+    if d.h == 32.0 && d.edge.1 == p.ring && shadcn_parts::ring_on(t, d) is Some(_) {
+      active = i
+    }
+    if d.h == 32.0 && d.edge.1 == p.destructive && d.w <= 34.0 {
+      bad = i
+    }
+  }
+  debug_assert(active >= 0 && bad >= 0 && active > bad, "the active slot's look drawn after the invalid one's: \{active} \{bad}")
   t.dispose()
 }

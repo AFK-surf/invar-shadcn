@@ -33,14 +33,10 @@ pub enum InputGroupButtonSize {
   IconSm
 }
 
-/// What an input group's parts read of the group they are in: where each kind of addon goes, how many there are of
-/// each, and its control's states.
+/// What an input group's parts read of the group they are in: how many addons there are of each kind, and its
+/// controls' states.
 pub struct InputGroupInfo {
   real : Bool
-  block_start : view::View
-  inline_start : view::View
-  inline_end : view::View
-  block_end : view::View
   addons : Array[shadcn_parts::Registry[Unit]]
   controls : shadcn_parts::Registry[GroupControl]
 }
@@ -58,10 +54,6 @@ struct GroupControl {
 fn no_input_group(parent : view::View) -> InputGroupInfo {
   InputGroupInfo::{
     real: false,
-    block_start: parent,
-    inline_start: parent,
-    inline_end: parent,
-    block_end: parent,
     addons: [shadcn_parts::Registry::new(), shadcn_parts::Registry::new(), shadcn_parts::Registry::new(), shadcn_parts::Registry::new()],
     controls: shadcn_parts::Registry::new(),
   }
@@ -131,22 +123,14 @@ pub fn input_group_node(parent : view::View, content : (view::View) -> Unit, loc
     let under = g.box(fn(u : view::View) -> Unit {
       u.over(true, edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).points(false)
     })
-    let slot = fn(at : view::View, across : Bool) -> view::View {
-      at.box(fn(b : view::View) -> Unit {
-        b.shrink(0.0).fills_across(true)
-        if across {
-          b.row(true).lines_up(Some(view::Along::Middle))
-        }
-      })
-    }
-    // Its rows: what goes across its top, the control between what goes at its start and end, what goes across its foot.
+    // What it holds, laid out as one flex box (`flex items-center`): a row, a column where it has a block addon
+    // (`has-[>[data-align=block-*]]:flex-col`); each part made where it is said, an addon put first or last by its
+    // order (`order-first` / `order-last`). 32 high, the box is the group's inside: what it holds is centred on it and
+    // may stand out of it (an inline addon's `py-1.5` round a 24 point button is 36), as `items-center` lays it.
     let base = no_input_group(g)
-    let bs = slot(g, false)
-    // 32 high, the row is the group's inside: what it holds is centred on it and may stand out of it (an inline
-    // addon's `py-1.5` round a 24 point button is 36), as `items-center` lays it.
     let row = g.box(fn(r : view::View) -> Unit {
       r
-      .row(true)
+      .row(fn() -> Bool { !(base.has(BlockStart) || base.has(BlockEnd)) })
       .lines_up(Some(view::Along::Middle))
       .fills_across(true)
       .grow(1.0)
@@ -154,18 +138,7 @@ pub fn input_group_node(parent : view::View, content : (view::View) -> Unit, loc
         if base.tall() { None } else { Some(s().height - 2.0 * border()) }
       })
     })
-    let is_ = row.box(fn(b : view::View) -> Unit {
-      b.shrink(0.0).row(true).lines_up(Some(view::Along::Middle))
-    })
-    let mid = row.box(fn(b : view::View) -> Unit {
-      // (as wide as its control's own width where nothing gives the group one; all the room left otherwise)
-      b.grow(1.0).shrink(1.0).min_width(Some(0.0)).row(true).lines_up(Some(view::Along::Middle))
-    })
-    let ie = row.box(fn(b : view::View) -> Unit {
-      b.shrink(0.0).row(true).lines_up(Some(view::Along::Middle))
-    })
-    let be = slot(g, false)
-    let info = { ..base, real: true, block_start: bs, inline_start: is_, inline_end: ie, block_end: be }
+    let info = { ..base, real: true }
     input_group_ctx.provide_is(g, Some(info))
     let focused = fn() -> Bool { any_of(info, fn(c : GroupControl) -> Bool { (c.focused)() }) }
     let invalid = fn() -> Bool { any_of(info, fn(c : GroupControl) -> Bool { (c.invalid)() }) }
@@ -241,7 +214,7 @@ pub fn input_group_node(parent : view::View, content : (view::View) -> Unit, loc
         ring(g)
       }
     }
-    content(mid)
+    content(row)
   })
 }
 
@@ -252,15 +225,10 @@ pub fn input_group_addon_node(parent : view::View, content : (view::View) -> Uni
     Some(i) => i
     None => no_input_group(parent)
   }
-  let host = match align {
-    InlineStart => info.inline_start
-    InlineEnd => info.inline_end
-    BlockStart => info.block_start
-    BlockEnd => info.block_end
-  }
-  // Made where its align puts it, but let go with where it was said (shown and hidden with what holds it there).
-  host.box(loc=loc, fn(a : view::View) -> Unit {
-    a.lives_with(parent)
+  // Made where it is said, put first or last in the group's box by its order (`order-first` / `order-last`).
+  parent.box(loc=loc, fn(a : view::View) -> Unit {
+    let first = align == InlineStart || align == BlockStart
+    a.order(if first { -1 } else { 1 })
     info.addons[align_index(align)].add(a, ())
     let s = fn() -> shadcn_tokens::InputGroupScale { shadcn_tokens::scale(a).forms.input_group }
     // (`text-muted-foreground`: what it holds takes it, `currentColor`; the buttons it holds, `has-[>button]`)
