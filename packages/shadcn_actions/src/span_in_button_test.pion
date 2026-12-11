@@ -143,3 +143,36 @@ test "a_button_given_no_label_is_named_by_the_words_it_holds_as_they_change" {
   shadcn_parts::assert_craft(t, "named by its words")
   t.dispose()
 }
+
+/// The words `w` as drawn in runs, and whether they are underlined.
+fn run_words(t : ui::Tester, w : String) -> Option[Bool] {
+  for d in t.drawn() {
+    if d.runs.length() > 0 && d.runs[0].text == w {
+      return Some(d.runs[0].underline)
+    }
+  }
+  None
+}
+
+test "words_among_a_link_buttons_children_are_underlined_while_it_is_hovered" {
+  // `<Button variant="link">View project<ArrowUpRightIcon data-icon="inline-end" /></Button>`: `hover:underline` is
+  // the button's, its words' decoration as its colour and type are (a Span takes it), not its label's alone.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Button label="View project" variant={.Link}>
+        <shadcn_parts::Span text="View project" />
+        <lucide::ArrowUpRight ref_view={shadcn_parts::inline_end} />
+      </Button>
+    </ui::Col>
+  })
+  let d = shadcn_parts::need(t, "View project", role=view::Role::Button)
+  debug_assert(run_words(t, "View project") == Some(false), "drawn, not underlined at rest\n\{shadcn_parts::dump(t)}")
+  t.move_to(d.x + d.w * 0.5, d.y + d.h * 0.5)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(run_words(t, "View project") == Some(true), "underlined while hovered")
+  t.move_to(d.x + d.w + 40.0, d.y + d.h + 40.0)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(run_words(t, "View project") == Some(false), "and no more once the pointer leaves")
+  shadcn_parts::assert_craft(t, "link with a span")
+  t.dispose()
+}

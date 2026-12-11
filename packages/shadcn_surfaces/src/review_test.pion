@@ -294,3 +294,26 @@ test "badge_ghost_hover_ground" {
     t.dispose()
   }
 }
+
+test "words_among_a_link_badges_children_are_underlined_while_it_is_hovered" {
+  // `<Badge variant="link" asChild><a>Open Link<ArrowUpRightIcon data-icon="inline-end" /></a></Badge>`: the badge's
+  // `hover:underline` reaches the words among its children (a Span), as its colour and type do.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Row pad={24.0}>
+        <Badge text="Open Link" variant={.Link} on_press=>{ () }>
+          <shadcn_parts::Span text="Open Link" />
+          <lucide::ArrowUpRight ref_view={shadcn_parts::inline_end} />
+        </Badge>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0)
+  let under = fn() -> Bool { word(t, "Open Link").runs.length() == 1 && word(t, "Open Link").runs[0].underline }
+  debug_assert(!under(), "no underline at rest")
+  let d = shadcn_parts::need(t, "Open Link")
+  t.move_to(d.x + d.w * 0.5, d.y + d.h * 0.5)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(under(), "hovered, its words underlined\n\{shadcn_parts::dump(t)}")
+  shadcn_parts::assert_craft(t, "link badge with a span")
+  t.dispose()
+}
