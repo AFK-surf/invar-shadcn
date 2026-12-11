@@ -96,9 +96,14 @@ pub fn parity_main(dir : String) -> Int {
       let cell_tokens = if c.id.starts_with("docs-") { shadcn_examples::docs_tokens(dark) } else { tokens }
       let w = c.w
       let h = c.h
-      let place = match c.place {
-        Some(p) => Some(p)
-        None => if c.centred { None } else { shadcn_twins::ref_place(c.slug, theme, c.id) }
+      // (a case placed by the reference's metrics and finding none is not drawn: a picture of it would be off)
+      let place = match shadcn_twins::place_of(c, theme) {
+        Ok(p) => p
+        Err(e) => {
+          film::say("shadcn_shots parity: \{path} failed: \{e}")
+          failed = failed + 1
+          continue
+        }
       }
       let tree = fn(root : view::View) -> Unit {
         ui::set_web_lines(web)
