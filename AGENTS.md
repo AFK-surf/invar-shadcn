@@ -89,9 +89,8 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   (`as_child_look_test.pion`). Anything else under a trigger said `as_child` that can be pressed or take the focus (an
   Input, a Checkbox, a bare `headless` control) is a fault, found in the tree: no list of controls is kept. The faults
   are told by `assert_craft`; a slot's `on_press` cannot call off an outer one's (no `preventDefault`). Never give a
-  component its own press-to-open wiring outside the slot. Known gap meanwhile (`docs/invar-gaps.md`): a trigger said
-  `as_child` is still a box round its leaf, an item of what holds it; a leaf that must fill its row (`full`) goes in no
-  such trigger, or the trigger's place in the row is made to fill it.
+  component its own press-to-open wiring outside the slot. A trigger said `as_child` wraps its leaf in `View::contents`,
+  so it introduces no layout box of its own.
   What a trigger or close tag makes of how it is written (the shorthand Button, nothing for an empty `as_child`, its
   own control named by `label` or by its words) is decided by `shadcn_parts::tag_made` alone, every tag going through it.
   `ContextMenuTrigger` is no trigger of this kind unless said `as_child`, as Radix's is an area

@@ -1,0 +1,68 @@
+// DirectionProvider tests: default Ltr, Rtl, nested Ltr inside Rtl, and float_layer inheritance.
+
+import "signals"
+import "ui"
+import "view"
+
+test "direction_provider_default_rtl_nested_and_float_layer" {
+  let seen_default : signals::Ref[Direction] = signals::ref_new(Direction::Rtl)
+  let seen_rtl : signals::Ref[Direction] = signals::ref_new(Direction::Ltr)
+  let seen_nested_ltr : signals::Ref[Direction] = signals::ref_new(Direction::Rtl)
+  let seen_float_rtl : signals::Ref[Direction] = signals::ref_new(Direction::Ltr)
+  let seen_float_ltr : signals::Ref[Direction] = signals::ref_new(Direction::Rtl)
+
+  // JSX tag smoke check.
+  let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <DirectionProvider in={root} dir={.Rtl}>
+      <Span text="rtl" />
+    </DirectionProvider>
+    ()
+  }, w=400.0, h=200.0)
+  t1.dispose()
+
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    seen_default.v = use_direction(root)
+    DirectionProvider(root, dir=Direction::Rtl, children=fn(r : view::View) -> Unit {
+      seen_rtl.v = use_direction(r)
+      float_layer(r, fn(layer : view::View) -> Unit {
+        seen_float_rtl.v = use_direction(layer)
+      })
+      DirectionProvider(r, dir=Direction::Ltr, children=fn(l : view::View) -> Unit {
+        seen_nested_ltr.v = use_direction(l)
+        float_layer(l, fn(layer : view::View) -> Unit {
+          seen_float_ltr.v = use_direction(layer)
+        })
+      })
+      ()
+    })
+    ()
+  }, w=400.0, h=200.0)
+  debug_assert(seen_default.v == Direction::Ltr, "default direction outside provider is Ltr")
+  debug_assert(seen_rtl.v == Direction::Rtl, "DirectionProvider dir=.Rtl provides Rtl")
+  debug_assert(seen_nested_ltr.v == Direction::Ltr, "nested DirectionProvider dir=.Ltr overrides back to Ltr")
+  debug_assert(seen_float_rtl.v == Direction::Rtl, "float_layer inherits Rtl from owner")
+  debug_assert(seen_float_ltr.v == Direction::Ltr, "float_layer inherits nested Ltr from owner")
+  t2.dispose()
+}
+
+test "direction_provider_alias_precedence_and_sibling_isolation" {
+  let seen_alias : signals::Ref[Direction] = signals::ref_new(Direction::Ltr)
+  let seen_precedence : signals::Ref[Direction] = signals::ref_new(Direction::Ltr)
+  let seen_sibling : signals::Ref[Direction] = signals::ref_new(Direction::Rtl)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    DirectionProvider(root, direction=Direction::Rtl, children=fn(v : view::View) -> Unit {
+      seen_alias.v = use_direction(v)
+    })
+    DirectionProvider(root, dir=Direction::Ltr, direction=Direction::Rtl, children=fn(v : view::View) -> Unit {
+      seen_precedence.v = use_direction(v)
+    })
+    root.box(fn(sib : view::View) -> Unit {
+      seen_sibling.v = use_direction(sib)
+    })
+    ()
+  }, w=400.0, h=200.0)
+  debug_assert(seen_alias.v == Direction::Rtl, "direction alias sets Rtl")
+  debug_assert(seen_precedence.v == Direction::Rtl, "direction takes precedence over dir")
+  debug_assert(seen_sibling.v == Direction::Ltr, "sibling outside DirectionProvider keeps Ltr")
+  t.dispose()
+}

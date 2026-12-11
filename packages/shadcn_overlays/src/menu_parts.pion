@@ -130,7 +130,7 @@ fn menu_panel(
     }
     match sub {
       Some(s) => {
-        s.menu(panel, look, label?=Some(label))
+        s.menu(panel, look, label?=Some(label), rtl=shadcn_parts::is_rtl(panel))
         ()
       }
       None => {
@@ -480,7 +480,7 @@ pub fn menu_sub_node(
         on_open_change(o)
       }
     }
-    sub_ctx.provide_is(root, Some(SubCtx::{ sub: headless::Submenu::new(open, set_open), open, trigger: signals::ref_new(None) }))
+    sub_ctx.provide_is(root, Some(SubCtx::{ sub: headless::Submenu::new(open, set_open, rtl=shadcn_parts::is_rtl(root)), open, trigger: signals::ref_new(None) }))
     content(root)
   })
 }
@@ -505,6 +505,7 @@ pub fn menu_sub_trigger_node(parent : view::View, text : () -> String, content? 
       })
     },
     disabled=disabled,
+    rtl=shadcn_parts::is_rtl(parent),
     loc=loc,
   )
   sc_.trigger.v = Some(node)
@@ -525,13 +526,16 @@ pub fn menu_sub_content_node(parent : view::View, content : (view::View) -> Unit
         let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
         let sc = fn() -> shadcn_tokens::MenuScale { t().scale.overlays.menu }
         let now = signals::untracked(sc)
+        let rtl = shadcn_parts::is_rtl(place)
+        let sub_side = if rtl { view::Side::Left } else { view::Side::Right }
+        let slide_side = if rtl { Left } else { Right }
         // (a press on it is no press outside the menu it opened from)
         mc.kept.add(place, place)
         // (what it goes beside: its trigger, at each open it takes)
         shadcn_parts::each_open(place, fn() -> Unit {
           match s.trigger.v {
             Some(tr) => {
-              place.beside(tr.id(), side=view::Side::Right, along=view::Along::Start, offset=0.0, along_offset=now.sub_align_offset, padding=now.collision_pad)
+              place.beside(tr.id(), side=sub_side, along=view::Along::Start, offset=0.0, along_offset=now.sub_align_offset, padding=now.collision_pad)
               ()
             }
             None => ()
@@ -553,7 +557,20 @@ pub fn menu_sub_content_node(parent : view::View, content : (view::View) -> Unit
           fn() -> Option[Double] { None },
           fn() -> shadcn_tokens::Shadow { sc().sub_shadow[0] },
           shown,
-          fn() -> (Double, Double) { if entering() { slide_from(Right, sc().motion.slide, shown()) } else { (0.0, 0.0) } },
+          fn() -> (Double, Double) {
+            if entering() {
+              let actual_side = match place.tree.went_over(place.id()) {
+                Some(view::Side::Left) => Left
+                Some(view::Side::Right) => Right
+                Some(view::Side::Top) => Top
+                Some(view::Side::Bottom) => Bottom
+                None => slide_side
+              }
+              slide_from(actual_side, sc().motion.slide, shown())
+            } else {
+              (0.0, 0.0)
+            }
+          },
           // (opened by the keys, `headless::Submenu` gives its first item the keys as it is made; one taken back on
           // its way out gets none: docs/invar-gaps.md)
           sub=s.sub,

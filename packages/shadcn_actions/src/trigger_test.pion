@@ -105,12 +105,10 @@ test "a_button_in_an_open_trigger_draws_aria_expanded" {
   t.dispose()
 }
 
-// Known gap, pinned as it is (docs/invar-gaps.md: no `display: contents` on a view): a trigger said `as_child` makes a
-// box of its own round its leaf where Radix's Slot makes no element, so the box is an item of what holds it. Once the
-// framework gives a box that lays out as what it holds, the box is that and these two turn: no gap of its own, and a
-// leaf as wide as what holds the trigger.
+// A trigger said `as_child` wraps its leaf in `View::contents`, so it lays out as what it holds (Radix's Slot):
+// an empty one takes no gap of its own, and a `full` leaf fills the trigger's holder.
 
-test "known_gap_an_empty_as_child_trigger_takes_a_gap_of_its_own" {
+test "an_empty_as_child_trigger_takes_no_gap_of_its_own" {
   let h = signals::signal(false)
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     <ui::Col in={root} gap={8.0} width={300.0}>
@@ -121,12 +119,11 @@ test "known_gap_an_empty_as_child_trigger_takes_a_gap_of_its_own" {
   })
   let above = shadcn_parts::need(t, "Above")
   let below = shadcn_parts::need(t, "Below")
-  // (as Radix's would be: 8, the one gap between the two)
-  debug_assert(below.y - (above.y + above.h) == 16.0, "two gaps, the empty trigger's box between: \{below.y - above.y - above.h}")
+  debug_assert(below.y - (above.y + above.h) == 8.0, "one gap between Above and Below: \{below.y - above.y - above.h}")
   t.dispose()
 }
 
-test "known_gap_a_full_button_in_an_as_child_trigger_in_a_row_is_as_wide_as_the_triggers_box" {
+test "a_full_button_in_an_as_child_trigger_in_a_row_fills_the_row" {
   let h = signals::signal(false)
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     <ui::Col in={root} width={300.0}>
@@ -138,9 +135,8 @@ test "known_gap_a_full_button_in_an_as_child_trigger_in_a_row_is_as_wide_as_the_
       </ui::Row>
     </ui::Col>
   })
-  // (as Radix's would be: 300, the row's width, as the button not in a trigger is)
   debug_assert(shadcn_parts::need(t, "Bare").w == 300.0, "a full button: the row's width")
   let wide = shadcn_parts::need(t, "Wide").w
-  debug_assert(wide < 300.0, "in the trigger's box: its own width, \{wide}")
+  debug_assert(wide == 300.0, "in the as_child trigger's contents node: fills the row, \{wide}")
   t.dispose()
 }
