@@ -1,7 +1,12 @@
-// The data components' parity twins (Carousel): every case of scripts/cases/data.mjs drawn as the reference draws it.
+// The data components' parity twins (Carousel, Calendar): every case of scripts/cases/data.mjs drawn as the reference
+// draws it.
 
+import "headless_core"
 import "shadcn"
 import "shadcn_data"
+import "shadcn_parts"
+import "tw"
+import "ui"
 import "view"
 
 fn carousel_slide(p : view::View, num : String, share : Double, square_h : Double, fs : Double, lh : Double) -> Unit {
@@ -42,6 +47,97 @@ fn carousel_demo(
   })
 }
 
+fn cal_in_card(p : view::View) -> Unit {
+  shadcn_parts::slot(p, shadcn_parts::slot_card_content)
+  shadcn::Calendar(p, mode=.Single, today=shadcn::cal_date(2026, 6, 12), default_month=shadcn::cal_date(2026, 6, 1))
+  ()
+}
+
+fn cal_single_dropdown(p : view::View) -> Unit {
+  shadcn_parts::slot(p, shadcn_parts::slot_card_content)
+  let sel = shadcn::cal_date(2026, 6, 12)
+  shadcn::Calendar(
+    p,
+    mode=.Single,
+    caption_layout=.Dropdown,
+    today=sel,
+    default_month=shadcn::cal_date(2026, 6, 1),
+    selected=fn() -> Option[headless_core::CalDate] { Some(sel) },
+  )
+  ()
+}
+
+fn cal_range_two_months(p : view::View) -> Unit {
+  shadcn_parts::slot(p, shadcn_parts::slot_card_content)
+  let today = shadcn::cal_date(2026, 6, 12)
+  let r = shadcn::date_range(shadcn::cal_date(2026, 1, 12), shadcn::cal_date(2026, 2, 11))
+  shadcn::Calendar(
+    p,
+    mode=.Range,
+    number_of_months=2,
+    today=today,
+    default_month=shadcn::cal_date(2026, 1, 12),
+    range=fn() -> Option[headless_core::DateRange] { Some(r) },
+    is_disabled=fn(d : headless_core::CalDate) -> Bool {
+      d.compare(today) > 0 || d.compare(shadcn::cal_date(1900, 1, 1)) < 0
+    },
+  )
+  ()
+}
+
+fn cal_week_numbers(p : view::View) -> Unit {
+  shadcn_parts::slot(p, shadcn_parts::slot_card_content)
+  let sel = shadcn::cal_date(2026, 2, 3)
+  shadcn::Calendar(
+    p,
+    mode=.Single,
+    show_week_number=true,
+    today=shadcn::cal_date(2026, 6, 12),
+    default_month=sel,
+    selected=fn() -> Option[headless_core::CalDate] { Some(sel) },
+  )
+  ()
+}
+
+fn cal_custom_days(p : view::View) -> Unit {
+  shadcn_parts::slot(p, shadcn_parts::slot_card_content)
+  let r = shadcn::date_range(shadcn::cal_date(2026, 12, 8), shadcn::cal_date(2026, 12, 18))
+  let mods : Array[shadcn::CalendarModifier] = [
+    shadcn::calendar_modifier("weekend", fn(d : headless_core::CalDate) -> Bool {
+      let wd = d.weekday()
+      wd == 0 || wd == 6
+    }),
+  ]
+  shadcn::Calendar(
+    p,
+    mode=.Range,
+    number_of_months=1,
+    caption_layout=.Dropdown,
+    month_format=.Long,
+    cell_size=48.0,
+    today=shadcn::cal_date(2026, 6, 12),
+    default_month=shadcn::cal_date(2026, 12, 8),
+    range=fn() -> Option[headless_core::DateRange] { Some(r) },
+    modifiers=mods,
+    day_button=fn(btn : view::View, day : shadcn::CalendarDayInfo) -> Unit {
+      <ui::Col in={btn} align={.Middle} gap={2.0}>
+        <shadcn::Span text="\{day.date.day}" />
+        {
+          if !day.outside {
+            <shadcn::Span
+              text={if day.has_modifier("weekend") { "$120" } else { "$100" }}
+              cls={[tw::text_xs, tw::opacity(70.0)]}
+            />
+            ()
+          }
+        }
+      </ui::Col>
+      ()
+    },
+  )
+  ()
+}
+
 /// The data components' cases.
 fn data_cases() -> Array[ParityCase] {
   let basic_body = carousel_demo(384.0, 1.0, Option::None, .Center, 376.0, 36.0, 40.0)
@@ -52,5 +148,13 @@ fn data_cases() -> Array[ParityCase] {
     case_of("carousel", "basic-next-focus", 520.0, 460.0, basic_body, script="key tab", at=300.0),
     case_of("carousel", "multiple", 520.0, 240.0, carousel_demo(384.0, 1.0 / 3.0, Option::None, .Start, 109.33333333333333, 30.0, 36.0)),
     case_of("carousel", "with-gap", 520.0, 280.0, carousel_demo(368.17, 0.5, Some(4.0), .Center, 174.085, 24.0, 32.0)),
+    case_of("calendar", "in-card", 260.0, 290.0, cal_in_card),
+    case_of("calendar", "single-dropdown", 260.0, 290.0, cal_single_dropdown),
+    case_of("calendar", "range-two-months", 480.0, 290.0, cal_range_two_months),
+    case_of("calendar", "week-numbers", 290.0, 290.0, cal_week_numbers),
+    case_of("calendar", "custom-days", 400.0, 420.0, cal_custom_days),
+    case_of("calendar", "day-hover", 260.0, 290.0, cal_in_card, script="hover Monday, June 15, 2026", at=250.0),
+    case_of("calendar", "day-focus", 260.0, 290.0, cal_in_card, script="key tab\nkey down\nkey down", at=250.0),
+    case_of("calendar", "nav-next-hover", 260.0, 290.0, cal_in_card, script="hover Go to the Next Month", at=250.0),
   ]
 }

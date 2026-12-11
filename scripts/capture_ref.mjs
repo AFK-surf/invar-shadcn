@@ -5,7 +5,7 @@
 // background, centred in the case's cell, with its computed styles and geometry (metrics.json). Plain Node 22+ and a
 // local Chrome over the DevTools protocol; no npm packages.
 //
-//   node scripts/capture_ref.mjs --slug button [--theme light|dark|both] [--out <dir>] [--force] [--only <case-id>]
+//   node scripts/capture_ref.mjs --slug button [--theme light|dark|both] [--out <dir>] [--force] [--only <case-id>] [--clock <iso>] [--timezone <tz>]
 //   node scripts/capture_ref.mjs --page /docs/components/button [--name button-page] [--theme ...] [--out <dir>]
 //
 // `--page`: a page of the documentation site itself (the showcase's reference): the window (1440 x 900) and the page
@@ -45,6 +45,8 @@ function parseArgs(argv) {
     else if (k === '--force') a.force = true;
     else if (k === '--page') a.page = next();
     else if (k === '--name') a.name = next();
+    else if (k === '--clock') a.clock = next();
+    else if (k === '--timezone') a.timezone = next();
     else if (k === '--help' || k === '-h') a.help = true;
     else throw new Error(`unknown argument ${k}`);
   }
@@ -53,8 +55,28 @@ function parseArgs(argv) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Before any page script: the colour scheme (next-themes reads localStorage.theme).
-const initScript = (theme) => `(() => { try { localStorage.setItem('theme', ${JSON.stringify(theme)}); } catch {} })();`;
+// Before any page script: the colour scheme (next-themes reads localStorage.theme) and, where a slug freezes its
+// clock (date-sensitive components like Calendar), a fixed wall clock so `new Date()` and `Date.now()` are deterministic.
+const initScript = (theme, clockIso) => {
+  const fixedMs = clockIso ? Date.parse(clockIso) : null;
+  if (clockIso && Number.isNaN(fixedMs)) throw new Error(`invalid --clock ISO date: ${clockIso}`);
+  const clockSnippet = fixedMs == null ? '' : `
+    const OrigDate = Date;
+    const FIXED_MS = ${fixedMs};
+    function FixedDate(...args) {
+      if (!new.target) return new OrigDate(FIXED_MS).toString();
+      if (args.length === 0) return new OrigDate(FIXED_MS);
+      return new OrigDate(...args);
+    }
+    FixedDate.prototype = OrigDate.prototype;
+    Object.setPrototypeOf(FixedDate, OrigDate);
+    FixedDate.now = () => FIXED_MS;
+    FixedDate.UTC = OrigDate.UTC;
+    FixedDate.parse = OrigDate.parse;
+    window.Date = FixedDate;
+  `;
+  return `(() => { try { localStorage.setItem('theme', ${JSON.stringify(theme)}); } catch {}${clockSnippet} })();`;
+};
 
 // Page-side helpers, installed once per load.
 const HELPERS = `(() => {
@@ -338,12 +360,15 @@ async function captureTheme(slug, theme, outDir, opts) {
   mkdirSync(outDir, { recursive: true });
   const metricsPath = join(outDir, 'metrics.json');
   const previous = existsSync(metricsPath) ? JSON.parse(readFileSync(metricsPath, 'utf8')).cases || {} : {};
+  const clock = opts.clock || spec.clock || null;
+  const timezone = opts.timezone || spec.timezone || (clock ? 'UTC' : null);
   const page = await launch({ width: 1280, height: 900, scale: SCALE });
   try {
-    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: initScript(theme) });
+    if (timezone) await page.send('Emulation.setTimezoneOverride', { timezoneId: timezone });
+    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: initScript(theme, clock) });
     await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     const info = await load(page, spec.example, theme);
-    const out = { slug, theme, url: pageUrl(spec.example), page: info, capturedAt: new Date().toISOString(), cases: opts.only ? { ...previous } : {} };
+    const out = { slug, theme, url: pageUrl(spec.example), page: info, ...(clock ? { clock, timezone } : {}), capturedAt: new Date().toISOString(), cases: opts.only ? { ...previous } : {} };
     const docs = spec.docs || { order: [], skip: [] };
     for (const name of docs.order.filter((x) => !docs.skip.includes(x))) {
       const id = `docs-${name}`;

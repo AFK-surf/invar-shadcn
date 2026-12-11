@@ -1,7 +1,10 @@
 // The facade alone builds a page of every W0 component, light and dark, and the page passes the craft gate.
 
+import "headless_core"
 import "lucide"
+import "shadcn_data"
 import "shadcn_parts"
+import "signals"
 import "ui"
 import "view"
 
@@ -71,6 +74,60 @@ test "facade_builds_every_w0_component_light_and_dark" {
     shadcn_parts::run_ms(t, 200.0)
     debug_assert(t.drawn_by_name("Title", role=view::Role::Dialog).is_some(), "the dialog opens")
     shadcn_parts::assert_craft(t, "facade dialog open dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "date_picker_popover_calendar_composition_light_and_dark" {
+  for dark in [false, true] {
+    let picked : signals::Signal[Option[headless_core::CalDate]] = signals::signal(None)
+    let open = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} gap={12.0} width={480.0}>
+          <Popover open_by={fn() -> Bool { open.get() }} on_open_change={fn(v : Bool) -> Unit { open.set(v) }}>
+            <PopoverTrigger as_child>
+              <Button variant={.Outline}>
+                <lucide::Calendar ref_view={shadcn_parts::inline_start} />
+                <Span text_by={fn() -> String {
+                  match picked.get() {
+                    Some(d) => shadcn_data::format_date(d, fmt=.Ppp)
+                    None => "Pick a date"
+                  }
+                }} />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align={.Start}>
+              <Calendar
+                mode={.Single}
+                today={shadcn_data::cal_date(2026, 6, 12)}
+                default_month={shadcn_data::cal_date(2026, 6, 1)}
+                selected={fn() -> Option[headless_core::CalDate] { picked.get() }}
+                on_selected={fn(d : Option[headless_core::CalDate]) -> Unit {
+                  picked.set(d)
+                  open.set(false)
+                }}
+              />
+            </PopoverContent>
+          </Popover>
+        </ui::Col>
+      </ShadcnProvider>
+    }, w=600.0, h=520.0)
+    shadcn_parts::assert_craft(t, "date picker closed dark=\{dark}")
+    t.click(view::Role::Button, label="Pick a date")
+    for _i in 0..<15 {
+      t.frame(ms=16.0)
+    }
+    debug_assert(open.get(), "date picker popover opened")
+    shadcn_parts::assert_craft(t, "date picker open dark=\{dark}")
+    t.click(view::Role::GridCell, label="Monday, June 15, 2026")
+    for _i in 0..<15 {
+      t.frame(ms=16.0)
+    }
+    debug_assert(!open.get(), "date picker popover closed after selection")
+    debug_assert(picked.get() == Some(shadcn_data::cal_date(2026, 6, 15)), "date picker selected June 15")
+    debug_assert(view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.words == "June 15th, 2026" }), "trigger displays formatted date")
+    shadcn_parts::assert_craft(t, "date picker selected dark=\{dark}")
     t.dispose()
   }
 }
