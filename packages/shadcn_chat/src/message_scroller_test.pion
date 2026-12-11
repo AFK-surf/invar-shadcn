@@ -1,6 +1,7 @@
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -183,5 +184,84 @@ test "a_message_that_comes_to_a_scroller_at_its_end_is_brought_in_frame_by_frame
     }
   }
   debug_assert(end < start - 1.0 && between >= 2 && ys[0] > end + 0.5, "brought in over frames: \{start} ->\{seen}")
+  t.dispose()
+}
+
+test "message_scroller_and_content_cls_widths_padding_gap_and_faults" {
+  // Positive: MessageScroller cls supports w_full, w_px, w_pct; MessageScrollerContent cls supports padding & gap.
+  for cfg in [([tw::w_full, tw::h(30.0)], 400.0), ([tw::w_px(240.0), tw::h(30.0)], 240.0), ([tw::w_pct(0.5), tw::h(30.0)], 200.0)] {
+    let (cls, expect_w) = cfg
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} ground>
+        <ui::Col width={400.0} height={160.0}>
+          <MessageScrollerProvider default_scroll_position={.Start}>
+            <MessageScroller cls={cls}>
+              <MessageScrollerViewport>
+                <MessageScrollerContent
+                  cls={[tw::p(4.0)]}
+                  messages={["a", "b"]}
+                  row={fn(v : view::View, id : String) -> Unit {
+                    let _ = MessageScrollerItem(v, message_id=id, children=fn(c : view::View) -> Unit {
+                      let _ = shadcn_parts::Span(c, text=id)
+                    })
+                  }}
+                />
+              </MessageScrollerViewport>
+            </MessageScroller>
+          </MessageScrollerProvider>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=440.0, h=200.0)
+    t.frame()
+    let mut saw_w = false
+    for d in t.drawn() {
+      if d.clips && (d.w - expect_w).abs() < 1.0 && (d.h - 120.0).abs() < 1.0 {
+        saw_w = true
+      }
+    }
+    debug_assert(saw_w, "MessageScroller cls expected width \{expect_w}")
+    t.dispose()
+  }
+
+  // Negative: unsupported fields record explicit faults for MessageScroller and MessageScrollerContent.
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <MessageScrollerProvider>
+        <MessageScroller cls={[tw::text_sm]}>
+          <MessageScrollerViewport>
+            <MessageScrollerContent
+              cls={[tw::text_sm]}
+              messages={["a"]}
+              row={fn(v : view::View, id : String) -> Unit {
+                let _ = shadcn_parts::Span(v, text=id)
+              }}
+            />
+          </MessageScrollerViewport>
+        </MessageScroller>
+      </MessageScrollerProvider>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=300.0, h=120.0)
+  t2.frame()
+  let faults = shadcn_parts::take_trigger_faults()
+  debug_assert(faults.length() == 2 && faults[0].contains("MessageScroller") && faults[1].contains("MessageScrollerContent"), "expected 2 faults, got \{faults.length()}")
+  t2.dispose()
+}
+
+test "a_message_scroller_prepended_history_preserves_reader_position" {
+  let msgs = signals::signal(ids(21))
+  let got : signals::Ref[Option[MessageScrollerState]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { scroller(root, msgs, false, .Start, got) }, w=360.0, h=400.0)
+  t.frame(ms=100.0)
+  let before = y_of(t, "m0")
+  let more : Array[String] = ["old1", "old2"]
+  for k in ids(21) {
+    more.push(k)
+  }
+  msgs.set(more)
+  for _i in 0..<35 {
+    t.frame(ms=16.0)
+  }
+  let after = y_of(t, "m0")
+  debug_assert(after >= 0.0 && after < 200.0, "existing m0 must stay in viewport after prepending history: before=\{before}, after=\{after}, m20=\{y_of(t, "m20")}")
   t.dispose()
 }

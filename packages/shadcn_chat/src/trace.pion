@@ -16,6 +16,8 @@ import "shadcn_navigation"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "text"
+import "tw"
 import "ui"
 import "view"
 
@@ -100,10 +102,34 @@ fn press_look(v : view::View, focus_shown : () -> Bool) -> Unit {
   shadcn_parts::focus_ring(v, focus_shown)
 }
 
+let trace_takes : Array[tw::Field] = [
+  tw::Field::Width, tw::Field::MaxWidth, tw::Field::Grow, tw::Field::Shrink, tw::Field::Margin, tw::Field::Padding, tw::Field::Opacity,
+]
+
 /// A trace in `parent`, its lines made by `content`: a column `gap-2`.
-pub fn trace_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+pub fn trace_node(parent : view::View, content : (view::View) -> Unit, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(t : view::View) -> Unit {
-    t.fills_across(true).min_width(Some(0.0)).lines_up(Some(view::Along::Start)).gap(fn() -> Double { shadcn_tokens::scale(t).chat.trace.gap })
+    let said = shadcn_parts::take_cls(t, "Trace", cls, trace_takes)
+    let has_w = match said {
+      Some(c) => c.width is Some(_)
+      None => false
+    }
+    if !has_w {
+      t.fills_across(true)
+    }
+    t.min_width(Some(0.0)).lines_up(Some(view::Along::Start)).gap(fn() -> Double { shadcn_tokens::scale(t).chat.trace.gap })
+    match said {
+      Some(c) => {
+        c.apply_box(t)
+        if c.pad_left is Some(_) || c.pad_top is Some(_) || c.pad_right is Some(_) || c.pad_bottom is Some(_) {
+          t.padding(c.padding_over((0.0, 0.0, 0.0, 0.0)))
+        }
+        if c.opacity is Some(op) {
+          t.group_alpha(op)
+        }
+      }
+      None => ()
+    }
     content(t)
   })
 }
@@ -213,19 +239,34 @@ pub fn trace_title_node(parent : view::View, text : () -> String, loc~ : String 
   })
 }
 
+let trace_description_takes : Array[tw::Field] = [tw::Field::Mono, tw::Field::Ink, tw::Field::Opacity]
+
 /// A trace line's description: `text`, as wide as it needs, the muted foreground at 70 %, its figures tabular.
-pub fn trace_description_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+pub fn trace_description_node(parent : view::View, text : () -> String, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(w : view::View) -> Unit {
+    let said = shadcn_parts::take_cls(w, "TraceDescription", cls, trace_description_takes)
     trace_part(parent, w, TracePart::TraceOtherPart)
     let s = shadcn_tokens::tokens_now(w).scale.chat.trace.text
+    let mono = match said {
+      Some(c) => c.mono.unwrap_or(false)
+      None => false
+    }
     w.shrink(0.0)
+    if said is Some(c) && c.opacity is Some(op) {
+      w.group_alpha(op)
+    }
     w.box(fn(x : view::View) -> Unit {
-      x
-      .words(text, look=shadcn_parts::text_look(s, tabular=true))
-      .ink(fn() -> Int64 {
+      let base_ink = fn() -> Int64 {
         let tk = shadcn_tokens::tokens(x)
         shadcn_tokens::alpha(tk.palette.muted_foreground, tk.scale.chat.trace.description_alpha)
-      })
+      }
+      let desc_ink = shadcn_parts::colour_over(x, said, shadcn_parts::ink_of, base_ink)
+      let look = shadcn_parts::text_look(s, tabular=true)
+      if mono {
+        x.words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(text()), mono: true }] }, look~).ink(desc_ink)
+      } else {
+        x.words(text, look~).ink(desc_ink)
+      }
       ()
     })
   })
@@ -308,8 +349,8 @@ pub fn trace_collapsible_content_node(parent : view::View, content : (view::View
 }
 
 /// `<Trace><TraceLine>…</TraceLine>…</Trace>`.
-pub fn Trace(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  trace_node(parent, kids(children), loc~)
+pub fn Trace(parent : view::View, cls? : Array[tw::Style], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  trace_node(parent, kids(children), cls?=cls, loc~)
 }
 
 /// `<TraceLine status={.Running}><TraceIcon>…</TraceIcon><TraceTitle text="Searching" /></TraceLine>`; a link:
@@ -344,8 +385,8 @@ pub fn TraceTitle(parent : view::View, into text~ : view::Live[String] = .Is("")
 }
 
 /// `<TraceDescription text="2.1s" />`.
-pub fn TraceDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
-  trace_description_node(parent, shadcn_parts::live_getter(text, text_by), loc~)
+pub fn TraceDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
+  trace_description_node(parent, shadcn_parts::live_getter(text, text_by), cls?=cls, loc~)
 }
 
 /// `<TraceCollapsible><TraceCollapsibleTrigger>…</TraceCollapsibleTrigger><TraceCollapsibleContent>…

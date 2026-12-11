@@ -2,6 +2,7 @@ import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -91,4 +92,58 @@ test "a_running_title_is_drawn_still_until_the_sweep" {
   let b = said(t, "Thinking")
   debug_assert(a.ink == p.muted_foreground && b.ink == a.ink, "still, in the muted foreground")
   t.dispose()
+}
+
+test "trace_and_trace_description_cls_widths_mono_and_faults" {
+  // Positive: Trace cls supports w_full, w_px, w_pct; TraceDescription cls supports font_mono.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col width={400.0} gap={8.0}>
+        <Trace cls={[tw::w_full]}>
+          <TraceLine>
+            <TraceTitle text="Full" />
+            <TraceDescription cls={[tw::font_mono]} text="+48 -12" />
+          </TraceLine>
+        </Trace>
+        <Trace cls={[tw::w_px(240.0)]}>
+          <TraceLine>
+            <TraceTitle text="Fixed" />
+          </TraceLine>
+        </Trace>
+        <Trace cls={[tw::w_pct(0.5)]}>
+          <TraceLine>
+            <TraceTitle text="Half" />
+          </TraceLine>
+        </Trace>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=440.0, h=200.0)
+  t.frame()
+  let mut saw_full = false
+  let mut saw_240 = false
+  let mut saw_200 = false
+  for d in t.drawn() {
+    if (d.w - 400.0).abs() < 0.5 && d.h < 30.0 { saw_full = true }
+    if (d.w - 240.0).abs() < 0.5 { saw_240 = true }
+    if (d.w - 200.0).abs() < 0.5 { saw_200 = true }
+  }
+  debug_assert(saw_full && saw_240 && saw_200, "Trace cls widths: full=\{saw_full} 240=\{saw_240} 200=\{saw_200}")
+  shadcn_parts::assert_craft(t, "trace cls positive")
+  t.dispose()
+
+  // Negative: unsupported fields record explicit faults for Trace and TraceDescription.
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <Trace cls={[tw::text_sm]}>
+        <TraceLine>
+          <TraceTitle text="Bad" />
+          <TraceDescription cls={[tw::w_px(80.0)]} text="x" />
+        </TraceLine>
+      </Trace>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=300.0, h=120.0)
+  t2.frame()
+  let faults = shadcn_parts::take_trigger_faults()
+  debug_assert(faults.length() == 2 && faults[0].contains("Trace") && faults[1].contains("TraceDescription"), "expected 2 faults, got \{faults.length()}")
+  t2.dispose()
 }

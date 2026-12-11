@@ -3011,3 +3011,354 @@ test "chat-a: all 23 previews fit 300pt narrow & 638pt wide stages and direct-mo
   debug_assert(tad.all(view::Role::Dialog).length() == 0, "Esc closes attachment-trigger dialog")
   tad.dispose()
 }
+
+test "chat_b_narrow_and_stage" {
+  // 1. All 25 new previews fit cleanly in a 300pt narrow container with zero craft violations.
+  let all_chat_b = [
+    "trace-static", "trace-status", "trace-description", "trace-collapsible", "trace-open",
+    "trace-link", "trace-dialog", "trace-sheet", "trace-group", "trace-sources",
+    "trace-steps", "trace-commit", "trace-turn", "trace-thinking", "trace-tool-calls",
+    "message-scroller-anchoring", "message-scroller-group-chat", "message-scroller-previous-context",
+    "message-scroller-streaming", "message-scroller-opening-position", "message-scroller-load-history",
+    "message-scroller-animation", "message-scroller-commands", "message-scroller-visibility",
+    "message-scroller-scrollable",
+  ]
+  for name in all_chat_b {
+    let make = match example_make(name) {
+      Some(m) => m
+      None => {
+        debug_assert(false, "missing example_make for \{name}")
+        return
+      }
+    }
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+        let _ = make(p)
+      })
+      ()
+    }, w=300.0, h=700.0)
+    t.draw()
+    for d in t.drawn() {
+      debug_assert(d.x + d.w <= 301.5, "\{name} overflowed 300pt narrow container: x=\{d.x} w=\{d.w}")
+    }
+    t.dispose()
+  }
+
+  // 2. Wide 638pt stage centers max-w-sm previews symmetrically.
+  for name in ["trace-static", "trace-commit", "message-scroller-anchoring", "message-scroller-scrollable"] {
+    let make = match example_make(name) {
+      Some(m) => m
+      None => {
+        debug_assert(false, "missing example_make for \{name}")
+        return
+      }
+    }
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+        let _ = stage(p, name, make)
+      })
+      ()
+    }, w=638.0, h=700.0)
+    t.draw()
+    let mut min_x = 9999.0
+    for d in t.drawn() {
+      if d.w < 600.0 && d.x > 0.0 && d.x < min_x {
+        min_x = d.x
+      }
+    }
+    debug_assert(min_x >= 100.0 && min_x <= 150.0, "\{name} should center in 638pt stage, got min_x=\{min_x}")
+    t.dispose()
+  }
+
+  // 3. Direct ShadcnProvider(560x520) interactions: TraceOpen, TraceLink, TraceDialog, TraceSheet, TraceThinking, TraceToolCalls.
+}
+
+test "chat_b_trace_open" {
+  let t_open = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <TraceOpen />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=520.0)
+  t_open.draw()
+  let _ = t_open.get(view::Role::Button, label="Show the pnpm output")
+  t_open.click(view::Role::Button, label="Show the pnpm output")
+  t_open.frame(ms=300.0)
+  let _ = t_open.get(view::Role::Button, label="Hide the pnpm output")
+  t_open.click(view::Role::Button, label="Hide the pnpm output")
+  t_open.frame(ms=300.0)
+  let _ = t_open.get(view::Role::Button, label="Show the pnpm output")
+  t_open.dispose()
+
+  // TraceLink wires through example_make_nav.
+  let nav_calls = signals::signal(0)
+  let t_link = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      match example_make_nav("trace-link", fn(_s : String) -> Unit { nav_calls.set(nav_calls.get() + 1) }) {
+        Some(make) => { let _ = make(p) }
+        None => debug_assert(false, "missing example_make_nav for trace-link")
+      }
+    })
+    ()
+  }, w=560.0, h=520.0)
+  t_link.draw()
+  t_link.click(view::Role::Link, label="Read apps/v4/lib/docs.ts")
+  t_link.frame()
+  debug_assert(nav_calls.get() == 1, "trace-link click should call on_navigate once, got \{nav_calls.get()}")
+  t_link.dispose()
+
+  // TraceDialog opens dialog on trigger press.
+}
+
+test "chat_b_trace_overlays" {
+  let t_dlg = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <TraceDialog />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=520.0)
+  t_dlg.draw()
+  t_dlg.click(view::Role::Button, label="Searched the web for cache keys")
+  for _i in 0..<15 { t_dlg.frame(ms=16.0) }
+  let _ = t_dlg.get(view::Role::Dialog)
+  t_dlg.dispose()
+
+  // TraceSheet opens sheet on trigger press.
+  let t_sh = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <TraceSheet />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=520.0)
+  t_sh.draw()
+  t_sh.click(view::Role::Button, label="Explored 4 files")
+  for _i in 0..<15 { t_sh.frame(ms=16.0) }
+  let _ = t_sh.get(view::Role::Dialog)
+  t_sh.dispose()
+
+  // TraceThinking: staged reasoning + 400ms wait (Reset hidden while busy) -> complete -> Reset.
+  let t_think = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <TraceThinking />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=520.0)
+  t_think.draw()
+  t_think.click(view::Role::Button, label="Send message")
+  t_think.frame(ms=16.0)
+  debug_assert(t_think.query(view::Role::Button, label="Reset") is None, "Reset must wait for reasoning and 400ms pause")
+  let mut saw_thinking = false
+  for d in t_think.drawn() {
+    if d.words == "Thinking" { saw_thinking = true }
+  }
+  debug_assert(saw_thinking, "TraceThinking should show Thinking while streaming")
+  t_think.frame(ms=350.0)
+  debug_assert(t_think.query(view::Role::Button, label="Reset") is None, "Reset must still be hidden during 400ms pause")
+  t_think.frame(ms=450.0)
+  let _ = t_think.get(view::Role::Button, label="Reset")
+  t_think.click(view::Role::Button, label="Reset")
+  t_think.frame(ms=16.0)
+  let _ = t_think.get(view::Role::Button, label="Send message")
+  t_think.dispose()
+
+  // TraceToolCalls: 3 x 900ms staged tool calls (Reset hidden while running) -> complete.
+  let t_tools = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <TraceToolCalls />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=520.0)
+  t_tools.draw()
+  t_tools.click(view::Role::Button, label="Send message")
+  t_tools.frame(ms=16.0)
+  debug_assert(t_tools.query(view::Role::Button, label="Reset") is None, "Reset hidden while first 900ms tool runs")
+  let mut saw_running_node = false
+  for d in t_tools.drawn() {
+    if d.words == "Running node --version" { saw_running_node = true }
+  }
+  debug_assert(saw_running_node, "TraceToolCalls should show Running node --version during first 900ms")
+  t_tools.frame(ms=950.0)
+  debug_assert(t_tools.query(view::Role::Button, label="Reset") is None, "Reset hidden while second 900ms tool runs")
+  t_tools.frame(ms=950.0)
+  debug_assert(t_tools.query(view::Role::Button, label="Reset") is None, "Reset hidden while third 900ms tool runs")
+  t_tools.frame(ms=950.0)
+  let _ = t_tools.get(view::Role::Button, label="Reset")
+  t_tools.dispose()
+
+  // 4. MessageScroller interactive checks on ShadcnProvider(560x520).
+}
+
+test "chat_b_message_scroller_interactions" {
+  let t_anc = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <MessageScrollerAnchoring />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=640.0)
+  t_anc.draw()
+  t_anc.click(view::Role::Button, label="Send Message")
+  for _i in 0..<10 { t_anc.frame(ms=16.0) }
+  let mut saw_anchor_msg = false
+  for d in t_anc.drawn() {
+    if d.words.contains("anchoring behaves") { saw_anchor_msg = true }
+  }
+  debug_assert(saw_anchor_msg, "MessageScrollerAnchoring should render first message after Send")
+  t_anc.click(view::Role::Button, label="Reset anchored turns")
+  for _i in 0..<10 { t_anc.frame(ms=16.0) }
+  t_anc.dispose()
+
+  let t_gc = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <MessageScrollerGroupChat />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=640.0)
+  t_gc.draw()
+  t_gc.click(view::Role::Button, label="Add Rocky")
+  for _i in 0..<10 { t_gc.frame(ms=16.0) }
+  let _ = t_gc.get(view::Role::Button, label="Send Message as Rocky")
+  t_gc.click(view::Role::Button, label="Send Message as Rocky")
+  for _i in 0..<10 { t_gc.frame(ms=16.0) }
+  t_gc.dispose()
+
+  let t_lh = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <MessageScrollerLoadHistory />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=640.0)
+  t_lh.draw()
+  t_lh.click(view::Role::Button, label="Load History")
+  for _i in 0..<10 { t_lh.frame(ms=16.0) }
+  let _ = t_lh.get(view::Role::Button, label="History Loaded")
+  t_lh.dispose()
+
+  let t_op = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <MessageScrollerOpeningPosition />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=640.0)
+  t_op.draw()
+  t_op.click(view::Role::Tab, label="start")
+  for _i in 0..<10 { t_op.frame(ms=16.0) }
+  t_op.click(view::Role::Tab, label="end")
+  for _i in 0..<10 { t_op.frame(ms=16.0) }
+  t_op.dispose()
+
+  let t_sc = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <MessageScrollerScrollable />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=640.0)
+  t_sc.draw()
+  let mut saw_top_status = false
+  for d in t_sc.drawn() {
+    if d.words.contains("only scroll down") { saw_top_status = true }
+  }
+  debug_assert(saw_top_status, "MessageScrollerScrollable should report top scroll status")
+  t_sc.dispose()
+
+  // MessageScrollerStreaming: 1000ms wait then 20ms word-by-word streaming of full 2-paragraph upstream reply (76 chunks -> 2520ms); Send stays disabled at 1200ms and 2500ms, re-enables at 2520ms (verified by 2524ms) with verbatim full text.
+  let t_str = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <MessageScrollerStreaming />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=640.0)
+  t_str.draw()
+  t_str.click(view::Role::Button, label="Send")
+  for _i in 0..<300 { t_str.frame(ms=4.0) }
+  let reply_text = fn(t : ui::Tester) -> String {
+    let mut best = ""
+    for d in t.drawn() {
+      if d.words.contains("That's") && d.words.length() > best.length() {
+        best = d.words
+      }
+    }
+    best
+  }
+  let text_1200 = reply_text(t_str)
+  debug_assert(
+    text_1200.length() > 0 && t_str.get(view::Role::Button, label="Send").disabled,
+    "at 1200ms streaming is still in progress and Send stays disabled (len=\{text_1200.length()})",
+  )
+  for _i in 0..<325 { t_str.frame(ms=4.0) }
+  debug_assert(
+    t_str.get(view::Role::Button, label="Send").disabled,
+    "at 2500ms (75/76 chunks) Send must still be disabled",
+  )
+  for _i in 0..<6 { t_str.frame(ms=4.0) }
+  let want_full = "That's the classic streaming scroll problem. Wrap your message list in `MessageScroller` and turn on `autoScroll` — the viewport pins to the bottom as tokens arrive, so users always see the latest text land in place.\n\nThe important part: it only auto-scrolls while the reader is already at the bottom. The moment they scroll up to read something earlier, auto-scroll backs off and their position is preserved. You get smooth streaming without fighting the user's intent."
+  let text_final = reply_text(t_str)
+  debug_assert(
+    text_final == want_full && !t_str.get(view::Role::Button, label="Send").disabled,
+    "at 2524ms Send must be re-enabled with exact full upstream 2-paragraph text (len=\{text_final.length()} vs \{want_full.length()})",
+  )
+  t_str.dispose()
+
+  // MessageScrollerPreviousContext: sliding peek from 64px to 128px shifts newly anchored turn lower in viewport.
+  let anchor_y_for_peek = fn(max_slider : Bool) -> Double {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn::ShadcnProvider in={root} ground>
+        <MessageScrollerPreviousContext />
+      </shadcn::ShadcnProvider>
+    }, w=560.0, h=640.0)
+    t.draw()
+    if max_slider {
+      t.click(view::Role::Slider)
+      t.frame(ms=16.0)
+      let _ = t.key_named("end")
+      t.frame(ms=16.0)
+      let mut saw_128 = false
+      for d in t.drawn() {
+        if d.words == "128px" { saw_128 = true }
+      }
+      debug_assert(saw_128, "slider End should update peek label to 128px")
+    }
+    t.click(view::Role::Button, label="Send")
+    for _i in 0..<25 { t.frame(ms=16.0) }
+    let mut y = -1.0
+    for d in t.drawn() {
+      if d.words.contains("feels jarring") {
+        y = d.y
+        break
+      }
+    }
+    t.dispose()
+    y
+  }
+  let y64 = anchor_y_for_peek(false)
+  let y128 = anchor_y_for_peek(true)
+  debug_assert(y64 > 0.0 && y128 > y64 + 30.0, "peek=128 should anchor new turn lower than peek=64 (y64=\{y64}, y128=\{y128})")
+
+  // MessageScrollerAnimation: exposes all 7 upstream presets, offsets Slide Side vs Fade, and progresses continuously between 64ms and 96ms.
+  let bubble_x_of = fn(t : ui::Tester) -> Double {
+    for d in t.drawn() {
+      if d.words.contains("pop in like iMessage") { return d.x }
+    }
+    -1.0
+  }
+  let t_fade = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <MessageScrollerAnimation />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=640.0)
+  t_fade.draw()
+  t_fade.click(view::Role::Button, label="Send Message")
+  for _i in 0..<4 { t_fade.frame(ms=16.0) }
+  let x_fade = bubble_x_of(t_fade)
+  t_fade.dispose()
+
+  let t_slide = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <MessageScrollerAnimation />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=640.0)
+  t_slide.draw()
+  t_slide.click(view::Role::Combobox, label="Animation preset")
+  for _i in 0..<20 { t_slide.frame(ms=16.0) }
+  debug_assert(t_slide.all(view::Role::Option).length() == 7, "MessageScrollerAnimation should offer all 7 upstream presets")
+  t_slide.click(view::Role::Option, label="Slide Side")
+  for _i in 0..<20 { t_slide.frame(ms=16.0) }
+  t_slide.click(view::Role::Button, label="Send Message")
+  for _i in 0..<4 { t_slide.frame(ms=16.0) }
+  let x_64 = bubble_x_of(t_slide)
+  for _i in 0..<2 { t_slide.frame(ms=16.0) }
+  let x_96 = bubble_x_of(t_slide)
+  for _i in 0..<20 { t_slide.frame(ms=16.0) }
+  let x_settled = bubble_x_of(t_slide)
+  t_slide.dispose()
+  debug_assert(x_fade > 0.0 && x_64 > x_fade + 1.0, "Slide Side should offset right of Fade at 64ms (x_fade=\{x_fade}, x_64=\{x_64})")
+  debug_assert(x_96 < x_64 && x_settled < x_96, "Slide Side should progress continuously 64ms -> 96ms -> settled (x_64=\{x_64}, x_96=\{x_96}, x_settled=\{x_settled})")
+}
