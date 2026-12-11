@@ -712,3 +712,44 @@ pub fn look_child(
   })
   made
 }
+
+/// What a trigger or close tag (`XxxTrigger`, `XxxClose`, an alert's action) makes, decided here alone:
+/// - nothing held, not said `as_child`: the shorthand, a Button (`button`) named `label`, or `fallback` where no words
+///   are said (a close's "Close"; none: no Button), the leaf of a trigger said `as_child`;
+/// - said `as_child`: the leaf it holds; none held, nothing to press (no Button made);
+/// - parts held, not said `as_child`: its own control, named `label` where words are said (an icon alone), else by the
+///   words it holds.
+/// `content` is what the tag's `*_node` makes in it, `as_child` and `label` what it passes on.
+pub struct TagMade {
+  pub content : (view::View) -> Unit
+  pub as_child : Bool
+  pub label : () -> String
+}
+
+pub fn tag_made(
+  children : Option[(view::View) -> Unit],
+  as_child : Bool,
+  label : view::Live[String],
+  label_by : Option[() -> String],
+  button : (view::View, () -> String) -> Unit,
+  fallback~ : String = "",
+) -> TagMade {
+  let said = words_said(label, label_by)
+  let name = live_getter(label, label_by)
+  let none = fn() -> String { "" }
+  match children {
+    Some(c) => TagMade::{ content: c, as_child, label: if said { name } else { none } }
+    None if !as_child && (said || fallback != "") => {
+      let words = if said { name } else { fn() -> String { fallback } }
+      TagMade::{ content: fn(p : view::View) -> Unit { button(p, words) }, as_child: true, label: none }
+    }
+    None => TagMade::{ content: fn(_p : view::View) -> Unit { () }, as_child: true, label: none }
+  }
+}
+
+/// An overlay that goes beside its trigger, opened with none made yet (its content written before its trigger with
+/// it open as it is made: Radix's order of writing is free, here the trigger comes first): a fault, told by
+/// `assert_craft`, and the overlay goes beside nothing.
+pub fn no_anchor(at : view::View, part : String) -> Unit {
+  fault(at, "[ANCHOR] \{part} opened with no trigger made yet to go beside: write its Trigger before its Content")
+}

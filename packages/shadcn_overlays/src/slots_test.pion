@@ -1,0 +1,139 @@
+// Parts counted by an owner (`shadcn_parts::mark` / `holds`) inside a `ui::Show`, the owner living on: hidden, the owner
+// draws as without them; shown again, as with them. (Each change as a person's act makes it: a key the same frame.)
+
+import "lucide"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn x_of(t : ui::Tester, words : String) -> Double {
+  match shadcn_parts::words_node(t, words) {
+    Some(w) => w.x
+    None => {
+      debug_assert(false, "no \{words}\n\{shadcn_parts::dump(t)}")
+      0.0
+    }
+  }
+}
+
+test "an_alert_dialogs_media_hidden_and_shown_again_moves_its_words" {
+  // `has-data-[slot=alert-dialog-media]`: the default size's header puts its words after the media, 16 off; the media
+  // hidden, they start where the header does; shown again, after it.
+  let media = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <AlertDialog default_open>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <ui::Show when=>{ media.get() } at_once>
+              <AlertDialogMedia>
+                <lucide::Trash />
+              </AlertDialogMedia>
+            </ui::Show>
+            <AlertDialogTitle text="Delete chat?" />
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel />
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 300.0)
+  let a = shadcn_tokens::ShadcnTokens::new().scale.overlays.alert_dialog
+  let with = x_of(t, "Delete chat?")
+  media.set(false)
+  t.tab()
+  shadcn_parts::run_ms(t, 300.0)
+  let without = x_of(t, "Delete chat?")
+  debug_assert(with - without == a.media + a.media_gap, "the media gone: the words at the header's start: \{with - without}")
+  media.set(true)
+  t.tab()
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(x_of(t, "Delete chat?") == with, "back after it")
+  t.dispose()
+}
+
+test "a_command_items_shortcut_hidden_and_shown_again_gives_way_to_its_check" {
+  // An item holding a shortcut keeps no room for its check; the shortcut hidden, the check's place is back at its end.
+  let shortcut = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={40.0} width={480.0}>
+        <Command>
+          <CommandInput placeholder="Search..." />
+          <CommandList>
+            <CommandItem text="Profile" checked>
+              <shadcn_parts::Span text="Profile" />
+              <ui::Show when=>{ shortcut.get() } at_once>
+                <CommandShortcut text="⌘P" />
+              </ui::Show>
+            </CommandItem>
+          </CommandList>
+        </Command>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.frame()
+  let checks = fn() -> Int {
+    let mut n = 0
+    for d in t.drawn() {
+      if d.shapes.length() > 0 && d.w == 16.0 && d.x > 300.0 {
+        n = n + 1
+      }
+    }
+    n
+  }
+  debug_assert(checks() == 0 && shadcn_parts::words_node(t, "⌘P").is_some(), "the shortcut at its end, no check")
+  shortcut.set(false)
+  t.tab()
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(checks() == 1, "the shortcut gone: its check: \{checks()}")
+  shortcut.set(true)
+  t.tab()
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(checks() == 0 && shadcn_parts::words_node(t, "⌘P").is_some(), "back: the shortcut")
+  t.dispose()
+}
+
+test "a_tooltips_kbd_hidden_and_shown_again_gives_back_its_end" {
+  // `has-data-[slot=kbd]:pr-1.5`: the tip's end tightens beside a Kbd; the Kbd hidden, its words end 12 in (`px-3`);
+  // shown again, the Kbd 6 in.
+  let kbd = signals::signal(true)
+  let inside = signals::ref_new(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={100.0}>
+      <ui::Row>
+        <Tooltip default_open>
+          <TooltipTrigger label="Save" />
+          <TooltipContent text="Save Changes">
+            <TooltipText text="Save Changes" />
+            <ui::Show when=>{ kbd.get() } at_once>
+              <KbdLike inside={inside} />
+            </ui::Show>
+          </TooltipContent>
+        </Tooltip>
+      </ui::Row>
+    </ui::Col>
+  }, w=800.0, h=400.0)
+  shadcn_parts::run_ms(t, 200.0)
+  let end_gap = fn(words : String) -> Double {
+    match (tip_panel(t), shadcn_parts::words_node(t, words)) {
+      (Some(p), Some(k)) => p.x + p.w - (k.x + k.w)
+      _ => -1.0
+    }
+  }
+  debug_assert((end_gap("S") - 6.0).abs() < 0.01, "pr-1.5 beside a Kbd: \{end_gap("S")}")
+  kbd.set(false)
+  t.tab()
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert((end_gap("Save Changes") - 12.0).abs() < 0.01, "the Kbd gone: px-3: \{end_gap("Save Changes")}")
+  kbd.set(true)
+  t.tab(back=true)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert((end_gap("S") - 6.0).abs() < 0.01, "back: pr-1.5: \{end_gap("S")}")
+  t.dispose()
+}

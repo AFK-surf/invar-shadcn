@@ -1,0 +1,65 @@
+// Controlled overlays ask their caller at each request and change nothing of their own first: a caller refusing the
+// first Escape and taking the second is asked twice, the overlay open after the first and closed after the second.
+// Popover, HoverCard and DropdownMenu (Tooltip's: `a_controlled_tooltip_asks_its_caller_at_each_escape`).
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn Refusing(parent : view::View, kind~ : String, open~ : signals::Signal[Bool], asked~ : signals::Ref[Int]) -> view::View {
+  let ask = fn(o : Bool) -> Unit {
+    asked.v = asked.v + 1
+    if asked.v >= 2 {
+      open.set(o)
+    }
+  }
+  match kind {
+    "popover" =>
+    <Popover in={parent} open_by=>{ open.get() } on_open_change={ask}>
+      <PopoverTrigger label="Open" />
+      <PopoverContent>
+        <PopoverTitle text="Panel" />
+      </PopoverContent>
+    </Popover>
+    "hover" =>
+    <HoverCard in={parent} open_by=>{ open.get() } on_open_change={ask}>
+      <HoverCardTrigger label="Open" />
+      <HoverCardContent>
+        <HoverCardText text="Card" />
+      </HoverCardContent>
+    </HoverCard>
+    _ =>
+    <DropdownMenu in={parent} open_by=>{ open.get() } on_open_change={ask}>
+      <DropdownMenuTrigger label="Open" />
+      <DropdownMenuContent>
+        <DropdownMenuItem text="Item" />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  }
+}
+
+test "a_controlled_overlay_asks_its_caller_at_each_escape" {
+  for kind in ["popover", "hover", "menu"] {
+    let open = signals::signal(true)
+    let asked = signals::ref_new(0)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+        <ui::Col pad={60.0}>
+          <Refusing kind={kind} open={open} asked={asked} />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=1024.0, h=768.0)
+    shadcn_parts::run_ms(t, 300.0)
+    let shown = fn() -> Bool { if kind == "menu" { menu_panel_drawn(t).is_some() } else if kind == "hover" { card_panel(t).is_some() } else { pop_panel(t).is_some() } }
+    debug_assert(shown(), "\{kind}: open")
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 300.0)
+    debug_assert(asked.v == 1 && open.get() && shown(), "\{kind}: refused: asked once, still open: \{asked.v}")
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 350.0)
+    debug_assert(asked.v == 2 && !open.get() && !shown(), "\{kind}: taken: asked again, closed: \{asked.v}")
+    t.dispose()
+  }
+}

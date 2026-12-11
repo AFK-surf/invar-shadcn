@@ -1,0 +1,74 @@
+// Known gap (`docs/invar-gaps.md`): an overlay that goes beside its trigger, written before it and open as it is made
+// (`default_open`), has nothing to go beside as it opens (Radix's order of writing is free). It says so, a fault
+// `assert_craft` tells (`[ANCHOR]`: write the Trigger before the Content), rather than going beside nothing silently;
+// written in shadcn's order it opens beside its trigger, no fault.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+fn Written(parent : view::View, kind~ : String, content_first~ : Bool) -> view::View {
+  let trigger = fn(r : view::View) -> Unit {
+    match kind {
+      "popover" => PopoverTrigger(r, label="Open")
+      "hover" => HoverCardTrigger(r, label="Open")
+      "tooltip" => TooltipTrigger(r, label="Open")
+      _ => DropdownMenuTrigger(r, label="Open")
+    }
+    ()
+  }
+  let content = fn(r : view::View) -> Unit {
+    match kind {
+      "popover" => PopoverContent(r, children=fn(b : view::View) -> Unit { PopoverTitle(b, text="Panel") })
+      "hover" => HoverCardContent(r, children=fn(b : view::View) -> Unit { HoverCardText(b, text="Card") })
+      "tooltip" => TooltipContent(r, text="Tip")
+      _ => DropdownMenuContent(r, children=fn(b : view::View) -> Unit { DropdownMenuItem(b, text="Item") })
+    }
+    ()
+  }
+  let both = fn(r : view::View) -> Unit {
+    if content_first {
+      content(r)
+      trigger(r)
+    } else {
+      trigger(r)
+      content(r)
+    }
+  }
+  match kind {
+    "popover" => Popover(parent, default_open=true, children=both)
+    "hover" => HoverCard(parent, default_open=true, children=both)
+    "tooltip" => TooltipProvider(parent, children=fn(q : view::View) -> Unit { Tooltip(q, default_open=true, children=both) })
+    _ => DropdownMenu(parent, default_open=true, children=both)
+  }
+}
+
+test "known_gap_content_written_before_its_trigger_and_open_says_it_has_nothing_to_go_beside" {
+  for kind in ["popover", "hover", "tooltip", "menu"] {
+    for content_first in [false, true] {
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+        <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+          <ui::Col pad={80.0}>
+            <Written kind={kind} content_first={content_first} />
+          </ui::Col>
+        </shadcn_tokens::ShadcnProvider>
+      }, w=1024.0, h=768.0)
+      shadcn_parts::run_ms(t, 400.0)
+      let faults = shadcn_parts::take_trigger_faults()
+      let mut anchor = 0
+      for f in faults {
+        if f.contains("[ANCHOR]") {
+          anchor = anchor + 1
+        }
+      }
+      if content_first {
+        debug_assert(anchor >= 1, "\{kind} content first: told: \{faults.join(" | ")}")
+      } else {
+        debug_assert(anchor == 0, "\{kind} trigger first: no fault: \{faults.join(" | ")}")
+        shadcn_parts::assert_craft(t, "\{kind} trigger first")
+      }
+      t.dispose()
+    }
+  }
+}

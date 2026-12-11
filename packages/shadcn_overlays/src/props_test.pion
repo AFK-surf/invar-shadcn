@@ -1,0 +1,164 @@
+// Props said as values that change (`x_by`): the look follows each change (gen_facade.py's props rule).
+
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// How many things the scene draws in the right half of `row` (what the frame shows, not what the tree lists).
+fn drawn_right_half(t : ui::Tester, row : view::Drawn) -> Int {
+  let sc = t.scene()
+  let mut n = 0
+  for i in 0..<sc.ninst {
+    let b = i * ui::inst_size
+    let kind = sc.inst[b + 5].to_double()
+    let x = sc.inst[b].to_double()
+    let y = sc.inst[b + 1].to_double()
+    let w = sc.inst[b + 2].to_double()
+    if (kind - 14.0).abs() >= 1.0e-5 && (kind - 15.0).abs() >= 1.0e-5 && x > row.x + row.w / 2.0 && x + w <= row.x + row.w && y >= row.y && y < row.y + row.h {
+      n = n + 1
+    }
+  }
+  n
+}
+
+fn ink_of(t : ui::Tester, w : String) -> Int64 {
+  match shadcn_parts::words_node(t, w) {
+    Some(d) => d.ink
+    None => {
+      debug_assert(false, "no words \{w}")
+      0L
+    }
+  }
+}
+
+test "a_triggers_variant_followed_changes_its_button" {
+  let solid = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Row pad={24.0}>
+        <DropdownMenu>
+          <DropdownMenuTrigger label="Open" variant_by=>{ if solid.get() { .Default } else { .Outline } } />
+          <DropdownMenuContent>
+            <DropdownMenuItem text="One" />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  debug_assert(ink_of(t, "Open") == p.foreground, "outline: the foreground's words")
+  solid.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ink_of(t, "Open") == p.primary_foreground, "default: the primary's words")
+  t.dispose()
+}
+
+test "a_menu_items_variant_and_inset_followed" {
+  let bad = signals::signal(false)
+  let inset = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Row pad={24.0}>
+        <DropdownMenu default_open>
+          <DropdownMenuTrigger label="Open" />
+          <DropdownMenuContent>
+            <DropdownMenuItem text="Delete" variant_by=>{ if bad.get() { .Destructive } else { .Default } } inset_by=>{ inset.get() } />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  shadcn_parts::run_ms(t, 200.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let x0 = match shadcn_parts::words_node(t, "Delete") {
+    Some(w) => w.x
+    None => 0.0
+  }
+  debug_assert(ink_of(t, "Delete") == p.popover_foreground, "default ink")
+  bad.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ink_of(t, "Delete") == p.destructive, "destructive ink")
+  inset.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  match shadcn_parts::words_node(t, "Delete") {
+    Some(w) => debug_assert(w.x == x0 + 28.0 - 6.0, "inset: pl-7 for px-1.5: \{w.x - x0}")
+    None => debug_assert(false, "no item")
+  }
+  t.dispose()
+}
+
+test "a_command_items_words_disabled_and_check_followed" {
+  let words = signals::signal("Calendar")
+  let off = signals::signal(false)
+  let on = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={360.0}>
+        <Command>
+          <CommandList>
+            <CommandItem text_by=>{ words.get() } value="calendar" disabled_by=>{ off.get() } checked_by=>{ on.get() } />
+            <CommandItem text="Other" />
+          </CommandList>
+        </Command>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  words.set("Agenda")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(shadcn_parts::words_node(t, "Agenda").is_some() && shadcn_parts::words_node(t, "Calendar").is_none(), "its words follow")
+  let row = match t.drawn_by_name("calendar", role=view::Role::Option) {
+    Some(r) => r
+    None => {
+      debug_assert(false, "no row\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+  let checks = drawn_right_half(t, row)
+  debug_assert(checks == 0, "unchecked: no check shown")
+  on.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  let shown = drawn_right_half(t, row)
+  debug_assert(shown > 0, "checked: its check at its end")
+  off.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  match t.drawn_by_name("calendar", role=view::Role::Option) {
+    Some(r) => debug_assert(shadcn_parts::group_alpha_over(t, r) == 0.5, "disabled: half its opacity")
+    None => debug_assert(false, "no row")
+  }
+  t.dispose()
+}
+
+test "a_toasters_expand_followed_spreads_them" {
+  toast_dismiss()
+  let spread = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <Toaster expand_by=>{ spread.get() } />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.frame()
+  toast("First")
+  shadcn_parts::run_ms(t, 500.0)
+  toast("Second")
+  shadcn_parts::run_ms(t, 600.0)
+  let full = fn() -> Int {
+    let tk = shadcn_tokens::ShadcnTokens::new()
+    let mut n = 0
+    for d in t.drawn() {
+      if d.ground == tk.palette.popover && d.edge.1 == tk.palette.border && d.w == 356.0 {
+        n = n + 1
+      }
+    }
+    n
+  }
+  debug_assert(full() == 1, "stacked: one full size")
+  spread.set(true)
+  shadcn_parts::run_ms(t, 600.0)
+  debug_assert(full() == 2, "expanded: both full size")
+  t.dispose()
+  toast_dismiss()
+}

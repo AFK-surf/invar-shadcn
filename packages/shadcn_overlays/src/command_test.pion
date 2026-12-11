@@ -1,0 +1,547 @@
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn palette(root : view::View, dark : Bool, chosen : signals::Ref[Array[String]], middle~ : signals::Signal[Bool] = signals::signal(true)) -> Unit {
+  let pick = fn(v : String) -> Unit { chosen.v.push(v) }
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={40.0} width={480.0}>
+      <Command>
+        <CommandInput placeholder="Type a command or search..." />
+        <CommandList>
+          <CommandEmpty text="No results found." />
+          <CommandGroup heading="Suggestions">
+            <CommandItem text="Calendar" on_select={pick}>
+              <lucide::Calendar />
+              <shadcn_parts::Span text="Calendar" />
+            </CommandItem>
+            <ui::Show when=>{ middle.get() } at_once>
+              <CommandItem text="Search Emoji" on_select={pick}>
+                <lucide::Smile />
+                <shadcn_parts::Span text="Search Emoji" />
+              </CommandItem>
+            </ui::Show>
+            <CommandItem text="Calculator" disabled on_select={pick}>
+              <lucide::Calculator />
+              <shadcn_parts::Span text="Calculator" />
+            </CommandItem>
+          </CommandGroup>
+          <CommandSeparator />
+          <CommandGroup heading="Settings">
+            <CommandItem text="Profile" on_select={pick}>
+              <lucide::User />
+              <shadcn_parts::Span text="Profile" />
+              <CommandShortcut text="⌘P" />
+            </CommandItem>
+            <CommandItem text="Billing" on_select={pick}>
+              <lucide::CreditCard />
+              <shadcn_parts::Span text="Billing" />
+              <CommandShortcut text="⌘B" />
+            </CommandItem>
+          </CommandGroup>
+        </CommandList>
+      </Command>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn row_of(t : ui::Tester, name : String) -> Option[view::Drawn] {
+  t.drawn_by_name(name, role=view::Role::Option)
+}
+
+fn need_row(t : ui::Tester, name : String) -> view::Drawn {
+  match row_of(t, name) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no row \{name}\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+/// The highlighted choice's name ("" none): the one on the muted wash.
+fn lit_row(t : ui::Tester, dark : Bool) -> String {
+  let muted = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette.muted
+  for name in ["Calendar", "Search Emoji", "Calculator", "Profile", "Billing"] {
+    match row_of(t, name) {
+      Some(d) => if d.ground == muted { return name }
+      None => ()
+    }
+  }
+  ""
+}
+
+/// The middle choice hidden or shown, as a person's act does it (a key in the field the same frame: what the hand
+/// changes is the hand's, not a jump).
+fn toggle(t : ui::Tester, on : signals::Signal[Bool], to : Bool) -> Unit {
+  on.set(to)
+  t.key(ui::key_code_right)
+}
+
+fn focus_field(t : ui::Tester) -> Unit {
+  t.tab()
+  t.frame()
+}
+
+test "command_draws_its_field_groups_and_choices" {
+  for dark in [false, true] {
+    let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { palette(root, dark, chosen) }, w=1024.0, h=768.0)
+    t.frame()
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let mut panel : Option[view::Drawn] = None
+    for d in t.drawn() {
+      if d.ground == tk.palette.popover && d.radius == 14.0 {
+        panel = Some(d)
+      }
+    }
+    let p = match panel {
+      Some(d) => d
+      None => {
+        debug_assert(false, "no palette\n\{shadcn_parts::dump(t)}")
+        t.drawn()[0]
+      }
+    }
+    // The field: p-1 round it, 32 tall, on the input's wash at 30 %.
+    let mut field : Option[view::Drawn] = None
+    for d in t.drawn() {
+      if d.ground == shadcn_tokens::alpha(tk.palette.input, 0.3) && d.h == 32.0 {
+        field = Some(d)
+      }
+    }
+    match field {
+      Some(f) => debug_assert(f.x == p.x + 8.0 && f.y == p.y + 8.0 && f.w == p.w - 16.0 && f.radius == 10.0, "p-1 twice, h-8 rounded-lg: \{f.x - p.x},\{f.y - p.y} \{f.w}")
+      None => debug_assert(false, "no field \{dark}")
+    }
+    // A group's heading: 8 in, 6 down (px-2 py-1.5) inside the group's p-1, muted, 12 points.
+    match shadcn_parts::words_node(t, "Suggestions") {
+      Some(h) => debug_assert(h.ink == tk.palette.muted_foreground && h.words_look.size == 12.0 && h.words_look.weight == 500 && h.x == p.x + 4.0 + 4.0 + 8.0, "the heading: \{h.x - p.x}")
+      None => debug_assert(false, "no heading")
+    }
+    // A choice: 32 tall (py-1.5 of a 20 line), its icon 8 in, its words 8 after it.
+    let cal = need_row(t, "Calendar")
+    debug_assert(cal.h == 32.0 && cal.x == p.x + 4.0 + 4.0 && cal.radius == 6.0, "px-2 py-1.5 rounded-sm: \{cal.h} \{cal.x - p.x} \{cal.radius}")
+    match shadcn_parts::words_node(t, "Calendar") {
+      Some(w) => debug_assert(w.x == cal.x + 8.0 + 16.0 + 8.0 && w.words_look.size == 14.0, "gap-2 after a size-4 icon: \{w.x - cal.x}")
+      None => debug_assert(false, "no words")
+    }
+    // The shortcut at the end, muted.
+    let pr = need_row(t, "Profile")
+    match shadcn_parts::words_node(t, "⌘P") {
+      Some(w) => debug_assert(w.ink == tk.palette.muted_foreground && w.words_look.size == 12.0 && (w.x + w.w - (pr.x + pr.w - 8.0)).abs() < 0.01, "ml-auto text-xs, its last letter spaced too, at the end of px-2: \{w.x + w.w - pr.x - pr.w}")
+      None => debug_assert(false, "no shortcut")
+    }
+    // The rule across the list's padding, 1 point, the border's ink.
+    let mut rule = false
+    for d in t.drawn() {
+      if d.h == 1.0 && d.ground == tk.palette.border && d.w == p.w - 8.0 + 8.0 {
+        rule = true
+      }
+    }
+    debug_assert(rule, "-mx-1 h-px bg-border")
+    // The disabled choice at half opacity; the first that can be chosen highlighted.
+    debug_assert(shadcn_parts::group_alpha_over(t, need_row(t, "Calculator")) == 0.5, "disabled:opacity-50")
+    debug_assert(lit_row(t, dark) == "Calendar", "the first highlighted: \{lit_row(t, dark)}")
+    // The search icon at half opacity, 16 across, in the field.
+    let mut icon_alpha = -1.0
+    for d in t.drawn() {
+      if d.shapes.length() > 0 && d.w == 16.0 && d.y > p.y && d.y < p.y + 40.0 {
+        icon_alpha = shadcn_parts::group_alpha_over(t, d)
+      }
+    }
+    debug_assert(icon_alpha == 0.5, "the search icon opacity-50: \{icon_alpha}")
+    debug_assert(t.drawn_by_name("No results found.", role=view::Role::Text).is_none() && shadcn_parts::words_node(t, "No results found.").is_none(), "no empty part while there are choices")
+    shadcn_parts::assert_craft(t, "command dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "command_search_filters_hides_groups_and_rules_and_shows_empty" {
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { palette(root, false, chosen) }, w=1024.0, h=768.0)
+  focus_field(t)
+  t.type_text("bil")
+  t.frame()
+  debug_assert(row_of(t, "Billing").is_some() && row_of(t, "Calendar").is_none() && row_of(t, "Profile").is_none(), "only what matches")
+  debug_assert(shadcn_parts::words_node(t, "Suggestions").is_none(), "a group with nothing left is hidden")
+  debug_assert(shadcn_parts::words_node(t, "Settings").is_some(), "a group with a choice left shows its heading")
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let mut rule = false
+  for d in t.drawn() {
+    if d.h == 1.0 && d.ground == tk.palette.border {
+      rule = true
+    }
+  }
+  debug_assert(!rule, "no rule while searching")
+  debug_assert(lit_row(t, false) == "Billing", "the first left highlighted")
+  t.key(ui::key_code_enter)
+  t.frame()
+  debug_assert(chosen.v == ["Billing"], "Enter chooses it: \{chosen.v.length()}")
+  t.type_text("zzz")
+  t.frame()
+  debug_assert(shadcn_parts::words_node(t, "No results found.").is_some(), "the empty part where nothing is left")
+  shadcn_parts::assert_craft(t, "command empty")
+  t.dispose()
+}
+
+test "command_keys_move_the_highlight_passing_the_disabled" {
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { palette(root, false, chosen) }, w=1024.0, h=768.0)
+  focus_field(t)
+  let seen : Array[String] = [lit_row(t, false)]
+  for _i in 0..<4 {
+    t.key(ui::key_code_down)
+    t.frame()
+    seen.push(lit_row(t, false))
+  }
+  let mut walk = ""
+  for x in seen {
+    walk = walk + x + ","
+  }
+  debug_assert(walk == "Calendar,Search Emoji,Profile,Billing,Billing,", "↓ along, the disabled passed by, no loop: \{walk}")
+  t.key(ui::key_code_up)
+  t.frame()
+  debug_assert(lit_row(t, false) == "Profile", "↑ back")
+  t.key(ui::key_code_enter)
+  t.frame()
+  debug_assert(chosen.v == ["Profile"], "Enter chooses the highlighted")
+  t.dispose()
+}
+
+test "command_pointer_highlights_and_presses_choose" {
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { palette(root, false, chosen) }, w=1024.0, h=768.0)
+  t.frame()
+  let b = need_row(t, "Billing")
+  t.move_to(b.x + 20.0, b.y + 10.0)
+  t.frame()
+  debug_assert(lit_row(t, false) == "Billing", "the pointer on it highlights it")
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  match shadcn_parts::words_node(t, "⌘B") {
+    Some(w) => debug_assert(w.ink == tk.palette.foreground, "its shortcut in the words' ink")
+    None => debug_assert(false, "no shortcut")
+  }
+  let c = need_row(t, "Calculator")
+  t.move_to(c.x + 20.0, c.y + 10.0)
+  t.frame()
+  debug_assert(lit_row(t, false) == "Billing", "a disabled one is not highlighted")
+  t.click(view::Role::Option, label="Search Emoji")
+  t.frame()
+  debug_assert(chosen.v == ["Search Emoji"], "a press chooses: \{chosen.v.length()}")
+  t.dispose()
+}
+
+test "command_choice_hidden_and_shown_again_in_a_show" {
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let middle = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { palette(root, false, chosen, middle=middle) }, w=1024.0, h=768.0)
+  focus_field(t)
+  let walk = fn() -> String {
+    let mut s = lit_row(t, false)
+    for _i in 0..<3 {
+      t.key(ui::key_code_down)
+      t.frame()
+      s = s + "," + lit_row(t, false)
+    }
+    for _i in 0..<4 {
+      t.key(ui::key_code_up)
+      t.frame()
+    }
+    s
+  }
+  debug_assert(walk() == "Calendar,Search Emoji,Profile,Billing", "all, in order")
+  toggle(t, middle, false)
+  t.frame()
+  debug_assert(row_of(t, "Search Emoji").is_none(), "gone")
+  debug_assert(walk() == "Calendar,Profile,Billing,Billing", "the keys pass what is gone")
+  toggle(t, middle, true)
+  t.frame()
+  let back = walk()
+  debug_assert(back == "Calendar,Search Emoji,Profile,Billing", "back in its place: \{back}")
+  let e = need_row(t, "Search Emoji")
+  let cal = need_row(t, "Calendar")
+  debug_assert(e.y == cal.y + 32.0, "drawn where it was written")
+  // Searching still finds it, and loses it with its Show.
+  t.type_text("emo")
+  t.frame()
+  debug_assert(row_of(t, "Search Emoji").is_some(), "found again")
+  toggle(t, middle, false)
+  t.frame()
+  debug_assert(shadcn_parts::words_node(t, "No results found.").is_some(), "gone again: nothing left")
+  t.dispose()
+}
+
+test "command_dialog_opens_a_third_down_with_the_keys_in_its_field" {
+  let open = signals::signal(false)
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <CommandDialog open_by=>{ open.get() } on_open_change={fn(o : Bool) -> Unit { open.set(o) }}>
+        <Command>
+          <CommandInput placeholder="Type a command or search..." />
+          <CommandList>
+            <CommandEmpty text="No results found." />
+            <CommandGroup heading="Suggestions">
+              <CommandItem text="Calendar" on_select={fn(v : String) -> Unit { chosen.v.push(v) }}>
+                <lucide::Calendar />
+                <shadcn_parts::Span text="Calendar" />
+              </CommandItem>
+              <CommandItem text="Search Emoji">
+                <lucide::Smile />
+                <shadcn_parts::Span text="Search Emoji" />
+              </CommandItem>
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </CommandDialog>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  open.set(true)
+  shadcn_parts::run_ms(t, 200.0)
+  let mut panel : Option[view::Drawn] = None
+  for d in t.drawn() {
+    if d.ring.0 == 1.0 && d.radius == 14.0 {
+      panel = Some(d)
+    }
+  }
+  match panel {
+    Some(p) => debug_assert(p.y == 256.0 && p.w == 384.0 && p.x == (1024.0 - 384.0) / 2.0, "top-1/3 sm:max-w-sm: \{p.x},\{p.y} \{p.w}")
+    None => debug_assert(false, "no dialog\n\{shadcn_parts::dump(t)}")
+  }
+  debug_assert(t.drawn_by_name("Command Palette", role=view::Role::Dialog).is_some(), "named by its title for a screen reader")
+  debug_assert(t.drawn_by_name("Close", role=view::Role::Button).is_none(), "no ✕ by default")
+  debug_assert(need_row(t, "Calendar").radius == 10.0, "in a dialog its choices rounded-lg")
+  t.type_text("cal")
+  t.frame()
+  debug_assert(row_of(t, "Search Emoji").is_none(), "the keys were in its field: it filters")
+  t.key(ui::key_code_enter)
+  t.frame()
+  debug_assert(chosen.v == ["Calendar"], "Enter chooses")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(!open.get(), "Escape closes it")
+  shadcn_parts::assert_craft(t, "command dialog closed")
+  t.dispose()
+}
+
+test "command_parts_mount_and_unmount_in_a_show" {
+  let on = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Show when=>{ on.get() } at_once>
+        <Command>
+          <CommandInput />
+          <CommandList>
+            <CommandEmpty text="None" />
+            <CommandGroup heading="G">
+              <CommandItem text="A">
+                <shadcn_parts::Span text="A" />
+                <CommandShortcut text="⌘A" />
+              </CommandItem>
+            </CommandGroup>
+            <CommandSeparator />
+          </CommandList>
+        </Command>
+        <CommandDialog default_open>
+          <Command>
+            <CommandInput />
+          </Command>
+        </CommandDialog>
+      </ui::Show>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(row_of(t, "A").is_some(), "mounted")
+  on.set(false)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(row_of(t, "A").is_none(), "gone with its show")
+  on.set(true)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(row_of(t, "A").is_some(), "back")
+  t.dispose()
+}
+
+test "command_puts_the_best_match_first" {
+  // cmdk puts the best match first: laid out first (`View::order`) and the first the keys are on.
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={40.0} width={480.0}>
+        <Command>
+          <CommandInput />
+          <CommandList>
+            <CommandItem text="Grape Pie" on_select={fn(v : String) -> Unit { chosen.v.push(v) }} />
+            <CommandItem text="Pear" on_select={fn(v : String) -> Unit { chosen.v.push(v) }} />
+          </CommandList>
+        </Command>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  focus_field(t)
+  t.type_text("pe")
+  t.frame()
+  t.key(ui::key_code_enter)
+  t.frame()
+  debug_assert(chosen.v == ["Pear"], "the best match is the first the keys are on: \{chosen.v.length()}")
+  let a = need_row(t, "Grape Pie")
+  let b = need_row(t, "Pear")
+  debug_assert(b.y < a.y, "the best match laid out first: \{b.y} \{a.y}")
+  // Nothing written: as written again.
+  t.key(ui::key_code_backspace)
+  t.key(ui::key_code_backspace)
+  t.frame()
+  debug_assert(need_row(t, "Grape Pie").y < need_row(t, "Pear").y, "nothing written: as written")
+  t.dispose()
+}
+
+test "command_highlight_is_the_themes_muted" {
+  // (neutral's muted and accent are the same grey: a theme with its own muted tells them apart)
+  let base = shadcn_tokens::ShadcnTokens::new()
+  let tk = { ..base, palette: { ..base.palette, muted: 0x3366CCFFL } }
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} tokens={tk} ground>
+      <ui::Col pad={40.0} width={360.0}>
+        <Command>
+          <CommandList>
+            <CommandItem text="One" />
+          </CommandList>
+        </Command>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  debug_assert(need_row(t, "One").ground == 0x3366CCFFL, "data-selected:bg-muted")
+  t.dispose()
+}
+
+test "command_item_keywords_are_searched_too" {
+  // cmdk's `keywords`: words an item is found by besides its own.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={40.0} width={480.0}>
+        <Command>
+          <CommandInput placeholder="Search..." />
+          <CommandList>
+            <CommandEmpty text="No results found." />
+            <CommandItem text="Profile" keywords={["account", "me"]} />
+            <CommandItem text="Billing" />
+          </CommandList>
+        </Command>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  focus_field(t)
+  t.type_text("acco")
+  t.frame()
+  debug_assert(row_of(t, "Profile").is_some() && row_of(t, "Billing").is_none(), "found by its keyword alone")
+  t.dispose()
+}
+
+test "command_lays_each_group_out_by_its_best_match" {
+  // cmdk: the groups in the order of their best matches, each group's choices by theirs.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={40.0} width={480.0}>
+        <Command>
+          <CommandInput />
+          <CommandList>
+            <CommandGroup heading="Fruit">
+              <CommandItem text="Grape Pie" />
+            </CommandGroup>
+            <CommandGroup heading="Other">
+              <CommandItem text="Grape" />
+              <CommandItem text="Pear" />
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  focus_field(t)
+  t.type_text("pe")
+  t.frame()
+  let y = fn(w : String) -> Double {
+    match shadcn_parts::words_node(t, w) {
+      Some(d) => d.y
+      None => {
+        debug_assert(false, "no \{w}")
+        0.0
+      }
+    }
+  }
+  debug_assert(y("Other") < y("Fruit"), "the group of the best match first: \{y("Other")} \{y("Fruit")}")
+  debug_assert(y("Pear") < y("Grape"), "in it, the best match first")
+  t.dispose()
+}
+
+fn GroupsAndRules(parent : view::View) -> view::View {
+  <Command in={parent}>
+    <CommandInput />
+    <CommandList>
+      <CommandGroup>
+        <CommandItem text="One" />
+      </CommandGroup>
+      <CommandSeparator />
+      <CommandGroup heading="Two">
+        <CommandItem text="Someone" />
+      </CommandGroup>
+      <CommandSeparator />
+      <CommandGroup heading="Three">
+        <CommandItem text="Third" />
+      </CommandGroup>
+      <CommandItem text="Gone" />
+    </CommandList>
+  </Command>
+  parent
+}
+
+test "command_keeps_its_parts_as_written_and_sorts_groups_of_no_heading_too" {
+  // cmdk: nothing written, every part where it is written (groups, rules, a group of no heading, a choice of none);
+  // something written, the choices of no group first, then each group (headed or not) by its best match, no rules.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={40.0} width={480.0}>
+        <GroupsAndRules />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.frame()
+  let y = fn(w : String) -> Double {
+    match shadcn_parts::words_node(t, w) {
+      Some(d) => d.y
+      None => {
+        debug_assert(false, "no \{w}")
+        0.0
+      }
+    }
+  }
+  let border = shadcn_tokens::ShadcnTokens::new().palette.border
+  let rules = fn() -> Array[Double] {
+    let out : Array[Double] = []
+    for d in t.drawn() {
+      if d.h == 1.0 && d.ground == border && d.w > 100.0 {
+        out.push(d.y)
+      }
+    }
+    out
+  }
+  let r = rules()
+  debug_assert(r.length() == 2, "two rules: \{r.length()}")
+  let (r1, r2) = if r[0] < r[1] { (r[0], r[1]) } else { (r[1], r[0]) }
+  debug_assert(y("One") < r1 && r1 < y("Two") && y("Two") < y("Someone") && y("Someone") < r2 && r2 < y("Three") && y("Three") < y("Third") && y("Third") < y("Gone"), "as written: One \{y("One")} rule \{r1} Two \{y("Two")} Someone \{y("Someone")} rule \{r2} Three \{y("Three")} Third \{y("Third")} Gone \{y("Gone")}")
+  focus_field(t)
+  t.type_text("one")
+  t.frame()
+  debug_assert(rules().length() == 0, "no rules while searching")
+  debug_assert(y("Gone") < y("One") && y("One") < y("Two") && y("Two") < y("Someone"), "the choice of no group first, then the group of no heading (the best match), then Two: Gone \{y("Gone")} One \{y("One")} Two \{y("Two")} Someone \{y("Someone")}")
+  t.key(ui::key_code_backspace)
+  t.key(ui::key_code_backspace)
+  t.key(ui::key_code_backspace)
+  t.frame()
+  let r = rules()
+  debug_assert(r.length() == 2 && y("One") < y("Two") && y("Third") < y("Gone"), "cleared: as written again")
+  t.dispose()
+}

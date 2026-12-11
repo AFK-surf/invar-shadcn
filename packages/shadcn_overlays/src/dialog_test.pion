@@ -507,6 +507,43 @@ test "a_dialog_trigger_is_read_out_expanded_and_controlling_the_dialog" {
   t.dispose()
 }
 
+test "a_dialogs_title_hidden_in_a_show_names_it_no_more" {
+  // The title names the dialog (its read-out label) while it is there: hidden, the dialog is named by nothing it no
+  // longer shows; shown again, by it again. (In a box of its own height, so nothing moves as it goes.)
+  let titled = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={24.0}>
+      <Dialog default_open>
+        <DialogContent show_close_button={false}>
+          <ui::Box height={20.0}>
+            <ui::Show when=>{ titled.get() } at_once>
+              <DialogTitle text="Edit profile" />
+            </ui::Show>
+          </ui::Box>
+          <DialogDescription text="Make changes." />
+        </DialogContent>
+      </Dialog>
+    </ui::Col>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 300.0)
+  let named = fn(name : String) -> Bool {
+    for s in t.semantics() {
+      if s.role == view::Role::Dialog && s.label == name && !s.hidden {
+        return true
+      }
+    }
+    false
+  }
+  debug_assert(named("Edit profile"), "named by its title")
+  titled.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(!named("Edit profile"), "its title gone: not named by it")
+  titled.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(named("Edit profile"), "named by it again")
+  t.dispose()
+}
+
 test "a_press_its_caller_turns_down_is_no_opener" {
   // A pressed, its caller keeping the dialog closed; then opened by its caller with the keys on B: closed, the focus
   // goes back to B (where it was), not to A.

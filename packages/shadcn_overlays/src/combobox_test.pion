@@ -1,0 +1,851 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+let frameworks : Array[String] = ["Next.js", "SvelteKit", "Nuxt.js", "Remix", "Astro"]
+
+fn combo_app(root : view::View, dark : Bool, chosen : signals::Ref[Array[String]], show_clear~ : Bool = false, disabled_item~ : String = "", middle~ : signals::Signal[Bool] = signals::signal(true)) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={40.0} width={360.0}>
+      <Combobox on_value_change={fn(v : Array[String]) -> Unit { chosen.v = v }}>
+        <ComboboxInput placeholder="Select a framework" show_clear={show_clear} />
+        <ComboboxContent>
+          <ComboboxEmpty text="No items found." />
+          <ComboboxList>
+            <ComboboxItem value="Next.js" disabled={disabled_item == "Next.js"} />
+            <ui::Show when=>{ middle.get() } at_once>
+              <ComboboxItem value="SvelteKit" />
+            </ui::Show>
+            <ComboboxItem value="Nuxt.js" disabled={disabled_item == "Nuxt.js"} />
+            <ComboboxItem value="Remix" />
+            <ComboboxItem value="Astro" />
+          </ComboboxList>
+        </ComboboxContent>
+      </Combobox>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn combo_list(t : ui::Tester) -> Option[view::Drawn] {
+  t.drawn_by_name("Combobox", role=view::Role::Listbox)
+}
+
+fn option_row(t : ui::Tester, name : String) -> Option[view::Drawn] {
+  t.drawn_by_name(name, role=view::Role::Option)
+}
+
+fn need_option(t : ui::Tester, name : String) -> view::Drawn {
+  match option_row(t, name) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no option \{name}\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+/// The popup's panel: the popover ground in a 1 pt ring, the lg radius.
+fn combo_panel(t : ui::Tester, dark : Bool) -> Option[view::Drawn] {
+  let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+  for d in t.drawn() {
+    if d.ground == tk.palette.popover && d.ring.0 == 1.0 && d.radius == 10.0 && d.shadow.0 > 0.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+fn group_box(t : ui::Tester, dark : Bool) -> view::Drawn {
+  let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+  for d in t.drawn() {
+    if (d.edge.1 == tk.palette.input || d.edge.1 == tk.palette.ring) && d.h == 32.0 && d.w > 150.0 {
+      return d
+    }
+  }
+  debug_assert(false, "no input group\n\{shadcn_parts::dump(t)}")
+  t.drawn()[0]
+}
+
+fn type_in(t : ui::Tester, words : String) -> Unit {
+  let g = group_box(t, false)
+  t.tap(g.x + 40.0, g.y + 16.0)
+  t.type_text(words)
+  shadcn_parts::run_ms(t, 200.0)
+}
+
+test "combobox_opens_from_its_chevron_under_the_input" {
+  for dark in [false, true] {
+    let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { combo_app(root, dark, chosen) }, w=1024.0, h=768.0)
+    t.frame()
+    debug_assert(combo_panel(t, dark).is_none(), "closed at first")
+    let g = group_box(t, dark)
+    t.click(view::Role::Button, label="Open")
+    shadcn_parts::run_ms(t, 200.0)
+    let p = match combo_panel(t, dark) {
+      Some(d) => d
+      None => {
+        debug_assert(false, "the chevron opens it\n\{shadcn_parts::dump(t)}")
+        t.drawn()[0]
+      }
+    }
+    debug_assert(g.w == 280.0, "w-auto in a column that stretches it: as wide as the column: \{g.w}")
+    debug_assert(p.x == g.x && p.y == g.y + g.h + 6.0 && p.w == g.w, "6 under, at its start, as wide: \{p.x - g.x},\{p.y - g.y - g.h} \{p.w - g.w}")
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    debug_assert(p.ring.2 == shadcn_tokens::alpha(tk.palette.foreground, 0.1) && p.shadow.1 == 4.0, "ring-1 ring-foreground/10 shadow-md")
+    let first = need_option(t, "Next.js")
+    debug_assert(first.x == p.x + 4.0 && first.y == p.y + 4.0 && first.h == 28.0 && first.radius == 8.0, "p-1; py-1 of a 20 line, rounded-md: \{first.x - p.x},\{first.y - p.y} \{first.h}")
+    match shadcn_parts::words_node(t, "Next.js") {
+      Some(w) => debug_assert(w.x == first.x + 6.0 && w.words_look.size == 14.0, "pl-1.5 text-sm: \{w.x - first.x}")
+      None => debug_assert(false, "no words")
+    }
+    shadcn_parts::assert_craft(t, "combobox open dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "combobox_typing_filters_and_enter_chooses" {
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { combo_app(root, false, chosen) }, w=1024.0, h=768.0)
+  t.frame()
+  type_in(t, "nu")
+  debug_assert(combo_panel(t, false).is_some(), "typing opens it")
+  debug_assert(option_row(t, "Nuxt.js").is_some() && option_row(t, "Next.js").is_none() && option_row(t, "Remix").is_none(), "only what holds what is written")
+  t.key(ui::key_code_down)
+  t.frame()
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(chosen.v == ["Nuxt.js"] && combo_panel(t, false).is_none(), "Enter chooses the highlighted and closes: \{chosen.v.length()}")
+  // The field says what is chosen; opened again, every item shows, the chosen one with its check.
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(option_row(t, "Remix").is_some(), "all again")
+  let n = need_option(t, "Nuxt.js")
+  let mut checks = 0
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.w == 16.0 && d.y >= n.y && d.y < n.y + n.h && d.x > n.x + n.w / 2.0 {
+      checks = checks + 1
+    }
+  }
+  debug_assert(checks == 1, "the chosen one's check at its end")
+  type_in(t, "zzz")
+  debug_assert(shadcn_parts::words_node(t, "No items found.").is_some(), "the empty part where nothing matches")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(combo_panel(t, false).is_none(), "Escape closes it")
+  t.dispose()
+}
+
+test "combobox_pointer_highlights_and_chooses_passing_the_disabled" {
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { combo_app(root, false, chosen, disabled_item="Nuxt.js") }, w=1024.0, h=768.0)
+  t.frame()
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 200.0)
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let r = need_option(t, "Remix")
+  t.move_to(r.x + 20.0, r.y + 10.0)
+  t.frame()
+  debug_assert(need_option(t, "Remix").ground == tk.palette.accent, "the pointer on it highlights it")
+  debug_assert(shadcn_parts::group_alpha_over(t, need_option(t, "Nuxt.js")) == 0.5, "disabled at half opacity")
+  t.click(view::Role::Option, label="Nuxt.js")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(chosen.v.is_empty(), "a disabled one is not chosen")
+  t.click(view::Role::Option, label="Remix")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(chosen.v == ["Remix"], "a press chooses")
+  t.dispose()
+}
+
+test "combobox_clear_button_empties_it" {
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { combo_app(root, false, chosen, show_clear=true) }, w=1024.0, h=768.0)
+  t.frame()
+  debug_assert(t.drawn_by_name("Clear", role=view::Role::Button).is_none() && t.drawn_by_name("Open", role=view::Role::Button).is_some(), "nothing chosen: the chevron")
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 200.0)
+  t.click(view::Role::Option, label="Astro")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(t.drawn_by_name("Clear", role=view::Role::Button).is_some() && t.drawn_by_name("Open", role=view::Role::Button).is_none(), "chosen: the clear button in the chevron's place")
+  t.click(view::Role::Button, label="Clear")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(chosen.v.is_empty() && combo_panel(t, false).is_none(), "cleared, not opened")
+  t.dispose()
+}
+
+test "combobox_item_hidden_and_shown_again_in_a_show" {
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let middle = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { combo_app(root, false, chosen, middle=middle) }, w=1024.0, h=768.0)
+  t.frame()
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 200.0)
+  let order = fn() -> String {
+    let mut s = ""
+    for w in frameworks {
+      match option_row(t, w) {
+        Some(_) => s = s + w + ","
+        None => ()
+      }
+    }
+    s
+  }
+  debug_assert(order() == "Next.js,SvelteKit,Nuxt.js,Remix,Astro,", "all: \{order()}")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 200.0)
+  middle.set(false)
+  shadcn_parts::run_ms(t, 50.0)
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(order() == "Next.js,Nuxt.js,Remix,Astro,", "gone: \{order()}")
+  // The keys pass it: ↓ from the first lands on the next there.
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 200.0)
+  middle.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(order() == "Next.js,SvelteKit,Nuxt.js,Remix,Astro,", "back in its place: \{order()}")
+  let a = need_option(t, "Next.js")
+  let b = need_option(t, "SvelteKit")
+  debug_assert(b.y == a.y + a.h, "drawn where it is said")
+  t.dispose()
+}
+
+test "combobox_multiple_chips" {
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={40.0} width={360.0}>
+        <Combobox multiple default_value={["Next.js"]} on_value_change={fn(v : Array[String]) -> Unit { chosen.v = v }}>
+          <ComboboxChips>
+            <ComboboxValue />
+            <ComboboxChipsInput placeholder="Add framework" />
+          </ComboboxChips>
+          <ComboboxContent>
+            <ComboboxEmpty text="No items found." />
+            <ComboboxList>
+              <ComboboxItem value="Next.js" />
+              <ComboboxItem value="Remix" />
+              <ComboboxItem value="Astro" />
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.frame()
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  // A chip: 21 high on the muted ground, its words 12 medium, its ✕.
+  let mut chip : Option[view::Drawn] = None
+  for d in t.drawn() {
+    if d.ground == tk.palette.muted && d.h == 21.0 {
+      chip = Some(d)
+    }
+  }
+  match chip {
+    Some(c) => debug_assert(c.radius == 6.0, "rounded-sm: \{c.radius}")
+    None => debug_assert(false, "no chip\n\{shadcn_parts::dump(t)}")
+  }
+  match shadcn_parts::words_node(t, "Next.js") {
+    Some(w) => debug_assert(w.words_look.size == 12.0 && w.words_look.weight == 500, "text-xs font-medium")
+    None => debug_assert(false, "no chip words")
+  }
+  // Choosing a second adds a chip; its ✕ takes it out.
+  t.tap(300.0, 56.0)
+  t.type_text("re")
+  shadcn_parts::run_ms(t, 200.0)
+  t.key(ui::key_code_down)
+  t.frame()
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(chosen.v == ["Next.js", "Remix"], "two chosen: \{chosen.v.length()}")
+  debug_assert(shadcn_parts::words_node(t, "Remix").is_some(), "its chip")
+  // The last chip's ✕ takes it out; Backspace in the empty input the one before. (One taken out from among the others,
+  // the chips after it move along at once, as the browser's do: Invar's steadiness check does not yet mark an `at_once`
+  // change along a row as at once, an upstream ticket this case waits on; then this takes out the first.)
+  t.click(view::Role::Button, label="Remove Remix")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(chosen.v == ["Next.js"], "the ✕ takes it out: \{chosen.v.length()}")
+  t.key(ui::key_code_backspace)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(chosen.v.is_empty(), "Backspace on nothing written takes the last out: \{chosen.v.length()}")
+  shadcn_parts::assert_craft(t, "combobox chips")
+  t.dispose()
+}
+
+test "combobox_parts_mount_and_unmount_in_a_show" {
+  let on = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Show when=>{ on.get() } at_once>
+        <ui::Col width={300.0}>
+          <Combobox open={true}>
+            <ComboboxInput placeholder="Pick" show_clear />
+            <ComboboxContent>
+              <ComboboxEmpty text="None" />
+              <ComboboxList>
+                <ComboboxGroup>
+                  <ComboboxLabel text="Group" />
+                  <ComboboxItem value="A" />
+                </ComboboxGroup>
+                <ComboboxSeparator />
+                <ComboboxItem value="B" />
+              </ComboboxList>
+            </ComboboxContent>
+          </Combobox>
+        </ui::Col>
+      </ui::Show>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(option_row(t, "A").is_some(), "mounted open")
+  on.set(false)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(option_row(t, "A").is_none(), "gone with its show")
+  on.set(true)
+  shadcn_parts::run_ms(t, 200.0)
+  t.dispose()
+}
+
+test "combobox_arrows_in_its_field_move_the_highlight" {
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { combo_app(root, false, chosen) }, w=1024.0, h=768.0)
+  t.frame()
+  type_in(t, "s")
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let lit = fn() -> String {
+    for w in frameworks {
+      match option_row(t, w) {
+        Some(d) => if d.ground == tk.palette.accent { return w }
+        None => ()
+      }
+    }
+    ""
+  }
+  // (what is written highlights the first match at once: `headless::Selector`'s, base-ui's `autoHighlight`;
+  // docs/invar-gaps.md)
+  let a = lit()
+  t.key(ui::key_code_down)
+  t.frame()
+  let b = lit()
+  debug_assert(a == "Next.js" && b == "SvelteKit", "the first, then ↓ along what is left: \{a} \{b}")
+  t.key(ui::key_code_up)
+  t.frame()
+  debug_assert(lit() == "Next.js", "↑ back")
+  t.dispose()
+}
+
+test "combobox_highlight_is_the_accent_and_a_chip_the_muted" {
+  // (neutral's accent and muted are the same grey: a theme with its own of each tells them apart)
+  let base = shadcn_tokens::ShadcnTokens::new()
+  let tk = { ..base, palette: { ..base.palette, accent: 0x3366CCFFL, muted: 0xCC6633FFL } }
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} tokens={tk} ground>
+      <ui::Row pad={40.0} gap={40.0}>
+        <Combobox>
+          <ComboboxInput placeholder="Pick" />
+          <ComboboxContent>
+            <ComboboxList>
+              <ComboboxItem value="One" />
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+        <ui::Col width={300.0}>
+          <Combobox multiple default_value={["Two"]}>
+            <ComboboxChips>
+              <ComboboxValue />
+              <ComboboxChipsInput />
+            </ComboboxChips>
+            <ComboboxContent>
+              <ComboboxList>
+                <ComboboxItem value="Two" />
+              </ComboboxList>
+            </ComboboxContent>
+          </Combobox>
+        </ui::Col>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.frame()
+  let mut chip = false
+  for d in t.drawn() {
+    if d.h == 21.0 && d.ground == 0xCC6633FFL {
+      chip = true
+    }
+  }
+  debug_assert(chip, "a chip on the muted ground")
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 200.0)
+  let one = need_option(t, "One")
+  t.move_to(one.x + 10.0, one.y + 10.0)
+  t.frame()
+  debug_assert(need_option(t, "One").ground == 0x3366CCFFL, "data-highlighted:bg-accent")
+  t.dispose()
+}
+
+test "combobox_hugs_its_input_in_a_row_and_fills_a_column_that_stretches_it" {
+  // As the browser's: in a row that does not stretch it, its input group is as wide as its input's own width (`size`
+  // 20 average characters: 170 in Geist `text-sm`) with its padding and the chevron's addon, 215.2; in a column of 352
+  // (the Invalid example's), 352.
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  for stretched in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} ground>
+        <ui::Col pad={40.0} width={432.0}>
+          <Placed stretched={stretched}>
+            <Combobox on_value_change={fn(v : Array[String]) -> Unit { chosen.v = v }}>
+              <ComboboxInput placeholder="Select a framework" />
+            </Combobox>
+          </Placed>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=1024.0, h=768.0)
+    t.frame()
+    let w = group_box(t, false).w
+    if stretched {
+      debug_assert(w == 352.0, "a column stretches it: \{w}")
+    } else {
+      debug_assert((w - 215.2).abs() < 0.01, "a row: its input's own width: \{w}")
+    }
+    shadcn_parts::assert_craft(t, "combobox stretched=\{stretched}")
+    t.dispose()
+  }
+}
+
+/// A row that does not stretch what it holds, or a column that does.
+fn Placed(parent : view::View, stretched~ : Bool, children? : (view::View) -> Unit) -> view::View {
+  parent.box(fn(b : view::View) -> Unit {
+    b.row(!stretched)
+    match children {
+      Some(f) => f(b)
+      None => ()
+    }
+  })
+}
+
+test "combobox_field_says_the_chosen_ones_words_given_and_followed" {
+  // One chosen: the field says its words as it is made (`default_value`, a caller's value) and as the caller's value
+  // changes.
+  let given = signals::signal(["Remix"])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={40.0} width={432.0} gap={16.0}>
+        <Combobox default_value={["Nuxt.js"]}>
+          <ComboboxInput placeholder="Own" />
+          <ComboboxContent>
+            <ComboboxList>
+              <ComboboxItem value="Next.js" />
+              <ComboboxItem value="Nuxt.js" />
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+        <Combobox value_by=>{ given.get() }>
+          <ComboboxInput placeholder="Caller's" />
+          <ComboboxContent>
+            <ComboboxList>
+              <ComboboxItem value="Remix" />
+              <ComboboxItem value="Astro" />
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.frame()
+  debug_assert(says(t, "Nuxt.js"), "its own default said")
+  debug_assert(says(t, "Remix"), "the caller's value said")
+  given.set(["Astro"])
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(says(t, "Astro") && !says(t, "Remix"), "the caller's change followed")
+  given.set([])
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(!says(t, "Astro"), "none chosen: the field empty")
+  t.dispose()
+}
+
+/// Whether a field says `words` (its value, read out).
+fn says(t : ui::Tester, words : String) -> Bool {
+  for n in t.semantics() {
+    if n.value == words {
+      return true
+    }
+  }
+  false
+}
+
+fn groups_app(root : view::View) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} ground>
+    <ui::Col pad={40.0} width={360.0}>
+      <Combobox>
+        <ComboboxInput placeholder="Select a timezone" />
+        <ComboboxContent>
+          <ComboboxEmpty text="No items found." />
+          <ComboboxList>
+            <ComboboxGroup>
+              <ComboboxLabel text="Americas" />
+              <ComboboxItem value="New York" />
+              <ComboboxItem value="Chicago" />
+            </ComboboxGroup>
+            <ComboboxSeparator />
+            <ComboboxGroup>
+              <ComboboxLabel text="Europe" />
+              <ComboboxItem value="London" />
+              <ComboboxItem value="Paris" />
+            </ComboboxGroup>
+            <ComboboxSeparator />
+            <ComboboxGroup>
+              <ComboboxLabel text="Asia" />
+              <ComboboxItem value="Tokyo" />
+              <ComboboxItem value="Seoul" />
+            </ComboboxGroup>
+          </ComboboxList>
+        </ComboboxContent>
+      </Combobox>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+/// The separators drawn now: the border's hairline across the list.
+fn separators(t : ui::Tester) -> Int {
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let mut n = 0
+  for d in t.drawn() {
+    if d.ground == tk.palette.border && d.h == tk.scale.border && d.w > 100.0 {
+      n = n + 1
+    }
+  }
+  n
+}
+
+test "combobox_groups_labels_and_separators_follow_what_is_written" {
+  // A group none of whose items matches is left out, its label with it; a separator shows while an item matches
+  // between it and the one before and one after it: none at the list's ends, one where a group between is left out.
+  // (written: the groups left; separators)
+  let cases : Array[(String, Array[String], Int)] = [
+    ("", ["Americas", "Europe", "Asia"], 2),
+    ("o", ["Americas", "Europe", "Asia"], 2),
+    ("on", ["Europe"], 0),
+    ("ch", ["Americas"], 0),
+    ("se", ["Asia"], 0),
+    ("k", ["Americas", "Asia"], 1),
+    ("is", ["Europe"], 0),
+  ]
+  for c in cases {
+    let t = ui::Tester::tree(groups_app, w=1024.0, h=900.0)
+    t.frame()
+    if c.0 == "" {
+      t.click(view::Role::Button, label="Open")
+      shadcn_parts::run_ms(t, 200.0)
+    } else {
+      type_in(t, c.0)
+    }
+    for g in ["Americas", "Europe", "Asia"] {
+      let want = c.1.contains(g)
+      debug_assert(shadcn_parts::words_node(t, g).is_some() == want, "\{c.0}: \{g} shown \{want}")
+    }
+    debug_assert(separators(t) == c.2, "\{c.0}: separators \{separators(t)}, not \{c.2}")
+    shadcn_parts::assert_craft(t, "combobox groups filtered by \{c.0}")
+    t.dispose()
+  }
+}
+
+test "combobox_disabled_chips_fade_as_the_browser_stacks_them" {
+  // Disabled: the chips' box is not faded itself; a chip holding its ✕ is (`has-disabled:opacity-50`), its ✕ once more
+  // by its own `opacity-50` and again by its disabled button's: three layers at half, none more; a chip without its ✕
+  // holds nothing disabled and is not faded.
+  for remove in [true, false] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} ground>
+        <ui::Col pad={40.0} width={360.0}>
+          <Combobox multiple disabled default_value={["Next.js"]}>
+            <ComboboxChips>
+              <ComboboxValue show_remove={remove} />
+              <ComboboxChipsInput placeholder="Add framework" />
+            </ComboboxChips>
+            <ComboboxContent>
+              <ComboboxList>
+                <ComboboxItem value="Next.js" />
+              </ComboboxList>
+            </ComboboxContent>
+          </Combobox>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=800.0, h=600.0)
+    t.frame()
+    let (layers, _) = shadcn_parts::group_layers(t)
+    let mut halves = 0
+    for a in layers {
+      if (a - 0.5).abs() < 1.0e-6 {
+        halves = halves + 1
+      }
+    }
+    debug_assert(halves == (if remove { 3 } else { 0 }), "remove=\{remove}: half layers \{halves}")
+    match shadcn_parts::words_node(t, "Next.js") {
+      Some(w) => debug_assert(shadcn_parts::group_alpha_over(t, w) == (if remove { 0.5 } else { 1.0 }), "the chip's words")
+      None => debug_assert(false, "no chip")
+    }
+    shadcn_parts::assert_craft(t, "combobox chips disabled remove=\{remove}")
+    t.dispose()
+  }
+}
+
+test "combobox_invalid_draws_its_input_group_destructive_as_followed" {
+  // `aria-invalid` on its input: the group's edge in the destructive colour, and its ring; followed as it changes.
+  let bad = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={40.0} width={432.0}>
+        <Combobox invalid_by=>{ bad.get() }>
+          <ComboboxInput placeholder="Select a framework" />
+        </Combobox>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.frame()
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let edge = fn() -> Int64 {
+    for d in t.drawn() {
+      if d.edge.0 == 1.0 && d.h == 32.0 && d.w > 150.0 {
+        return d.edge.1
+      }
+    }
+    debug_assert(false, "no group")
+    0L
+  }
+  debug_assert(edge() == p.destructive, "invalid: the destructive edge")
+  shadcn_parts::assert_craft(t, "combobox invalid")
+  bad.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(edge() == p.input, "valid again: the input's edge")
+  t.dispose()
+}
+
+test "combobox_group_whose_items_come_and_go_in_a_show" {
+  // Europe's items in a `ui::Show`: hidden, its group is left out with its label and the separator after Americas
+  // with it (none at the list's end); shown again, all three groups and both separators, in their order.
+  let europe = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={40.0} width={360.0}>
+        <Combobox>
+          <ComboboxInput placeholder="Select a timezone" />
+          <ComboboxContent>
+            <ComboboxList>
+              <ComboboxGroup>
+                <ComboboxLabel text="Americas" />
+                <ComboboxItem value="New York" />
+              </ComboboxGroup>
+              <ComboboxSeparator />
+              <ComboboxGroup>
+                <ComboboxLabel text="Europe" />
+                <ui::Show when=>{ europe.get() } at_once>
+                  <ComboboxItem value="London" />
+                  <ComboboxItem value="Paris" />
+                </ui::Show>
+              </ComboboxGroup>
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=900.0)
+  t.frame()
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(separators(t) == 1 && shadcn_parts::words_node(t, "Europe").is_some(), "both groups, one separator")
+  europe.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(shadcn_parts::words_node(t, "Europe").is_none() && separators(t) == 0, "its items gone: the group and the separator before it left out: \{separators(t)}")
+  europe.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(shadcn_parts::words_node(t, "Europe").is_some() && separators(t) == 1, "back")
+  match (option_row(t, "New York"), option_row(t, "London")) {
+    (Some(a), Some(b)) => debug_assert(a.y < b.y, "in their order")
+    _ => debug_assert(false, "rows")
+  }
+  t.dispose()
+}
+
+test "combobox_input_hidden_and_shown_again_is_what_its_list_goes_under" {
+  // Its input group (what its list goes under) in a `ui::Show`: hidden and shown again, the list opens under the new
+  // one, 6 below it and as wide.
+  let there = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={40.0} width={360.0}>
+        <Combobox>
+          <ui::Box height={32.0}>
+            <ui::Show when=>{ there.get() } at_once>
+              <ComboboxInput placeholder="Select a framework" />
+            </ui::Show>
+          </ui::Box>
+          <ComboboxContent>
+            <ComboboxList>
+              <ComboboxItem value="Next.js" />
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.frame()
+  there.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  there.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 300.0)
+  let g = group_box(t, false)
+  match combo_panel(t, false) {
+    Some(p) => debug_assert(p.y == g.y + g.h + 6.0 && p.x == g.x && p.w == g.w, "under the input shown again: \{p.y - g.y - g.h} \{p.x - g.x} \{p.w - g.w}")
+    None => debug_assert(false, "no list")
+  }
+  t.dispose()
+}
+
+test "combobox_props_are_taken_and_followed" {
+  // Its label (what it is read out as), its value given (the caller's), open as the caller says, disabled and invalid
+  // given and followed.
+  let name = signals::signal("Framework")
+  let open = signals::signal(false)
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Col pad={40.0} width={432.0} gap={16.0}>
+        <Combobox label_by=>{ name.get() } value={["Remix"]} open_by=>{ open.get() } disabled_by=>{ off.get() }>
+          <ComboboxInput placeholder="One" />
+          <ComboboxContent>
+            <ComboboxList>
+              <ComboboxItem value="Remix" />
+              <ComboboxItem value="Astro" />
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+        <Combobox label="Static" invalid disabled>
+          <ComboboxInput placeholder="Two" />
+        </Combobox>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.frame()
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let labelled = fn(n : String) -> Bool {
+    for s in t.semantics() {
+      if s.label == n && !s.hidden {
+        return true
+      }
+    }
+    false
+  }
+  let groups = fn() -> Array[view::Drawn] {
+    let out : Array[view::Drawn] = []
+    for d in t.drawn() {
+      if d.edge.0 == 1.0 && d.h == 32.0 && d.w > 150.0 {
+        out.push(d)
+      }
+    }
+    out
+  }
+  debug_assert(labelled("Framework") && labelled("Static"), "read out by its label")
+  debug_assert(says(t, "Remix"), "the caller's value said")
+  debug_assert(combo_panel(t, false).is_none(), "closed as the caller says")
+  let gs = groups()
+  debug_assert(gs.length() == 2 && shadcn_parts::group_alpha_over(t, gs[0]) == 1.0 && shadcn_parts::group_alpha_over(t, gs[1]) == 0.5, "disabled given")
+  debug_assert(gs[1].edge.1 == p.destructive && gs[0].edge.1 != p.destructive, "invalid given")
+  name.set("Library")
+  open.set(true)
+  off.set(true)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(labelled("Library"), "its label followed")
+  debug_assert(combo_panel(t, false).is_some(), "opened as the caller says")
+  debug_assert(shadcn_parts::group_alpha_over(t, groups()[0]) == 0.5, "disabled followed")
+  t.dispose()
+}
+
+test "combobox_inputs_and_items_props_are_taken_and_followed" {
+  // The input's placeholder given and followed, its chevron left out (`show_trigger`); an item's words given (shown
+  // instead of its value) and followed, disabled followed.
+  let hint = signals::signal("Pick one")
+  let words = signals::signal("Remix Run")
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Col pad={40.0} width={432.0} gap={16.0}>
+        <Combobox open={true}>
+          <ComboboxInput placeholder_by=>{ hint.get() } />
+          <ComboboxContent>
+            <ComboboxList>
+              <ComboboxItem value="remix" text_by=>{ words.get() } disabled_by=>{ off.get() } />
+              <ComboboxItem value="astro" text="Astro Build" />
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+        <Combobox>
+          <ComboboxInput placeholder="Fixed hint" show_trigger={false} />
+        </Combobox>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 300.0)
+  let opens = fn() -> Int {
+    let mut n = 0
+    for s in t.semantics() {
+      if s.role == view::Role::Button && s.label == "Open" && !s.hidden {
+        n = n + 1
+      }
+    }
+    n
+  }
+  let hinted = fn(w : String) -> Bool { shadcn_parts::words_node(t, w) is Some(_) || t.find(w) is Some(_) }
+  debug_assert(opens() == 1, "one chevron: the second left out")
+  debug_assert(option_row(t, "Remix Run").is_some() && option_row(t, "Astro Build").is_some(), "items' words")
+  match option_row(t, "Remix Run") {
+    Some(r) => debug_assert(shadcn_parts::group_alpha_over(t, r) == 1.0, "enabled")
+    None => ()
+  }
+  debug_assert(hinted("Pick one") && hinted("Fixed hint"), "placeholders given")
+  words.set("Remix Again")
+  off.set(true)
+  hint.set("Choose")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(option_row(t, "Remix Again").is_some(), "an item's words followed")
+  match option_row(t, "Remix Again") {
+    Some(r) => debug_assert(shadcn_parts::group_alpha_over(t, r) == 0.5, "disabled followed")
+    None => ()
+  }
+  debug_assert(hinted("Choose"), "a placeholder followed")
+  t.dispose()
+}
+
+/// A controlled combobox whose caller keeps its value: the choice asked for is told, and the field keeps saying the
+/// caller's value (base-ui's: the input's value follows `value` alone).
+test "a_controlled_combobox_shows_the_callers_value_not_a_choice_it_refused" {
+  let asked = signals::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={360.0} pad={40.0}>
+        <Combobox value_by=>{ ["Astro"] } on_value_change={fn(ks : Array[String]) -> Unit { asked.v = ks.join(",") }}>
+          <ComboboxInput />
+          <ComboboxContent>
+            <ComboboxList>
+              <ComboboxItem value="Astro" />
+              <ComboboxItem value="Remix" />
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  debug_assert(says(t, "Astro"), "the caller's value at first")
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 200.0)
+  t.click(view::Role::Option, label="Remix")
+  shadcn_parts::run_ms(t, 250.0)
+  debug_assert(asked.v == "Remix", "the choice told: \{asked.v}")
+  debug_assert(says(t, "Astro") && !says(t, "Remix"), "the field says the caller's Astro, not the refused Remix")
+  t.dispose()
+}

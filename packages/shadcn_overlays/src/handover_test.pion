@@ -1,0 +1,336 @@
+// A trigger said `as_child` whose Button (its leaf) comes and goes (`ui::Show`, hidden and shown again): with none there,
+// no control, no key stop, nothing read out; shown again, a new leaf with all the trigger's behaviour, one key stop, one
+// button read out, opening it; hidden and shown many times, nothing piles up.
+
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+enum Way {
+  ByKeys
+  ByFocus
+  ByContext
+}
+
+fn Held(parent : view::View, shown~ : signals::Signal[Bool]) -> view::View {
+  <ui::Show in={parent} when=>{ shown.get() } at_once>
+    <shadcn_actions::Button label="Edit" variant={.Outline} />
+  </ui::Show>
+  parent
+}
+
+fn trigger_keys_on(t : ui::Tester) -> String {
+  match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+}
+
+fn one_control(name : String, way : Way, make : (view::View, signals::Signal[Bool], signals::Ref[Bool]) -> Unit, said~ : (Bool) -> String = fn(_on : Bool) -> String { "Edit" }) -> Unit {
+  let shown = signals::signal(true)
+  let open = signals::ref_new(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={160.0} gap={12.0}>
+        <shadcn_actions::Button label="Before" />
+        <ui::Row>
+          <Made make={fn(p : view::View) -> Unit { make(p, shown, open) }} />
+        </ui::Row>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1280.0, h=900.0)
+  let buttons = fn(n : String) -> Int {
+    let mut k = 0
+    for s in t.semantics() {
+      if s.role == view::Role::Button && s.label == n && !s.hidden {
+        k = k + 1
+      }
+    }
+    k
+  }
+  // (hidden and shown again many times first: what the trigger hands its leaf is the leaf's, nothing piles up)
+  for _ in 0..<20 {
+    shown.set(false)
+    t.frame()
+    shown.set(true)
+    t.frame()
+  }
+  for on in [true, false, true] {
+    shown.set(on)
+    shadcn_parts::run_ms(t, 50.0)
+    // (the keys on the Button before it)
+    let mut n = 0
+    while trigger_keys_on(t) != "Before" && n < 4 {
+      t.tab()
+      t.frame()
+      n = n + 1
+    }
+    debug_assert(trigger_keys_on(t) == "Before", "\{name}: the keys on the Button before it: \{trigger_keys_on(t)}")
+    if !on {
+      // `as_child` with no leaf there: no control, nothing read out, no key stop of its own.
+      debug_assert(buttons(said(true)) == 0, "\{name}: no leaf, no control read out: \{buttons(said(true))}")
+      t.tab()
+      t.frame()
+      debug_assert(trigger_keys_on(t) == "Before", "\{name}: no leaf, no key stop: \{trigger_keys_on(t)}")
+      continue
+    }
+    debug_assert(buttons(said(on)) == 1, "\{name}: one button read out: \{buttons(said(on))}")
+    t.tab()
+    t.frame()
+    debug_assert(trigger_keys_on(t) == said(on), "\{name}: then its leaf: \{trigger_keys_on(t)}")
+    match way {
+      ByKeys => {
+        t.key(ui::key_enter)
+        shadcn_parts::run_ms(t, 600.0)
+      }
+      ByFocus => shadcn_parts::run_ms(t, 600.0)
+      ByContext => {
+        let b = shadcn_parts::need(t, said(on))
+        t.right_click(b.x + b.w / 2.0, b.y + b.h / 2.0)
+        shadcn_parts::run_ms(t, 600.0)
+      }
+    }
+    debug_assert(open.v, "\{name}: its leaf, made again, opens it")
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 600.0)
+    // (the keys round again: one key stop for it)
+    while trigger_keys_on(t) != "Before" {
+      t.tab()
+      t.frame()
+    }
+    t.tab()
+    t.frame()
+    t.tab()
+    t.frame()
+    debug_assert(trigger_keys_on(t) == "Before", "\{name}: one key stop: \{trigger_keys_on(t)}")
+    t.tab(back=true)
+    t.frame()
+  }
+  t.dispose()
+}
+
+fn Made(parent : view::View, make~ : (view::View) -> Unit) -> view::View {
+  make(parent)
+  parent
+}
+
+fn told(open : signals::Ref[Bool]) -> (Bool) -> Unit {
+  fn(o : Bool) -> Unit { open.v = o }
+}
+
+test "a_popover_trigger_whose_leaf_comes_and_goes" {
+  one_control("Popover", ByKeys, fn(p, shown, open) {
+    <Popover in={p} on_open_change={told(open)}>
+      <PopoverTrigger as_child label="Edit">
+        <Held shown={shown} />
+      </PopoverTrigger>
+      <PopoverContent>
+        <PopoverText text="Words" />
+      </PopoverContent>
+    </Popover>
+    ()
+  })
+}
+
+test "a_tooltip_trigger_whose_leaf_comes_and_goes" {
+  one_control("Tooltip", ByFocus, fn(p, shown, open) {
+    <TooltipProvider in={p}>
+      <Tooltip on_open_change={told(open)}>
+        <TooltipTrigger as_child label="Edit">
+          <Held shown={shown} />
+        </TooltipTrigger>
+        <TooltipContent text="Tip" />
+      </Tooltip>
+    </TooltipProvider>
+    ()
+  })
+}
+
+test "a_hover_card_trigger_whose_leaf_comes_and_goes" {
+  one_control("HoverCard", ByFocus, fn(p, shown, open) {
+    <HoverCard in={p} open_delay={100.0} close_delay={100.0} on_open_change={told(open)}>
+      <HoverCardTrigger as_child label="Edit">
+        <Held shown={shown} />
+      </HoverCardTrigger>
+      <HoverCardContent>
+        <HoverCardText text="Card" />
+      </HoverCardContent>
+    </HoverCard>
+    ()
+  })
+}
+
+test "a_dropdown_menu_trigger_whose_leaf_comes_and_goes" {
+  one_control("DropdownMenu", ByKeys, fn(p, shown, open) {
+    <DropdownMenu in={p} on_open_change={told(open)}>
+      <DropdownMenuTrigger as_child label="Edit">
+        <Held shown={shown} />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <DropdownMenuItem text="One" />
+      </DropdownMenuContent>
+    </DropdownMenu>
+    ()
+  })
+}
+
+test "a_context_menus_area_asks_for_it_whatever_it_holds_now" {
+  // Radix's ContextMenuTrigger is an area, not a control: a right click in it opens the menu whether the Button it holds
+  // shows or not, and that Button is its own control (a key stop of its own while it shows, none while it does not).
+  let shown = signals::signal(true)
+  let open = signals::ref_new(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={160.0} gap={12.0}>
+        <ui::Row>
+          <shadcn_actions::Button label="Before" />
+        </ui::Row>
+        <ContextMenu on_open_change={told(open)}>
+          <ContextMenuTrigger>
+            <ui::Text text="Right click here" />
+            <ui::Box width={80.0} height={32.0}>
+              <Held shown={shown} />
+            </ui::Box>
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem text="One" />
+          </ContextMenuContent>
+        </ContextMenu>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1280.0, h=900.0)
+  for on in [false, true] {
+    shown.set(on)
+    shadcn_parts::run_ms(t, 50.0)
+    match shadcn_parts::words_node(t, "Right click here") {
+      Some(w) => t.right_click(w.x + 4.0, w.y + 4.0)
+      None => debug_assert(false, "no area")
+    }
+    shadcn_parts::run_ms(t, 600.0)
+    debug_assert(open.v, "a right click in it opens it (shown \{on})")
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 600.0)
+    let mut buttons = 0
+    for s in t.semantics() {
+      if s.role == view::Role::Button && !s.hidden {
+        buttons = buttons + 1
+      }
+    }
+    debug_assert(buttons == (if on { 2 } else { 1 }), "the area no control of its own (shown \{on}): \{buttons}")
+  }
+  t.dispose()
+}
+
+test "an_alert_dialog_trigger_whose_leaf_comes_and_goes" {
+  one_control("AlertDialog", ByKeys, fn(p, shown, open) {
+    <AlertDialog in={p} on_open_change={told(open)}>
+      <AlertDialogTrigger as_child label="Edit">
+        <Held shown={shown} />
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle text="Sure?" />
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel />
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    ()
+  })
+}
+
+test "a_sheet_trigger_whose_leaf_comes_and_goes" {
+  one_control("Sheet", ByKeys, fn(p, shown, open) {
+    <Sheet in={p} on_open_change={told(open)}>
+      <SheetTrigger as_child label="Edit">
+        <Held shown={shown} />
+      </SheetTrigger>
+      <SheetContent>
+        <SheetHeader>
+          <SheetTitle text="Title" />
+        </SheetHeader>
+      </SheetContent>
+    </Sheet>
+    ()
+  })
+}
+
+test "a_drawer_trigger_whose_leaf_comes_and_goes" {
+  one_control("Drawer", ByKeys, fn(p, shown, open) {
+    <Drawer in={p} on_open_change={told(open)}>
+      <DrawerTrigger as_child label="Edit">
+        <Held shown={shown} />
+      </DrawerTrigger>
+      <DrawerContent>
+        <DrawerHeader>
+          <DrawerTitle text="Title" />
+        </DrawerHeader>
+      </DrawerContent>
+    </Drawer>
+    ()
+  })
+}
+
+test "the_triggers_of_popups_are_not_nudged_as_they_are_pressed" {
+  // Each trigger of what Radix reads out as a popup (`aria-haspopup`: a menu, a popover's dialog, a dialog, a sheet,
+  // a drawer's) is not moved down as it is held (`active:not-aria-[haspopup]:translate-y-px`); a plain Button is.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Row pad={24.0} gap={12.0}>
+        <shadcn_actions::Button label="Plain" variant={.Outline} />
+        <DropdownMenu>
+          <DropdownMenuTrigger label="Menu" />
+          <DropdownMenuContent>
+            <DropdownMenuItem text="One" />
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Popover>
+          <PopoverTrigger label="Pop" />
+          <PopoverContent>
+            <PopoverText text="Words" />
+          </PopoverContent>
+        </Popover>
+        <AlertDialog>
+          <AlertDialogTrigger label="Alert" />
+        </AlertDialog>
+        <Sheet>
+          <SheetTrigger label="Sheet" />
+        </Sheet>
+        <Drawer>
+          <DrawerTrigger label="Drawer" />
+        </Drawer>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=600.0)
+  t.frame()
+  let dy = shadcn_tokens::ShadcnTokens::new().scale.press_dy
+  debug_assert(words_nudged_by(t, "Plain") == dy, "a button is nudged")
+  for name in ["Menu", "Pop", "Alert", "Sheet", "Drawer"] {
+    debug_assert(words_nudged_by(t, name) == 0.0, "\{name}'s trigger is not nudged: \{words_nudged_by(t, name)}")
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 600.0)
+  }
+  t.dispose()
+}
+
+/// How far the words `label` move down while a finger holds what says them.
+fn words_nudged_by(t : ui::Tester, label : String) -> Double {
+  let d = shadcn_parts::need(t, label)
+  let before = match shadcn_parts::words_node(t, label) {
+    Some(w) => w.y
+    None => 0.0
+  }
+  t.touch(0, d.x + d.w * 0.5, d.y + d.h * 0.5)
+  shadcn_parts::run_ms(t, 100.0)
+  let held = match shadcn_parts::words_node(t, label) {
+    Some(w) => w.y
+    None => 0.0
+  }
+  t.touch(3, d.x + d.w * 0.5, d.y + d.h * 0.5)
+  shadcn_parts::run_ms(t, 100.0)
+  held - before
+}

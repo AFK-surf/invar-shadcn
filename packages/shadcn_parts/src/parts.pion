@@ -310,7 +310,26 @@ pub fn transitioned(parent : view::View, open : () -> Bool) -> () -> Bool {
 /// false it goes its way out over `ms`, drawn and taking no press (`View::leaving`), and is let go once out. Every
 /// overlay comes and goes by this.
 pub fn overlay_show(parent : view::View, open : () -> Bool, ms : Double, make : (view::View, () -> Double) -> Unit) -> Unit {
-  parent.show(transitioned(parent, open), fn(host : view::View) -> Unit { make(host, presence(host, ms)) }, leave=ms)
+  parent.show(transitioned(parent, open), fn(host : view::View) -> Unit {
+    overlay_host_ctx.provide_is(host, Some(host))
+    make(host, presence(host, ms))
+  }, leave=ms)
+}
+
+/// The overlay (`overlay_show`'s) a part is made in.
+let overlay_host_ctx : ui::Context[Option[view::View]] = ui::Context::new(fn() -> Option[view::View] { None })
+
+/// `f` done at each open the overlay `v` is made in takes: as it is made, and each time it is opened again on its way
+/// out (the same overlay taken back, `View::on_back_while`). What an open decides as it is taken (what it goes beside,
+/// where the keys go first, where they go back to) is decided here, so an overlay taken back decides it again; made
+/// in no overlay, done once. What `v` registered goes with it.
+pub fn each_open(v : view::View, f : () -> Unit) -> Unit {
+  f()
+  match overlay_host_ctx.untracked(v) {
+    // (let go with `v`: a part made again in the overlay registers anew, the one gone no more)
+    Some(host) => v.owns(host.on_back_while(f))
+    None => ()
+  }
 }
 
 /// A layer the window's root holds, over everything its page holds, made in `make`: it reads `owner`'s tokens, is let

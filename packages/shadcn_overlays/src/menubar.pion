@@ -1,0 +1,469 @@
+// Menubar: shadcn/ui's `<Menubar>` and its parts (`MenubarMenu`, `MenubarTrigger`, `MenubarContent`, and the menu's
+// parts as DropdownMenu's: menu_parts.pion). A bar `h-8 gap-0.5 rounded-lg border p-[3px]` holding its menus' triggers
+// (`rounded-sm px-1.5 py-[2px] text-sm font-medium`, the muted wash under the pointer and while open), one Tab stop
+// for all of them (← → between them); a press, Enter, Space or ↓ opens a trigger's menu 8 points under it and 4 before
+// its start, and while one is open the pointer coming onto another opens that one (`headless::menubar`). Escape
+// closes the menu, the keys back on its trigger; a press outside and choosing an item close it.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// What a menubar's parts read of the bar they are in.
+struct BarInfo {
+  bar : signals::Ref[Option[headless::Menubar[Int]]]
+  active : signals::Signal[Option[Int]]
+  next : signals::Ref[Int]
+  // (each menu's trigger as it is there, in the bar's order: ← → in an open menu go to its neighbour)
+  menus : shadcn_parts::Registry[BarMenu]
+}
+
+/// A menu in the bar: its key, whether its trigger is disabled, and whether the keys opened it.
+struct BarMenu {
+  key : Int
+  off : () -> Bool
+  by_keys : signals::Ref[Bool]
+}
+
+fn no_bar() -> Option[BarInfo] {
+  None
+}
+
+fn same_bar(a : Option[BarInfo], b : Option[BarInfo]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.active, y.active)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let bar_ctx : ui::Context[Option[BarInfo]] = ui::Context::new(no_bar, same=same_bar)
+
+/// One menu of a menubar: its key, its trigger as made, whether the keys opened it.
+struct BarMenuInfo {
+  key : Int
+  trigger : signals::Ref[Option[view::View]]
+  by_keys : signals::Ref[Bool]
+}
+
+let bar_menu_ctx : ui::Context[Option[BarMenuInfo]] = ui::Context::new(fn() -> Option[BarMenuInfo] { None }, same=fn(
+  a : Option[BarMenuInfo],
+  b : Option[BarMenuInfo],
+) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => x.key == y.key && physical_equal(x.trigger, y.trigger)
+    (None, None) => true
+    _ => false
+  }
+})
+
+/// A menubar in `parent` called `label`, its menus made by `content`.
+pub fn menubar_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  let info = BarInfo::{ bar: signals::ref_new(None), active: signals::signal(None), next: signals::ref_new(0), menus: shadcn_parts::Registry::new() }
+  headless::menubar(parent, label, fn() -> Option[Int] { info.active.get() }, fn(k : Option[Int]) -> Unit { info.active.set(k) }, fn(
+    v : view::View,
+    mb : headless::Menubar[Int],
+  ) -> Unit {
+    info.bar.v = Some(mb)
+    bar_ctx.provide_is(v, Some(info))
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+    let sc = fn() -> shadcn_tokens::MenubarScale { t().scale.overlays.menubar }
+    v
+    .row(true)
+    .lines_up(Some(view::Along::Middle))
+    .fills_across(true)
+    .height(fn() -> Option[Double] { Some(sc().height) })
+    .gap(fn() -> Double { sc().gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let p = sc().pad + t().scale.border
+      (p, p, p, p)
+    })
+    .radius(fn() -> Double { t().r(sc().radius) })
+    .edge(fn() -> (Double, Int64) { (t().scale.border, t().palette.border) })
+    content(v)
+  }, loc=loc)
+}
+
+/// One menu of the nearest menubar: its trigger and content made by `content`.
+pub fn menubar_menu_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(m : view::View) -> Unit {
+    m.shrink(0.0)
+    match bar_ctx.untracked(m) {
+      Some(info) => {
+        let key = info.next.v
+        info.next.v = key + 1
+        bar_menu_ctx.provide_is(m, Some(BarMenuInfo::{ key, trigger: signals::ref_new(None), by_keys: signals::ref_new(false) }))
+      }
+      None => ()
+    }
+    content(m)
+  })
+}
+
+/// The nearest menu's trigger in the bar: its words `text`, the muted wash under the pointer and while its menu is open.
+pub fn menubar_trigger_node(parent : view::View, text : () -> String, disabled~ : () -> Bool = fn() -> Bool { false }, loc~ : String = "") -> Unit {
+  guard bar_ctx.untracked(parent) is Some(info) else { return }
+  guard bar_menu_ctx.untracked(parent) is Some(menu) else { return }
+  guard info.bar.v is Some(mb) else { return }
+  let node = mb.trigger(
+    parent,
+    menu.key,
+    text,
+    fn(v : view::View, tr : headless::MenubarTrigger) -> Unit {
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+      let sc = fn() -> shadcn_tokens::MenubarScale { t().scale.overlays.menubar }
+      v
+      .row(true)
+      .lines_up(Some(view::Along::Middle))
+      .shrink(0.0)
+      .padding(fn() -> (Double, Double, Double, Double) {
+        let s = sc()
+        (s.trigger_pad_x, s.trigger_pad_y, s.trigger_pad_x, s.trigger_pad_y)
+      })
+      .radius(fn() -> Double { t().r(sc().trigger_radius) })
+      .ground(fn() -> Int64 { if tr.hovered() || tr.open() { t().palette.muted } else { 0L } })
+      .group_alpha(fn() -> Double { if tr.disabled() { t().scale.disabled_alpha } else { 1.0 } })
+      shadcn_parts::words(v, text, fn() -> shadcn_tokens::TextStep { sc().text }, fn() -> Int64 { t().palette.foreground }, weight=shadcn_parts::tokens_weight(v), wrap=false)
+      shadcn_parts::focus_ring(v, fn() -> Bool { tr.focus_shown() && !tr.open() })
+      ()
+    },
+    disabled=disabled,
+    loc=loc,
+  )
+  menu.trigger.v = Some(node)
+  info.menus.add(node, BarMenu::{ key: menu.key, off: disabled, by_keys: menu.by_keys })
+  // (opened by the keys, on its trigger or by ← → from a neighbour's menu: they go to its first item; by the pointer,
+  // to the menu)
+  node.reacts(fn() -> Bool { info.active.get() == Some(menu.key) }, fn(open : Bool) -> Unit {
+    if open {
+      menu.by_keys.v = menu.by_keys.v || node.focus_shown()
+    } else {
+      menu.by_keys.v = false
+    }
+  }, at_start=false)
+}
+
+/// The nearest menu's content, made while it is open: its parts made by `content`, 8 points under its trigger and 4
+/// before its start (`side_offset`, `align_offset`), at least 144 points wide.
+pub fn menubar_content_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  side~ : Side = Bottom,
+  align~ : Align = Start,
+  side_offset? : Double,
+  align_offset? : Double,
+  min_width? : Double,
+  label~ : () -> String = fn() -> String { "" },
+  loop~ : Bool = false,
+  loc~ : String = "",
+) -> Unit {
+  guard bar_ctx.untracked(parent) is Some(info) else { return }
+  guard bar_menu_ctx.untracked(parent) is Some(menu) else { return }
+  shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
+    bar_ctx.provide_is(layer, Some(info))
+    let ms = shadcn_tokens::tokens_now(layer).scale.overlays.menu.motion.ms
+    shadcn_parts::overlay_show(layer, fn() -> Bool { info.active.get() == Some(menu.key) }, ms, fn(host : view::View, shown : () -> Double) -> Unit {
+      let entering = fn() -> Bool { !host.leaving() }
+      let close = fn() -> Unit {
+        if info.active.untracked() == Some(menu.key) {
+          info.active.set(None)
+        }
+      }
+      host.over(true).points(false)
+      let kept : shadcn_parts::Registry[view::View] = shadcn_parts::Registry::new()
+      headless::overlay(
+        host,
+        fn(_how : headless::OverlayDismiss) -> Unit { close() },
+        fn(place : view::View, _o : headless::Overlay) -> Unit {
+          let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
+          let sc = fn() -> shadcn_tokens::MenuScale { t().scale.overlays.menu }
+          let bar = signals::untracked(t).scale.overlays.menubar
+          // (what it goes beside and gives the keys back to: its trigger, at each open it takes)
+          shadcn_parts::each_open(place, fn() -> Unit {
+            match menu.trigger.v {
+              Some(a) => {
+                place.beside(
+                  a.id(),
+                  side=view_side(side),
+                  along=view_along(align),
+                  offset=match side_offset {
+                    Some(o) => o
+                    None => bar.side_offset
+                  },
+                  along_offset=match align_offset {
+                    Some(o) => o
+                    None => bar.align_offset
+                  },
+                  padding=signals::untracked(sc).collision_pad,
+                )
+                place.opened_by(.ByNode(a.id()))
+                ()
+              }
+              None => shadcn_parts::no_anchor(place, "MenubarContent")
+            }
+          })
+          menu_panel(
+            place,
+            content,
+            label,
+            close,
+            kept,
+            fn() -> Double {
+              match min_width {
+                Some(w) => w
+                None => t().scale.overlays.menubar.content_min_w
+              }
+            },
+            fn() -> Option[Double] { None },
+            fn() -> shadcn_tokens::Shadow { sc().shadow[0] },
+            shown,
+            fn() -> (Double, Double) { if entering() { slide_from(side, sc().motion.slide, shown()) } else { (0.0, 0.0) } },
+            keys_first=fn() -> Bool { menu.by_keys.v },
+            kind=Bar,
+            loops=loop,
+          )
+        },
+        anchor?=menu.trigger.v,
+        auto_focus=true,
+        keeps=fn() -> Array[view::View] { kept.items() },
+        loc=loc,
+      )
+      // ← → in it (an item's own, a submenu's trigger opening its menu, coming first): the neighbouring menu of the bar
+      // opens instead, the keys on its first item, round from the last to the first (Radix's menubar).
+      host.on_focused_key(fn(k : view::Key) -> Bool {
+        if k.mods != 0 || (k.code != ui::key_code_left && k.code != ui::key_code_right) {
+          return false
+        }
+        let menus = info.menus.in_order()
+        let at = {
+          let mut found = -1
+          for i in 0..<menus.length() {
+            if menus[i].key == menu.key {
+              found = i
+            }
+          }
+          found
+        }
+        if at < 0 {
+          return false
+        }
+        let step = if k.code == ui::key_code_right { 1 } else { menus.length() - 1 }
+        let mut i = (at + step) % menus.length()
+        while i != at {
+          if !(menus[i].off)() {
+            menus[i].by_keys.v = true
+            info.active.set(Some(menus[i].key))
+            return true
+          }
+          i = (i + step) % menus.length()
+        }
+        false
+      })
+      ()
+    })
+  })
+}
+
+/// `<Menubar>…</Menubar>`
+pub fn Menubar(parent : view::View, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  menubar_node(parent, kids(children), label=shadcn_parts::live_getter(label, label_by), loc=loc)
+}
+
+/// `<MenubarMenu>…</MenubarMenu>`
+pub fn MenubarMenu(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  menubar_menu_node(parent, kids(children), loc=loc)
+}
+
+/// `<MenubarTrigger text="File" />`
+pub fn MenubarTrigger(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  loc~ : String = "",
+) -> view::View {
+  menubar_trigger_node(parent, shadcn_parts::live_getter(text, text_by), disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
+  parent
+}
+
+/// `<MenubarContent min_width={256.0}>…</MenubarContent>`
+pub fn MenubarContent(
+  parent : view::View,
+  side~ : Side = .Bottom,
+  align~ : Align = .Start,
+  side_offset? : Double,
+  align_offset? : Double,
+  min_width? : Double,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loop~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  menubar_content_node(
+    parent,
+    kids(children),
+    side=side,
+    align=align,
+    side_offset?=side_offset,
+    align_offset?=align_offset,
+    min_width?=min_width,
+    label=shadcn_parts::live_getter(label, label_by),
+    loop=loop,
+    loc=loc,
+  )
+  parent
+}
+
+/// `<MenubarGroup>…</MenubarGroup>`
+pub fn MenubarGroup(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  menu_group_node(parent, kids(children), loc=loc)
+}
+
+/// `<MenubarItem text="New Tab" />` (words alone); children are all it holds, in the order written, `text` still what it
+/// is called: `<MenubarItem text="New Tab"><Span text="New Tab" /><MenubarShortcut text="⌘T" /></MenubarItem>`
+pub fn MenubarItem(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  inset~ : Bool = false,
+  inset_by? : () -> Bool,
+  variant~ : MenuItemVariant = .Default,
+  variant_by? : () -> MenuItemVariant,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  on_select~ : () -> Unit = fn() -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_item_node(
+    parent,
+    shadcn_parts::live_getter(text, text_by),
+    content?=children,
+    inset=value_or(inset, inset_by),
+    variant=value_or(variant, variant_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    on_select=on_select,
+    loc=loc,
+  )
+  parent
+}
+
+/// `<MenubarCheckboxItem text="Always Show Full URLs" checked_by=>{…} on_checked_change={…} />`
+pub fn MenubarCheckboxItem(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  into checked~ : view::Live[Bool] = .Is(false),
+  checked_by? : () -> Bool,
+  on_checked_change~ : (Bool) -> Unit = fn(_c : Bool) -> Unit { () },
+  inset~ : Bool = false,
+  inset_by? : () -> Bool,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_check_item_node(
+    parent,
+    shadcn_parts::live_getter(text, text_by),
+    shadcn_parts::live_getter(checked, checked_by),
+    on_checked_change=on_checked_change,
+    content?=children,
+    inset=value_or(inset, inset_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    loc=loc,
+  )
+  parent
+}
+
+/// `<MenubarRadioGroup value_by=>{…} on_value_change={…}>…</MenubarRadioGroup>`
+pub fn MenubarRadioGroup(
+  parent : view::View,
+  into value~ : view::Live[String] = .Is(""),
+  value_by? : () -> String,
+  on_value_change~ : (String) -> Unit = fn(_v : String) -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_radio_group_node(parent, kids(children), shadcn_parts::live_getter(value, value_by), on_value_change=on_value_change, loc=loc)
+}
+
+/// `<MenubarRadioItem value="andy" text="Andy" />`
+pub fn MenubarRadioItem(
+  parent : view::View,
+  value~ : String,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  inset~ : Bool = false,
+  inset_by? : () -> Bool,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_radio_item_node(
+    parent,
+    shadcn_parts::live_getter(text, text_by),
+    value,
+    content?=children,
+    inset=value_or(inset, inset_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    loc=loc,
+  )
+  parent
+}
+
+/// `<MenubarLabel text="Profiles" />`
+pub fn MenubarLabel(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, inset~ : Bool = false, inset_by? : () -> Bool, loc~ : String = "") -> view::View {
+  menu_label_node(parent, shadcn_parts::live_getter(text, text_by), inset=value_or(inset, inset_by), loc=loc)
+}
+
+/// `<MenubarSeparator />`
+pub fn MenubarSeparator(parent : view::View, loc~ : String = "") -> view::View {
+  menu_separator_node(parent, loc=loc)
+}
+
+/// `<MenubarShortcut text="⌘T" />`, in an item.
+pub fn MenubarShortcut(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  menu_shortcut_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<MenubarSub>…</MenubarSub>`
+pub fn MenubarSub(
+  parent : view::View,
+  open? : Bool,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_sub_node(parent, kids(children), open_by?=shadcn_parts::opt_getter(open, open_by), default_open=default_open, on_open_change=on_open_change, loc=loc)
+}
+
+/// `<MenubarSubTrigger text="Share" />`, or its children before its chevron
+pub fn MenubarSubTrigger(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  inset~ : Bool = false,
+  inset_by? : () -> Bool,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  menu_sub_trigger_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, inset=value_or(inset, inset_by), disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
+  parent
+}
+
+/// `<MenubarSubContent>…</MenubarSubContent>`
+pub fn MenubarSubContent(parent : view::View, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  menu_sub_content_node(parent, kids(children), label=shadcn_parts::live_getter(label, label_by), loc=loc)
+  parent
+}

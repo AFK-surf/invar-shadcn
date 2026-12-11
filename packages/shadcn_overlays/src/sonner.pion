@@ -1,0 +1,499 @@
+// Sonner: shadcn/ui's `<Toaster />` and sonner's `toast(...)` (sonner 2.0.7 with shadcn's colours and icons). Toasts
+// stack at a corner of the window (`position`, the bottom right by default), 24 points in, 356 wide: the newest in
+// front, those behind it 14 further each and 5 % smaller with their words hidden, three at most showing; the pointer
+// over them spreads them out, 14 apart (`expand` keeps them so). Each says its title (and description) with the icon
+// of its kind (success, info, warning, error, loading), an action button where it has one; it comes in from its edge
+// and goes back out over 400 ms, by itself after 4 s (its time held while the pointer is over them), by its action,
+// or drawn away to the right (`headless::toaster`).
+
+import "headless"
+import "lucide"
+import "motion"
+import "shadcn_parts"
+import "shadcn_surfaces"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+// @facade
+/// A toast's kind (sonner's `toast` as `Normal`, `toast.success`, ...): its icon.
+#derive(Eq)
+pub enum ToastKind {
+  Normal
+  Success
+  Info
+  Warning
+  Error
+  Loading
+}
+
+// @facade
+/// Where the toasts stack (sonner's `position`).
+#derive(Eq)
+pub enum ToasterPosition {
+  TopLeft
+  TopCenter
+  TopRight
+  BottomLeft
+  BottomCenter
+  BottomRight
+}
+
+// @facade
+/// A toast as it is given: its id (one given again by its id says what it says now), kind, title, description ("" none),
+/// action ("" none: its label; `on_action` runs as it is pressed) and how long it stays (ms).
+#derive(Eq)
+pub struct Toast {
+  pub id : String
+  pub kind : ToastKind
+  pub title : String
+  pub description : String
+  pub action : String
+  pub on_action : ToastAction
+  pub duration : Double
+}
+
+/// What a toast's action runs (compared as the same where it is the same function).
+pub struct ToastAction {
+  run : () -> Unit
+}
+
+pub impl Eq for ToastAction {
+  fn equal(a : ToastAction, b : ToastAction) -> Bool {
+    physical_equal(a.run, b.run)
+  }
+}
+
+fn no_action() -> ToastAction {
+  ToastAction::{ run: fn() -> Unit { () } }
+}
+
+/// The toasts of each window, in the order given (the newest last).
+let toasts_given : ui::WindowSlot[signals::Signal[Array[Toast]]] = ui::WindowSlot::new(fn() -> signals::Signal[Array[Toast]] {
+  signals::signal([])
+})
+
+let toast_next : signals::Ref[Int] = signals::ref_new(0)
+
+fn given() -> signals::Signal[Array[Toast]] {
+  toasts_given.untracked()
+}
+
+/// Whether the window's toaster is drawn with motion reduced (told by it as it is made).
+let toasts_reduced : ui::WindowSlot[signals::Ref[Bool]] = ui::WindowSlot::new(fn() -> signals::Ref[Bool] { signals::ref_new(false) })
+
+/// The window's toasts set to `out`: a cause's change, the toasts coming, going and moving along the stack their ways
+/// (`view::transition`), or, where motion is reduced, at once (sonner's `transition: none`), no transition said.
+fn give(out : Array[Toast]) -> Unit {
+  let all = given()
+  if toasts_reduced.untracked().v {
+    all.set(out)
+  } else {
+    view::transition(fn() { all.set(out) })
+  }
+}
+
+// @facade
+/// A toast (`toast("Event has been created")`, `toast.success(...)` as `kind=.Success`): shown by the window's
+/// `Toaster`; its id, to update or dismiss it by. `id` given: the toast of that id says this now.
+pub fn toast(
+  title : String,
+  kind~ : ToastKind = Normal,
+  description~ : String = "",
+  action~ : String = "",
+  on_action? : () -> Unit,
+  duration? : Double,
+  id~ : String = "",
+) -> String {
+  let key = if id.length() > 0 {
+    id
+  } else {
+    toast_next.v = toast_next.v + 1
+    "toast-\{toast_next.v}"
+  }
+  let t = Toast::{
+    id: key,
+    kind,
+    title,
+    description,
+    action,
+    on_action: match on_action {
+      Some(f) => ToastAction::{ run: f }
+      None => no_action()
+    },
+    duration: duration.unwrap_or(-1.0),
+  }
+  let all = given()
+  let now = all.untracked()
+  let out : Array[Toast] = []
+  let mut found = false
+  for x in now {
+    if x.id == key {
+      out.push(t)
+      found = true
+    } else {
+      out.push(x)
+    }
+  }
+  if !found {
+    out.push(t)
+  }
+  give(out)
+  key
+}
+
+// @facade
+/// The toast of `id` gone (sonner's `toast.dismiss(id)`); every toast where `id` is "".
+pub fn toast_dismiss(id~ : String = "") -> Unit {
+  let all = given()
+  let out : Array[Toast] = []
+  if id.length() > 0 {
+    for x in all.untracked() {
+      if x.id != id {
+        out.push(x)
+      }
+    }
+  }
+  give(out)
+}
+
+// @facade
+/// A loading toast saying `loading` until the work it waits on is done (sonner's `toast.promise`): its id, to call
+/// `toast_resolve` or `toast_reject` with.
+pub fn toast_promise(loading : String) -> String {
+  toast(loading, kind=Loading, duration=1.0e12)
+}
+
+// @facade
+/// The promise toast of `id` turned to its success (`title`), staying its time from now.
+pub fn toast_resolve(id : String, title : String, description~ : String = "") -> Unit {
+  toast(title, kind=Success, description=description, id=id)
+}
+
+// @facade
+/// The promise toast of `id` turned to its error (`title`).
+pub fn toast_reject(id : String, title : String, description~ : String = "") -> Unit {
+  toast(title, kind=Error, description=description, id=id)
+}
+
+fn kind_icon(kind : ToastKind) -> String {
+  match kind {
+    Success => "circle-check"
+    Info => "info"
+    Warning => "triangle-alert"
+    Error => "octagon-x"
+    _ => ""
+  }
+}
+
+fn gone_from(id : String) -> Unit {
+  toast_dismiss(id=id)
+}
+
+/// The window's toasts at `position`: `expand` spread out at all times, `visible` showing at most, `offset` how far in
+/// from the window's sides and its edge (24 each by default: sonner's `offset`).
+pub fn toaster_node(
+  parent : view::View,
+  position~ : ToasterPosition = BottomRight,
+  expand~ : () -> Bool = fn() -> Bool { false },
+  visible? : Int,
+  offset? : (Double, Double),
+  loc~ : String = "",
+) -> view::View {
+  let all = toasts_given.untracked()
+  toasts_reduced.untracked().v = shadcn_tokens::tokens_now(parent).reduced_motion
+  let bottom = position == BottomLeft || position == BottomCenter || position == BottomRight
+  shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(layer) }
+    let s = fn() -> shadcn_tokens::SonnerScale { t().scale.overlays.sonner }
+    let shown_most = fn() -> Int {
+      match visible {
+        Some(n) => n
+        None => s().visible
+      }
+    }
+    // (how tall each is as laid out, by its id; the pointer over the stack)
+    let heights : signals::Signal[Array[(String, Double)]] = signals::signal([])
+    // (each toast's pointer, kept while it is there: one under the pointer holds the stack spread)
+    let pointed : shadcn_parts::Registry[() -> Bool] = shadcn_parts::Registry::new()
+    let spread = fn() -> Bool { expand() || pointed.any(fn(p : () -> Bool) -> Bool { p() }) }
+    let height_of = fn(id : String) -> Double {
+      for e in heights.get() {
+        if e.0 == id {
+          return e.1
+        }
+      }
+      0.0
+    }
+    // The toasts still given, the newest first.
+    let order = fn() -> Array[String] {
+      let now = all.get()
+      let out : Array[String] = []
+      for i in 0..<now.length() {
+        out.push(now[now.length() - 1 - i].id)
+      }
+      out
+    }
+    let index_of = fn(id : String) -> Int {
+      let o = order()
+      for i in 0..<o.length() {
+        if o[i] == id {
+          return i
+        }
+      }
+      -1
+    }
+    headless::toaster(
+      layer,
+      fn() -> Array[Toast] { all.get() },
+      fn(x : Toast) -> String { x.id },
+      fn(x : Toast) -> (String, String) { (x.title, x.description) },
+      fn(x : Toast) -> Double { if x.duration > 0.0 { x.duration } else { s().duration } },
+      fn(region : view::View) -> Unit {
+        // (the window: each toast placed in it at the corner; only the toasts take the pointer)
+        region.over(true).points(false)
+      },
+      fn(row : view::View, it : headless::ToastItem[Toast]) -> Unit {
+        let id = signals::untracked(fn() -> String { it.toast().id })
+        let way = motion::NodeWay::new(0.0)
+        let spec = fn() -> motion::Spec { motion::tween_to(duration=s().ms, ease=shadcn_tokens::ease_css) }
+        // (where motion is reduced, sonner's `transition: none; animation: none` on its toasts: in, out and along the
+        // stack at once, unlike the overlays that keep their fade)
+        let reduced = fn() -> Bool { t().reduced_motion }
+        if signals::untracked(reduced) {
+          way.put(1.0)
+        } else {
+          way.go(row, 1.0, signals::untracked(spec))
+        }
+        row.reacts(fn() -> Bool { it.live() }, fn(live : Bool) -> Unit {
+          if !live {
+            if reduced() { way.put(0.0) } else { way.go(row, 0.0, spec()) }
+          }
+        }, at_start=false)
+        let shown = fn() -> Double {
+          let k = way.shown(row)
+          if k < 0.0 {
+            0.0
+          } else if k > 1.0 {
+            1.0
+          } else {
+            k
+          }
+        }
+        let i = fn() -> Int { index_of(id) }
+        // How far from the front's place it rests, away from the window's edge: the front at it; stacked, those behind
+        // 14 nearer the edge each; spread out, by the heights of those in front and 14 between.
+        let rest = fn() -> Double {
+          let n = i()
+          if n <= 0 {
+            0.0
+          } else if spread() {
+            let o = order()
+            let mut d = 0.0
+            for j in 0..<n {
+              d = d + height_of(o[j]) + s().gap
+            }
+            d
+          } else {
+            // (stacked, they peek out past the front toward the window's edge, 14 further each)
+            -s().gap * n.to_double()
+          }
+        }
+        // (where it rests and how large, gone to over 400 ms as the stack changes: sonner's `transition: transform`)
+        let rest_way = motion::NodeWay::new(signals::untracked(rest))
+        row.reacts(rest, fn(r : Double) -> Unit { if reduced() { rest_way.put(r) } else { rest_way.go(row, r, spec()) } }, at_start=false)
+        let size = fn() -> Double { if spread() || reduced() { 1.0 } else { 1.0 - s().step_scale * (if i() > 0 { i().to_double() } else { 0.0 }) } }
+        let size_way = motion::NodeWay::new(signals::untracked(size))
+        row.reacts(size, fn(k : Double) -> Unit { if reduced() { size_way.put(k) } else { size_way.go(row, k, spec()) } }, at_start=false)
+        let dir = if bottom { -1.0 } else { 1.0 }
+        pointed.add(row, fn() -> Bool { row.pointed_in() })
+        row
+        // (placed from the window's top left: the toaster's rows hold no room of their own to place them from)
+        .over(true, edges=(Some(0.0), Some(0.0), None, None))
+        .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+          let (ox, oy) = match offset {
+            Some(o) => o
+            None => (s().offset, s().offset)
+          }
+          let (ww, wh) = ui::window_size_now()
+          let x = match position {
+            TopLeft | BottomLeft => ox
+            TopRight | BottomRight => ww - ox - s().width
+            _ => (ww - s().width) / 2.0
+          }
+          (Some(x), Some(if bottom { wh - oy - height_of(id) } else { oy }), None, None)
+        })
+        .points(true)
+        .width(fn() -> Option[Double] { Some(s().width) })
+        .group_alpha(fn() -> Double {
+          let n = i()
+          if n >= shown_most() { 0.0 } else { shown() }
+        })
+        .scale(fn() -> Double { size_way.shown(row) })
+        .offset(fn() -> (Double, Double) {
+          let h = height_of(id)
+          // (in from its edge, a whole of itself; out the same way: sonner's `translateY(100%)`)
+          let from = if reduced() { 0.0 } else { -dir * h * (1.0 - shown()) }
+          (it.dx(), dir * rest_way.shown(row) + from)
+        })
+        row.reacts_by(
+          fn() -> Double {
+            match row.laid_size_told() {
+              Some((_w, h)) => h
+              None => 0.0
+            }
+          },
+          fn(a : Double, b : Double) -> Bool { a == b },
+          fn(h : Double) -> Unit {
+            let out : Array[(String, Double)] = []
+            for e in heights.untracked() {
+              if e.0 != id {
+                out.push(e)
+              }
+            }
+            out.push((id, h))
+            heights.set(out)
+          },
+          at_start=true,
+        )
+        row.owns(fn() -> Unit {
+          let out : Array[(String, Double)] = []
+          for e in heights.untracked() {
+            if e.0 != id {
+              out.push(e)
+            }
+          }
+          heights.set(out)
+        })
+        toast_look(row, it, fn() -> Bool { i() == 0 || spread() })
+      },
+      fn(id : String) -> Unit {
+        for x in all.untracked() {
+          if x.id == id {
+            (x.on_action.run)()
+          }
+        }
+        gone_from(id)
+      },
+      gone_from,
+      key="sonner",
+      label="Notifications",
+      leave=signals::untracked(s).ms,
+      loc=loc,
+    )
+    ()
+  })
+  parent
+}
+
+/// A toast's card: `p-4` on the popover ground in the border's hairline, `gap-1.5` between its icon, words and action;
+/// its words hidden where `words_shown` says not (behind the front, stacked).
+fn toast_look(card : view::View, it : headless::ToastItem[Toast], words_shown : () -> Bool) -> Unit {
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(card) }
+  let s = fn() -> shadcn_tokens::SonnerScale { t().scale.overlays.sonner }
+  let toast_now = fn() -> Toast { it.toast() }
+  card
+  .row(true)
+  .lines_up(Some(view::Along::Middle))
+  .gap(fn() -> Double { s().row_gap })
+  .padding(fn() -> (Double, Double, Double, Double) {
+    let p = s().pad + t().scale.border
+    (p, p, p, p)
+  })
+  .radius(fn() -> Double { t().r(s().radius) })
+  .ground(fn() -> Int64 { t().palette.popover })
+  .edge(fn() -> (Double, Int64) { (t().scale.border, t().palette.border) })
+  .shadow(fn() -> (Double, Double, Int64) {
+    let k = s().shadow
+    (k.sigma, k.dy, k.ink)
+  })
+  .shadow_outside(true)
+  shadcn_parts::provide_text_ink(card, fn() -> Int64 { t().palette.popover_foreground })
+  card.box(fn(inner : view::View) -> Unit {
+    // (its icon centred on the title and description together, as sonner's `align-items: center` has it)
+    inner.row(true).lines_up(Some(view::Along::Middle)).grow(1.0).shrink(1.0).min_width(Some(0.0)).gap(fn() -> Double { s().row_gap })
+    inner.group_alpha(fn() -> Double { if words_shown() { 1.0 } else { 0.0 } })
+    // Its icon (`size-4`, 3 before its start and 4 after): its kind's, or the spinner while loading.
+    let kind = fn() -> ToastKind { toast_now().kind }
+    inner.show(fn() -> Bool { kind() != Normal }, fn(slot : view::View) -> Unit {
+      slot.shrink(0.0)
+      slot.pick(fn() -> String { kind_icon(kind()) + (if kind() == Loading { "…" } else { "" }) }, fn(holder : view::View, _k : String) -> Unit {
+        let k = signals::untracked(kind)
+        if k == Normal {
+          return
+        }
+        holder.box(fn(icon : view::View) -> Unit {
+          icon
+          .shrink(0.0)
+          .margin(fn() -> (Double, Double, Double, Double) {
+            let sc = s()
+            (sc.icon_before, 0.0, sc.icon_after - sc.row_gap, 0.0)
+          })
+          if k == Loading {
+            shadcn_surfaces::spinner_node(icon, size=signals::untracked(s).icon)
+            ()
+          } else {
+            // (shadcn's `icons`: each `className="size-4"`, a size of its own)
+            let size = signals::untracked(s).icon
+            match k {
+              Success => lucide::CircleCheck(icon, size~)
+              Info => lucide::Info(icon, size~)
+              Warning => lucide::TriangleAlert(icon, size~)
+              _ => lucide::OctagonX(icon, size~)
+            }
+            ()
+          }
+        })
+        ()
+      })
+    })
+    // Its words: the title over the description, 2 apart.
+    inner.box(fn(words : view::View) -> Unit {
+      words.grow(1.0).shrink(1.0).min_width(Some(0.0)).gap(fn() -> Double { s().content_gap })
+      shadcn_parts::words(
+        words,
+        fn() -> String { toast_now().title },
+        fn() -> shadcn_tokens::TextStep { shadcn_tokens::TextStep::{ size: s().text_size, line: s().title_line } },
+        fn() -> Int64 { t().palette.popover_foreground },
+        weight=shadcn_parts::tokens_weight(words),
+      )
+      words.show(fn() -> Bool { toast_now().description.length() > 0 }, fn(d : view::View) -> Unit {
+        shadcn_parts::words(
+          d,
+          fn() -> String { toast_now().description },
+          fn() -> shadcn_tokens::TextStep { shadcn_tokens::TextStep::{ size: s().text_size, line: s().description_line } },
+          fn() -> Int64 { if t().dark() { s().description_ink.1 } else { s().description_ink.0 } },
+        )
+        ()
+      })
+    })
+    // Its action: `h-6 px-2 rounded-[4px] text-xs font-medium`, the popover's ground on its words' ink.
+    inner.show(fn() -> Bool { toast_now().action.length() > 0 }, fn(a : view::View) -> Unit {
+      a
+      .shrink(0.0)
+      .row(true)
+      .lines_up(Some(view::Along::Middle))
+      .height(fn() -> Option[Double] { Some(s().button_h) })
+      .padding(fn() -> (Double, Double, Double, Double) { (s().button_pad, 0.0, s().button_pad, 0.0) })
+      .radius(fn() -> Double { s().button_radius })
+      .ground(fn() -> Int64 { t().palette.popover_foreground })
+      shadcn_parts::words(a, fn() -> String { toast_now().action }, fn() -> shadcn_tokens::TextStep { s().button_text }, fn() -> Int64 { t().palette.popover }, weight=shadcn_parts::tokens_weight(a), wrap=false)
+      it.action(a, fn() -> String { toast_now().action })
+      ()
+    })
+  })
+}
+
+/// `<Toaster />` (`position={.TopCenter}`, `expand`, `visible`, `offset`): where the window's toasts show.
+pub fn Toaster(
+  parent : view::View,
+  position~ : ToasterPosition = .BottomRight,
+  into expand~ : view::Live[Bool] = .Is(false),
+  expand_by? : () -> Bool,
+  visible? : Int,
+  offset? : (Double, Double),
+  loc~ : String = "",
+) -> view::View {
+  toaster_node(parent, position=position, expand=shadcn_parts::live_getter(expand, expand_by), visible?=visible, offset?=offset, loc=loc)
+}

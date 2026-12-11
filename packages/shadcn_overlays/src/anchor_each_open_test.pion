@@ -1,0 +1,104 @@
+// Every overlay that goes beside its trigger's leaf chooses it at each open it takes (`shadcn_parts::each_open`):
+// its one leaf swapped for another, it opens beside the new one, whether opened again after its way out or taken back
+// on it (that one moving there in one frame: the known gap of `known_gap_reopen_jump_test.pion`, known for the quick
+// rows' Testers alone; the rows reopening after the way out are told of no jump). One row a kind: Tooltip, HoverCard,
+// Popover, DropdownMenu. (Menubar's menus: `a_menubar_menu_opened_by_a_swapped_trigger_gives_the_keys_back_to_it`;
+// submenus and Combobox go beside a trigger or field of their own and choose it the same way.)
+
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn SwappedOpen(parent : view::View, kind~ : String, swap~ : signals::Signal[Bool], opened~ : signals::Signal[Bool]) -> view::View {
+  let leaves = fn(r : view::View) -> Unit {
+    <ui::Row in={r}>
+      <ui::Box width={210.0}>
+        <ui::Show when=>{ !swap.get() } at_once>
+          <shadcn_actions::Button label="A" />
+        </ui::Show>
+      </ui::Box>
+      <ui::Box width={210.0}>
+        <ui::Show when=>{ swap.get() } at_once>
+          <shadcn_actions::Button label="B" />
+        </ui::Show>
+      </ui::Box>
+    </ui::Row>
+    ()
+  }
+  match kind {
+    "tip" =>
+    <Tooltip in={parent} open_by=>{ opened.get() }>
+      <TooltipTrigger as_child children={leaves} />
+      <TooltipContent align={.Start} text="Hint" />
+    </Tooltip>
+    "hover" =>
+    <HoverCard in={parent} open_by=>{ opened.get() }>
+      <HoverCardTrigger as_child children={leaves} />
+      <HoverCardContent align={.Start}>
+        <HoverCardText text="Hint" />
+      </HoverCardContent>
+    </HoverCard>
+    "popover" =>
+    <Popover in={parent} open_by=>{ opened.get() }>
+      <PopoverTrigger as_child children={leaves} />
+      <PopoverContent align={.Start}>
+        <PopoverTitle text="Panel" />
+      </PopoverContent>
+    </Popover>
+    _ =>
+    <DropdownMenu in={parent} open_by=>{ opened.get() }>
+      <DropdownMenuTrigger as_child children={leaves} />
+      <DropdownMenuContent align={.Start}>
+        <DropdownMenuItem text="Item" />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  }
+}
+
+test "each_overlay_goes_beside_the_leaf_of_its_trigger_at_each_open" {
+  know_the_reopen_jump()
+  for kind in ["tip", "hover", "popover", "menu"] {
+    for quick in [true, false] {
+      let swap = signals::signal(false)
+      let opened = signals::signal(false)
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+        <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+          <ui::Col pad={100.0}>
+            <SwappedOpen kind={kind} swap={swap} opened={opened} />
+          </ui::Col>
+        </shadcn_tokens::ShadcnProvider>
+      }, w=1000.0, h=600.0, loc=if quick { reopen_jump_loc } else { "anchor_each_open_test.pion:1" })
+      let panel = fn() -> Option[view::Drawn] {
+        match kind {
+          "tip" => tip_panel(t)
+          "hover" => card_panel(t)
+          "popover" => pop_panel(t)
+          _ => menu_panel_drawn(t)
+        }
+      }
+      t.frame()
+      opened.set(true)
+      shadcn_parts::run_ms(t, 300.0)
+      let a = shadcn_parts::need(t, "A")
+      match panel() {
+        Some(d) => debug_assert(d.x == a.x, "\{kind}: beside A first: \{d.x} vs \{a.x}")
+        None => debug_assert(false, "\{kind}: not open")
+      }
+      opened.set(false)
+      shadcn_parts::run_ms(t, if quick { 8.0 } else { 350.0 })
+      swap.set(true)
+      t.frame(ms=8.0)
+      let b = shadcn_parts::need(t, "B")
+      opened.set(true)
+      shadcn_parts::run_ms(t, 300.0)
+      match panel() {
+        Some(d) => debug_assert(d.x == b.x, "\{kind} quick \{quick}: beside B: \{d.x} vs \{b.x}")
+        None => debug_assert(false, "\{kind} quick \{quick}: not open again")
+      }
+      t.dispose()
+    }
+  }
+}

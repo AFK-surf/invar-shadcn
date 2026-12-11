@@ -20,8 +20,8 @@ import "view"
 struct DialogInfo {
   open : () -> Bool
   set_open : (Bool) -> Unit
-  title : signals::Signal[String]
-  description : signals::Signal[String]
+  title : Told
+  description : Told
   panel : signals::Signal[Option[view::NodeId]]
 }
 
@@ -29,8 +29,8 @@ fn no_dialog() -> DialogInfo {
   DialogInfo::{
     open: fn() -> Bool { false },
     set_open: fn(_o : Bool) -> Unit { () },
-    title: signals::signal(""),
-    description: signals::signal(""),
+    title: Told::new(),
+    description: Told::new(),
     panel: signals::signal(None),
   }
 }
@@ -69,8 +69,8 @@ pub fn dialog_node(
     dialog_ctx.provide_is(root, DialogInfo::{
       open,
       set_open,
-      title: signals::signal(""),
-      description: signals::signal(""),
+      title: Told::new(),
+      description: Told::new(),
       panel: signals::signal(None),
     })
     // Laid out as what it holds is (a trigger in a row stays in the row).
@@ -99,10 +99,30 @@ pub fn dialog_trigger_node(parent : view::View, content : (view::View) -> Unit, 
 /// what `content` makes (a header, the body, a footer) 16 points apart, and the ✕ at its top right unless
 /// `show_close_button` is false.
 pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, show_close_button~ : Bool = true, loc~ : String = "") -> Unit {
+  modal_layer(parent, content, show_close_button, headless::DialogKind::Dialog, true, fn(d : shadcn_tokens::DialogScale) -> Double { d.max_w }, loc)
+}
+
+/// The overlay and the panel of the nearest dialog (or alert dialog: `kind`), made while it is open and on its way out:
+/// `content` in the panel, `max_w` wide at most, the ✕ where `show_close_button`, a press on the overlay closing it where
+/// `close_on_outside`; `palette`: a command palette's (`top-1/3 p-0`: its top a third of the way down, nothing round
+/// what it holds).
+fn modal_layer(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  show_close_button : Bool,
+  kind : headless::DialogKind,
+  close_on_outside : Bool,
+  max_w : (shadcn_tokens::DialogScale) -> Double,
+  loc : String,
+  palette~ : Bool = false,
+) -> Unit {
   let info = dialog_ctx.untracked(parent)
   shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
     // (the layer hangs off the window's root: its parts find this dialog through it)
     dialog_ctx.provide_is(layer, info)
+    if palette {
+      command_dialog_ctx.provide_is(layer, true)
+    }
     let ms = shadcn_tokens::tokens_now(layer).scale.overlays.dialog.ms
     shadcn_parts::overlay_show(layer, info.open, ms, fn(host : view::View, shown : () -> Double) -> Unit {
       let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(host) }
@@ -120,17 +140,26 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
         })
       })
       host.box(fn(stage : view::View) -> Unit {
-        stage
-        .over(true)
-        .points(false)
-        .center()
-        .padding(fn() -> (Double, Double, Double, Double) {
-          let m = d().margin
-          (m, m, m, m)
-        })
+        stage.over(true).points(false)
+        if palette {
+          stage
+          .lines_up(Some(view::Along::Middle))
+          .padding(fn() -> (Double, Double, Double, Double) {
+            let m = d().margin
+            let (_w, h) = ui::window_size_now()
+            (m, h * t().scale.overlays.command.dialog_top, m, m)
+          })
+        } else {
+          stage
+          .center()
+          .padding(fn() -> (Double, Double, Double, Double) {
+            let m = d().margin
+            (m, m, m, m)
+          })
+        }
         headless::dialog(
           stage,
-          fn() -> String { info.title.get() },
+          fn() -> String { info.title.now() },
           info.open,
           fn() -> Unit { (info.set_open)(false) },
           fn(panel : view::View, _hd : headless::Dialog) -> Unit {
@@ -143,15 +172,16 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
             })
             let reduced = fn() -> Bool { t().reduced_motion }
             panel
-            .width(fn() -> Option[Double] { Some(d().max_w) })
-            .max_width(fn() -> Option[Double] { Some(d().max_w) }, within=true)
+            .width(fn() -> Option[Double] { Some(max_w(d())) })
+            .max_width(fn() -> Option[Double] { Some(max_w(d())) }, within=true)
             .shrink(1.0)
             .min_height(Some(0.0))
             .gap(fn() -> Double { d().gap })
             .padding(fn() -> (Double, Double, Double, Double) {
-              let p = d().pad
+              let p = if palette { 0.0 } else { d().pad }
               (p, p, p, p)
             })
+            .clips(palette)
             .radius(fn() -> Double { t().r(d().radius) })
             .ground(fn() -> Int64 { t().palette.popover })
             .ink(fn() -> Int64 { t().palette.popover_foreground })
@@ -176,7 +206,9 @@ pub fn dialog_content_node(parent : view::View, content : (view::View) -> Unit, 
               })
             }
           },
-          description=fn() -> String { info.description.get() },
+          kind=kind,
+          close_on_outside=close_on_outside,
+          description=fn() -> String { info.description.now() },
           loc=loc,
         )
       })
@@ -195,7 +227,6 @@ pub fn dialog_header_node(parent : view::View, content : (view::View) -> Unit, l
 /// The dialog's title (`text-base leading-none font-medium`): it names the dialog to a screen reader too.
 pub fn dialog_title_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
   let info = dialog_ctx.untracked(parent)
-  parent.reacts(text, fn(s : String) -> Unit { info.title.set(s) })
   let node = shadcn_parts::words(
     parent,
     text,
@@ -204,22 +235,32 @@ pub fn dialog_title_node(parent : view::View, text : () -> String, loc~ : String
     weight=shadcn_parts::tokens_weight(parent),
     loc=loc,
   )
+  tells(node, text, info.title)
   // (the dialog says its title as its name: the words themselves are not read out again)
   node.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Heading, label=text())) })
   node
 }
 
-/// The dialog's description (`text-muted-foreground text-sm`): it describes the dialog to a screen reader too.
-pub fn dialog_description_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+/// The dialog's description (`text-muted-foreground text-sm`): it describes the dialog to a screen reader too; `pieces`
+/// (`text_piece` / `link_piece`) for words with links in them (`*:[a]:underline`).
+pub fn dialog_description_node(parent : view::View, text : () -> String, pieces? : () -> Array[shadcn_parts::WordsPiece], loc~ : String = "") -> view::View {
   let info = dialog_ctx.untracked(parent)
-  parent.reacts(text, fn(s : String) -> Unit { info.description.set(s) })
-  shadcn_parts::words(
+  let said = fn() -> String {
+    match pieces {
+      Some(ps) => shadcn_parts::pieces_words(ps())
+      None => text()
+    }
+  }
+  let node = shadcn_parts::rich_words(
     parent,
     text,
     fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).overlays.dialog.text },
     fn() -> Int64 { shadcn_tokens::palette(parent).muted_foreground },
+    pieces?=pieces,
     loc=loc,
   )
+  tells(node, said, info.description)
+  node
 }
 
 /// The dialog's footer: its buttons in a row at the right, 8 points apart, on the muted wash across the panel's foot
@@ -307,11 +348,8 @@ pub fn DialogTrigger(
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let name = shadcn_parts::live_getter(label, label_by)
-  // (the shorthand, children none and a label said, is a Button, the leaf; `as_child` with none holds no control)
-  let short = children is None && !as_child && shadcn_parts::words_said(label, label_by)
-  let content = if short { shorthand(children, name, variant_getter(variant, variant_by), size) } else { kids(children) }
-  dialog_trigger_node(parent, content, as_child=as_child || short, label=name, loc=loc)
+  let m = trigger_made(children, as_child, label, label_by, variant_getter(variant, variant_by), size)
+  dialog_trigger_node(parent, m.content, as_child=m.as_child, label=m.label, loc=loc)
 }
 
 /// A Button variant said as a value or followed (`variant_by`).
@@ -322,16 +360,21 @@ fn variant_getter(v : shadcn_actions::ButtonVariant, by : Option[() -> shadcn_ac
   }
 }
 
-/// The children, or the shorthand's Button named `name`.
-fn shorthand(children : Option[(view::View) -> Unit], name : () -> String, variant : () -> shadcn_actions::ButtonVariant, size : shadcn_actions::ButtonSize) -> (view::View) -> Unit {
-  match children {
-    Some(c) => c
-    None =>
-    fn(p : view::View) -> Unit {
-      shadcn_actions::button_node(p, name, fn() -> Unit { () }, variant=variant, size=size)
-      ()
-    }
-  }
+/// What a trigger or close tag of this category makes (`shadcn_parts::tag_made`), its shorthand a Button of
+/// `variant` and `size`.
+fn trigger_made(
+  children : Option[(view::View) -> Unit],
+  as_child : Bool,
+  label : view::Live[String],
+  label_by : Option[() -> String],
+  variant : () -> shadcn_actions::ButtonVariant,
+  size : shadcn_actions::ButtonSize,
+  fallback~ : String = "",
+) -> shadcn_parts::TagMade {
+  shadcn_parts::tag_made(children, as_child, label, label_by, fn(p : view::View, name : () -> String) -> Unit {
+    shadcn_actions::button_node(p, name, fn() -> Unit { () }, variant=variant, size=size)
+    ()
+  }, fallback=fallback)
 }
 
 /// `<DialogContent show_close_button={false}>…</DialogContent>`
@@ -351,8 +394,15 @@ pub fn DialogTitle(parent : view::View, into text~ : view::Live[String] = .Is(""
 }
 
 /// `<DialogDescription text="Make changes to your profile here." />`
-pub fn DialogDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
-  dialog_description_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+pub fn DialogDescription(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  pieces? : Array[shadcn_parts::WordsPiece],
+  pieces_by? : () -> Array[shadcn_parts::WordsPiece],
+  loc~ : String = "",
+) -> view::View {
+  dialog_description_node(parent, shadcn_parts::live_getter(text, text_by), pieces?=shadcn_parts::opt_getter(pieces, pieces_by), loc=loc)
 }
 
 /// `<DialogFooter>…</DialogFooter>`
@@ -365,7 +415,7 @@ pub fn DialogFooter(parent : view::View, children? : (view::View) -> Unit, loc~ 
 pub fn DialogClose(
   parent : view::View,
   as_child~ : Bool = false,
-  into label~ : view::Live[String] = .Is("Close"),
+  into label~ : view::Live[String] = .Is(""),
   label_by? : () -> String,
   variant~ : shadcn_actions::ButtonVariant = .Outline,
   variant_by? : () -> shadcn_actions::ButtonVariant,
@@ -373,18 +423,9 @@ pub fn DialogClose(
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let name = shadcn_parts::live_getter(label, label_by)
-  let short = children is None && !as_child && shadcn_parts::words_said(label, label_by)
-  let body = match children {
-    Some(c) => c
-    None if !short => fn(_p : view::View) -> Unit { () }
-    None =>
-    fn(p : view::View) -> Unit {
-      shadcn_actions::button_node(p, name, fn() -> Unit { () }, variant=variant_getter(variant, variant_by))
-      ()
-    }
-  }
   // `on_press` is the slot's, run as the close is pressed (after the leaf's own), before the dialog closes. The
-  // shorthand's Button is the leaf; a close of its own control is read out by the words of what it holds.
-  dialog_close_node(parent, body, as_child=as_child || short, on_press=on_press, loc=loc)
+  // shorthand's Button ("Close" where no words are said) is the leaf; a close of its own control is read out by its
+  // `label`, else by the words of what it holds.
+  let m = trigger_made(children, as_child, label, label_by, variant_getter(variant, variant_by), .Default, fallback="Close")
+  dialog_close_node(parent, m.content, as_child=m.as_child, label=m.label, on_press=on_press, loc=loc)
 }

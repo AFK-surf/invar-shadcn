@@ -1,0 +1,439 @@
+import "lucide"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+struct Picks {
+  chosen : signals::Ref[Array[String]]
+  status : signals::Signal[Bool]
+  position : signals::Signal[String]
+}
+
+fn picks() -> Picks {
+  Picks::{ chosen: signals::ref_new([]), status: signals::signal(true), position: signals::signal("bottom") }
+}
+
+fn account(root : view::View, dark : Bool, p : Picks) -> Unit {
+  let pick = fn(s : String) -> () -> Unit { fn() -> Unit { p.chosen.v.push(s) } }
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={40.0} gap={12.0}>
+      <shadcn_actions::Button label="Before" variant={.Outline} />
+      <ui::Row>
+        <DropdownMenu>
+          <DropdownMenuTrigger label="Open" />
+          <DropdownMenuContent label="Account">
+            <DropdownMenuGroup>
+              <DropdownMenuLabel text="My Account" />
+              <DropdownMenuItem text="Profile" on_select={pick("Profile")}>
+                <lucide::User />
+                <shadcn_parts::Span text="Profile" />
+                <DropdownMenuShortcut text="⇧⌘P" />
+              </DropdownMenuItem>
+              <DropdownMenuItem text="Billing" on_select={pick("Billing")} />
+              <DropdownMenuItem text="API" disabled on_select={pick("API")} />
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem text="Status Bar" checked_by=>{ p.status.get() } on_checked_change={fn(c : Bool) -> Unit { p.status.set(c) }} />
+            <DropdownMenuRadioGroup value_by=>{ p.position.get() } on_value_change={fn(v : String) -> Unit { p.position.set(v) }}>
+              <DropdownMenuRadioItem value="top" text="Top" />
+              <DropdownMenuRadioItem value="bottom" text="Bottom" />
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger text="Invite users" />
+              <DropdownMenuSubContent label="Invite">
+                <DropdownMenuItem text="Email" on_select={pick("Email")} />
+                <DropdownMenuItem text="Message" />
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuItem text="Log out" variant={.Destructive} on_select={pick("Log out")}>
+              <lucide::LogOut />
+              <shadcn_parts::Span text="Log out" />
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </ui::Row>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+/// The menu's panel: the ring of 1 and the lg radius with a shadow, the first such (the submenu's comes after).
+fn menu_panel_drawn(t : ui::Tester, nth~ : Int = 0) -> Option[view::Drawn] {
+  let mut k = 0
+  for d in t.drawn() {
+    if d.ring.0 == 1.0 && d.radius == 10.0 && d.shadow.0 > 0.0 {
+      if k == nth {
+        return Some(d)
+      }
+      k = k + 1
+    }
+  }
+  None
+}
+
+/// The item called `name` as drawn (its row).
+fn item(t : ui::Tester, name : String, role~ : view::Role = view::Role::MenuItem) -> view::Drawn {
+  shadcn_parts::need(t, name, role=role)
+}
+
+fn keys_on(t : ui::Tester) -> String {
+  match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+}
+
+fn joined_picks(a : Array[String]) -> String {
+  let mut s = ""
+  for x in a {
+    s = s + x + ","
+  }
+  s
+}
+
+test "dropdown_menu_opens_under_its_trigger_and_draws_its_parts" {
+  for dark in [false, true] {
+    let p = picks()
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { account(root, dark, p) }, w=1024.0, h=768.0)
+    t.click(view::Role::Button, label="Open")
+    shadcn_parts::run_ms(t, 200.0)
+    let m = match menu_panel_drawn(t) {
+      Some(d) => d
+      None => {
+        debug_assert(false, "the trigger opens it\n\{shadcn_parts::dump(t)}")
+        t.drawn()[0]
+      }
+    }
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let tr = shadcn_parts::need(t, "Open")
+    debug_assert(m.x == tr.x && m.y == tr.y + tr.h + 4.0, "4 under, at its start: \{m.x - tr.x},\{m.y - tr.y - tr.h}")
+    debug_assert(m.w == 128.0 && m.ground == tk.palette.popover, "min-w-32 (a narrower trigger), bg-popover: \{m.w}")
+    debug_assert(m.ring.2 == shadcn_tokens::alpha(tk.palette.foreground, 0.1) && m.shadow.1 == 4.0, "ring-1 shadow-md")
+    // The label: 4 + 6 in, muted, 12 / 16 medium; the first item 24 under the panel's top + 4.
+    match shadcn_parts::words_node(t, "My Account") {
+      Some(w) => debug_assert(w.x == m.x + 10.0 && w.y == m.y + 8.0 && w.ink == tk.palette.muted_foreground && w.words_look.size == 12.0 && w.words_look.weight == 500, "the label: \{w.x - m.x},\{w.y - m.y}")
+      None => debug_assert(false, "no label")
+    }
+    let pr = item(t, "Profile")
+    debug_assert(pr.x == m.x + 4.0 && pr.y == m.y + 28.0 && pr.h == 28.0 && pr.w == 120.0, "p-1, an item py-1 of a 20 line: \{pr.x - m.x},\{pr.y - m.y} \{pr.w}x\{pr.h}")
+    // The icon 6 in, its words 6 after it.
+    match shadcn_parts::words_node(t, "Profile") {
+      Some(w) => debug_assert(w.x == pr.x + 6.0 + 16.0 + 6.0, "px-1.5, size-4, gap-1.5: \{w.x - pr.x}")
+      None => debug_assert(false, "no words")
+    }
+    // The shortcut at the end, muted, 12 points, its letters spread.
+    match shadcn_parts::words_node(t, "⇧⌘P") {
+      Some(w) => debug_assert((w.x + w.w - (pr.x + pr.w - 6.0 - 1.2)).abs() < 0.01 && w.ink == tk.palette.muted_foreground && w.words_look.tracking == view::Spacing::Ems(0.1), "ml-auto text-xs tracking-widest (its last letter spaced too): \{w.x + w.w - pr.x - pr.w}")
+      None => debug_assert(false, "no shortcut")
+    }
+    // The separator across the panel's padding.
+    let mut sep_ok = false
+    for d in t.drawn() {
+      if d.h == 1.0 && d.w == m.w && d.ground == tk.palette.border && d.x == m.x {
+        sep_ok = true
+      }
+    }
+    debug_assert(sep_ok, "-mx-1 h-px bg-border")
+    // Disabled at half; the checked check's mark at the end.
+    debug_assert(shadcn_parts::group_layers(t).0.contains(0.5), "disabled:opacity-50 as a group")
+    debug_assert(t.drawn_by_name("Account", role=view::Role::Menu).is_some(), "read out as a menu")
+    shadcn_parts::assert_craft(t, "menu open dark=\{dark}")
+    // Nothing is lit, opened by the pointer; the keys are on the menu.
+    debug_assert(item(t, "Profile").ground == 0L, "nothing highlighted")
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(menu_panel_drawn(t).is_none() && keys_on(t) == "Open", "Escape closes it, the keys back on the trigger: \{keys_on(t)}")
+    t.dispose()
+  }
+}
+
+test "dropdown_menu_keys_open_on_the_first_item_and_move" {
+  let p = picks()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { account(root, false, p) }, w=1024.0, h=768.0)
+  t.tab()
+  t.tab()
+  t.frame()
+  debug_assert(keys_on(t) == "Open", "Tab to the trigger: \{keys_on(t)}")
+  t.key(ui::key_code_down)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(keys_on(t) == "Profile", "↓ opens it on its first item: \{keys_on(t)}")
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  debug_assert(item(t, "Profile").ground == tk.palette.accent, "the item with the keys is washed")
+  match shadcn_parts::words_node(t, "⇧⌘P") {
+    Some(w) => debug_assert(w.ink == tk.palette.accent_foreground, "its shortcut turns to the accent's words")
+    None => debug_assert(false, "no shortcut")
+  }
+  t.key(ui::key_code_down)
+  t.frame()
+  debug_assert(keys_on(t) == "Billing", "↓ to the next")
+  t.key(ui::key_code_down)
+  t.frame()
+  debug_assert(keys_on(t) == "Status Bar", "the disabled item is passed by: \{keys_on(t)}")
+  t.key(ui::key_enter)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(!p.status.untracked() && menu_panel_drawn(t).is_none(), "Enter turns the check and closes the menu")
+  // Enter on the trigger opens it on the first item too.
+  t.key(ui::key_enter)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(keys_on(t) == "Profile", "Enter opens it on its first item: \{keys_on(t)}")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 200.0)
+  t.dispose()
+}
+
+test "dropdown_menu_pointer_highlights_and_chooses" {
+  let p = picks()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { account(root, false, p) }, w=1024.0, h=768.0)
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 200.0)
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let b = item(t, "Billing")
+  t.move_to(b.x + 10.0, b.y + 10.0)
+  t.frame()
+  debug_assert(item(t, "Billing").ground == tk.palette.accent && item(t, "Profile").ground == 0L, "the pointer lights its item alone")
+  shadcn_parts::assert_craft(t, "an item lit")
+  // The destructive item's own wash and words.
+  let lo = item(t, "Log out")
+  t.move_to(lo.x + 10.0, lo.y + 10.0)
+  t.frame()
+  debug_assert(item(t, "Log out").ground == shadcn_tokens::alpha(tk.palette.destructive, 0.1), "bg-destructive/10")
+  match shadcn_parts::words_node(t, "Log out") {
+    Some(w) => debug_assert(w.ink == tk.palette.destructive, "text-destructive")
+    None => debug_assert(false, "no words")
+  }
+  // The disabled item takes nothing.
+  t.click(view::Role::MenuItem, label="API")
+  t.frame()
+  debug_assert(menu_panel_drawn(t).is_some() && p.chosen.v.length() == 0, "a disabled item does nothing")
+  t.click(view::Role::MenuItem, label="Billing")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(joined_picks(p.chosen.v) == "Billing," && menu_panel_drawn(t).is_none(), "choosing closes it: \{joined_picks(p.chosen.v)}")
+  // A radio chosen.
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 200.0)
+  t.click(view::Role::MenuItemRadio, label="Top")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(p.position.untracked() == "top", "a radio chooses its value")
+  // A press outside closes it.
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 200.0)
+  t.press_at(1000.0, 700.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(menu_panel_drawn(t).is_none(), "a press outside closes it")
+  t.dispose()
+}
+
+test "dropdown_menu_checks_and_radios_carry_their_mark" {
+  let p = picks()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { account(root, false, p) }, w=1024.0, h=768.0)
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 200.0)
+  let st = item(t, "Status Bar", role=view::Role::MenuItemCheckbox)
+  debug_assert(st.h == 28.0, "a check's row")
+  match shadcn_parts::words_node(t, "Status Bar") {
+    Some(w) => debug_assert(w.x == st.x + 6.0, "pl-1.5: \{w.x - st.x}")
+    None => debug_assert(false, "no words")
+  }
+  // The mark: a 16 point icon 8 in from the row's end.
+  let mut marks = 0
+  for d in t.drawn() {
+    if d.w == 16.0 && d.h == 16.0 && (d.x + d.w - (st.x + st.w - 8.0)).abs() < 0.01 {
+      marks = marks + 1
+    }
+  }
+  debug_assert(marks == 2, "the checked check and the chosen radio carry their mark at right-2: \{marks}")
+  t.dispose()
+}
+
+test "dropdown_menu_submenu_opens_beside_its_trigger" {
+  let p = picks()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { account(root, false, p) }, w=1024.0, h=768.0)
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 200.0)
+  let st = item(t, "Invite users")
+  t.move_to(st.x + 10.0, st.y + 10.0)
+  shadcn_parts::run_ms(t, 400.0)
+  let sub = match menu_panel_drawn(t, nth=1) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "resting on its trigger opens it\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+  debug_assert(sub.x == st.x + st.w && sub.y == st.y, "beside its trigger's end, lined up with its top: \{sub.x - st.x - st.w},\{sub.y - st.y}")
+  debug_assert(sub.w >= 96.0 && sub.shadow.1 == 10.0, "min-w-[96px] shadow-lg: \{sub.w} \{sub.shadow.1}")
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  debug_assert(item(t, "Invite users").ground == tk.palette.accent, "its trigger washed while it is open")
+  shadcn_parts::assert_craft(t, "submenu open")
+  // ← closes it, the keys back on its trigger; → opens it on its first item.
+  t.key(ui::key_code_right)
+  shadcn_parts::run_ms(t, 200.0)
+  t.click(view::Role::MenuItem, label="Email")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(joined_picks(p.chosen.v) == "Email," && menu_panel_drawn(t).is_none(), "an item of the submenu closes all: \{joined_picks(p.chosen.v)}")
+  t.dispose()
+}
+
+test "dropdown_menu_is_as_wide_as_a_wider_trigger" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} pad={40.0}>
+      <ui::Row>
+        <DropdownMenu default_open>
+          <DropdownMenuTrigger label="A rather long trigger label here" />
+          <DropdownMenuContent>
+            <DropdownMenuItem text="One" />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </ui::Row>
+    </ui::Col>
+  }, w=800.0, h=600.0)
+  shadcn_parts::run_ms(t, 200.0)
+  let tr = shadcn_parts::need(t, "A rather long trigger label here")
+  match menu_panel_drawn(t) {
+    Some(m) => debug_assert(m.w == tr.w && tr.w > 128.0, "w-(--trigger-width): \{m.w} vs \{tr.w}")
+    None => debug_assert(false, "open")
+  }
+  t.dispose()
+}
+
+test "dropdown_menu_item_highlight_is_the_themes_accent" {
+  // (neutral's accent and muted are the same grey: a theme with its own accent tells them apart)
+  let base = shadcn_tokens::ShadcnTokens::new()
+  let tk = { ..base, palette: { ..base.palette, accent: 0x3366CCFFL, accent_foreground: 0xFFFFFFFFL } }
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} tokens={tk} ground>
+      <ui::Col pad={40.0}>
+        <ui::Row>
+          <DropdownMenu default_open>
+            <DropdownMenuTrigger label="Open" />
+            <DropdownMenuContent>
+              <DropdownMenuItem text="One" />
+              <DropdownMenuItem text="Two" />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </ui::Row>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  shadcn_parts::run_ms(t, 200.0)
+  let one = item(t, "One")
+  t.move_to(one.x + 10.0, one.y + 10.0)
+  t.frame()
+  debug_assert(item(t, "One").ground == 0x3366CCFFL, "focus:bg-accent")
+  match shadcn_parts::words_node(t, "One") {
+    Some(w) => debug_assert(w.ink == 0xFFFFFFFFL, "focus:text-accent-foreground")
+    None => debug_assert(false, "no words")
+  }
+  t.dispose()
+}
+
+test "dropdown_menu_item_hidden_and_shown_again_in_a_show" {
+  // The menu lives on while its middle item, and a submenu, come and go: the keys pass what is gone and reach it again
+  // where it was; a press on the submenu shown again is still no press outside the menu.
+  let middle = signals::signal(true)
+  let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={40.0}>
+        <ui::Row>
+          <DropdownMenu>
+            <DropdownMenuTrigger label="Open" />
+            <DropdownMenuContent>
+              <DropdownMenuItem text="One" />
+              <ui::Show when=>{ middle.get() } at_once>
+                <DropdownMenuItem text="Two" />
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger text="More" />
+                  <DropdownMenuSubContent>
+                    <DropdownMenuItem text="Deep" on_select={fn() -> Unit { chosen.v.push("Deep") }} />
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              </ui::Show>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem text="Three" />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </ui::Row>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.tab()
+  t.frame()
+  t.key(ui::key_code_down)
+  shadcn_parts::run_ms(t, 200.0)
+  let walk = fn() -> String {
+    let mut s = keys_on(t)
+    for _i in 0..<3 {
+      t.key(ui::key_code_down)
+      t.frame()
+      s = s + "," + keys_on(t)
+    }
+    // (back to the first)
+    t.key(ui::key_code_home)
+    t.frame()
+    s
+  }
+  debug_assert(walk() == "One,Two,More,Three", "all four in order")
+  middle.set(false)
+  t.frame()
+  debug_assert(t.drawn_by_name("Two", role=view::Role::MenuItem).is_none(), "gone")
+  let gone = walk()
+  debug_assert(gone == "One,Three,Three,Three", "the keys pass what is gone: the list ends at Three: \{gone}")
+  middle.set(true)
+  t.frame()
+  let back = walk()
+  debug_assert(back == "One,Two,More,Three", "back where it was, in order: \{back}")
+  middle.set(false)
+  t.frame()
+  let again = walk()
+  debug_assert(again == "One,Three,Three,Three", "gone again: \{again}")
+  middle.set(true)
+  t.frame()
+  // The submenu made again opens and keeps its presses.
+  let more = item(t, "More")
+  t.move_to(more.x + 10.0, more.y + 10.0)
+  shadcn_parts::run_ms(t, 400.0)
+  t.click(view::Role::MenuItem, label="Deep")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(chosen.v.length() == 1, "the submenu made again is the menu's: a press there chooses, not closes")
+  t.dispose()
+}
+
+test "dropdown_menu_keys_stop_at_its_ends_unless_it_loops" {
+  // Radix's `loop`, false by default: ↓ on the last item stays there; with `loop` it comes round to the first.
+  for looping in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} ground>
+        <ui::Col pad={40.0}>
+          <ui::Row>
+            <DropdownMenu>
+              <DropdownMenuTrigger label="Open" />
+              <DropdownMenuContent loop={looping}>
+                <DropdownMenuItem text="One" />
+                <DropdownMenuItem text="Two" />
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </ui::Row>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=1024.0, h=768.0)
+    t.tab()
+    t.frame()
+    t.key(ui::key_code_down)
+    shadcn_parts::run_ms(t, 200.0)
+    t.key(ui::key_code_down)
+    t.frame()
+    t.key(ui::key_code_down)
+    t.frame()
+    let want = if looping { "One" } else { "Two" }
+    debug_assert(keys_on(t) == want, "loop=\{looping}: \{keys_on(t)}")
+    t.key(ui::key_code_up)
+    t.frame()
+    let up = if looping { "Two" } else { "One" }
+    debug_assert(keys_on(t) == up, "loop=\{looping} ↑: \{keys_on(t)}")
+    t.dispose()
+  }
+}

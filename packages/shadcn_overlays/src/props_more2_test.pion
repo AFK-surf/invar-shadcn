@@ -1,0 +1,464 @@
+// The per-prop round, its last part: each trigger's and close's words and variant, each overlay's `open`, a popover's
+// and a tooltip's placement, a tooltip's words and disabled, the provider's skip delay, the toaster's visible count, a
+// drawer's snap point followed.
+
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn m2_ink(t : ui::Tester, w : String) -> Int64 {
+  match shadcn_parts::words_node(t, w) {
+    Some(d) => d.ink
+    None => {
+      debug_assert(false, "no words \{w}")
+      0L
+    }
+  }
+}
+
+fn m2_has(t : ui::Tester, w : String) -> Bool {
+  shadcn_parts::words_node(t, w).is_some()
+}
+
+struct TrigSigs {
+  word : signals::Signal[String]
+  strong : signals::Signal[Bool]
+}
+
+fn tv(s : TrigSigs) -> shadcn_actions::ButtonVariant {
+  if s.strong.get() { .Default } else { .Outline }
+}
+
+fn AllTriggers(parent : view::View, s~ : TrigSigs) -> view::View {
+  <ui::Row in={parent} gap={4.0}>
+    <Popover>
+      <PopoverTrigger label_by=>{ s.word.get() + " p" } variant_by=>{ tv(s) } />
+    </Popover>
+    <Popover>
+      <PopoverTrigger label="Sp" variant={.Default} />
+    </Popover>
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger label_by=>{ s.word.get() + " t" } variant_by=>{ tv(s) } />
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger label="St" variant={.Default} />
+      </Tooltip>
+    </TooltipProvider>
+    <HoverCard>
+      <HoverCardTrigger label_by=>{ s.word.get() + " h" } variant_by=>{ tv(s) } />
+    </HoverCard>
+    <Sheet>
+      <SheetTrigger label_by=>{ s.word.get() + " s" } variant_by=>{ tv(s) } />
+    </Sheet>
+    <Sheet>
+      <SheetTrigger label="Ss" variant={.Default} />
+    </Sheet>
+    <Drawer>
+      <DrawerTrigger label_by=>{ s.word.get() + " d" } variant_by=>{ tv(s) } />
+    </Drawer>
+    <Drawer>
+      <DrawerTrigger label="Sd" variant={.Default} />
+    </Drawer>
+    <AlertDialog>
+      <AlertDialogTrigger label_by=>{ s.word.get() + " a" } variant_by=>{ tv(s) } />
+    </AlertDialog>
+    <DropdownMenu>
+      <DropdownMenuTrigger label_by=>{ s.word.get() + " m" } variant_by=>{ tv(s) } />
+    </DropdownMenu>
+    <DropdownMenu>
+      <DropdownMenuTrigger label="Sm" variant={.Default} />
+    </DropdownMenu>
+  </ui::Row>
+  parent
+}
+
+test "every_trigger_takes_and_follows_its_words_and_variant" {
+  let s = TrigSigs::{ word: signals::signal("One"), strong: signals::signal(false) }
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={16.0} width={1200.0}>
+        <AllTriggers s={s} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1280.0, h=400.0)
+  t.frame()
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  for k in ["p", "t", "h", "s", "d", "a", "m"] {
+    debug_assert(m2_ink(t, "One " + k) == p.foreground, "\{k}: its words, the outline variant")
+  }
+  for k in ["Sp", "St", "Ss", "Sd", "Sm"] {
+    debug_assert(m2_ink(t, k) == p.primary_foreground, "\{k}: the variant given")
+  }
+  s.word.set("Two")
+  s.strong.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  for k in ["p", "t", "h", "s", "d", "a", "m"] {
+    debug_assert(m2_ink(t, "Two " + k) == p.primary_foreground, "\{k}: words and variant followed")
+  }
+  t.dispose()
+}
+
+test "a_sheets_and_drawers_closes_take_and_follow_their_props" {
+  for kind in ["sheet", "drawer"] {
+    let word = signals::signal("Done")
+    let strong = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+        <Closes kind={kind} word={word} strong={strong} />
+      </shadcn_tokens::ShadcnProvider>
+    }, w=1024.0, h=768.0)
+    shadcn_parts::run_ms(t, 700.0)
+    let p = shadcn_tokens::ShadcnTokens::new().palette
+    debug_assert(m2_ink(t, "Done") == p.foreground && m2_ink(t, "Shut") == p.primary_foreground, "\{kind}: words and variants")
+    word.set("Finished")
+    strong.set(true)
+    shadcn_parts::run_ms(t, 100.0)
+    debug_assert(m2_ink(t, "Finished") == p.primary_foreground, "\{kind}: followed")
+    t.dispose()
+  }
+}
+
+/// A close not said `as_child`, holding words: its own control (a button), read out by the words it holds, as
+/// `DialogClose` and Radix's `<Close>` are; a sheet's and a drawer's close it.
+test "a_sheets_and_drawers_close_of_its_own_is_one_button_named_by_its_words" {
+  for kind in ["sheet", "drawer"] {
+    let open = signals::signal(true)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+        <OwnClose kind={kind} open={open} />
+      </shadcn_tokens::ShadcnProvider>
+    }, w=1024.0, h=768.0)
+    shadcn_parts::run_ms(t, 700.0)
+    debug_assert(t.all(view::Role::Button, label="Dismiss now").length() == 1, "\{kind}: one button named by its words\n\{t.semantics_dump()}")
+    debug_assert(t.query(view::Role::Button, label="Close") is None, "\{kind}: not by the default label")
+    t.click(view::Role::Button, label="Dismiss now")
+    shadcn_parts::run_ms(t, 700.0)
+    debug_assert(!open.get() && t.query(view::Role::Button, label="Dismiss now") is None, "\{kind}: it closes it")
+    t.dispose()
+  }
+}
+
+fn OwnClose(parent : view::View, kind~ : String, open~ : signals::Signal[Bool]) -> view::View {
+  if kind == "sheet" {
+    <Sheet in={parent} open_by=>{ open.get() } on_open_change={fn(o : Bool) { open.set(o) }}>
+      <SheetContent show_close_button={false}>
+        <SheetHeader>
+          <SheetTitle text="Title" />
+        </SheetHeader>
+        <SheetClose>
+          <shadcn_parts::Span text="Dismiss now" />
+        </SheetClose>
+      </SheetContent>
+    </Sheet>
+  } else {
+    <Drawer in={parent} open_by=>{ open.get() } on_open_change={fn(o : Bool) { open.set(o) }}>
+      <DrawerContent>
+        <DrawerHeader>
+          <DrawerTitle text="Title" />
+        </DrawerHeader>
+        <DrawerClose>
+          <shadcn_parts::Span text="Dismiss now" />
+        </DrawerClose>
+      </DrawerContent>
+    </Drawer>
+  }
+  parent
+}
+
+fn Closes(parent : view::View, kind~ : String, word~ : signals::Signal[String], strong~ : signals::Signal[Bool]) -> view::View {
+  if kind == "sheet" {
+    <Sheet in={parent} open={true}>
+      <SheetContent show_close_button={false}>
+        <SheetHeader>
+          <SheetTitle text="Title" />
+        </SheetHeader>
+        <SheetFooter>
+          <SheetClose label_by=>{ word.get() } variant_by=>{ if strong.get() { .Default } else { .Outline } } />
+          <SheetClose label="Shut" variant={.Default} />
+        </SheetFooter>
+      </SheetContent>
+    </Sheet>
+  } else {
+    <Drawer in={parent} open={true}>
+      <DrawerContent>
+        <DrawerHeader>
+          <DrawerTitle text="Title" />
+        </DrawerHeader>
+        <DrawerFooter>
+          <DrawerClose label_by=>{ word.get() } variant_by=>{ if strong.get() { .Default } else { .Outline } } />
+          <DrawerClose label="Shut" variant={.Default} />
+        </DrawerFooter>
+      </DrawerContent>
+    </Drawer>
+  }
+  parent
+}
+
+test "each_overlays_open_is_taken_and_followed" {
+  let open = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Row pad={300.0} gap={120.0}>
+        <Popover open_by=>{ open.get() }>
+          <PopoverTrigger label="P" />
+          <PopoverContent>
+            <PopoverText text="Popover in" />
+          </PopoverContent>
+        </Popover>
+        <DropdownMenu open_by=>{ open.get() }>
+          <DropdownMenuTrigger label="M" />
+          <DropdownMenuContent>
+            <DropdownMenuItem text="Menu in" />
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <TooltipProvider>
+          <Tooltip open_by=>{ open.get() }>
+            <TooltipTrigger label="T" />
+            <TooltipContent text="Tip in" />
+          </Tooltip>
+        </TooltipProvider>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1280.0, h=900.0)
+  shadcn_parts::run_ms(t, 300.0)
+  for w in ["Popover in", "Menu in", "Tip in"] {
+    debug_assert(m2_has(t, w), "open as followed: \{w}")
+  }
+  open.set(false)
+  shadcn_parts::run_ms(t, 300.0)
+  for w in ["Popover in", "Menu in", "Tip in"] {
+    debug_assert(!m2_has(t, w), "closed as followed: \{w}")
+  }
+  t.dispose()
+  for kind in ["popover", "menu", "tip", "sheet", "drawer"] {
+    let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+        <Given kind={kind} />
+      </shadcn_tokens::ShadcnProvider>
+    }, w=1280.0, h=900.0)
+    shadcn_parts::run_ms(t2, 700.0)
+    debug_assert(m2_has(t2, "Given in"), "\{kind}: open as given")
+    t2.dispose()
+  }
+}
+
+fn Given(parent : view::View, kind~ : String) -> view::View {
+  <ui::Row in={parent} pad={300.0}>
+    <GivenOne kind={kind} />
+  </ui::Row>
+  parent
+}
+
+fn GivenOne(parent : view::View, kind~ : String) -> view::View {
+  match kind {
+    "popover" => {
+      <Popover in={parent} open={true}>
+        <PopoverTrigger label="P" />
+        <PopoverContent>
+          <PopoverText text="Given in" />
+        </PopoverContent>
+      </Popover>
+      ()
+    }
+    "menu" => {
+      <DropdownMenu in={parent} open={true}>
+        <DropdownMenuTrigger label="M" />
+        <DropdownMenuContent>
+          <DropdownMenuItem text="Given in" />
+        </DropdownMenuContent>
+      </DropdownMenu>
+      ()
+    }
+    "tip" => {
+      <TooltipProvider in={parent}>
+        <Tooltip open={true}>
+          <TooltipTrigger label="T" />
+          <TooltipContent text="Given in" />
+        </Tooltip>
+      </TooltipProvider>
+      ()
+    }
+    "sheet" => {
+      <Sheet in={parent} open={true}>
+        <SheetContent>
+          <SheetHeader>
+            <SheetTitle text="Given in" />
+          </SheetHeader>
+        </SheetContent>
+      </Sheet>
+      ()
+    }
+    _ => {
+      <Drawer in={parent} open={true}>
+        <DrawerContent>
+          <DrawerHeader>
+            <DrawerTitle text="Given in" />
+          </DrawerHeader>
+        </DrawerContent>
+      </Drawer>
+      ()
+    }
+  }
+  parent
+}
+
+test "a_popovers_and_a_tooltips_content_take_their_placement" {
+  let words = signals::signal("Tip one")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Row pad={300.0} gap={300.0}>
+        <Popover default_open>
+          <PopoverTrigger label="Pop" />
+          <PopoverContent side={.Bottom} align={.Start} side_offset={10.0} align_offset={6.0} width={200.0}>
+            <PopoverText text="Popover words" />
+          </PopoverContent>
+        </Popover>
+        <TooltipProvider>
+          <Tooltip default_open>
+            <TooltipTrigger label="Tipped" />
+            <TooltipContent text_by=>{ words.get() } side={.Bottom} align={.Start} side_offset={10.0} align_offset={6.0} />
+          </Tooltip>
+        </TooltipProvider>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1280.0, h=900.0)
+  shadcn_parts::run_ms(t, 300.0)
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let pop = shadcn_parts::need(t, "Pop")
+  let tip = shadcn_parts::need(t, "Tipped")
+  let mut pp : Option[view::Drawn] = None
+  let mut tp : Option[view::Drawn] = None
+  for d in t.drawn() {
+    if d.ring.0 == 1.0 && d.radius == 10.0 && d.shadow.0 > 0.0 {
+      pp = Some(d)
+    }
+    if d.ground == tk.palette.foreground && d.radius == 8.0 && d.turn == 0.0 {
+      tp = Some(d)
+    }
+  }
+  match pp {
+    Some(c) => {
+      debug_assert(c.w == 200.0, "popover width")
+      debug_assert((c.y - (pop.y + pop.h + 10.0)).abs() < 0.01, "popover 10 under: \{c.y - pop.y - pop.h}")
+      debug_assert((c.x - (pop.x + 6.0)).abs() < 0.01, "popover at its start, 6 along: \{c.x - pop.x}")
+    }
+    None => debug_assert(false, "no popover")
+  }
+  match tp {
+    Some(c) => {
+      debug_assert((c.y - (tip.y + tip.h + 10.0 + tk.scale.overlays.tooltip.arrow)).abs() < 0.01, "tip 10 under past its arrow: \{c.y - tip.y - tip.h}")
+      debug_assert((c.x - (tip.x + 6.0)).abs() < 0.01, "tip at its start, 6 along: \{c.x - tip.x}")
+    }
+    None => debug_assert(false, "no tip")
+  }
+  words.set("Tip two")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(m2_has(t, "Tip two"), "a tip's words followed")
+  t.dispose()
+}
+
+test "a_disabled_tooltip_shows_nothing_and_the_toaster_shows_as_many_as_visible" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Row pad={200.0}>
+        <TooltipProvider>
+          <Tooltip disabled>
+            <TooltipTrigger label="Quiet" />
+            <TooltipContent text="Never" />
+          </Tooltip>
+        </TooltipProvider>
+      </ui::Row>
+      <Toaster visible={1} expand />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.frame()
+  let q = shadcn_parts::need(t, "Quiet")
+  t.move_to(q.x + q.w / 2.0, q.y + q.h / 2.0)
+  shadcn_parts::run_ms(t, 1000.0)
+  debug_assert(!m2_has(t, "Never"), "disabled: no tip")
+  toast_dismiss()
+  toast("A toast")
+  toast("B toast")
+  shadcn_parts::run_ms(t, 600.0)
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let mut shown = 0
+  for d in t.drawn() {
+    if d.ground == tk.palette.popover && d.w == 356.0 && shadcn_parts::group_alpha_over(t, d) > 0.0 {
+      shown = shown + 1
+    }
+  }
+  debug_assert(shown == 1, "visible 1: one shown: \{shown}")
+  toast_dismiss()
+  t.dispose()
+}
+
+test "a_drawers_snap_point_followed" {
+  let snap = signals::signal(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <Drawer open={true} snap_points={[0.5, 1.0]} snap_by=>{ snap.get() }>
+        <DrawerContent>
+          <DrawerHeader>
+            <DrawerTitle text="Snapped" />
+          </DrawerHeader>
+        </DrawerContent>
+      </Drawer>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 700.0)
+  let y0 = match shadcn_parts::words_node(t, "Snapped") {
+    Some(w) => w.y
+    None => 0.0
+  }
+  snap.set(1)
+  shadcn_parts::run_ms(t, 700.0)
+  let y1 = match shadcn_parts::words_node(t, "Snapped") {
+    Some(w) => w.y
+    None => 0.0
+  }
+  debug_assert(y1 < y0 - 1.0, "the snap point followed: up: \{y0} -> \{y1}")
+  t.dispose()
+}
+
+/// A snap point changed: the drawer moves there over its duration, and at once where motion is reduced.
+test "a_drawers_snap_point_moves_there_or_at_once_where_motion_is_reduced" {
+  for reduced in [false, true] {
+    let snap = signals::signal(0)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} reduced_motion={reduced} ground>
+        <Drawer open={true} snap_points={[0.5, 1.0]} snap_by=>{ snap.get() }>
+          <DrawerContent>
+            <DrawerHeader>
+              <DrawerTitle text="Snapped" />
+            </DrawerHeader>
+          </DrawerContent>
+        </Drawer>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=1024.0, h=768.0)
+    shadcn_parts::run_ms(t, 700.0)
+    let y = fn() -> Double {
+      match shadcn_parts::words_node(t, "Snapped") {
+        Some(w) => w.y
+        None => 0.0
+      }
+    }
+    let y0 = y()
+    snap.set(1)
+    t.frame(ms=16.0)
+    t.frame(ms=16.0)
+    let y_early = y()
+    shadcn_parts::run_ms(t, 700.0)
+    let y1 = y()
+    debug_assert(y1 < y0 - 1.0, "reduced \{reduced}: it went up: \{y0} -> \{y1}")
+    if reduced {
+      debug_assert(y_early == y1, "reduced: at once: \{y_early} vs \{y1}")
+    } else {
+      debug_assert(y_early > y1 + 1.0 && y_early < y0, "part of the way two frames in: \{y0} \{y_early} \{y1}")
+    }
+    t.dispose()
+  }
+}

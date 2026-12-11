@@ -1,0 +1,182 @@
+// More props, as values and as values that change (`x_by`), followed into what is drawn (the per-prop mutation round:
+// each prop's `x_by` ignored, its `x` ignored, it not passed down).
+
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn pm_ink(t : ui::Tester, w : String) -> Int64 {
+  match shadcn_parts::words_node(t, w) {
+    Some(d) => d.ink
+    None => {
+      debug_assert(false, "no words \{w}\n\{shadcn_parts::dump(t)}")
+      0L
+    }
+  }
+}
+
+fn pm_has(t : ui::Tester, w : String) -> Bool {
+  shadcn_parts::words_node(t, w).is_some()
+}
+
+/// The alert's panel: a 1 pt ring and the xl radius.
+fn pm_dialog(t : ui::Tester) -> Bool {
+  for d in t.drawn() {
+    if d.ring.0 == 1.0 && d.radius == 14.0 {
+      return true
+    }
+  }
+  false
+}
+
+test "an_alert_dialogs_props_are_taken_and_followed" {
+  let open = signals::signal(true)
+  let words = signals::signal("Gone for good.")
+  let two = signals::signal(false)
+  let yes = signals::signal("Yes")
+  let no = signals::signal("No")
+  let strong = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Row pad={24.0} gap={8.0}>
+        <AlertDialog>
+          <AlertDialogTrigger label_by=>{ yes.get() + "?" } variant_by=>{ if strong.get() { .Default } else { .Outline } } />
+        </AlertDialog>
+        <AlertDialog>
+          <AlertDialogTrigger label="Plain" variant={.Default} />
+        </AlertDialog>
+      </ui::Row>
+      <AlertDialog open_by=>{ open.get() }>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle text="Sure?" />
+            <AlertDialogDescription text_by=>{ words.get() } />
+            <AlertDialogDescription pieces_by=>{ if two.get() { [shadcn_parts::text_piece("Two pieces.")] } else { [shadcn_parts::text_piece("One piece.")] } } />
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel label_by=>{ no.get() } variant_by=>{ if strong.get() { .Default } else { .Outline } } />
+            <AlertDialogCancel label="Back" variant={.Default} />
+            <AlertDialogAction label_by=>{ yes.get() } variant_by=>{ if strong.get() { .Destructive } else { .Default } } />
+            <AlertDialogAction label="Go" variant={.Outline} />
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 300.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  debug_assert(pm_dialog(t), "open as its open says")
+  debug_assert(pm_has(t, "Yes?") && pm_ink(t, "Yes?") == p.foreground && pm_ink(t, "Plain") == p.primary_foreground, "a trigger's label and variant")
+  debug_assert(pm_has(t, "Gone for good.") && pm_has(t, "One piece."), "its descriptions")
+  debug_assert(pm_ink(t, "No") == p.foreground && pm_ink(t, "Back") == p.primary_foreground, "a cancel's label and variant")
+  debug_assert(pm_ink(t, "Yes") == p.primary_foreground && pm_ink(t, "Go") == p.foreground, "an action's label and variant")
+  words.set("Undone.")
+  two.set(true)
+  yes.set("Sure")
+  no.set("Nope")
+  strong.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(pm_has(t, "Undone.") && pm_has(t, "Two pieces."), "its descriptions followed")
+  debug_assert(pm_has(t, "Sure?") && pm_ink(t, "Sure?") == p.primary_foreground, "a trigger's label and variant followed")
+  debug_assert(pm_has(t, "Nope") && pm_ink(t, "Nope") == p.primary_foreground, "a cancel's followed")
+  debug_assert(pm_has(t, "Sure") && pm_ink(t, "Sure") != p.primary_foreground, "an action's followed")
+  open.set(false)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(!pm_dialog(t), "closed as its open says")
+  t.dispose()
+}
+
+test "a_submenus_open_given_and_followed" {
+  // `open` / `open_by` / `default_open` of a submenu: its panel beside the menu's.
+  let sub = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Row pad={24.0} gap={8.0}>
+        <DropdownMenu default_open>
+          <DropdownMenuTrigger label="Open" />
+          <DropdownMenuContent>
+            <DropdownMenuSub open_by=>{ sub.get() }>
+              <DropdownMenuSubTrigger text="Followed" />
+              <DropdownMenuSubContent>
+                <DropdownMenuItem text="Inside followed" />
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(pm_has(t, "Inside followed"), "open_by: open")
+  sub.set(false)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(!pm_has(t, "Inside followed"), "open_by: closed")
+  t.dispose()
+  for how in ["open", "default"] {
+    let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+        <ui::Row pad={24.0} gap={8.0}>
+          <DropdownMenu default_open>
+            <DropdownMenuTrigger label="Open" />
+            <DropdownMenuContent>
+              <SubOpened how={how} />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </ui::Row>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=1024.0, h=768.0)
+    shadcn_parts::run_ms(t2, 300.0)
+    debug_assert(pm_has(t2, "Inside"), "\{how}: open as it is made")
+    t2.dispose()
+  }
+}
+
+fn SubOpened(parent : view::View, how~ : String) -> view::View {
+  if how == "open" {
+    <DropdownMenuSub in={parent} open={true}>
+      <DropdownMenuSubTrigger text="Given" />
+      <DropdownMenuSubContent>
+        <DropdownMenuItem text="Inside" />
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  } else {
+    <DropdownMenuSub in={parent} default_open>
+      <DropdownMenuSubTrigger text="Given" />
+      <DropdownMenuSubContent>
+        <DropdownMenuItem text="Inside" />
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  }
+  parent
+}
+
+test "a_hover_cards_open_given_and_followed" {
+  let open = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Row pad={60.0} gap={200.0}>
+        <HoverCard open_by=>{ open.get() }>
+          <HoverCardTrigger label="Followed" />
+          <HoverCardContent>
+            <HoverCardText text="Card followed" />
+          </HoverCardContent>
+        </HoverCard>
+        <HoverCard open={true}>
+          <HoverCardTrigger label="Given" />
+          <HoverCardContent>
+            <HoverCardText text="Card given" />
+          </HoverCardContent>
+        </HoverCard>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(pm_has(t, "Card followed") && pm_has(t, "Card given"), "open as given")
+  open.set(false)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(!pm_has(t, "Card followed") && pm_has(t, "Card given"), "closed as followed")
+  t.dispose()
+}
