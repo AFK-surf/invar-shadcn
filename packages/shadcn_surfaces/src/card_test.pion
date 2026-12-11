@@ -236,3 +236,54 @@ test "card cls Width supports Pt override and Share without forcing margin_auto"
   debug_assert(card_x.abs() < 0.5 && (card_w2 - 200.0).abs() < 0.5, "Card cls=[tw::w_full] max_width=200 must stay left-aligned without margin_auto: x=\{card_x} w=\{card_w2}")
   t2.dispose()
 }
+
+test "CardContent cls applies aspect_square and padding and rejects unsupported fields" {
+  // Positive: CardContent with aspect_square + p(6.0) sizes squarely inside a 160pt card (total height = 160 + 32 = 192pt).
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col width={200.0} gap={12.0}>
+        <Card width={160.0}>
+          <CardContent cls={[tw::aspect_square, tw::p(6.0)]}>
+            <ui::Col grow={1.0} align={.Middle} along={.Middle}>
+              <shadcn_parts::Span text="1" />
+            </ui::Col>
+          </CardContent>
+        </Card>
+        <Card width={160.0}>
+          <CardContent text="Default" />
+        </Card>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=240.0, h=320.0)
+  t.frame()
+  let mut square_card_h = 0.0
+  let mut default_card_h = 0.0
+  let mut idx = 0
+  for d in t.drawn() {
+    if d.ring.0 > 0.0 {
+      if idx == 0 {
+        square_card_h = d.h
+      } else {
+        default_card_h = d.h
+      }
+      idx = idx + 1
+    }
+  }
+  debug_assert((square_card_h - 192.0).abs() <= 1.0, "square card height expected ~192, got \{square_card_h}")
+  debug_assert(default_card_h < 80.0, "default card height unaffected: \{default_card_h}")
+  shadcn_parts::assert_craft(t, "card content cls aspect square")
+  t.dispose()
+
+  // Negative: unsupported field in CardContent cls records an explicit fault.
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <Card width={160.0}>
+        <CardContent cls={[tw::text_sm]} text="Bad" />
+      </Card>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=240.0, h=120.0)
+  t2.frame()
+  let faults = shadcn_parts::take_trigger_faults()
+  debug_assert(faults.length() == 1 && faults[0].contains("CardContent"), "expected 1 CardContent fault, got \{faults.length()}")
+  t2.dispose()
+}
