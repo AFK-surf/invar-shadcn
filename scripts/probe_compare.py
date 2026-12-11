@@ -5,7 +5,7 @@
       [--filter <test name part>] [--out table.md]
 
 The probe is a test file (`test "..." { ... }`) that prints a line per measure, `PROBE <name>: <value>`
-(`halt::println("PROBE build ms: \\{ms}")`; the package needs `halt` among its dev-dependencies). For each commit it is
+(`nav_probe_println("PROBE build ms: \\{ms}")` or a test-only println helper). For each commit it is
 copied into the package's `src/` of a detached worktree of that commit (made in a scratch directory, removed after)
 and run with `$PIONC test --package <package>`; the table has a row a name, in the order the head said them: the base's
 value, the head's, and whether they differ (`same`, `differs`, or `only base` / `only head`). Both runs' tests must pass:
