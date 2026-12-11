@@ -1,0 +1,1367 @@
+// Form: shadcn/ui's `<Form>` and its parts (`FormField`, `FormItem`, `FormLabel`, `FormControl`, `FormDescription`,
+// `FormMessage`, `use_form_field`, `FormState`).
+//
+// Single source of truth: `FormState` holds the live mounted fields in a tree-ordered `shadcn_parts::Registry` (no
+// shadow array), routes controlled and uncontrolled reads/writes through one path (`value` / `set_value`), derives
+// `invalid` from `error(name) != ""` and `is_dirty` from `value(name) != default(name)`, and validates/submits only
+// currently mounted and non-disabled fields in tree order — focusing the first invalid field on failure.
+
+import "headless"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+struct MountedFormField {
+  reg_id : Int
+  name : String
+  owner : view::View
+  controlled_value : Option[() -> String]
+  on_change : (String) -> Unit
+  validate : (String) -> Option[String]
+  disabled : () -> Bool
+  focusers : shadcn_parts::Registry[() -> Bool]
+}
+
+fn MountedFormField::focus_first(self : MountedFormField) -> Bool {
+  for f in self.focusers.in_order() {
+    if f() {
+      return true
+    }
+  }
+  false
+}
+
+// @facade
+/// Controller for a `<Form>`: single source of truth for field values (controlled or uncontrolled),
+/// validation errors, touched/dirty/submitting state, and mounted field registrations.
+pub struct FormState {
+  priv defaults : Map[String, String]
+  priv defaults_rev : signals::Signal[Int]
+  priv own_values : Map[String, signals::Signal[String]]
+  priv values_source : Option[() -> Map[String, String]]
+  priv on_value_change : Option[(String, String) -> Unit]
+  priv validate_form : signals::Ref[Option[(Map[String, String]) -> Map[String, String]]]
+  priv on_submit_cb : signals::Ref[(Map[String, String]) -> Unit]
+  priv disabled_fn : signals::Ref[() -> Bool]
+  priv mounted : shadcn_parts::Registry[MountedFormField]
+  priv errors : Map[String, signals::Signal[String]]
+  priv manual_errors : Map[String, String]
+  priv field_errors : Map[String, String]
+  priv form_errors : Map[String, String]
+  priv skip_validate_val : Map[String, String]
+  priv errors_rev : signals::Signal[Int]
+  priv touched : Map[String, signals::Signal[Bool]]
+  priv touched_rev : signals::Signal[Int]
+  priv submitting_ : signals::Signal[Bool]
+  priv submitted_ : signals::Signal[Bool]
+  priv submit_count_ : signals::Signal[Int]
+  priv in_submit : signals::Ref[Bool]
+  priv next_reg : signals::Ref[Int]
+  priv key : signals::Ref[Int]
+}
+
+fn map_copy(m : Map[String, String]) -> Map[String, String] {
+  let out : Map[String, String] = Map::new()
+  for k in m.keys() {
+    match m.get(k) {
+      Some(v) => out[k] = v
+      None => ()
+    }
+  }
+  out
+}
+
+/// Create a `FormState` controller. Pass `defaults` for initial field values, `values_by` + `on_value_change` for
+/// form-level controlled state, `validate` for cross-field validation, and `on_submit` for valid submissions.
+pub fn FormState::new(
+  defaults? : Map[String, String],
+  values_by? : () -> Map[String, String],
+  on_value_change? : (String, String) -> Unit,
+  validate? : (Map[String, String]) -> Map[String, String],
+  on_submit~ : (Map[String, String]) -> Unit = fn(_v : Map[String, String]) -> Unit { () },
+) -> FormState {
+  let defs = match defaults {
+    Some(m) => map_copy(m)
+    None => Map::new()
+  }
+  FormState::{
+    defaults: defs,
+    defaults_rev: signals::signal(0),
+    own_values: Map::new(),
+    values_source: values_by,
+    on_value_change,
+    validate_form: signals::ref_new(validate),
+    on_submit_cb: signals::ref_new(on_submit),
+    disabled_fn: signals::ref_new(fn() -> Bool { false }),
+    mounted: shadcn_parts::Registry::new(),
+    errors: Map::new(),
+    manual_errors: Map::new(),
+    field_errors: Map::new(),
+    form_errors: Map::new(),
+    skip_validate_val: Map::new(),
+    errors_rev: signals::signal(0),
+    touched: Map::new(),
+    touched_rev: signals::signal(0),
+    submitting_: signals::signal(false),
+    submitted_: signals::signal(false),
+    submit_count_: signals::signal(0),
+    in_submit: signals::ref_new(false),
+    next_reg: signals::ref_new(0),
+    key: signals::ref_new(0),
+  }
+}
+
+fn FormState::default_of(self : FormState, name : String) -> String {
+  if self.defaults_rev.get() < 0 { () }
+  match self.defaults.get(name) {
+    Some(v) => v
+    None => ""
+  }
+}
+
+fn FormState::seed_default(self : FormState, name : String, value : String) -> Unit {
+  if value != "" && !self.defaults.contains(name) {
+    self.defaults[name] = value
+    self.defaults_rev.set(self.defaults_rev.untracked() + 1)
+    match self.own_values.get(name) {
+      Some(sig) if sig.untracked() == "" => sig.set(value)
+      _ => ()
+    }
+  }
+}
+
+fn FormState::own_value_signal(self : FormState, name : String) -> signals::Signal[String] {
+  match self.own_values.get(name) {
+    Some(sig) => sig
+    None => {
+      let sig = signals::signal(self.default_of(name))
+      self.own_values[name] = sig
+      sig
+    }
+  }
+}
+
+fn FormState::error_signal(self : FormState, name : String) -> signals::Signal[String] {
+  match self.errors.get(name) {
+    Some(sig) => sig
+    None => {
+      let sig = signals::signal(self.error_untracked(name))
+      self.errors[name] = sig
+      sig
+    }
+  }
+}
+
+fn FormState::touched_signal(self : FormState, name : String) -> signals::Signal[Bool] {
+  match self.touched.get(name) {
+    Some(sig) => sig
+    None => {
+      let sig = signals::signal(false)
+      self.touched[name] = sig
+      sig
+    }
+  }
+}
+
+/// Active mounted registrations in tree order, deduplicated by `name` (latest `reg_id` wins).
+fn FormState::mounted_fields(self : FormState) -> Array[MountedFormField] {
+  let raw = self.mounted.in_order()
+  let latest : Map[String, Int] = Map::new()
+  for f in raw {
+    match latest.get(f.name) {
+      Some(id) if id > f.reg_id => ()
+      _ => latest[f.name] = f.reg_id
+    }
+  }
+  let out : Array[MountedFormField] = []
+  for f in raw {
+    match latest.get(f.name) {
+      Some(id) if id == f.reg_id => out.push(f)
+      _ => ()
+    }
+  }
+  out
+}
+
+fn FormState::find_mounted(self : FormState, name : String) -> Option[MountedFormField] {
+  let mut best : Option[MountedFormField] = None
+  for f in self.mounted.in_order() {
+    if f.name == name {
+      match best {
+        Some(prev) if prev.reg_id > f.reg_id => ()
+        _ => best = Some(f)
+      }
+    }
+  }
+  best
+}
+
+fn FormState::is_active_reg(self : FormState, reg_id : Int) -> Bool {
+  for f in signals::untracked(fn() -> Array[MountedFormField] { self.mounted.in_order() }) {
+    if f.reg_id == reg_id {
+      return true
+    }
+  }
+  false
+}
+
+/// Single read path for field `name` (reactive): field-level controlled -> form-level controlled -> uncontrolled signal.
+pub fn FormState::value(self : FormState, name : String) -> String {
+  match self.find_mounted(name) {
+    Some(f) =>
+    match f.controlled_value {
+      Some(get_v) => return get_v()
+      None => ()
+    }
+    None => ()
+  }
+  match self.values_source {
+    Some(get_map) =>
+    match get_map().get(name) {
+      Some(v) => v
+      None => self.default_of(name)
+    }
+    None => self.own_value_signal(name).get()
+  }
+}
+
+fn FormState::value_untracked(self : FormState, name : String) -> String {
+  signals::untracked(fn() -> String { self.value(name) })
+}
+
+/// Single write path for field `name`: routes controlled fields to their change callback without mutating internal
+/// storage, and writes uncontrolled fields to the internal signal.
+pub fn FormState::set_value(
+  self : FormState,
+  name : String,
+  next : String,
+  touch~ : Bool = false,
+  validate~ : Bool = true,
+) -> Unit {
+  let before = self.value_untracked(name)
+  let mounted = signals::untracked(fn() -> Option[MountedFormField] { self.find_mounted(name) })
+  let field_controlled = match mounted {
+    Some(f) => f.controlled_value is Some(_)
+    None => false
+  }
+  let form_controlled = self.values_source is Some(_)
+  if !validate && next != before {
+    self.skip_validate_val[name] = next
+  } else {
+    self.skip_validate_val.remove(name)
+  }
+  if !field_controlled && !form_controlled {
+    self.own_value_signal(name).set(next)
+  }
+  match self.on_value_change {
+    Some(cb) => cb(name, next)
+    None => ()
+  }
+  match mounted {
+    Some(f) => (f.on_change)(next)
+    None => ()
+  }
+  if touch {
+    self.touch(name)
+  }
+  let after = self.value_untracked(name)
+  if !validate {
+    if after == before || after != next {
+      self.skip_validate_val.remove(name)
+    }
+  } else {
+    let needs_recheck = self.error_untracked(name) != "" ||
+    self.submitted_.untracked() ||
+    (self.validate_form.v is Some(_) && self.form_errors.length() > 0)
+    if after != before && needs_recheck {
+      if self.validate_field(name) { () }
+    }
+  }
+}
+
+/// Snapshot of effective values for all currently mounted and non-disabled fields.
+pub fn FormState::values(self : FormState) -> Map[String, String] {
+  let out : Map[String, String] = Map::new()
+  let form_off = signals::untracked(self.disabled_fn.v)
+  let fields = signals::untracked(fn() -> Array[MountedFormField] { self.mounted_fields() })
+  for f in fields {
+    if !form_off && !signals::untracked(f.disabled) {
+      out[f.name] = self.value_untracked(f.name)
+    }
+  }
+  out
+}
+
+fn set_map_err(m : Map[String, String], name : String, msg : String) -> Bool {
+  let prev = match m.get(name) {
+    Some(v) => v
+    None => ""
+  }
+  if prev == msg {
+    return false
+  }
+  if msg == "" {
+    m.remove(name)
+  } else {
+    m[name] = msg
+  }
+  true
+}
+
+fn FormState::error_untracked(self : FormState, name : String) -> String {
+  match self.field_errors.get(name) {
+    Some(m) if m != "" => return m
+    _ => ()
+  }
+  match self.form_errors.get(name) {
+    Some(m) if m != "" => return m
+    _ => ()
+  }
+  match self.manual_errors.get(name) {
+    Some(m) if m != "" => return m
+    _ => ()
+  }
+  ""
+}
+
+fn FormState::sync_error_signal(self : FormState, name : String) -> Unit {
+  let eff = self.error_untracked(name)
+  match self.errors.get(name) {
+    Some(sig) => if sig.untracked() != eff { sig.set(eff) }
+    None => ()
+  }
+}
+
+fn FormState::all_error_keys(self : FormState) -> Array[String] {
+  let seen : Map[String, Bool] = Map::new()
+  let out : Array[String] = []
+  for m in [self.field_errors, self.form_errors, self.manual_errors] {
+    for k in m.keys() {
+      if !seen.contains(k) {
+        seen[k] = true
+        out.push(k)
+      }
+    }
+  }
+  out
+}
+
+/// Reactive validation error message for `name` (`""` when valid).
+pub fn FormState::error(self : FormState, name : String) -> String {
+  self.error_signal(name).get()
+}
+
+/// Whether `name` currently has a validation error (derived from `error(name) != ""`).
+pub fn FormState::invalid(self : FormState, name : String) -> Bool {
+  self.error(name) != ""
+}
+
+/// Whether any field currently has a non-empty error (reactive).
+pub fn FormState::has_errors(self : FormState) -> Bool {
+  if self.errors_rev.get() < 0 { () }
+  self.field_errors.length() > 0 || self.form_errors.length() > 0 || self.manual_errors.length() > 0
+}
+
+/// Snapshot of all current non-empty field errors (reactive).
+pub fn FormState::errors(self : FormState) -> Map[String, String] {
+  if self.errors_rev.get() < 0 { () }
+  let out : Map[String, String] = Map::new()
+  for k in self.all_error_keys() {
+    let eff = self.error_untracked(k)
+    if eff != "" {
+      out[k] = eff
+    }
+  }
+  out
+}
+
+/// Explicitly set a manual validation error on `name` (empty clears all error sources on `name`).
+pub fn FormState::set_error(self : FormState, name : String, msg : String) -> Unit {
+  signals::batch(fn() -> Unit {
+    let mut changed = false
+    if set_map_err(self.field_errors, name, "") { changed = true }
+    if set_map_err(self.form_errors, name, "") { changed = true }
+    if set_map_err(self.manual_errors, name, msg) { changed = true }
+    self.sync_error_signal(name)
+    if changed {
+      self.errors_rev.set(self.errors_rev.untracked() + 1)
+    }
+  })
+}
+
+/// Clear all validation error sources on `name`.
+pub fn FormState::clear_error(self : FormState, name : String) -> Unit {
+  self.set_error(name, "")
+}
+
+/// Clear all field errors across all sources in one reactive batch.
+pub fn FormState::clear_errors(self : FormState) -> Unit {
+  signals::batch(fn() -> Unit {
+    let keys = self.all_error_keys()
+    let mut changed = false
+    for k in keys {
+      if set_map_err(self.field_errors, k, "") { changed = true }
+      if set_map_err(self.form_errors, k, "") { changed = true }
+      if set_map_err(self.manual_errors, k, "") { changed = true }
+      self.sync_error_signal(k)
+    }
+    if changed {
+      self.errors_rev.set(self.errors_rev.untracked() + 1)
+    }
+  })
+}
+
+/// Mark `name` as touched (e.g. on blur).
+pub fn FormState::touch(self : FormState, name : String) -> Unit {
+  let sig = self.touched_signal(name)
+  if !sig.untracked() {
+    signals::batch(fn() -> Unit {
+      sig.set(true)
+      self.touched_rev.set(self.touched_rev.untracked() + 1)
+    })
+  }
+}
+
+/// Whether `name` has been touched (reactive).
+pub fn FormState::is_touched(self : FormState, name : String) -> Bool {
+  self.touched_signal(name).get()
+}
+
+/// Whether any mounted active field has been touched (reactive).
+pub fn FormState::form_touched(self : FormState) -> Bool {
+  if self.touched_rev.get() < 0 { () }
+  for f in self.mounted_fields() {
+    if !(f.disabled)() && self.is_touched(f.name) {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether `name`'s effective value differs from its default value (derived, reactive).
+pub fn FormState::is_dirty(self : FormState, name : String) -> Bool {
+  self.value(name) != self.default_of(name)
+}
+
+/// Whether any mounted active field is dirty (derived, reactive).
+pub fn FormState::form_dirty(self : FormState) -> Bool {
+  for f in self.mounted_fields() {
+    if !(f.disabled)() && self.is_dirty(f.name) {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether the form is currently submitting (reactive).
+pub fn FormState::is_submitting(self : FormState) -> Bool {
+  self.submitting_.get()
+}
+
+/// Set the form's submitting state (for async submission workflows).
+pub fn FormState::set_submitting(self : FormState, v : Bool) -> Unit {
+  self.submitting_.set(v)
+}
+
+/// Whether the form has had at least one submit attempt since creation or last `reset` (reactive).
+pub fn FormState::is_submitted(self : FormState) -> Bool {
+  self.submitted_.get()
+}
+
+/// Number of submit attempts since creation or last `reset` (reactive).
+pub fn FormState::submit_count(self : FormState) -> Int {
+  self.submit_count_.get()
+}
+
+/// Validate a single mounted field by `name` (clearing its own manual error and updating `field_errors[name]`)
+/// and recompute `form_errors` without touching any sibling's `field_errors` or `manual_errors`.
+pub fn FormState::validate_field(self : FormState, name : String) -> Bool {
+  let form_off = signals::untracked(self.disabled_fn.v)
+  match signals::untracked(fn() -> Option[MountedFormField] { self.find_mounted(name) }) {
+    Some(f) => {
+      if form_off || signals::untracked(f.disabled) {
+        self.clear_error(name)
+        return true
+      }
+      let cur = self.value_untracked(name)
+      let own_msg = match (f.validate)(cur) {
+        Some(msg) if msg != "" => msg
+        _ => ""
+      }
+      let cross : Option[Map[String, String]] = match self.validate_form.v {
+        Some(vf) => Some(vf(self.values()))
+        None => None
+      }
+      let all_mounted = signals::untracked(fn() -> Array[MountedFormField] { self.mounted_fields() })
+      signals::batch(fn() -> Unit {
+        let mut changed = false
+        if self.is_active_reg(f.reg_id) {
+          if set_map_err(self.manual_errors, name, "") { changed = true }
+          if set_map_err(self.field_errors, name, own_msg) { changed = true }
+          self.sync_error_signal(name)
+        }
+        match cross {
+          Some(cm) => {
+            let active_regs : Map[String, Int] = Map::new()
+            for m in all_mounted {
+              if !signals::untracked(m.disabled) {
+                active_regs[m.name] = m.reg_id
+              }
+            }
+            for k in self.form_errors.keys() {
+              let next_msg = match (cm.get(k), active_regs.get(k)) {
+                (Some(msg), Some(rid)) if msg != "" && self.is_active_reg(rid) => msg
+                _ => ""
+              }
+              if set_map_err(self.form_errors, k, next_msg) {
+                changed = true
+                self.sync_error_signal(k)
+              }
+            }
+            for k in cm.keys() {
+              match (cm.get(k), active_regs.get(k)) {
+                (Some(msg), Some(rid)) if msg != "" && self.is_active_reg(rid) =>
+                if set_map_err(self.form_errors, k, msg) {
+                  changed = true
+                  self.sync_error_signal(k)
+                }
+                _ => ()
+              }
+            }
+          }
+          None => ()
+        }
+        if changed {
+          self.errors_rev.set(self.errors_rev.untracked() + 1)
+        }
+      })
+      self.error_untracked(name) == ""
+    }
+    None => {
+      self.clear_error(name)
+      true
+    }
+  }
+}
+
+fn FormState::validate_active(self : FormState) -> (Bool, Map[String, String], Array[MountedFormField], Map[String, String]) {
+  let form_off = signals::untracked(self.disabled_fn.v)
+  let all_mounted = signals::untracked(fn() -> Array[MountedFormField] { self.mounted_fields() })
+  let active : Array[MountedFormField] = []
+  let vals : Map[String, String] = Map::new()
+  let sampled_regs : Map[String, Int] = Map::new()
+  for f in all_mounted {
+    if !form_off && !signals::untracked(f.disabled) {
+      let cur = self.value_untracked(f.name)
+      active.push(f)
+      vals[f.name] = cur
+      sampled_regs[f.name] = f.reg_id
+    }
+  }
+  let next_field : Map[String, String] = Map::new()
+  let next_form : Map[String, String] = Map::new()
+  let mut ok = true
+  for f in active {
+    let cur = match vals.get(f.name) {
+      Some(v) => v
+      None => ""
+    }
+    match (f.validate)(cur) {
+      Some(msg) if msg != "" => {
+        ok = false
+        next_field[f.name] = msg
+      }
+      _ => ()
+    }
+  }
+  match self.validate_form.v {
+    Some(vf) => {
+      let cross = vf(map_copy(vals))
+      for k in cross.keys() {
+        match cross.get(k) {
+          Some(msg) if msg != "" =>
+          if sampled_regs.contains(k) {
+            ok = false
+            next_form[k] = msg
+          }
+          _ => ()
+        }
+      }
+    }
+    None => ()
+  }
+  signals::batch(fn() -> Unit {
+    let touched_keys : Map[String, Bool] = Map::new()
+    for k in self.all_error_keys() {
+      touched_keys[k] = true
+    }
+    for k in next_field.keys() {
+      touched_keys[k] = true
+    }
+    for k in next_form.keys() {
+      touched_keys[k] = true
+    }
+    let mut changed = false
+    for k in touched_keys.keys() {
+      let alive = match sampled_regs.get(k) {
+        Some(rid) => self.is_active_reg(rid)
+        None => false
+      }
+      let nf = if alive {
+        match next_field.get(k) { Some(m) => m, None => "" }
+      } else {
+        ""
+      }
+      let nc = if alive {
+        match next_form.get(k) { Some(m) => m, None => "" }
+      } else {
+        ""
+      }
+      if set_map_err(self.manual_errors, k, "") { changed = true }
+      if set_map_err(self.field_errors, k, nf) { changed = true }
+      if set_map_err(self.form_errors, k, nc) { changed = true }
+      self.sync_error_signal(k)
+    }
+    if changed {
+      self.errors_rev.set(self.errors_rev.untracked() + 1)
+    }
+  })
+  let final_errs = self.errors()
+  (ok, vals, active, final_errs)
+}
+
+/// Validate all currently mounted and non-disabled fields (plus any form-level validator). Returns `true` iff valid.
+pub fn FormState::validate(self : FormState) -> Bool {
+  self.validate_active().0
+}
+
+/// Validate active fields; if invalid, focus the first invalid field in tree order and return `false`. If valid,
+/// invoke `on_submit` with the active field values snapshot and return `true`.
+pub fn FormState::submit(self : FormState) -> Bool {
+  if self.in_submit.v || signals::untracked(self.disabled_fn.v) || self.submitting_.untracked() {
+    return false
+  }
+  self.in_submit.v = true
+  signals::batch(fn() -> Unit {
+    self.submitted_.set(true)
+    self.submit_count_.set(self.submit_count_.untracked() + 1)
+  })
+  let (ok, vals, active, errs) = self.validate_active()
+  if !ok {
+    for f in active {
+      if errs.contains(f.name) {
+        if f.focus_first() {
+          break
+        }
+      }
+    }
+    self.in_submit.v = false
+    return false
+  }
+  (self.on_submit_cb.v)(map_copy(vals))
+  self.in_submit.v = false
+  true
+}
+
+/// Submit the form (discarding the `Bool` result for button `on_press` handlers).
+pub fn FormState::request_submit(self : FormState) -> Unit {
+  if self.submit() { () }
+}
+
+/// Reset uncontrolled values to defaults (optionally replacing defaults with `values`), clear errors/touched/submit
+/// counters, and clear `submitting`.
+pub fn FormState::reset(self : FormState, values? : Map[String, String]) -> Unit {
+  signals::batch(fn() -> Unit {
+    match values {
+      Some(m) => {
+        for k in self.defaults.keys() {
+          self.defaults.remove(k)
+        }
+        for k in m.keys() {
+          match m.get(k) {
+            Some(v) => self.defaults[k] = v
+            None => ()
+          }
+        }
+        self.defaults_rev.set(self.defaults_rev.untracked() + 1)
+      }
+      None => ()
+    }
+    for k in self.own_values.keys() {
+      match self.own_values.get(k) {
+        Some(sig) => sig.set(self.default_of(k))
+        None => ()
+      }
+    }
+    for k in self.touched.keys() {
+      match self.touched.get(k) {
+        Some(sig) => sig.set(false)
+        None => ()
+      }
+    }
+    self.touched_rev.set(self.touched_rev.untracked() + 1)
+    self.submitted_.set(false)
+    self.submit_count_.set(0)
+    self.submitting_.set(false)
+    self.clear_errors()
+  })
+}
+
+// ---- contexts ---------------------------------------------------------------------------------------------------------
+
+fn no_form() -> Option[FormState] {
+  None
+}
+
+fn same_form(a : Option[FormState], b : Option[FormState]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.key, y.key)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let form_ctx : ui::Context[Option[FormState]] = ui::Context::new(no_form, same=same_form)
+
+// @facade
+/// The enclosing `<Form>`'s `FormState`, if any.
+pub fn use_form(v : view::View) -> Option[FormState] {
+  form_ctx.untracked(v)
+}
+
+struct FormFieldCtx {
+  form : FormState
+  entry : MountedFormField
+}
+
+fn no_form_field() -> Option[FormFieldCtx] {
+  None
+}
+
+fn same_form_field(a : Option[FormFieldCtx], b : Option[FormFieldCtx]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => x.entry.reg_id == y.entry.reg_id && physical_equal(x.form.key, y.form.key)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let form_field_ctx : ui::Context[Option[FormFieldCtx]] = ui::Context::new(no_form_field, same=same_form_field)
+
+let next_form_item_id : signals::Ref[Int] = signals::ref_new(0)
+
+struct FormItemCtx {
+  id : String
+  control_id : ControlId
+  labels : shadcn_parts::Registry[() -> String]
+  descriptions : shadcn_parts::Registry[() -> String]
+  messages : shadcn_parts::Registry[() -> String]
+}
+
+fn no_form_item() -> Option[FormItemCtx] {
+  None
+}
+
+fn same_form_item(a : Option[FormItemCtx], b : Option[FormItemCtx]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => x.id == y.id
+    (None, None) => true
+    _ => false
+  }
+}
+
+let form_item_ctx : ui::Context[Option[FormItemCtx]] = ui::Context::new(no_form_item, same=same_form_item)
+
+/// Internal hook provided by `<FormControl>` so enclosed form controls (`Input`, `Textarea`, `Checkbox`, `Switch`, …)
+/// automatically inherit `invalid`, `disabled`, `described_by`, value sync, blur tracking, focus registration, and Enter
+/// submit.
+struct FormControlCtx {
+  control_id : ControlId
+  label : () -> String
+  invalid : () -> Bool
+  disabled : () -> Bool
+  described_by : () -> String
+  value : () -> String
+  on_change : (String) -> Unit
+  on_blur : () -> Unit
+  submit : () -> Unit
+  register_focus : (view::View, () -> Bool) -> Unit
+  key : signals::Ref[Int]
+}
+
+fn no_form_control() -> Option[FormControlCtx] {
+  None
+}
+
+fn same_form_control(a : Option[FormControlCtx], b : Option[FormControlCtx]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.key, y.key)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let form_control_ctx : ui::Context[Option[FormControlCtx]] = ui::Context::new(no_form_control, same=same_form_control)
+
+fn form_control_of(v : view::View) -> Option[FormControlCtx] {
+  form_control_ctx.untracked(v)
+}
+
+// @facade
+/// Field state and accessibility ids returned by `use_form_field(v)` inside `<FormField>`.
+pub struct FormFieldState {
+  pub id : String
+  pub name : String
+  pub form_item_id : String
+  pub form_description_id : String
+  pub form_message_id : String
+  pub control_id : ControlId
+  pub invalid : () -> Bool
+  pub is_dirty : () -> Bool
+  pub is_touched : () -> Bool
+  pub error : () -> String
+  pub value : () -> String
+  pub disabled : () -> Bool
+  pub described_by : () -> String
+  pub set_value : (String) -> Unit
+  pub on_blur : () -> Unit
+}
+
+fn described_text(item : Option[FormItemCtx], err : () -> String) -> String {
+  let parts : Array[String] = []
+  match item {
+    Some(it) => {
+      for d in it.descriptions.in_order() {
+        let s = d()
+        if s != "" {
+          parts.push(s)
+        }
+      }
+    }
+    None => ()
+  }
+  let e = err()
+  if e != "" {
+    let mut added_msg = false
+    match item {
+      Some(it) => {
+        for m in it.messages.in_order() {
+          let s = m()
+          if s != "" {
+            parts.push(s)
+            added_msg = true
+          }
+        }
+      }
+      None => ()
+    }
+    if !added_msg {
+      parts.push(e)
+    }
+  }
+  parts.join(" ")
+}
+
+let missing_form_field_msg : String = "use_form_field should be used within <FormField>"
+
+// @facade
+/// Read the enclosing `<FormField>`'s state and accessibility ids. Returns `Err(...)` when called outside `<FormField>`.
+pub fn use_form_field(v : view::View) -> Result[FormFieldState, String] {
+  let fctx = match form_field_ctx.untracked(v) {
+    Some(c) => c
+    None => return Err(missing_form_field_msg)
+  }
+  let ictx = form_item_ctx.untracked(v)
+  let (id, cid) = match ictx {
+    Some(it) => (it.id, it.control_id)
+    None => ("form-item", ControlId::new())
+  }
+  let form = fctx.form
+  let name = fctx.entry.name
+  let err = fn() -> String { form.error(name) }
+  let invalid = fn() -> Bool { form.invalid(name) }
+  let is_dirty = fn() -> Bool { form.is_dirty(name) }
+  let is_touched = fn() -> Bool { form.is_touched(name) }
+  let value = fn() -> String { form.value(name) }
+  let disabled = fn() -> Bool { (fctx.entry.disabled)() || (form.disabled_fn.v)() }
+  let described_by = fn() -> String { described_text(ictx, err) }
+  let set_value = fn(next : String) -> Unit { form.set_value(name, next) }
+  let on_blur = fn() -> Unit { form.touch(name) }
+  Ok(FormFieldState::{
+    id,
+    name,
+    form_item_id: "\{id}-form-item",
+    form_description_id: "\{id}-form-item-description",
+    form_message_id: "\{id}-form-item-message",
+    control_id: cid,
+    invalid,
+    is_dirty,
+    is_touched,
+    error: err,
+    value,
+    disabled,
+    described_by,
+    set_value,
+    on_blur,
+  })
+}
+
+// ---- builders & JSX tags ----------------------------------------------------------------------------------------------
+
+/// A `<Form>` root (`Role::Form`, inheriting and propagating disabled via `headless::form`).
+pub fn form_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  form? : FormState,
+  label~ : () -> String = fn() -> String { "" },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  on_submit? : (Map[String, String]) -> Unit,
+  validate? : (Map[String, String]) -> Map[String, String],
+  gap? : Double,
+  loc~ : String = "",
+) -> view::View {
+  let state = match form {
+    Some(s) => {
+      match on_submit {
+        Some(cb) => s.on_submit_cb.v = cb
+        None => ()
+      }
+      match validate {
+        Some(vf) => s.validate_form.v = Some(vf)
+        None => ()
+      }
+      s
+    }
+    None =>
+    FormState::new(
+      validate?=validate,
+      on_submit=match on_submit {
+        Some(cb) => cb
+        None => fn(_v : Map[String, String]) -> Unit { () }
+      },
+    )
+  }
+  headless::form(
+    parent,
+    label,
+    fn(_v : Map[String, String]) -> Unit { () },
+    fn(v : view::View, hf : headless::Form) -> Unit {
+      state.disabled_fn.v = fn() -> Bool { hf.disabled() }
+      form_ctx.provide_is(v, Some(state))
+      v.fills_across(true)
+      match gap {
+        Some(g) => {
+          v.gap(g)
+          ()
+        }
+        None => ()
+      }
+      content(v)
+    },
+    disabled=disabled,
+    loc=loc,
+  )
+}
+
+/// `<Form form={form} on_submit={…}>…</Form>`
+pub fn Form(
+  parent : view::View,
+  form? : FormState,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  on_submit? : (Map[String, String]) -> Unit,
+  validate? : (Map[String, String]) -> Map[String, String],
+  gap? : Double,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  form_node(
+    parent,
+    kids_of(children),
+    form?=form,
+    label=shadcn_parts::live_getter(label, label_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    on_submit?=on_submit,
+    validate?=validate,
+    gap?=gap,
+    loc=loc,
+  )
+}
+
+/// Register a field `name` in the enclosing `<Form>` and provide `FormField` context to `content`.
+pub fn form_field_node(
+  parent : view::View,
+  name : String,
+  content : (view::View) -> Unit,
+  default_value~ : String = "",
+  value? : () -> String,
+  on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  validate~ : (String) -> Option[String] = fn(_s : String) -> Option[String] { None },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(v : view::View) -> Unit {
+    v.fills_across(true)
+    match form_ctx.untracked(v) {
+      Some(form) => {
+        if value is None && default_value != "" {
+          form.seed_default(name, default_value)
+        }
+        let reg_id = form.next_reg.v + 1
+        form.next_reg.v = reg_id
+        let eff_disabled = fn() -> Bool { disabled() || headless::form_disabled_inherited(v) }
+        let entry = MountedFormField::{
+          reg_id,
+          name,
+          owner: v,
+          controlled_value: value,
+          on_change: on_value_change,
+          validate,
+          disabled: eff_disabled,
+          focusers: shadcn_parts::Registry::new(),
+        }
+        form.mounted.add(v, entry)
+        v.owns(fn() -> Unit {
+          // Clear stale error on unmount unless a newer registration already replaced this name.
+          match signals::untracked(fn() -> Option[MountedFormField] { form.find_mounted(name) }) {
+            Some(cur) if cur.reg_id != reg_id => ()
+            _ => form.clear_error(name)
+          }
+        })
+        // Re-validate when value actually changes while an error is active or after submit (skip initial mount so pre-set/server errors stay).
+        let seen_val = signals::ref_new(false)
+        let last_val = signals::ref_new("")
+        v.reacts(fn() -> String { form.value(name) }, fn(next : String) -> Unit {
+          if !seen_val.v {
+            seen_val.v = true
+            last_val.v = next
+          } else if next != last_val.v {
+            last_val.v = next
+            let skipped = match form.skip_validate_val.get(name) {
+              Some(v) if v == next => {
+                form.skip_validate_val.remove(name)
+                true
+              }
+              _ => false
+            }
+            if !skipped {
+              let needs_recheck = form.error_untracked(name) != "" ||
+              form.submitted_.untracked() ||
+              (form.validate_form.v is Some(_) && form.form_errors.length() > 0)
+              if needs_recheck {
+                match signals::untracked(fn() -> Option[MountedFormField] { form.find_mounted(name) }) {
+                  Some(cur) if cur.reg_id == reg_id => if form.validate_field(name) { () }
+                  _ => ()
+                }
+              }
+            }
+          }
+        })
+        // Clear any stale error when the active registration for this field transitions to disabled.
+        v.reacts(eff_disabled, fn(off : Bool) -> Unit {
+          if off && form.error_untracked(name) != "" {
+            match signals::untracked(fn() -> Option[MountedFormField] { form.find_mounted(name) }) {
+              Some(cur) if cur.reg_id == reg_id => form.clear_error(name)
+              _ => ()
+            }
+          }
+        })
+        form_field_ctx.provide_is(v, Some(FormFieldCtx::{ form, entry }))
+        content(v)
+      }
+      None => {
+        shadcn_parts::fault(v, "FormField should be used within <Form>")
+        content(v)
+      }
+    }
+  })
+}
+
+/// `<FormField name="username" validate={…}>…</FormField>`
+pub fn FormField(
+  parent : view::View,
+  name~ : String,
+  default_value~ : String = "",
+  value? : String,
+  value_by? : () -> String,
+  on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  validate~ : (String) -> Option[String] = fn(_s : String) -> Option[String] { None },
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  form_field_node(
+    parent,
+    name,
+    kids_of(children),
+    default_value=default_value,
+    value?=shadcn_parts::opt_getter(value, value_by),
+    on_value_change=on_value_change,
+    validate=validate,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    loc=loc,
+  )
+}
+
+/// `<FormItem>`: `grid gap-2` container providing unique accessibility ids and a shared `ControlId`.
+pub fn form_item_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(v : view::View) -> Unit {
+    next_form_item_id.v = next_form_item_id.v + 1
+    let id = "form-item-\{next_form_item_id.v}"
+    let cid = ControlId::new()
+    let item = FormItemCtx::{
+      id,
+      control_id: cid,
+      labels: shadcn_parts::Registry::new(),
+      descriptions: shadcn_parts::Registry::new(),
+      messages: shadcn_parts::Registry::new(),
+    }
+    form_item_ctx.provide_is(v, Some(item))
+    control_ctx.provide_is(v, Some(cid))
+    v
+    .fills_across(true)
+    .gap(fn() -> Double { shadcn_tokens::scale(v).forms.form.item_gap })
+    content(v)
+  })
+}
+
+/// `<FormItem>…</FormItem>`
+pub fn FormItem(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  form_item_node(parent, kids_of(children), loc=loc)
+}
+
+/// `<FormLabel>`: a `Label` tied to the enclosing `<FormItem>`'s control that turns destructive when invalid.
+pub fn form_label_node(
+  parent : view::View,
+  text : () -> String,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  font_normal~ : () -> Bool = fn() -> Bool { false },
+  content? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  match use_form_field(parent) {
+    Ok(st) => {
+      let child_words : shadcn_parts::Registry[() -> String] = shadcn_parts::Registry::new()
+      let wrapped_content : Option[(view::View) -> Unit] = match content {
+        Some(c) => Some(fn(l : view::View) -> Unit {
+          shadcn_parts::provide_words_sink(l, child_words)
+          c(l)
+        })
+        None => None
+      }
+      let node = label_core(
+        parent,
+        text,
+        Some(st.control_id),
+        fn() -> Bool { disabled() || (st.disabled)() },
+        font_normal,
+        wrapped_content,
+        false,
+        loc,
+        error=st.invalid,
+      )
+      match form_item_ctx.untracked(parent) {
+        Some(item) => item.labels.add(node, fn() -> String {
+          let parts : Array[String] = []
+          let direct = text()
+          if direct != "" {
+            parts.push(direct)
+          }
+          for cw in child_words.in_order() {
+            let s = cw()
+            if s != "" {
+              parts.push(s)
+            }
+          }
+          parts.join(" ")
+        })
+        None => ()
+      }
+      node
+    }
+    Err(msg) => {
+      shadcn_parts::fault(parent, msg)
+      label_core(parent, text, None, disabled, font_normal, content, false, loc)
+    }
+  }
+}
+
+/// `<FormLabel text="Username" />`
+pub fn FormLabel(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  font_normal~ : Bool = false,
+  font_normal_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  form_label_node(
+    parent,
+    shadcn_parts::live_getter(text, text_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    font_normal=match font_normal_by {
+      Some(f) => f
+      None => fn() -> Bool { font_normal }
+    },
+    content?=children,
+    loc=loc,
+  )
+}
+
+/// `<FormControl>`: connects its enclosed control to the enclosing `<FormField>`'s value, invalid, disabled,
+/// `described_by`, blur tracking, focus-on-error, and Enter submit.
+pub fn form_control_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(v : view::View) -> Unit {
+    v.fills_across(true)
+    match use_form_field(v) {
+      Ok(st) => {
+        let fctx = form_field_ctx.untracked(v)
+        let ictx = form_item_ctx.untracked(v)
+        let label = fn() -> String {
+          match ictx {
+            Some(it) => {
+              for l in it.labels.in_order() {
+                let s = l()
+                if s != "" {
+                  return s
+                }
+              }
+              ""
+            }
+            None => ""
+          }
+        }
+        let register_focus = fn(owner : view::View, focus : () -> Bool) -> Unit {
+          match fctx {
+            Some(c) => c.entry.focusers.add(owner, focus)
+            None => ()
+          }
+        }
+        let submit = fn() -> Unit {
+          match fctx {
+            Some(c) => c.form.request_submit()
+            None => ()
+          }
+        }
+        let ctrl = FormControlCtx::{
+          control_id: st.control_id,
+          label,
+          invalid: st.invalid,
+          disabled: st.disabled,
+          described_by: st.described_by,
+          value: st.value,
+          on_change: st.set_value,
+          on_blur: st.on_blur,
+          submit,
+          register_focus,
+          key: signals::ref_new(0),
+        }
+        form_control_ctx.provide_is(v, Some(ctrl))
+        control_ctx.provide_is(v, Some(st.control_id))
+        v.says(fn() -> Option[view::Said] {
+          let d = (st.described_by)()
+          if d == "" { None } else { Some(view::said(view::Role::Group, description=d)) }
+        })
+        content(v)
+      }
+      Err(msg) => {
+        shadcn_parts::fault(v, msg)
+        content(v)
+      }
+    }
+  })
+}
+
+/// `<FormControl><Input placeholder="shadcn" /></FormControl>`
+pub fn FormControl(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  form_control_node(parent, kids_of(children), loc=loc)
+}
+
+/// `<FormDescription>`: `text-sm text-muted-foreground` helper text registered for `described_by`.
+pub fn form_description_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(v : view::View) -> Unit {
+    match use_form_field(v) {
+      Ok(_) => ()
+      Err(msg) => shadcn_parts::fault(v, msg)
+    }
+    match form_item_ctx.untracked(v) {
+      Some(item) => item.descriptions.add(v, text)
+      None => ()
+    }
+    v
+    .fills_across(true)
+    .says(fn() -> Option[view::Said] {
+      let s = text()
+      if s == "" { None } else { Some(view::said(view::Role::Text, label=s)) }
+    })
+    shadcn_parts::words(
+      v,
+      text,
+      fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(v).forms.form.description },
+      fn() -> Int64 { shadcn_tokens::palette(v).muted_foreground },
+    )
+  })
+}
+
+/// `<FormDescription text="This is your public display name." />`
+pub fn FormDescription(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  loc~ : String = "",
+) -> view::View {
+  form_description_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// `<FormMessage>`: `text-sm text-destructive` (`Role::Status`) showing the field's validation error or fallback `text`;
+/// mounts nothing when empty.
+pub fn form_message_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  let err = match use_form_field(parent) {
+    Ok(st) => st.error
+    Err(msg) => {
+      shadcn_parts::fault(parent, msg)
+      fn() -> String { "" }
+    }
+  }
+  let body = fn() -> String {
+    let e = err()
+    if e != "" { e } else { text() }
+  }
+  let item = form_item_ctx.untracked(parent)
+  parent.show(fn() -> Bool { body() != "" }, loc=loc, fn(host : view::View) -> Unit {
+    host.box(fn(v : view::View) -> Unit {
+      match item {
+        Some(it) => it.messages.add(v, body)
+        None => ()
+      }
+      v
+      .fills_across(true)
+      .says(fn() -> Option[view::Said] { Some(view::said(view::Role::Status, label=body())) })
+      shadcn_parts::words(
+        v,
+        body,
+        fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(v).forms.form.message },
+        fn() -> Int64 { shadcn_tokens::palette(v).destructive },
+      )
+    })
+  })
+  parent
+}
+
+/// `<FormMessage />` or `<FormMessage text="Fallback message" />`
+pub fn FormMessage(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  loc~ : String = "",
+) -> view::View {
+  form_message_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}

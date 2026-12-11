@@ -59,10 +59,35 @@ pub fn checkbox_node(
   id? : ControlId,
   loc~ : String = "",
 ) -> view::View {
-  let off = fn() -> Bool { disabled() || headless::form_disabled_inherited(parent) }
+  let fc = form_control_of(parent)
+  let off = fn() -> Bool {
+    disabled() || headless::form_disabled_inherited(parent) || (match fc {
+      Some(c) => (c.disabled)()
+      None => false
+    })
+  }
+  let eff_invalid = fn() -> Bool {
+    invalid() || (match fc {
+      Some(c) => (c.invalid)()
+      None => false
+    })
+  }
+  let invalid = eff_invalid
+  let eff_label = fn() -> String {
+    let n = label()
+    if n != "" {
+      n
+    } else {
+      match fc {
+        Some(c) => (c.label)()
+        None => ""
+      }
+    }
+  }
+  let label = eff_label
   let field = field_of(parent)
   let card = label_box_of(parent)
-  headless::toggle(
+  let node = headless::toggle(
     parent,
     headless::ToggleKind::Checkbox,
     label,
@@ -81,6 +106,19 @@ pub fn checkbox_node(
       let ground = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().ground }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
       let edge = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().edge }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
       bind_control(v, id, fn() -> Unit { tg.press() }, off, peer=true)
+      match fc {
+        Some(c) => {
+          (c.register_focus)(v, fn() -> Bool { if signals::untracked(off) { false } else { v.ask_focus(visible=true) } })
+          let was_focused = signals::ref_new(false)
+          v.reacts(fn() -> Bool { v.focused() }, fn(now : Bool) -> Unit {
+            if was_focused.v && !now {
+              (c.on_blur)()
+            }
+            was_focused.v = now
+          })
+        }
+        None => ()
+      }
       match card {
         Some(lb) => lb.add_control(v, fn() -> Bool { tg.on() && !tg.mixed() }, fn() -> Bool { tg.focus_shown() })
         None => ()
@@ -110,6 +148,17 @@ pub fn checkbox_node(
     mixed=indeterminate,
     loc=loc,
   )
+  match fc {
+    Some(c) => {
+      node.says(fn() -> Option[view::Said] {
+        let check = if indeterminate() { view::Check::Mixed } else if checked() { view::Check::On } else { view::Check::Off }
+        Some(view::said(view::Role::Checkbox, label=label(), description=(c.described_by)(), check=check))
+      })
+      ()
+    }
+    None => ()
+  }
+  node
 }
 
 /// `<Checkbox label="Accept terms" default_checked on_checked_change={…} />`, or controlled by `checked` / `checked_by`.
@@ -133,10 +182,15 @@ pub fn Checkbox(
   let own = signals::signal(default_checked)
   let mixed_own = signals::signal(false)
   let given_mixed = shadcn_parts::live_getter(indeterminate, indeterminate_by)
+  let fc = form_control_of(parent)
   let ctl = shadcn_parts::opt_getter(checked, checked_by)
   let on = match ctl {
     Some(f) => f
-    None => fn() -> Bool { own.get() }
+    None =>
+    match fc {
+      Some(c) => fn() -> Bool { (c.value)() == "true" }
+      None => fn() -> Bool { own.get() }
+    }
   }
   checkbox_node(
     parent,
@@ -144,6 +198,10 @@ pub fn Checkbox(
     fn(b : Bool) -> Unit {
       own.set(b)
       mixed_own.set(true)
+      match fc {
+        Some(c) if ctl is None => (c.on_change)(if b { "true" } else { "false" })
+        _ => ()
+      }
       on_checked_change(b)
     },
     label=shadcn_parts::live_getter(label, label_by),

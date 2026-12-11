@@ -34,9 +34,65 @@ pub fn input_node(
   id? : ControlId,
   loc~ : String = "",
 ) -> view::View {
-  let off = fn() -> Bool { disabled() || headless::form_disabled_inherited(parent) }
+  let fc = form_control_of(parent)
+  let off = fn() -> Bool {
+    disabled() || headless::form_disabled_inherited(parent) || (match fc {
+      Some(c) => (c.disabled)()
+      None => false
+    })
+  }
   let disabled = off
-  let tf = headless::TextField::new(label, description=description, invalid=invalid, disabled=disabled)
+  let eff_invalid = fn() -> Bool {
+    invalid() || (match fc {
+      Some(c) => (c.invalid)()
+      None => false
+    })
+  }
+  let invalid = eff_invalid
+  let eff_description = fn() -> String {
+    let d = description()
+    if d != "" {
+      d
+    } else {
+      match fc {
+        Some(c) => (c.described_by)()
+        None => ""
+      }
+    }
+  }
+  let eff_label = fn() -> String {
+    let n = label()
+    if n != "" {
+      n
+    } else {
+      match fc {
+        Some(c) => (c.label)()
+        None => ""
+      }
+    }
+  }
+  let label = eff_label
+  let tf = headless::TextField::new(label, description=eff_description, invalid=invalid, disabled=disabled)
+  let eff_on_value_change = match fc {
+    Some(c) =>
+    fn(s : String) -> Unit {
+      (c.on_change)(s)
+      let actual = signals::untracked(c.value)
+      if field.text() != actual {
+        field.set(actual)
+      }
+      on_value_change(actual)
+    }
+    None => on_value_change
+  }
+  let eff_on_submit = match fc {
+    Some(c) =>
+    fn(s : String) -> Unit {
+      on_submit(s)
+      (c.submit)()
+    }
+    None => on_submit
+  }
   // In an input group, edgeless (`InputGroupInput`): the group draws the edge, ground and ring round it.
   let group = input_group_of(parent)
   parent.box(loc=loc, fn(frame : view::View) -> Unit {
@@ -46,6 +102,24 @@ pub fn input_node(
     let s = fn() -> shadcn_tokens::InputScale { t().scale.forms.input }
     let border = fn() -> Double { t().scale.border }
     let focused = fn() -> Bool { tf.focused() }
+    match fc {
+      Some(c) => {
+        (c.register_focus)(frame, fn() -> Bool { tf.focus() })
+        frame.reacts(c.value, fn(v : String) -> Unit {
+          if field.text() != v {
+            field.set(v)
+          }
+        })
+        let was_focused = signals::ref_new(false)
+        frame.reacts(focused, fn(now : Bool) -> Unit {
+          if was_focused.v && !now {
+            (c.on_blur)()
+          }
+          was_focused.v = now
+        })
+      }
+      None => ()
+    }
     // Its seat in a button group, if any (`input_frame`).
     let seated : signals::Ref[Option[shadcn_actions::Seat]] = signals::ref_new(None)
     // (`w-full min-w-0`: along a row it takes the room there, `flex-1` in a group; down a column it keeps its height,
@@ -98,7 +172,7 @@ pub fn input_node(
       None => seated.v = input_frame(parent, frame, s, t, border, focused, invalid, disabled)
     }
     frame.box(fn(wrap : view::View) -> Unit {
-      input_text(wrap, field, s, t, label, placeholder, type_, on_submit, on_value_change, disabled, tf)
+      input_text(wrap, field, s, t, label, placeholder, type_, eff_on_submit, eff_on_value_change, disabled, tf, fc)
     })
   })
 }
@@ -194,6 +268,7 @@ fn input_text(
   on_value_change : (String) -> Unit,
   disabled : () -> Bool,
   tf : headless::TextField,
+  fc : Option[FormControlCtx],
 ) -> Unit {
   let step = fn() -> shadcn_tokens::TextStep { s().text }
   // Its own width (HTML's `size` average characters) where nothing gives it one, all the room it is given otherwise:
@@ -230,6 +305,18 @@ fn input_text(
   typed
   .presses(fn() -> Bool { !disabled() })
   .focusable(fn() -> Bool { !disabled() }, keys=0)
+  match fc {
+    Some(c) => {
+      typed.says(fn() -> Option[view::Said] {
+        let l = label()
+        let lbl = if l != "" { l } else { placeholder() }
+        let said_val = if type_ == Password { "" } else { field.composed_said() }
+        Some(view::said(view::Role::TextField, label=lbl, description=(c.described_by)(), value=said_val, actions=[view::Action::SetText("")]))
+      })
+      ()
+    }
+    None => ()
+  }
   tf.control_node(typed)
 }
 
@@ -254,7 +341,17 @@ pub fn Input(
 ) -> view::View {
   let f = match field {
     Some(given) => given
-    None => ui::Field::new(text=default_value)
+    None => {
+      let init = if default_value != "" {
+        default_value
+      } else {
+        match form_control_of(parent) {
+          Some(c) => signals::untracked(c.value)
+          None => ""
+        }
+      }
+      ui::Field::new(text=init)
+    }
   }
   let ph = shadcn_parts::live_getter(placeholder, placeholder_by)
   let named = shadcn_parts::live_getter(label, label_by)

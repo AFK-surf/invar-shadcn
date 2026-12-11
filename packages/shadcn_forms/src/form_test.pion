@@ -1,0 +1,825 @@
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn FormProbe(parent : view::View, on_mount~ : (view::View) -> Unit) -> view::View {
+  on_mount(parent)
+  parent
+}
+
+fn form_y(t : ui::Tester, w : String) -> Double {
+  match shadcn_parts::words_node(t, w) {
+    Some(d) => d.y
+    None => {
+      debug_assert(false, "no \{w}\n\{shadcn_parts::dump(t)}")
+      0.0
+    }
+  }
+}
+
+test "form_submit_validation_focus_first_error_recovery_and_craft" {
+  for dark in [false, true] {
+    let submitted : signals::Ref[Array[Map[String, String]]] = signals::ref_new([])
+    let form = FormState::new(on_submit=fn(vals : Map[String, String]) -> Unit {
+      submitted.v.push(vals)
+    })
+    let user_field = ui::Field::new()
+    let email_field = ui::Field::new()
+    let user_desc : signals::Ref[Option[() -> String]] = signals::ref_new(None)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} width={400.0}>
+          <Form form={form} label="Profile" gap={16.0}>
+            <FormField name="username" validate={fn(v : String) -> Option[String] {
+              if v.length() < 2 { Some("Username must be at least 2 characters.") } else { None }
+            }}>
+            <FormItem>
+              <FormLabel text="Username" />
+              <FormControl>
+                <Input field={user_field} placeholder="shadcn" />
+              </FormControl>
+              <FormDescription text="This is your public display name." />
+              <FormMessage />
+              <FormProbe on_mount={fn(v : view::View) -> Unit {
+                match use_form_field(v) {
+                  Ok(st) => user_desc.v = Some(st.described_by)
+                  Err(e) => debug_assert(false, "expected FormField context: \{e}")
+                }
+              }} />
+            </FormItem>
+            </FormField>
+            <FormField name="email" validate={fn(v : String) -> Option[String] {
+              if !v.contains("@") { Some("Enter a valid email.") } else { None }
+            }}>
+            <FormItem>
+              <FormLabel text="Email" />
+              <FormControl>
+                <Input field={email_field} placeholder="you@example.com" />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+            </FormField>
+            <shadcn_actions::Button label="Submit" on_press={fn() -> Unit { form.request_submit() }} />
+          </Form>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, h=520.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    // Layout: FormItem gap-2 (8pt) between label (14pt), input (32pt), description (20pt); no FormMessage while valid.
+    let ly = form_y(t, "Username")
+    let dy = form_y(t, "This is your public display name.")
+    debug_assert(dy == ly + 14.0 + 8.0 + 32.0 + 8.0, "FormItem gap-2: \{dy - ly}")
+    debug_assert(shadcn_parts::words_node(t, "Username must be at least 2 characters.").is_none(), "no error message before submit")
+    match user_desc.v {
+      Some(d) => debug_assert(signals::untracked(d) == "This is your public display name.", "described_by valid: \{signals::untracked(d)}")
+      None => debug_assert(false, "missing user_desc")
+    }
+    shadcn_parts::assert_craft(t, "form initial dark=\{dark}")
+
+    // Submit empty -> fails, turns labels destructive, shows FormMessage, focuses first invalid field (username).
+    let btn = shadcn_parts::need(t, "Submit")
+    t.press_at(btn.x + 12.0, btn.y + 12.0)
+    t.release(btn.x + 12.0, btn.y + 12.0)
+    t.frame()
+    debug_assert(submitted.v.is_empty(), "invalid submit must not invoke on_submit")
+    debug_assert(form.invalid("username") && form.invalid("email"), "both fields invalid")
+    debug_assert(form.is_submitted() && form.submit_count() == 1, "submit counter incremented")
+    match shadcn_parts::words_node(t, "Username") {
+      Some(d) => debug_assert(d.ink == p.destructive, "FormLabel turns destructive on error")
+      None => debug_assert(false, "missing Username label")
+    }
+    match shadcn_parts::words_node(t, "Username must be at least 2 characters.") {
+      Some(d) => debug_assert(d.ink == p.destructive && d.words_look.size == 14.0, "FormMessage text-sm destructive")
+      None => debug_assert(false, "missing username FormMessage")
+    }
+    match user_desc.v {
+      Some(d) => {
+        let s = signals::untracked(d)
+        debug_assert(s.contains("This is your public display name.") && s.contains("Username must be at least 2 characters."), "described_by includes description + message: \{s}")
+      }
+      None => ()
+    }
+    // Typing directly goes to the focused first invalid field (username).
+    t.type_text("alice")
+    t.frame()
+    debug_assert(user_field.text() == "alice", "first invalid field received focus: \{user_field.text()}")
+    debug_assert(form.value("username") == "alice", "form state updated from input")
+    debug_assert(!form.invalid("username"), "fixing username clears its error")
+    debug_assert(shadcn_parts::words_node(t, "Username must be at least 2 characters.").is_none(), "username FormMessage unmounted after fix")
+    match shadcn_parts::words_node(t, "Username") {
+      Some(d) => debug_assert(d.ink == p.foreground, "FormLabel returns to foreground after fix")
+      None => ()
+    }
+    shadcn_parts::assert_craft(t, "form partial error dark=\{dark}")
+
+    // Submit again -> email is now the first invalid field and receives focus.
+    let ok2 = form.submit()
+    t.frame()
+    debug_assert(!ok2 && submitted.v.is_empty(), "still invalid on email")
+    t.type_text("alice@example.com")
+    t.frame()
+    debug_assert(email_field.text() == "alice@example.com", "email received focus as first invalid field: \{email_field.text()}")
+    debug_assert(!form.invalid("email"), "fixing email clears its error")
+
+    // Submit valid -> invokes on_submit with both values.
+    let ok3 = form.submit()
+    t.frame()
+    debug_assert(ok3 && submitted.v.length() == 1, "valid submit invoked on_submit")
+    let vals = submitted.v[0]
+    debug_assert(vals.get("username") == Some("alice") && vals.get("email") == Some("alice@example.com"), "submitted values match")
+    shadcn_parts::assert_craft(t, "form valid dark=\{dark}")
+  }
+}
+
+test "form_controlled_external_update_and_controlled_rejection" {
+  let ext = signals::signal("init")
+  let allow = signals::signal(false)
+  let attempts : signals::Ref[Array[String]] = signals::ref_new([])
+  let submitted : signals::Ref[Array[Map[String, String]]] = signals::ref_new([])
+  let form = FormState::new(on_submit=fn(vals : Map[String, String]) -> Unit {
+    submitted.v.push(vals)
+  })
+  let f = ui::Field::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={360.0}>
+        <Form form={form}>
+          <FormField
+            name="code"
+            value_by=>{ ext.get() }
+            on_value_change={fn(next : String) -> Unit {
+              attempts.v.push(next)
+              if allow.get() {
+                ext.set(next)
+              }
+            }}
+          >
+            <FormItem>
+              <FormLabel text="Code" />
+              <FormControl>
+                <Input field={f} placeholder="Code" />
+              </FormControl>
+            </FormItem>
+          </FormField>
+        </Form>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, h=240.0)
+  debug_assert(f.text() == "init" && form.value("code") == "init", "initial controlled value")
+
+  // External controlled update propagates to input and form state.
+  ext.set("EXT-1")
+  t.frame()
+  debug_assert(f.text() == "EXT-1" && form.value("code") == "EXT-1", "external update synced: \{f.text()}")
+
+  // Controlled rejection: typing fires on_value_change, controller refuses -> input & form stay at EXT-1.
+  t.tab()
+  t.type_text("Z")
+  t.frame()
+  debug_assert(attempts.v.length() == 1 && attempts.v[0] == "EXT-1Z", "change callback saw attempted value")
+  debug_assert(f.text() == "EXT-1" && form.value("code") == "EXT-1", "rejected edit snapped back: \{f.text()}")
+  debug_assert(form.submit() && submitted.v[0].get("code") == Some("EXT-1"), "submit reads effective controlled value")
+
+  // Controlled acceptance: allowing update persists new value.
+  allow.set(true)
+  t.type_text("2")
+  t.frame()
+  debug_assert(ext.get() == "EXT-12" && f.text() == "EXT-12" && form.value("code") == "EXT-12", "accepted edit persisted: \{f.text()}")
+  debug_assert(form.submit() && submitted.v[1].get("code") == Some("EXT-12"), "submit reads updated controlled value")
+  shadcn_parts::assert_craft(t, "form controlled")
+}
+
+test "form_unmounted_and_disabled_fields_excluded_from_submit" {
+  let show_extra = signals::signal(true)
+  let disable_notes = signals::signal(false)
+  let form_off = signals::signal(false)
+  let submitted : signals::Ref[Array[Map[String, String]]] = signals::ref_new([])
+  let defs : Map[String, String] = Map::new()
+  defs["username"] = "alice"
+  defs["extra"] = ""
+  defs["notes"] = ""
+  let form = FormState::new(
+    defaults=defs,
+    on_submit=fn(vals : Map[String, String]) -> Unit { submitted.v.push(vals) },
+  )
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={360.0}>
+        <Form form={form} disabled_by=>{ form_off.get() } gap={12.0}>
+          <FormField name="username">
+            <FormItem>
+              <FormLabel text="Username" />
+              <FormControl>
+                <Input placeholder="Username" />
+              </FormControl>
+            </FormItem>
+          </FormField>
+          <ui::Show when=>{ show_extra.get() }>
+            <FormField name="extra" validate={fn(v : String) -> Option[String] {
+              if v == "" { Some("Extra is required.") } else { None }
+            }}>
+            <FormItem>
+              <FormLabel text="Extra" />
+              <FormControl>
+                <Input placeholder="Extra" />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+            </FormField>
+          </ui::Show>
+          <FormField name="notes" disabled_by=>{ disable_notes.get() } validate={fn(v : String) -> Option[String] {
+            if v == "" { Some("Notes required.") } else { None }
+          }}>
+          <FormItem>
+            <FormLabel text="Notes" />
+            <FormControl>
+              <Input placeholder="Notes" />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+          </FormField>
+        </Form>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, h=420.0)
+  // Both extra and notes are mounted and enabled -> submit fails.
+  debug_assert(!form.submit(), "fails while extra and notes are empty")
+  t.frame()
+  debug_assert(form.invalid("extra") && form.invalid("notes"), "both errors recorded")
+
+  // Unmount extra and disable notes -> stale errors clear and submit succeeds with username only!
+  show_extra.set(false)
+  disable_notes.set(true)
+  t.frame()
+  debug_assert(!form.invalid("extra") && !form.invalid("notes"), "stale errors cleared on unmount/disable")
+  debug_assert(form.submit() && submitted.v.length() == 1, "submit succeeds when invalid fields are unmounted/disabled")
+  let vals = submitted.v[0]
+  debug_assert(vals.get("username") == Some("alice"), "username submitted")
+  debug_assert(vals.get("extra") is None, "unmounted field excluded from submit")
+  debug_assert(vals.get("notes") is None, "disabled field excluded from submit")
+  let snap = form.values()
+  debug_assert(snap.get("username") == Some("alice") && snap.get("extra") is None && snap.get("notes") is None, "values() excludes unmounted/disabled")
+
+  // Whole-form disabled blocks submit.
+  form_off.set(true)
+  t.frame()
+  debug_assert(!form.submit() && submitted.v.length() == 1, "disabled form refuses submit")
+
+  // Re-mounting extra restores participation in validation.
+  form_off.set(false)
+  show_extra.set(true)
+  t.frame()
+  debug_assert(!form.submit() && form.invalid("extra"), "re-mounted field participates again")
+  shadcn_parts::assert_craft(t, "form unmount and disable")
+}
+
+test "form_keyboard_tab_enter_submit_touched_dirty_submitting_and_reset" {
+  let submitted : signals::Ref[Array[Map[String, String]]] = signals::ref_new([])
+  let defs : Map[String, String] = Map::new()
+  defs["first"] = ""
+  defs["second"] = ""
+  let form = FormState::new(
+    defaults=defs,
+    validate=fn(vals : Map[String, String]) -> Map[String, String] {
+      let errs : Map[String, String] = Map::new()
+      if vals.get("first") != vals.get("second") {
+        errs["second"] = "Must match first."
+      }
+      errs
+    },
+    on_submit=fn(vals : Map[String, String]) -> Unit { submitted.v.push(vals) },
+  )
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={360.0}>
+        <Form form={form} gap={12.0}>
+          <FormField name="first" validate={fn(v : String) -> Option[String] {
+            if v == "" { Some("Required.") } else { None }
+          }}>
+          <FormItem>
+            <FormLabel text="First" />
+            <FormControl>
+              <Input placeholder="First" />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+          </FormField>
+          <FormField name="second">
+            <FormItem>
+              <FormLabel text="Second" />
+              <FormControl>
+                <Input placeholder="Second" />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          </FormField>
+        </Form>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, h=320.0)
+  debug_assert(!form.form_dirty() && !form.form_touched(), "clean initially")
+
+  // Tab to First, type "ok", Tab to Second -> First becomes touched & dirty.
+  t.tab()
+  t.type_text("ok")
+  t.frame()
+  debug_assert(form.is_dirty("first") && form.form_dirty(), "first is dirty")
+  t.tab()
+  t.frame()
+  debug_assert(form.is_touched("first") && form.form_touched(), "first touched on blur")
+
+  // Type mismatched value and press Enter -> cross-field validation fails and shows message on second.
+  t.type_text("no")
+  t.enter()
+  t.frame()
+  debug_assert(submitted.v.is_empty() && form.error("second") == "Must match first.", "cross-field validation via Enter")
+
+  // Fix second via FormState::set_value and press Enter -> submits!
+  form.set_value("second", "ok")
+  t.frame()
+  debug_assert(!form.invalid("second"), "error cleared on fix")
+  t.enter()
+  t.frame()
+  debug_assert(submitted.v.length() == 1 && submitted.v[0].get("second") == Some("ok"), "Enter submitted valid form")
+
+  // Submitting lock blocks duplicate submit.
+  form.set_submitting(true)
+  debug_assert(form.is_submitting() && !form.submit(), "submitting blocks duplicate submit")
+  form.set_submitting(false)
+
+  // Reset restores defaults, clears dirty/touched/submitted.
+  form.reset()
+  t.frame()
+  debug_assert(form.value("first") == "" && !form.form_dirty() && !form.form_touched() && !form.is_submitted(), "reset cleared state")
+  shadcn_parts::assert_craft(t, "form keyboard and reset")
+}
+
+test "form_missing_context_reports_explicit_errors" {
+  let res : signals::Ref[Option[Result[FormFieldState, String]]] = signals::ref_new(None)
+  let _t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={16.0} width={320.0}>
+        <FormProbe on_mount={fn(v : view::View) -> Unit {
+          res.v = Some(use_form_field(v))
+        }} />
+        <FormLabel text="Orphan Label" />
+        <FormControl>
+          <Input placeholder="Orphan Input" />
+        </FormControl>
+        <FormDescription text="Orphan Desc" />
+        <FormMessage text="Orphan Msg" />
+        <FormField name="orphan">
+          <FormItem />
+        </FormField>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, h=320.0)
+  match res.v {
+    Some(Err(msg)) => debug_assert(msg.contains("use_form_field should be used within <FormField>"), "explicit Err: \{msg}")
+    _ => debug_assert(false, "expected Err outside <FormField>")
+  }
+  let faults = shadcn_parts::take_trigger_faults()
+  debug_assert(faults.length() >= 5, "expected faults for orphan parts, got \{faults.length()}: \{faults.join("; ")}")
+  let joined = faults.join("\n")
+  debug_assert(joined.contains("use_form_field should be used within <FormField>"), "missing FormField fault recorded")
+  debug_assert(joined.contains("FormField should be used within <Form>"), "missing Form fault recorded")
+}
+
+test "form_controls_checkbox_switch_textarea_label_click_and_form_level_controlled" {
+  // 1. Textarea + Checkbox + Switch + FormLabel click + FormMessage fallback text
+  let submitted : signals::Ref[Array[Map[String, String]]] = signals::ref_new([])
+  let form = FormState::new(on_submit=fn(vals : Map[String, String]) -> Unit {
+    submitted.v.push(vals)
+  })
+  let bio_field = ui::Field::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={360.0}>
+        <Form form={form} gap={12.0}>
+          <FormField name="bio" validate={fn(v : String) -> Option[String] {
+            if v.length() < 3 { Some("Bio too short.") } else { None }
+          }}>
+          <FormItem>
+            <FormLabel text="Bio" />
+            <FormControl>
+              <Textarea field={bio_field} placeholder="About you" />
+            </FormControl>
+            <FormMessage text="Optional hint" />
+          </FormItem>
+          </FormField>
+          <FormField name="agree" validate={fn(v : String) -> Option[String] {
+            if v != "true" { Some("Must accept terms.") } else { None }
+          }}>
+          <FormItem>
+            <ui::Row align={.Middle} gap={8.0}>
+              <FormControl>
+                <Checkbox label="Accept terms" />
+              </FormControl>
+              <FormLabel text="Accept terms" />
+            </ui::Row>
+            <FormMessage />
+          </FormItem>
+          </FormField>
+          <FormField name="alerts">
+            <FormItem>
+              <ui::Row align={.Middle} gap={8.0}>
+                <FormControl>
+                  <Switch label="Alerts" />
+                </FormControl>
+                <FormLabel text="Alerts" />
+              </ui::Row>
+            </FormItem>
+          </FormField>
+        </Form>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, h=420.0)
+  // Fallback FormMessage text shows when valid; overridden by error when invalid.
+  debug_assert(shadcn_parts::words_node(t, "Optional hint").is_some(), "FormMessage shows fallback text when valid")
+  // Clicking FormLabel focuses Textarea.
+  let bio_lbl = match shadcn_parts::words_node(t, "Bio") {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no Bio label")
+      t.drawn()[0]
+    }
+  }
+  t.press_at(bio_lbl.x + 4.0, bio_lbl.y + 4.0)
+  t.release(bio_lbl.x + 4.0, bio_lbl.y + 4.0)
+  t.type_text("hi")
+  t.frame()
+  debug_assert(bio_field.text() == "hi" && form.value("bio") == "hi", "FormLabel click focused textarea")
+
+  // Submit fails on bio & agree; error message overrides fallback text.
+  debug_assert(!form.submit(), "fails validation")
+  t.frame()
+  debug_assert(shadcn_parts::words_node(t, "Bio too short.").is_some() && shadcn_parts::words_node(t, "Optional hint").is_none(), "error overrides fallback FormMessage")
+  t.type_text(" there")
+  let cb = shadcn_parts::need(t, "Accept terms", role=view::Role::Checkbox)
+  t.press_at(cb.x + 8.0, cb.y + 8.0)
+  t.release(cb.x + 8.0, cb.y + 8.0)
+  let sw = shadcn_parts::need(t, "Alerts", role=view::Role::Switch)
+  t.press_at(sw.x + 8.0, sw.y + 8.0)
+  t.release(sw.x + 8.0, sw.y + 8.0)
+  t.frame()
+  debug_assert(form.submit() && submitted.v.length() == 1, "valid submit with textarea/checkbox/switch")
+  let vals = submitted.v[0]
+  debug_assert(vals.get("bio") == Some("hi there") && vals.get("agree") == Some("true") && vals.get("alerts") == Some("true"), "submitted values match")
+  shadcn_parts::assert_craft(t, "form controls")
+
+  // 2. Form-level controlled values_by + rejection
+  let store : signals::Signal[String] = signals::signal("v1")
+  let allow = signals::signal(false)
+  let cform = FormState::new(
+    values_by=fn() -> Map[String, String] {
+      let m : Map[String, String] = Map::new()
+      m["title"] = store.get()
+      m
+    },
+    on_value_change=fn(k : String, v : String) -> Unit {
+      if k == "title" && allow.get() {
+        store.set(v)
+      }
+    },
+  )
+  let tf = ui::Field::new()
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={16.0} width={320.0}>
+        <Form form={cform}>
+          <FormField name="title">
+            <FormItem>
+              <FormLabel text="Title" />
+              <FormControl>
+                <Input field={tf} placeholder="Title" />
+              </FormControl>
+            </FormItem>
+          </FormField>
+        </Form>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, h=200.0)
+  debug_assert(tf.text() == "v1" && cform.value("title") == "v1", "form-level controlled initial")
+  t2.tab()
+  t2.type_text("x")
+  t2.frame()
+  debug_assert(tf.text() == "v1" && cform.value("title") == "v1", "form-level controlled rejection snapped back")
+  allow.set(true)
+  t2.type_text("2")
+  t2.frame()
+  debug_assert(store.get() == "v12" && tf.text() == "v12" && cform.value("title") == "v12", "form-level controlled accepted")
+  shadcn_parts::assert_craft(t2, "form level controlled")
+
+  // 3. Pre-set / server error before mount is preserved on mount and clears on value edit
+  let sform = FormState::new()
+  sform.set_error("user", "Server: already taken.")
+  let t3 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={16.0} width={320.0}>
+        <Form form={sform}>
+          <FormField name="user">
+            <FormItem>
+              <FormLabel text="User" />
+              <FormControl>
+                <Input placeholder="User" />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          </FormField>
+        </Form>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, h=200.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  debug_assert(sform.invalid("user") && sform.error("user") == "Server: already taken.", "pre-set error survives initial mount")
+  match shadcn_parts::words_node(t3, "User") {
+    Some(d) => debug_assert(d.ink == p.destructive, "pre-set error turns FormLabel destructive")
+    None => debug_assert(false, "missing User label")
+  }
+  debug_assert(shadcn_parts::words_node(t3, "Server: already taken.").is_some(), "pre-set error shows in FormMessage")
+  t3.tab()
+  t3.type_text("a")
+  t3.frame()
+  debug_assert(!sform.invalid("user"), "editing value clears pre-set server error")
+  shadcn_parts::assert_craft(t3, "form preset error")
+}
+
+test "form_review_regressions_controlled_error_a11y_focus_duplicate_and_reset_dirty" {
+  // 1. Controlled rejected edit retains cross-field / form-level error.
+  let v = signals::signal("a")
+  let f1 = FormState::new(validate=fn(vals : Map[String, String]) -> Map[String, String] {
+    let out : Map[String, String] = Map::new()
+    if vals.get("code") != Some("ok") {
+      out["code"] = "wrong"
+    }
+    out
+  })
+  let _t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <Form in={root} form={f1}>
+      <FormField name="code" value_by=>{ v.get() } />
+    </Form>
+  })
+  debug_assert(!f1.submit() && f1.invalid("code"), "setup cross-field error")
+  f1.set_value("code", "ok")
+  debug_assert(f1.value("code") == "a" && f1.error("code") == "wrong", "refused controlled edit retains form-level error")
+
+  // 2. First enabled control receives focus when an earlier control of the same field is disabled.
+  let f2 = FormState::new()
+  let edit = ui::Field::new()
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <Form form={f2}>
+        <FormField name="one" validate={fn(_s : String) -> Option[String] { Some("required") }}>
+          <FormItem>
+            <FormControl>
+              <Input disabled label="Unavailable" />
+            </FormControl>
+            <FormControl>
+              <Input field={edit} label="Available" />
+            </FormControl>
+          </FormItem>
+        </FormField>
+      </Form>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  debug_assert(!f2.submit(), "setup focus fallback")
+  t2.type_text("x")
+  t2.frame()
+  debug_assert(edit.text() == "x", "first enabled control received focus")
+
+  // 3. FormLabel + FormControl(Input) + FormDescription wires accessible name & description directly on TextField (zero UNNAMED_PRESS).
+  let t3 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <Form>
+        <FormField name="mail">
+          <FormItem>
+            <FormLabel text="Email address" />
+            <FormControl>
+              <Input />
+            </FormControl>
+            <FormDescription text="Work email" />
+          </FormItem>
+        </FormField>
+      </Form>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let mut found_tf = false
+  for s in t3.semantics() {
+    if s.role == view::Role::TextField && s.label == "Email address" && s.description == "Work email" {
+      found_tf = true
+    }
+  }
+  debug_assert(found_tf, "named and described TextField: " + t3.semantics_dump())
+  shadcn_parts::assert_craft(t3, "form input a11y")
+
+  // 4. Checkbox inside FormControl announces FormDescription and error on the Checkbox node itself.
+  let f4 = FormState::new()
+  let t4 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <Form form={f4}>
+        <FormField name="agree" validate={fn(_s : String) -> Option[String] { Some("Must agree") }}>
+          <FormItem>
+            <FormControl>
+              <Checkbox label="Agree" />
+            </FormControl>
+            <FormDescription text="Terms apply" />
+            <FormMessage />
+          </FormItem>
+        </FormField>
+      </Form>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let mut cb_desc = false
+  for s in t4.semantics() {
+    if s.role == view::Role::Checkbox && s.label == "Agree" && s.description.contains("Terms apply") {
+      cb_desc = true
+    }
+  }
+  debug_assert(cb_desc, "checkbox announces FormDescription: " + t4.semantics_dump())
+  debug_assert(!f4.submit(), "checkbox error triggers")
+  t4.frame()
+  let mut cb_err = false
+  for s in t4.semantics() {
+    if s.role == view::Role::Checkbox && s.label == "Agree" && s.description.contains("Must agree") {
+      cb_err = true
+    }
+  }
+  debug_assert(cb_err, "checkbox announces error message: " + t4.semantics_dump())
+
+  // 5. Disabling a superseded duplicate registration does not clear the active registration's error.
+  let old_off = signals::signal(false)
+  let f5 = FormState::new()
+  let t5 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <Form in={root} form={f5}>
+      <FormField name="n" disabled_by=>{ old_off.get() } />
+      <FormField name="n" validate={fn(_s : String) -> Option[String] { Some("required") }} />
+    </Form>
+  })
+  debug_assert(!f5.submit() && f5.invalid("n"), "setup duplicate registration")
+  old_off.set(true)
+  t5.frame()
+  debug_assert(f5.invalid("n"), "disabling superseded registration preserves active error")
+
+  // 6. reset(values=...) notifies reactive is_dirty observers on controlled fields.
+  let f6 = FormState::new()
+  let seen_dirty = signals::ref_new(false)
+  let t6 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <Form in={root} form={f6}>
+      <FormField name="n" value="held" />
+    </Form>
+    root.reacts(fn() -> Bool { f6.is_dirty("n") }, fn(b : Bool) -> Unit { seen_dirty.v = b })
+  })
+  debug_assert(seen_dirty.v && f6.is_dirty("n"), "setup dirty observer")
+  let defs : Map[String, String] = Map::new()
+  defs["n"] = "held"
+  f6.reset(values=defs)
+  t6.frame()
+  debug_assert(!f6.is_dirty("n") && !seen_dirty.v, "reset(values=...) updates dirty observers")
+}
+
+test "form: cross-field form-level errors clear on sibling edit while preserving field-level errors" {
+  let form = FormState::new(validate=fn(vals : Map[String, String]) -> Map[String, String] {
+    let out : Map[String, String] = Map::new()
+    if vals.get("password") != vals.get("confirm") {
+      out["confirm"] = "Mismatch"
+    }
+    out
+  })
+  let _t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <Form in={root} form={form}>
+      <FormField name="password" default_value="a" />
+      <FormField name="confirm" default_value="b" />
+      <FormField name="email" default_value="" validate={fn(s : String) -> Option[String] {
+        if s == "" { Some("Email required") } else { None }
+      }} />
+    </Form>
+  })
+  debug_assert(!form.submit() && form.error("confirm") == "Mismatch" && form.error("email") == "Email required", "setup failed")
+  form.set_value("password", "b")
+  debug_assert(form.value("password") == form.value("confirm"), "edit failed")
+  debug_assert(form.error("confirm") == "", "matching values clear sibling cross-field Mismatch")
+  debug_assert(form.error("email") == "Email required", "sibling field-level error preserved")
+}
+
+test "form: FormLabel child Span provides accessible name and description on TextField" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <Form>
+        <FormField name="mail">
+          <FormItem>
+            <FormLabel><shadcn_parts::Span text="Email address" /></FormLabel>
+            <FormControl><Input /></FormControl>
+            <FormDescription text="Work email" />
+          </FormItem>
+        </FormField>
+      </Form>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::assert_craft(t, "form label child span")
+  let mut found = false
+  for s in t.semantics() {
+    if s.description == "Work email" && s.label == "Email address" && s.role == view::Role::TextField {
+      found = true
+    }
+  }
+  debug_assert(found, "no named, described text field: " + t.semantics_dump())
+  t.dispose()
+}
+
+test "form: unrelated sibling edit retains manual set_error server error and validate=false skips after submit" {
+  // 1. Editing an unrelated sibling field with validate_form present never clears a manual set_error() server error.
+  let form = FormState::new(validate=fn(_values : Map[String, String]) -> Map[String, String] { Map::new() })
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <Form in={root} form={form}>
+      <FormField name="email" />
+      <FormField name="nickname" />
+    </Form>
+  })
+  form.set_error("email", "Already registered")
+  form.set_value("nickname", "Sky")
+  t.frame()
+  debug_assert(form.error("email") == "Already registered", "unrelated nickname edit erased email server error")
+  // Even after a failed/submitted state, editing nickname still preserves manual server error on email.
+  form.set_error("email", "Already registered")
+  form.set_value("nickname", "Nova")
+  t.frame()
+  debug_assert(form.error("email") == "Already registered", "second nickname edit erased email server error")
+  t.dispose()
+
+  // 2. Explicit set_value(..., validate=false) skips validation even after submit().
+  let calls = signals::ref_new(0)
+  let form2 = FormState::new()
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <Form in={root} form={form2}>
+      <FormField name="nickname" validate={fn(_s : String) -> Option[String] {
+        calls.v = calls.v + 1
+        None
+      }} />
+    </Form>
+  })
+  debug_assert(form2.submit(), "valid setup")
+  let before = calls.v
+  form2.set_value("nickname", "Sky", validate=false)
+  t2.frame()
+  debug_assert(calls.v == before, "validator ran with validate=false: before=\{before} after=\{calls.v}")
+  t2.dispose()
+}
+
+test "form: orthogonal error sources preserve manual server error across cross-field error add/revoke and equal validate=false does not poison later validation" {
+  // 1. Cross-field error added then revoked by editing nickname never erases manual set_error on email.
+  let form = FormState::new(validate=fn(vals : Map[String, String]) -> Map[String, String] {
+    let out : Map[String, String] = Map::new()
+    if vals.get("nickname") == Some("bad") {
+      out["email"] = "Cross"
+    }
+    out
+  })
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <Form in={root} form={form}>
+      <FormField name="email" default_value="a@example.com" />
+      <FormField name="nickname" default_value="ok" />
+    </Form>
+  })
+  debug_assert(form.submit(), "initial submit succeeds")
+  form.set_error("email", "Already registered")
+  debug_assert(form.error("email") == "Already registered", "manual server error set")
+  form.set_value("nickname", "bad")
+  t.frame()
+  debug_assert(form.error("email") == "Cross", "cross-field error surfaces while active")
+  form.set_value("nickname", "ok")
+  t.frame()
+  debug_assert(form.error("email") == "Already registered", "revoking cross-field error restores manual server error")
+  t.dispose()
+
+  // 2. Equal-value set_value(..., validate=false) leaves no stale skip marker for subsequent external transitions.
+  let ext = signals::signal("init")
+  let form2 = FormState::new()
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <Form in={root} form={form2}>
+      <FormField
+        name="n"
+        value_by=>{ ext.get() }
+        on_value_change={fn(v : String) -> Unit { ext.set(v) }}
+        validate={fn(s : String) -> Option[String] {
+          if s == "bad" { Some("Bad value") } else { None }
+        }}
+      />
+    </Form>
+  })
+  debug_assert(form2.submit(), "initial submit valid")
+  ext.set("bad")
+  t2.frame()
+  debug_assert(form2.error("n") == "Bad value", "first bad value flagged")
+  form2.set_value("n", "bad", validate=false)
+  t2.frame()
+  ext.set("good")
+  t2.frame()
+  debug_assert(form2.error("n") == "", "good value clears error")
+  ext.set("bad")
+  t2.frame()
+  debug_assert(form2.error("n") == "Bad value", "second bad value still validated after equal validate=false write")
+  t2.dispose()
+}

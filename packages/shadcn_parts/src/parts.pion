@@ -130,6 +130,33 @@ fn same_style(a : Option[TextStyle], b : Option[TextStyle]) -> Bool {
 
 let text_style_ctx : ui::Context[Option[TextStyle]] = ui::Context::new(no_style, same=same_style)
 
+fn no_words_sink() -> Option[Registry[() -> String]] {
+  None
+}
+
+fn same_words_sink(a : Option[Registry[() -> String]], b : Option[Registry[() -> String]]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x, y)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let words_sink_ctx : ui::Context[Option[Registry[() -> String]]] = ui::Context::new(no_words_sink, same=same_words_sink)
+
+/// Provide a registry on `v` so descendant `Span` / `words` nodes contribute their live text (for accessible naming).
+pub fn provide_words_sink(v : view::View, sink : Registry[() -> String]) -> Unit {
+  words_sink_ctx.provide_is(v, Some(sink))
+}
+
+/// Record a text leaf's live getter into any enclosing `provide_words_sink` registry.
+pub fn note_words(v : view::View, text : () -> String) -> Unit {
+  match words_sink_ctx.untracked(v) {
+    Some(sink) => sink.add(v, text)
+    None => ()
+  }
+}
+
 /// `v` and all it holds set their words in `step` at `weight` (a Button's `text-sm font-medium`), underlined while
 /// `underline` says so (a link variant's `hover:underline`): what a `Span` made in it takes, as text in an HTML element
 /// takes the element's type and decoration.
@@ -153,6 +180,7 @@ pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text
   // (in a part, its words keep to one line, as a Button's do; on their own, a block of text: wrapping to what holds it)
   let in_part = style is Some(_)
   parent.box(loc=loc, fn(w : view::View) -> Unit {
+    note_words(w, words_of)
     let said = take_cls(w, "Span", cls, span_takes)
     let own = signals::untracked(step)
     let (look_step, look_weight, tabular) = match said {
@@ -407,6 +435,7 @@ pub fn tokens_weight(v : view::View) -> Int {
 /// Words on a type step in `ink`, wrapping to what holds them (a `<p>`): `weight` as said.
 pub fn words(parent : view::View, text : () -> String, step : () -> shadcn_tokens::TextStep, ink : () -> Int64, weight~ : Int = 400, wrap~ : Bool = true, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(w : view::View) -> Unit {
+    note_words(w, text)
     let s = signals::untracked(step)
     w.words(text, look=text_look(s, weight=weight, wrap=wrap)).ink(ink).min_width(Some(0.0))
   })

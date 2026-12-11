@@ -53,9 +53,34 @@ pub fn switch_node(
   id? : ControlId,
   loc~ : String = "",
 ) -> view::View {
-  let off = fn() -> Bool { disabled() || headless::form_disabled_inherited(parent) }
+  let fc = form_control_of(parent)
+  let off = fn() -> Bool {
+    disabled() || headless::form_disabled_inherited(parent) || (match fc {
+      Some(c) => (c.disabled)()
+      None => false
+    })
+  }
+  let eff_invalid = fn() -> Bool {
+    invalid() || (match fc {
+      Some(c) => (c.invalid)()
+      None => false
+    })
+  }
+  let invalid = eff_invalid
+  let eff_label = fn() -> String {
+    let n = label()
+    if n != "" {
+      n
+    } else {
+      match fc {
+        Some(c) => (c.label)()
+        None => ""
+      }
+    }
+  }
+  let label = eff_label
   let card = label_box_of(parent)
-  headless::toggle(
+  let node = headless::toggle(
     parent,
     headless::ToggleKind::Switch,
     label,
@@ -76,6 +101,19 @@ pub fn switch_node(
       // The thumb's way along: 0 off, a thumb less `travel_less` on.
       let at = shadcn_parts::eases(v, fn() -> Double { if tg.on() { k() - s().travel_less } else { 0.0 } }, ms=ms)
       bind_control(v, id, fn() -> Unit { tg.press() }, off, peer=true)
+      match fc {
+        Some(c) => {
+          (c.register_focus)(v, fn() -> Bool { if signals::untracked(off) { false } else { v.ask_focus(visible=true) } })
+          let was_focused = signals::ref_new(false)
+          v.reacts(fn() -> Bool { v.focused() }, fn(now : Bool) -> Unit {
+            if was_focused.v && !now {
+              (c.on_blur)()
+            }
+            was_focused.v = now
+          })
+        }
+        None => ()
+      }
       match card {
         Some(lb) => lb.add_control(v, fn() -> Bool { tg.on() }, fn() -> Bool { tg.focus_shown() })
         None => ()
@@ -109,6 +147,17 @@ pub fn switch_node(
     disabled=off,
     loc=loc,
   )
+  match fc {
+    Some(c) => {
+      node.says(fn() -> Option[view::Said] {
+        let check = if checked() { view::Check::On } else { view::Check::Off }
+        Some(view::said(view::Role::Switch, label=label(), description=(c.described_by)(), check=check))
+      })
+      ()
+    }
+    None => ()
+  }
+  node
 }
 
 /// `<Switch label="Airplane Mode" size={.Sm} default_checked on_checked_change={…} />`, or controlled by `checked` / `checked_by`.
@@ -129,14 +178,24 @@ pub fn Switch(
   loc~ : String = "",
 ) -> view::View {
   let own = signals::signal(default_checked)
+  let fc = form_control_of(parent)
+  let ctl = shadcn_parts::opt_getter(checked, checked_by)
   switch_node(
     parent,
-    match shadcn_parts::opt_getter(checked, checked_by) {
+    match ctl {
       Some(f) => f
-      None => fn() -> Bool { own.get() }
+      None =>
+      match fc {
+        Some(c) => fn() -> Bool { (c.value)() == "true" }
+        None => fn() -> Bool { own.get() }
+      }
     },
     fn(b : Bool) -> Unit {
       own.set(b)
+      match fc {
+        Some(c) if ctl is None => (c.on_change)(if b { "true" } else { "false" })
+        _ => ()
+      }
       on_checked_change(b)
     },
     label=shadcn_parts::live_getter(label, label_by),
