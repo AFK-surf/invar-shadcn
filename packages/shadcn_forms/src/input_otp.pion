@@ -28,6 +28,18 @@ pub enum InputOTPPattern {
 /// What a group's slots read of the group they are in: its slots (index, invalid) while they live.
 struct OtpGroupInfo {
   slots : shadcn_parts::Registry[(Int, () -> Bool)]
+  // Each slot's look (its own edge and the keys' ring), drawn by the group in a layer over all its slots, beside the
+  // slot's top (`top`): what `data-[active=true]:z-10` raises over the slots after it.
+  looks : shadcn_parts::Registry[OtpLook]
+}
+
+/// A slot's look, as its group draws it: the slot `index`, a box at its top to stand beside, how to draw it, and
+/// whether the slot is the active one (its look drawn last, over the others: `data-[active=true]:z-10`).
+struct OtpLook {
+  index : Int
+  top : view::View
+  look : (view::View) -> Unit
+  active : () -> Bool
 }
 
 /// The lowest and highest index of the group's slots now (followed): its first and last.
@@ -208,7 +220,7 @@ pub fn input_otp_node(
 /// destructive while one of its slots is invalid.
 pub fn input_otp_group_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(g : view::View) -> Unit {
-    let info = OtpGroupInfo::{ slots: shadcn_parts::Registry::new() }
+    let info = OtpGroupInfo::{ slots: shadcn_parts::Registry::new(), looks: shadcn_parts::Registry::new() }
     otp_group_ctx.provide_is(g, Some(info))
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(g) }
     let bad = fn() -> Bool { info.slots.any(fn(e : (Int, () -> Bool)) -> Bool { (e.1)() }) }
@@ -233,6 +245,46 @@ pub fn input_otp_group_node(parent : view::View, content : (view::View) -> Unit,
       .edge(fn() -> (Double, Int64) { (t().scale.border, t().palette.input) })
     })
     content(g)
+    // The slots' looks, in a layer made after them: a slot's edge and ring over its neighbours (`z-10`).
+    let zero = (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+    g.box(fn(layer : view::View) -> Unit {
+      layer.over(true, edges=zero).points(false)
+      layer.each(
+        fn() -> Array[Int] {
+          let keys : Array[Int] = []
+          let mut top : Option[Int] = None
+          for l in info.looks.in_order() {
+            if (l.active)() {
+              top = Some(l.index)
+            } else {
+              keys.push(l.index)
+            }
+          }
+          match top {
+            Some(k) => keys.push(k)
+            None => ()
+          }
+          keys
+        },
+        fn(k : Int) -> Int { k },
+        fn(row : view::View, key : signals::Signal[Int]) -> Unit {
+          let k = signals::untracked(fn() -> Int { key.get() })
+          let mut found : Option[OtpLook] = None
+          for l in signals::untracked(fn() -> Array[OtpLook] { info.looks.items() }) {
+            if l.index == k {
+              found = Some(l)
+            }
+          }
+          guard found is Some(l) else { return }
+          row
+          .points(false)
+          .height(fn() -> Option[Double] { Some(t().scale.forms.otp.slot) })
+          .beside(l.top.id(), side=view::Side::Bottom, along=view::Along::Start, offset=0.0, padding=0.0, width=view::BesideWidth::Anchor, flip=false)
+          row.box(l.look)
+        },
+        at_once=true,
+      )
+    })
   })
 }
 
@@ -278,9 +330,9 @@ pub fn input_otp_slot_node(parent : view::View, index : Int, invalid~ : () -> Bo
       .ground(fn() -> Int64 { shadcn_tokens::palette(line).input })
     })
     // While it has the keys or is invalid, its own edge on all four sides, after the first starting on its neighbour's
-    // right edge, a point to the left of the slot (which keeps its own room to be pressed in). Its ring is drawn under
-    // the slots after it (Invar stacks no siblings: docs/invar-gaps.md).
-    v.box(fn(look : view::View) -> Unit {
+    // right edge, a point to the left of the slot (which keeps its own room to be pressed in), and the keys' ring: drawn
+    // by its group over all its slots (`z-10`), else in the slot.
+    let look = fn(look : view::View) -> Unit {
       look
       .over(true, edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
       .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
@@ -313,7 +365,20 @@ pub fn input_otp_slot_node(parent : view::View, index : Int, invalid~ : () -> Bo
           (tk.scale.ring, 0.0, shadcn_tokens::alpha(tk.palette.ring, tk.scale.ring_alpha))
         }
       })
-    })
+      ()
+    }
+    match group {
+      Some(g) => {
+        let top = v.box(fn(top : view::View) -> Unit {
+          top.over(true, edges=(Some(0.0), Some(0.0), Some(0.0), None)).height(Some(0.0)).points(false)
+        })
+        g.looks.add(v, OtpLook::{ index, top, look, active })
+      }
+      None => {
+        v.box(look)
+        ()
+      }
+    }
     shadcn_parts::words(v, fn() -> String { slot().char }, fn() -> shadcn_tokens::TextStep { s().text }, fn() -> Int64 {
       shadcn_tokens::palette(v).foreground
     }, wrap=false)

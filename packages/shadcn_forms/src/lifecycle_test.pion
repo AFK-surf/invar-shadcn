@@ -608,17 +608,20 @@ test "a_radio_groups_arrows_follow_its_items_in_the_tree" {
   t.dispose()
 }
 
-// What this pins is the state of things until Invar's `View::order` (docs/invar-gaps.md): an addon is made in its
-// side's box, so one shown again comes last on its side. When `View::order` lands, the addons are made where they are
-// said, in one flex container (`order-first` / `order-last`), and this turns into A < B < C every round.
-test "addons_on_one_side_shown_again_come_last_until_view_order" {
+// An addon is made where it is said and put first or last in the group's one flex box by its order (`order-first` /
+// `order-last`). What this pins is the state of things until a `ui::Show`'s box lays out as what it holds
+// (docs/invar-gaps.md, "No box that lays out as what it holds"): the show's own box is the group's item, of order 0, so
+// an addon in it is ordered inside it alone and stands with the input, before the addons of its side said round it:
+// B < A < C, the same every time it is shown again. When the show's box lays out as what it holds, this turns into
+// A < B < C.
+test "known_gap_an_addon_in_a_show_is_ordered_in_the_shows_own_box" {
   let mid = signals::signal(true)
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     <shadcn_tokens::ShadcnProvider in={root} ground>
       <ui::Col pad={24.0} width={400.0}>
         <InputGroup>
-          <InputGroupInput placeholder="Find" />
           <InputGroupAddon align={.InlineEnd}><InputGroupText text="AA" /></InputGroupAddon>
+          <InputGroupInput placeholder="Find" />
           <ui::Show when=>{ mid.get() }>
             <InputGroupAddon align={.InlineEnd}><InputGroupText text="BB" /></InputGroupAddon>
           </ui::Show>
@@ -633,17 +636,62 @@ test "addons_on_one_side_shown_again_come_last_until_view_order" {
       None => -1.0
     }
   }
-  debug_assert(x("AA") < x("BB") && x("BB") < x("CC"), "as said at first: A < B < C")
+  debug_assert(x("BB") < x("AA") && x("AA") < x("CC"), "at first: B (in its show's box, order 0) < A < C: \{x("AA")} \{x("BB")} \{x("CC")}")
   // (each change looked at a while later, as a person comes back to it: what moves beside it is not judged as a step)
   for round in 1..<4 {
     mid.set(!signals::untracked(fn() -> Bool { mid.get() }))
     t.frame(ms=1000.0)
     let on = signals::untracked(fn() -> Bool { mid.get() })
     if on {
-      debug_assert(x("AA") < x("CC") && x("CC") < x("BB"), "round \{round}: shown again, B comes last on its side (until View::order): \{x("AA")} \{x("BB")} \{x("CC")}")
+      debug_assert(x("BB") < x("AA") && x("AA") < x("CC"), "round \{round}: shown again, where it was: B < A < C: \{x("AA")} \{x("BB")} \{x("CC")}")
     } else {
       debug_assert(x("AA") < x("CC") && x("BB") < 0.0, "round \{round}: B hidden")
     }
   }
+  t.dispose()
+}
+
+// Said anywhere, an addon goes where its align says: inline-start before the input, block-end under the textarea and
+// block-start over it (the group a column where it has a block addon), one shown again in its place.
+test "addons_said_anywhere_go_where_their_align_says" {
+  let shown = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} width={400.0}>
+        <InputGroup>
+          <InputGroupAddon align={.InlineEnd}><InputGroupText text="EE" /></InputGroupAddon>
+          <InputGroupInput placeholder="Find" />
+          <InputGroupAddon><InputGroupText text="SS" /></InputGroupAddon>
+        </InputGroup>
+        <InputGroup>
+          <InputGroupAddon align={.BlockEnd}><InputGroupText text="FOOT" /></InputGroupAddon>
+          <InputGroupTextarea placeholder="Body" />
+          <ui::Show when=>{ shown.get() }>
+            <InputGroupAddon align={.BlockStart}><InputGroupText text="HEAD" /></InputGroupAddon>
+          </ui::Show>
+        </InputGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let at = fn(w : String) -> view::Drawn {
+    match shadcn_parts::words_node(t, w) {
+      Some(d) => d
+      None => {
+        debug_assert(false, "no \{w}")
+        t.drawn()[0]
+      }
+    }
+  }
+  debug_assert(at("SS").x < 60.0 && at("EE").x > 300.0, "inline-start said last sits first, inline-end said first sits last: \{at("SS").x} \{at("EE").x}")
+  for round in 0..<3 {
+    let body = at("FOOT")
+    debug_assert(at("HEAD").y < body.y, "round \{round}: block-start over block-end: \{at("HEAD").y} \{body.y}")
+    shown.set(false)
+    t.frame(ms=1000.0)
+    debug_assert(shadcn_parts::words_node(t, "HEAD") is None, "round \{round}: head hidden")
+    shown.set(true)
+    t.frame(ms=1000.0)
+  }
+  shadcn_parts::assert_craft(t, "addons said anywhere")
   t.dispose()
 }
