@@ -5,6 +5,7 @@
 // `ring-2` of the background), an icon in it but on a small one. A group overlaps its avatars (`-space-x-2`), each
 // ringed in the background (`ring-2`); its count is a muted circle the size of its avatars.
 
+import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
@@ -163,9 +164,9 @@ pub fn avatar_fallback_node(parent : view::View, text : () -> String, loc~ : Str
   })
 }
 
-/// The avatar's badge at its bottom right: the primary, `ring-2` of the background, `icon` (a Lucide icon) in it but on
-/// a small avatar.
-pub fn avatar_badge_node(parent : view::View, icon? : String, loc~ : String = "") -> view::View {
+/// The avatar's badge at its bottom right: the primary, `ring-2` of the background, what `content` makes in it (an
+/// icon, given no size the size's `[&>svg]:size-*`, in the primary's foreground) but on a small avatar (`[&>svg]:hidden`).
+pub fn avatar_badge_node(parent : view::View, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
   // Made where it is said (a mark that holds nothing), drawn on the avatar itself, outside the circle's cut, however
   // deep it is said, and let go with that mark.
   parent.box(loc=loc, fn(mark : view::View) -> Unit {
@@ -190,11 +191,10 @@ pub fn avatar_badge_node(parent : view::View, icon? : String, loc~ : String = ""
       .radius(fn() -> Double { avatar_size_of(t().scale.surfaces.avatar, info.size).badge * 0.5 })
       .ground(fn() -> Int64 { t().palette.primary })
       .ring(fn() -> (Double, Double, Int64) { (t().scale.surfaces.avatar.ring, 0.0, t().palette.background) })
-      match icon {
-        Some(name) if m.badge_icon > 0.0 => {
-          icon_node(b, name, m.badge_icon, fn() -> Int64 { t().palette.primary_foreground })
-          ()
-        }
+      shadcn_parts::provide_text_ink(b, fn() -> Int64 { t().palette.primary_foreground })
+      lucide::provide_size(b, fn() -> Double { m.badge_icon })
+      match content {
+        Some(c) if m.badge_icon > 0.0 => c(b)
         _ => ()
       }
     })
@@ -213,8 +213,9 @@ pub fn avatar_group_node(parent : view::View, content : (view::View) -> Unit, lo
   })
 }
 
-/// The group's count: `text` (`+3`) or `icon` on a muted circle the size of the group's avatars, ringed as they are.
-pub fn avatar_group_count_node(parent : view::View, text : () -> String, icon? : String, loc~ : String = "") -> view::View {
+/// The group's count: `text` (`+3`), or what `content` makes (an icon, given no size the size's), on a muted circle the
+/// size of the group's avatars, ringed as they are; read out as `text`.
+pub fn avatar_group_count_node(parent : view::View, text : () -> String, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(c : view::View) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(c) }
     let m = fn() -> shadcn_tokens::AvatarSize { avatar_size_of(t().scale.surfaces.avatar, group_size(c)) }
@@ -228,14 +229,10 @@ pub fn avatar_group_count_node(parent : view::View, text : () -> String, icon? :
     .ground(fn() -> Int64 { t().palette.muted })
     group_ring(c)
     let ink = fn() -> Int64 { t().palette.muted_foreground }
-    match icon {
-      Some(name) => {
-        c.pick(fn() -> AvatarSize { group_size(c) }, fn(box : view::View, s : AvatarSize) -> Unit {
-          icon_node(box, name, avatar_size_of(shadcn_tokens::tokens_now(box).scale.surfaces.avatar, s).count_icon, ink)
-          ()
-        })
-        ()
-      }
+    shadcn_parts::provide_text_ink(c, ink)
+    lucide::provide_size(c, fn() -> Double { m().count_icon })
+    match content {
+      Some(make) => make(c)
       None => {
         c.box(fn(w : view::View) -> Unit {
           w.words(text, look=shadcn_parts::text_look(shadcn_tokens::tokens_now(w).scale.text_sm)).ink(ink).shrink(0.0)
@@ -261,9 +258,9 @@ pub fn AvatarFallback(parent : view::View, into text~ : view::Live[String] = .Is
   avatar_fallback_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
 }
 
-/// `<AvatarBadge />`, `<AvatarBadge icon="plus" />`.
-pub fn AvatarBadge(parent : view::View, icon? : String, loc~ : String = "") -> view::View {
-  avatar_badge_node(parent, icon?=icon, loc=loc)
+/// `<AvatarBadge />`, `<AvatarBadge><lucide::Plus /></AvatarBadge>`.
+pub fn AvatarBadge(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  avatar_badge_node(parent, content?=children, loc=loc)
 }
 
 /// `<AvatarGroup>…</AvatarGroup>`.
@@ -271,7 +268,7 @@ pub fn AvatarGroup(parent : view::View, children? : (view::View) -> Unit, loc~ :
   avatar_group_node(parent, children_of(children), loc=loc)
 }
 
-/// `<AvatarGroupCount text="+3" />`, `<AvatarGroupCount icon="plus" text="More" />`.
-pub fn AvatarGroupCount(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, icon? : String, loc~ : String = "") -> view::View {
-  avatar_group_count_node(parent, shadcn_parts::live_getter(text, text_by), icon?=icon, loc=loc)
+/// `<AvatarGroupCount text="+3" />`, `<AvatarGroupCount text="More"><lucide::Plus /></AvatarGroupCount>`.
+pub fn AvatarGroupCount(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  avatar_group_count_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc=loc)
 }

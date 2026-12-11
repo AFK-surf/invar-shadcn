@@ -3,6 +3,7 @@
 // reference's (the example's column: 352 points; 512 the alerts' `max-w-lg`; 832 the one-column pages).
 // The examples' pictures are the reference's own copies, as the browser drew them (`ref_image`).
 
+import "lucide"
 import "shadcn"
 import "shadcn_parts"
 import "shadcn_surfaces"
@@ -232,7 +233,10 @@ fn ProjectButtons(parent : view::View, more~ : Bool = true) -> view::View {
       <shadcn::Button in={r} label="Import project" variant={.Outline} />
     })
     if more {
-      <shadcn::Button in={c} label="Learn more " variant={.Link} icon_end="arrow-up-right" />
+      <shadcn::Button in={c} label="Learn more " variant={.Link}>
+        <shadcn::Span text="Learn more " />
+        <lucide::ArrowUpRight ref_view={shadcn::inline_end} />
+      </shadcn::Button>
     }
   })
 }
@@ -260,15 +264,27 @@ fn kbd_cases() -> Array[ParityCase] {
     case_of("kbd", "arrows", 400.0, 48.0, row(["↑", "↓", "←", "→"])),
     case_of("kbd", "icons", 400.0, 48.0, fn(p : view::View) -> Unit {
       <shadcn::KbdGroup in={p}>
-        <shadcn::Kbd icon_start="circle-dashed" />
-        <shadcn::Kbd icon_start="arrow-left" />
-        <shadcn::Kbd icon_start="arrow-right" />
+        <shadcn::Kbd>
+          <lucide::CircleDashed ref_view={shadcn::inline_start} />
+        </shadcn::Kbd>
+        <shadcn::Kbd>
+          <lucide::ArrowLeft ref_view={shadcn::inline_start} />
+        </shadcn::Kbd>
+        <shadcn::Kbd>
+          <lucide::ArrowRight ref_view={shadcn::inline_start} />
+        </shadcn::Kbd>
       </shadcn::KbdGroup>
     }),
     case_of("kbd", "icons-text", 400.0, 48.0, fn(p : view::View) -> Unit {
       <shadcn::KbdGroup in={p}>
-        <shadcn::Kbd icon_start="arrow-left" text="Left" />
-        <shadcn::Kbd icon_start="circle-dashed" text="Voice Enabled" />
+        <shadcn::Kbd text="Left">
+          <lucide::ArrowLeft ref_view={shadcn::inline_start} />
+          <shadcn::Span text="Left" />
+        </shadcn::Kbd>
+        <shadcn::Kbd text="Voice Enabled">
+          <lucide::CircleDashed ref_view={shadcn::inline_start} />
+          <shadcn::Span text="Voice Enabled" />
+        </shadcn::Kbd>
       </shadcn::KbdGroup>
     }),
     case_of("kbd", "samp", 400.0, 48.0, fn(p : view::View) -> Unit { <shadcn::Kbd in={p} text="File" /> }),
@@ -278,8 +294,40 @@ fn kbd_cases() -> Array[ParityCase] {
 /// A badge of the variant named as the reference's cases name it.
 fn badge_of(p : view::View, v : String, text : String, icon_start? : String, icon_end? : String, spinner~ : Bool = false, link~ : Bool = false) -> Unit {
   let press = if link { Some(fn() -> Unit { () }) } else { None }
-  shadcn::Badge(p, text=.Is(text), variant_by=fn() -> shadcn_surfaces::BadgeVariant { badge_variant(v) }, icon_start?=icon_start, icon_end?=icon_end, spinner=spinner, on_press?=press)
+  // (the case's icons by their Lucide names, as children: `<IconX data-icon="inline-start" />`, the words, ...)
+  let kids = if icon_start is None && icon_end is None {
+    None
+  } else {
+    Some(fn(b : view::View) -> Unit {
+      match icon_start {
+        Some(n) => {
+          icon_named(b, n, side=shadcn_parts::IconSide::Start)
+          ()
+        }
+        None => ()
+      }
+      shadcn::Span(b, text=.Is(text))
+      match icon_end {
+        Some(n) => {
+          icon_named(b, n, side=shadcn_parts::IconSide::End)
+          ()
+        }
+        None => ()
+      }
+    })
+  }
+  shadcn::Badge(p, text=.Is(text), variant_by=fn() -> shadcn_surfaces::BadgeVariant { badge_variant(v) }, spinner=spinner, on_press?=press, children?=kids)
   ()
+}
+
+/// Lucide's icon `name` (a case's, by its kebab name) in `p`, at a side of the words where said.
+fn icon_named(p : view::View, name : String, side? : shadcn_parts::IconSide) -> view::View {
+  let v = lucide::icon_node(p, fn() -> Array[String] { lucide::paths_by_name(name) })
+  match side {
+    Some(s) => shadcn_parts::inline_icon(v, s)
+    None => ()
+  }
+  v
 }
 
 fn badge_variant(v : String) -> shadcn_surfaces::BadgeVariant {
@@ -356,7 +404,10 @@ fn alert_cases() -> Array[ParityCase] {
           }
         }
         if icon {
-          <shadcn::Alert in={b} icon="circle-alert" children={parts} />
+          <shadcn::Alert in={b} children={fn(c : view::View) -> Unit {
+            lucide::CircleAlert(c)
+            parts(c)
+          }} />
         } else {
           <shadcn::Alert in={b} children={parts} />
         }
@@ -380,7 +431,8 @@ fn alert_cases() -> Array[ParityCase] {
     ),
     case_of("alert", "destructive", w, h, fn(p : view::View) -> Unit {
       alert_box(p, 512.0, fn(b : view::View) -> Unit {
-        <shadcn::Alert in={b} variant={.Destructive} icon="circle-alert">
+        <shadcn::Alert in={b} variant={.Destructive}>
+          <lucide::CircleAlert />
           <shadcn::AlertTitle text="Something went wrong!" />
           <shadcn::AlertDescription text="Your session has expired. Please log in again." />
         </shadcn::Alert>
@@ -388,7 +440,8 @@ fn alert_cases() -> Array[ParityCase] {
     }),
     case_of("alert", "destructive-list", w, tall, fn(p : view::View) -> Unit {
       alert_box(p, 512.0, fn(b : view::View) -> Unit {
-        <shadcn::Alert in={b} variant={.Destructive} icon="circle-alert">
+        <shadcn::Alert in={b} variant={.Destructive}>
+          <lucide::CircleAlert />
           <shadcn::AlertTitle text="Unable to process your payment." />
           <shadcn::AlertDescription pieces={pieces_of("Please verify your [billing information](#) and try again.")} children={fn(d : view::View) -> Unit {
             // `<p>`'s `mb-4`, then a `list-inside list-disc`.
@@ -404,7 +457,8 @@ fn alert_cases() -> Array[ParityCase] {
     }),
     case_of("alert", "action-button", w, h, fn(p : view::View) -> Unit {
       alert_box(p, 512.0, fn(b : view::View) -> Unit {
-        <shadcn::Alert in={b} icon="circle-alert">
+        <shadcn::Alert in={b}>
+          <lucide::CircleAlert />
           <shadcn::AlertTitle text="The selected emails have been marked as spam." />
           <shadcn::AlertAction>
             <shadcn::Button label="Undo" size={.Xs} />
@@ -414,7 +468,8 @@ fn alert_cases() -> Array[ParityCase] {
     }),
     case_of("alert", "action-badge", w, h, fn(p : view::View) -> Unit {
       alert_box(p, 512.0, fn(b : view::View) -> Unit {
-        <shadcn::Alert in={b} icon="circle-alert">
+        <shadcn::Alert in={b}>
+          <lucide::CircleAlert />
           <shadcn::AlertTitle text="The selected emails have been marked as spam." />
           <shadcn::AlertDescription text="This is a very long alert title that demonstrates how the component handles extended text content." />
           <shadcn::AlertAction>
@@ -425,7 +480,8 @@ fn alert_cases() -> Array[ParityCase] {
     }),
     case_of("alert", "in-card", w, h, fn(p : view::View) -> Unit {
       alert_box(p, 480.0, fn(b : view::View) -> Unit {
-        <shadcn::Alert in={b} icon="circle-alert">
+        <shadcn::Alert in={b}>
+          <lucide::CircleAlert />
           <shadcn::AlertTitle text="You have reached the limit of 3 free projects." />
           <shadcn::AlertDescription text="Upgrade to Pro to create unlimited projects." />
         </shadcn::Alert>
@@ -445,7 +501,10 @@ fn avatar_of(p : view::View, size : String, image : Int, fallback : String, badg
     if badge == "" {
       <shadcn::AvatarBadge in={a} />
     } else if badge != "-" {
-      <shadcn::AvatarBadge in={a} icon={badge} />
+      <shadcn::AvatarBadge in={a} children={fn(c : view::View) -> Unit {
+        icon_named(c, badge)
+        ()
+      }} />
     }
   }
   match size {
@@ -528,7 +587,10 @@ fn avatar_cases() -> Array[ParityCase] {
           <shadcn::EmptyDescription text="Invite your team to collaborate on this project." />
         </shadcn::EmptyHeader>
         <shadcn::EmptyContent>
-          <shadcn::Button label="Invite Members" icon_start="plus" />
+          <shadcn::Button label="Invite Members">
+            <lucide::Plus ref_view={shadcn::inline_start} />
+            <shadcn::Span text="Invite Members" />
+          </shadcn::Button>
         </shadcn::EmptyContent>
       </shadcn::Empty>
     })
@@ -548,7 +610,9 @@ fn Trio(parent : view::View, size~ : String, images~ : Bool = true) -> view::Vie
 /// A group's count: `+3`, `plus` (the icon), or none ("").
 fn Count(parent : view::View, text~ : String) -> view::View {
   if text == "plus" {
-    <shadcn::AvatarGroupCount in={parent} icon="plus" text="More" />
+    <shadcn::AvatarGroupCount in={parent} text="More">
+      <lucide::Plus />
+    </shadcn::AvatarGroupCount>
     ()
   } else if text != "" {
     <shadcn::AvatarGroupCount in={parent} text={text} />
@@ -571,7 +635,9 @@ fn empty_cases() -> Array[ParityCase] {
       <shadcn::Empty in={b}>
         <shadcn::EmptyHeader>
           <ui::Show when=>{ icon }>
-            <shadcn::EmptyMedia variant={.Icon} icon="folder" />
+            <shadcn::EmptyMedia variant={.Icon}>
+              <lucide::Folder />
+            </shadcn::EmptyMedia>
           </ui::Show>
           <shadcn::EmptyTitle text="No projects yet" />
           <shadcn::EmptyDescription text="You haven't created any projects yet. Get started by creating your first project." />
@@ -592,19 +658,27 @@ fn empty_cases() -> Array[ParityCase] {
         </shadcn::EmptyHeader>
         <shadcn::EmptyContent>
           <shadcn::Button label="Try again" />
-          <shadcn::Button label="Learn more " variant={.Link} icon_end="arrow-up-right" />
+          <shadcn::Button label="Learn more " variant={.Link}>
+            <shadcn::Span text="Learn more " />
+            <lucide::ArrowUpRight ref_view={shadcn::inline_end} />
+          </shadcn::Button>
         </shadcn::EmptyContent>
       </shadcn::Empty>
     })),
     case_of("empty", "icon", 880.0, 300.0, wide(fn(b : view::View) -> Unit {
       <shadcn::Empty in={b} border>
         <shadcn::EmptyHeader>
-          <shadcn::EmptyMedia variant={.Icon} icon="folder" />
+          <shadcn::EmptyMedia variant={.Icon}>
+            <lucide::Folder />
+          </shadcn::EmptyMedia>
           <shadcn::EmptyTitle text="Nothing to see here" />
           <shadcn::EmptyDescription pieces={pieces_of("No posts have been created yet. Get started by [creating your first post](#).")} />
         </shadcn::EmptyHeader>
         <shadcn::EmptyContent>
-          <shadcn::Button label="New Post" variant={.Outline} icon_start="plus" />
+          <shadcn::Button label="New Post" variant={.Outline}>
+            <lucide::Plus ref_view={shadcn::inline_start} />
+            <shadcn::Span text="New Post" />
+          </shadcn::Button>
         </shadcn::EmptyContent>
       </shadcn::Empty>
     })),
@@ -624,7 +698,9 @@ fn item_of(p : view::View, set : String, nth : Int) -> Unit {
   let small = xs || sm
   let parts = fn(it : view::View) -> Unit {
     if nth == 4 || nth == 7 {
-      <shadcn::ItemMedia in={it} variant={.Icon} icon="inbox" />
+      <shadcn::ItemMedia in={it} variant={.Icon}>
+        <lucide::Inbox />
+      </shadcn::ItemMedia>
     }
     <shadcn::ItemContent in={it}>
       <ItemTexts nth={nth} xs={xs} />
@@ -694,7 +770,9 @@ fn item_cases() -> Array[ParityCase] {
   for set in ["default", "outline", "muted"] {
     let link = boxed(fn(b : view::View) -> Unit {
       <shadcn::Item in={b} variant_by=>{ item_variant(set) } label="Media + Title + Description (Link)" on_press=>{ () }>
-        <shadcn::ItemMedia variant={.Icon} icon="inbox" />
+        <shadcn::ItemMedia variant={.Icon}>
+          <lucide::Inbox />
+        </shadcn::ItemMedia>
         <shadcn::ItemContent>
           <shadcn::ItemTitle text="Media + Title + Description (Link)" />
           <shadcn::ItemDescription text="Complete link item with media, title, and description." />
@@ -722,7 +800,9 @@ fn item_cases() -> Array[ParityCase] {
     <shadcn::ItemGroup in={b} children={fn(g : view::View) -> Unit {
       for i in 0..<3 {
         <shadcn::Item in={g} variant={.Outline}>
-          <shadcn::ItemMedia variant={.Icon} icon="inbox" />
+          <shadcn::ItemMedia variant={.Icon}>
+            <lucide::Inbox />
+          </shadcn::ItemMedia>
           <shadcn::ItemContent>
             <shadcn::ItemTitle text={"Item \{i + 1}"} />
             <shadcn::ItemDescription text={"\{ordinal[i]} item with icon."} />
@@ -754,7 +834,9 @@ fn item_cases() -> Array[ParityCase] {
           <shadcn::ItemSeparator in={g} />
         }
         <shadcn::Item in={g} variant={.Outline}>
-          <shadcn::ItemMedia variant={.Icon} icon="inbox" />
+          <shadcn::ItemMedia variant={.Icon}>
+            <lucide::Inbox />
+          </shadcn::ItemMedia>
           <shadcn::ItemContent>
             <shadcn::ItemTitle text={rows[i].0} />
             <shadcn::ItemDescription text={rows[i].1} />
@@ -931,7 +1013,7 @@ fn progress_cases() -> Array[ParityCase] {
       for f in [("document.pdf", 45.0, "2m 30s"), ("presentation.pptx", 78.0, "45s"), ("spreadsheet.xlsx", 12.0, "5m 12s"), ("image.jpg", 100.0, "Complete")] {
         g.box(fn(r : view::View) -> Unit {
           r.row(true).lines_up(Some(view::Along::Middle)).gap(8.0).padding((0.0, 9.0, 0.0, 9.0)).fills_across(true)
-          shadcn_parts::lucide(r, "file", 20.0)
+          lucide::File(r, size=20.0)
           r.box(fn(n : view::View) -> Unit {
             n.grow(1.0).basis(Some(0.0)).min_width(Some(0.0))
             say(n, f.0, 14.0, 19.25, weight=500, wrap=false)
@@ -1005,7 +1087,10 @@ fn surfaces_cases() -> Array[ParityCase] {
           <shadcn::CardTitle text="Meeting Notes" />
           <shadcn::CardDescription text="Transcript from the meeting with the client." />
           <shadcn::CardAction>
-            <shadcn::Button label="Transcribe" variant={.Outline} size={.Sm} icon_start="captions" />
+            <shadcn::Button label="Transcribe" variant={.Outline} size={.Sm}>
+              <lucide::Captions ref_view={shadcn::inline_start} />
+              <shadcn::Span text="Transcribe" />
+            </shadcn::Button>
           </shadcn::CardAction>
         </shadcn::CardHeader>
       })

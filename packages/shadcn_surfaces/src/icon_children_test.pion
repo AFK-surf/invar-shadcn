@@ -1,0 +1,110 @@
+// Icons are children (`<lucide::X />`), sized by what holds them where they say no size (`[&>svg]:size-*`), and an
+// alert lays out by an icon made right among its parts alone (`has-[>svg]`).
+
+import "lucide"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+/// The icons drawn (nodes with shapes), as their widths, in the order drawn.
+fn icon_sizes(t : ui::Tester) -> Array[Double] {
+  let out : Array[Double] = []
+  for d in t.drawn() {
+    if !d.shapes.is_empty() {
+      out.push(d.w)
+    }
+  }
+  out
+}
+
+test "an_icon_in_a_part_is_the_size_the_part_gives_its_icons" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={12.0}>
+        <Badge text="New"><lucide::BadgeCheck ref_view={shadcn_parts::inline_start} /><shadcn_parts::Span text="New" /></Badge>
+        <Kbd><lucide::ArrowLeft /></Kbd>
+        <EmptyMedia variant={.Icon}><lucide::Folder /></EmptyMedia>
+        <Item label="Inbox"><ItemMedia variant={.Icon}><lucide::Inbox /></ItemMedia></Item>
+        <Alert><lucide::CircleAlert /><AlertTitle text="Heads up" /></Alert>
+        <Avatar label="A"><AvatarFallback text="A" /><AvatarBadge><lucide::Plus /></AvatarBadge></Avatar>
+        <Badge text="Sized"><lucide::BadgeCheck size={20.0} /></Badge>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0)
+  t.frame()
+  let s = shadcn_tokens::ShadcnTokens::new().scale.surfaces
+  let got = icon_sizes(t)
+  let want = [s.badge.icon, s.kbd.icon, s.empty.media_icon, s.item.icon, s.alert.icon, s.avatar.md.badge_icon, 20.0]
+  let mut said = ""
+  for g in got {
+    said = said + g.to_string() + " "
+  }
+  debug_assert(got == want, "each part's icon size, a size said its own: \{said}")
+  t.dispose()
+}
+
+test "an_alert_lays_out_by_an_icon_made_right_among_its_parts_alone" {
+  // `has-[>svg]`: an icon among its parts makes the icon column; one deeper (in a button in its description) does not.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={12.0} width={480.0}>
+        <Alert><lucide::CircleAlert /><AlertTitle text="With an icon" /></Alert>
+        <Alert>
+          <AlertTitle text="Without one" />
+          <AlertDescription>
+            <shadcn_actions::Button label="Retry" size={.Xs}><lucide::RotateCw /></shadcn_actions::Button>
+          </AlertDescription>
+        </Alert>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=560.0)
+  t.frame()
+  let s = shadcn_tokens::ShadcnTokens::new().scale.surfaces.alert
+  let with = shadcn_parts::words_node(t, "With an icon").unwrap_or(t.drawn()[0])
+  let without = shadcn_parts::words_node(t, "Without one").unwrap_or(t.drawn()[0])
+  debug_assert(with.x - without.x == s.icon + s.icon_gap, "the icon's column before the first's words alone: \{with.x - without.x}")
+  t.dispose()
+}
+
+test "a_key_in_a_button_that_says_it_is_at_the_end_tightens_that_side" {
+  // `<Kbd data-icon="inline-end">` in a Button: `has-data-[icon=inline-end]:pr-2`.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Row in={root} pad={24.0} gap={8.0}>
+      <shadcn_actions::Button label="Plain" variant={.Outline}><shadcn_parts::Span text="Search" /><Kbd text="K" /></shadcn_actions::Button>
+      <shadcn_actions::Button label="Keyed" variant={.Outline}><shadcn_parts::Span text="Search" /><Kbd text="K" data_icon={.End} /></shadcn_actions::Button>
+    </ui::Row>
+  })
+  t.frame()
+  let plain = shadcn_parts::need(t, "Plain")
+  let keyed = shadcn_parts::need(t, "Keyed")
+  let b = shadcn_tokens::ShadcnTokens::new().scale.actions.button.md
+  debug_assert(plain.w - keyed.w == b.pad_x - b.pad_icon, "the end side tighter: \{plain.w - keyed.w}")
+  t.dispose()
+}
+
+// Known gap, pinned as it is (docs/invar-gaps.md: no public reading of the box that lays a node out, slots skipped):
+// an icon made in a `ui::Show` right among an alert's parts is held by the show's slot, not by the alert's column, so
+// the alert does not count it (`has-[>svg]` would: a slot is no element). Once the framework gives that reading the
+// alert reads it and this turns: the icon in the icon column, the words beside it.
+test "known_gap_an_icon_in_a_show_among_an_alerts_parts_is_not_counted" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={12.0} width={480.0}>
+        <Alert>
+          <ui::Show when=>{ true }><lucide::CircleAlert /></ui::Show>
+          <AlertTitle text="Shown icon" />
+        </Alert>
+        <Alert><lucide::CircleAlert /><AlertTitle text="Plain icon" /></Alert>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=560.0)
+  t.frame()
+  let s = shadcn_tokens::ShadcnTokens::new().scale.surfaces.alert
+  let shown = shadcn_parts::words_node(t, "Shown icon").unwrap_or(t.drawn()[0])
+  let plain = shadcn_parts::words_node(t, "Plain icon").unwrap_or(t.drawn()[0])
+  // (as shadcn's would be: the same x, the icon's column before both)
+  debug_assert(plain.x - shown.x == s.icon + s.icon_gap, "the shown icon's alert has no icon column: \{plain.x - shown.x}")
+  t.dispose()
+}

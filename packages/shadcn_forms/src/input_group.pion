@@ -8,6 +8,7 @@
 
 import "headless"
 import "shadcn_actions"
+import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
@@ -264,6 +265,8 @@ pub fn input_group_addon_node(parent : view::View, content : (view::View) -> Uni
     let s = fn() -> shadcn_tokens::InputGroupScale { shadcn_tokens::scale(a).forms.input_group }
     // (`text-muted-foreground`: what it holds takes it, `currentColor`; the buttons it holds, `has-[>button]`)
     shadcn_parts::provide_text_ink(a, fn() -> Int64 { shadcn_tokens::palette(a).muted_foreground })
+    // (`[&>svg:not([class*='size-'])]:size-4`)
+    lucide::provide_size(a, fn() -> Double { shadcn_tokens::scale(a).forms.input_group.icon })
     let buttons = shadcn_parts::holds(a, shadcn_parts::slot_button)
     let holds_button = fn() -> Bool { buttons.any() }
     let block = align == BlockStart || align == BlockEnd
@@ -359,15 +362,14 @@ pub fn input_group_text_node(parent : view::View, text : () -> String, push~ : B
 
 /// A button in an addon: a `Button` (`variant`: ghost unless said, in the addon's muted words but hovered) at the group's
 /// own measures (`xs`: 24 high, `px-1.5`, its radius 3 points less than the theme's; `sm`: the default button's 32;
-/// `icon-xs` / `icon-sm`: 24 / 32 square), its words `text-sm`. `icon`: the icon of an icon size; `push`: to the far
-/// end (`ml-auto`); `round`: a full circle (`rounded-full`).
+/// `icon-xs` / `icon-sm`: 24 / 32 square), its words `text-sm`; `content` all it holds (an icon, a `Span`), as a
+/// Button's; `push`: to the far end (`ml-auto`); `round`: a full circle (`rounded-full`).
 pub fn input_group_button_node(
   parent : view::View,
   label : () -> String,
   on_press : () -> Unit,
   variant~ : () -> shadcn_actions::ButtonVariant = fn() -> shadcn_actions::ButtonVariant { shadcn_actions::ButtonVariant::Ghost },
   size~ : InputGroupButtonSize = InputGroupButtonSize::Xs,
-  icon? : String,
   push~ : Bool = false,
   round~ : Bool = false,
   disabled~ : () -> Bool = fn() -> Bool { false },
@@ -391,7 +393,6 @@ pub fn input_group_button_node(
     variant=variant,
     size=shape,
     disabled=disabled,
-    icon?=icon,
     content?=content,
     measures=fn() -> shadcn_tokens::ButtonSize {
       let tk = shadcn_tokens::tokens(parent)
@@ -426,22 +427,22 @@ fn ig_kids(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {
   }
 }
 
-/// `<InputGroup><InputGroupInput placeholder="Search" /><InputGroupAddon><Icon name="search" /></InputGroupAddon></InputGroup>`
+/// `<InputGroup><InputGroupInput placeholder="Search" /><InputGroupAddon><lucide::Search /></InputGroupAddon></InputGroup>`
 pub fn InputGroup(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
   input_group_node(parent, ig_kids(children), loc=loc)
 }
 
-/// `<InputGroupAddon align={.InlineEnd}><Icon name="info" /></InputGroupAddon>`
+/// `<InputGroupAddon align={.InlineEnd}><lucide::Info /></InputGroupAddon>`
 pub fn InputGroupAddon(parent : view::View, align~ : InputGroupAlign = .InlineStart, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
   input_group_addon_node(parent, ig_kids(children), align=align, loc=loc)
 }
 
-/// `<InputGroupText text="https://" />`, or an icon (`<InputGroupText push><Icon name="info" /></InputGroupText>`); `push` to the far end.
+/// `<InputGroupText text="https://" />`, or an icon (`<InputGroupText push><lucide::Info /></InputGroupText>`); `push` to the far end.
 pub fn InputGroupText(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, push~ : Bool = false, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
   input_group_text_node(parent, shadcn_parts::live_getter(text, text_by), push=push, content?=children, loc=loc)
 }
 
-/// `<InputGroupButton label="Copy" size={.IconXs} icon="copy" on_press={…} />`
+/// `<InputGroupButton label="Copy" size={.IconXs} on_press={…}><lucide::Copy /></InputGroupButton>`
 pub fn InputGroupButton(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
@@ -450,7 +451,6 @@ pub fn InputGroupButton(
   variant~ : shadcn_actions::ButtonVariant = .Ghost,
   variant_by? : () -> shadcn_actions::ButtonVariant,
   size~ : InputGroupButtonSize = .Xs,
-  icon? : String,
   push~ : Bool = false,
   round~ : Bool = false,
   into disabled~ : view::Live[Bool] = .Is(false),
@@ -468,7 +468,6 @@ pub fn InputGroupButton(
     },
     content?=children,
     size=size,
-    icon?=icon,
     push=push,
     round=round,
     disabled=shadcn_parts::live_getter(disabled, disabled_by),

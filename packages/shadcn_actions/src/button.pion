@@ -3,6 +3,7 @@
 // disabled at half opacity, `aria-invalid`'s destructive ring, the keyboard's focus ring, and a press that nudges it
 // down a point. Every measure comes from the style's `ButtonScale`; every colour from the theme.
 
+import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
@@ -131,10 +132,11 @@ fn ring_tone(t : shadcn_tokens::ShadcnTokens, variant : ButtonVariant) -> Option
   if variant == Destructive { Some((t.palette.destructive, t.pick(t.scale.invalid_ring_alpha))) } else { None }
 }
 
-/// A button in `parent` named `label` (drawn unless the size is icon-only: then `icon` is drawn and `label` is only
-/// read out; or unless `content` is given: then what it makes is drawn in the label's place). `icon_start` /
-/// `icon_end`: Lucide icons beside the label (shadcn's `data-icon="inline-start"` / `"inline-end"`), its padding on
-/// that side the tighter one. `measures`: other measures than `size`'s (a part drawn as a Button with its own height,
+/// A button in `parent` named `label` (its words drawn, unless `content` is given: then what it makes is all it holds,
+/// in the order made, words among it `Span`s set in the button's type and colour, an icon given no size the size's,
+/// `label` only read out, or, said empty, the words it holds). An icon that says it is at the start or the end of its
+/// words (`ref_view={shadcn::inline_start}`: shadcn's `data-icon="inline-start"`) makes its padding on that side the
+/// tighter one. `measures`: other measures than `size`'s (a part drawn as a Button with its own height,
 /// padding or radius), `size` still saying whether it is an icon-only square. Made by `shadcn_parts::pressable`: inside a trigger (`DialogTrigger`, ...) it is the
 /// trigger.
 pub fn button_node(
@@ -145,9 +147,6 @@ pub fn button_node(
   size~ : ButtonSize = ButtonSize::Default,
   disabled~ : () -> Bool = fn() -> Bool { false },
   invalid~ : () -> Bool = fn() -> Bool { false },
-  icon_start? : String,
-  icon_end? : String,
-  icon? : String,
   full~ : Bool = false,
   content? : (view::View) -> Unit,
   measures? : () -> shadcn_tokens::ButtonSize,
@@ -188,8 +187,12 @@ pub fn button_node(
       let ink = fn() -> Int64 { paint().ink }
       let icon_only = size.icon_only()
       // Its words' colour for what it holds (`currentColor`), and the icons beside its words, its own shorthand's or
-      // any part made in it that says so (`shadcn_parts::inline_icon`: `data-icon="inline-start"`).
+      // any part made in it that says so (`ref_view={shadcn::inline_start}`: `data-icon="inline-start"`).
       shadcn_parts::provide_text_ink(v, ink)
+      // Its type for words among its children (`Span`: the size's step, `font-medium`), and the size of an icon among
+      // them given none (`[&_svg:not([class*='size-'])]:size-*`).
+      shadcn_parts::provide_text_style(v, fn() -> shadcn_tokens::TextStep { m().text }, shadcn_parts::tokens_weight(v), underline=fn() -> Bool { paint().underline })
+      lucide::provide_size(v, fn() -> Double { m().icon })
       let icons = shadcn_parts::inline_icons(v)
       let pad = fn() -> (Double, Double) {
         let s = m()
@@ -197,8 +200,8 @@ pub fn button_node(
           (0.0, 0.0)
         } else {
           (
-            if icon_start is Some(_) || icons.start() { s.pad_icon } else { s.pad_x },
-            if icon_end is Some(_) || icons.end() { s.pad_icon } else { s.pad_x },
+            if icons.start() { s.pad_icon } else { s.pad_x },
+            if icons.end() { s.pad_icon } else { s.pad_x },
           )
         }
       }
@@ -291,49 +294,22 @@ pub fn button_node(
           ring(v)
         }
       }
-      let glyph = fn(name : String) -> Unit {
-        shadcn_parts::lucide(v, name, signals::untracked(fn() -> Double { m().icon }), ink=ink)
-      }
-      if icon_only {
-        // The square's icon: the shorthand's, and / or what the children make (a Spinner, an icon of their own).
-        match icon {
-          Some(name) => glyph(name)
-          None => ()
-        }
-        match content {
-          Some(make) => make(v)
-          None => ()
-        }
-      } else if content is Some(make) {
-        // Whatever the caller puts in it (a spinner and words, a badge, a key), in the button's row and gap; `label`
-        // still names it.
-        match icon_start {
-          Some(name) => glyph(name)
-          None => ()
-        }
-        make(v)
-        match icon_end {
-          Some(name) => glyph(name)
-          None => ()
-        }
-      } else {
-        match icon_start {
-          Some(name) => glyph(name)
-          None => ()
-        }
-        // The words, underlined while the link is hovered (`hover:underline`): the words' own decoration. Where it sits
-        // is the text's (`underline-offset-4` cannot be said: docs/invar-gaps.md).
-        v.box(fn(text : view::View) -> Unit {
-          let step = signals::untracked(fn() -> shadcn_tokens::TextStep { m().text })
-          let weight = shadcn_parts::tokens_weight(text)
-          text
-          .words_runs(fn() -> Array[text::Run] { [text::span(label(), underline=paint().underline)] }, look=shadcn_parts::text_look(step, weight=weight))
-          .ink(ink)
-          .shrink(0.0)
-        })
-        match icon_end {
-          Some(name) => glyph(name)
-          None => ()
+      match content {
+        // All it holds, in the order made (an icon, words in `Span`s, a spinner, a key); `label` still names it.
+        Some(make) => make(v)
+        None =>
+        if !icon_only {
+          // The words, underlined while the link is hovered (`hover:underline`): the words' own decoration. Where it
+          // sits is the text's (`underline-offset-4` cannot be said: docs/invar-gaps.md).
+          v.box(fn(text : view::View) -> Unit {
+            let step = signals::untracked(fn() -> shadcn_tokens::TextStep { m().text })
+            let weight = shadcn_parts::tokens_weight(text)
+            text
+            .words_runs(fn() -> Array[text::Run] { [text::span(label(), underline=paint().underline)] }, look=shadcn_parts::text_look(step, weight=weight))
+            .ink(ink)
+            .shrink(0.0)
+          })
+          ()
         }
       }
     },
@@ -342,9 +318,10 @@ pub fn button_node(
   )
 }
 
-/// `<Button label="Save" variant={.Outline} size={.Sm} icon_start="plus" on_press=>{save()} />`;
-/// icon-only: `<Button label="Close" size={.Icon} icon="x" />`; `full`: as wide as what holds it (`w-full`); any
-/// content: `<Button label="Saving">…</Button>` (`label` names it).
+/// `<Button label="Save" variant={.Outline} size={.Sm} on_press=>{save()} />` (words alone); children are all it holds,
+/// in the order written, as shadcn's: `<Button><lucide::Plus ref_view={shadcn::inline_start} /><Span text="Add" />
+/// </Button>` (named by its words), icon-only `<Button label="Close" size={.Icon}><lucide::X /></Button>`; `full`: as
+/// wide as what holds it (`w-full`).
 pub fn Button(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
@@ -357,9 +334,6 @@ pub fn Button(
   disabled_by? : () -> Bool,
   into invalid~ : view::Live[Bool] = .Is(false),
   invalid_by? : () -> Bool,
-  icon_start? : String,
-  icon_end? : String,
-  icon? : String,
   full~ : Bool = false,
   children? : (view::View) -> Unit,
   loc~ : String = "",
@@ -375,9 +349,6 @@ pub fn Button(
     size=size,
     disabled=shadcn_parts::live_getter(disabled, disabled_by),
     invalid=shadcn_parts::live_getter(invalid, invalid_by),
-    icon_start?=icon_start,
-    icon_end?=icon_end,
-    icon?=icon,
     full=full,
     content?=children,
     loc=loc,

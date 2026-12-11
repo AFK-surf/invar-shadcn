@@ -1,3 +1,4 @@
+import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
@@ -174,4 +175,34 @@ test "pagination_links_previous_next_and_keys_light_and_dark" {
     debug_assert(page.get() == 1, "← Enter goes to page 1")
     t.dispose()
   }
+}
+
+test "a_separator_of_its_own_is_the_lists_icon_size_in_its_muted_ink" {
+  // `<BreadcrumbSeparator><SlashIcon /></BreadcrumbSeparator>`: `[&>svg]:size-3.5` in the list's muted foreground, not
+  // Lucide's own 24 in the foreground.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0}>
+        <Breadcrumb>
+          <BreadcrumbList>
+            <BreadcrumbItem><BreadcrumbLink label="Home" /></BreadcrumbItem>
+            <BreadcrumbSeparator><lucide::Slash /></BreadcrumbSeparator>
+            <BreadcrumbItem><BreadcrumbPage label="Here" /></BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let icons : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if !d.shapes.is_empty() {
+      icons.push(d)
+    }
+  }
+  debug_assert(icons.length() == 1, "one icon: \{icons.length()}")
+  debug_assert(icons[0].w == tk.scale.navigation.breadcrumb.separator_icon, "size-3.5: \{icons[0].w}")
+  debug_assert(icons[0].tint == tk.palette.muted_foreground, "the list's muted ink")
+  t.dispose()
 }

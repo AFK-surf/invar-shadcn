@@ -6,6 +6,7 @@
 // End), each content a tab panel shown while its trigger is chosen.
 
 import "headless"
+import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
@@ -151,24 +152,21 @@ struct TriggerState {
   disabled : () -> Bool
 }
 
-/// A trigger in `parent` (a tabs list) for the content of `value`, called `label` (drawn unless `content` draws
-/// something else in its place, or `icon` alone is drawn); `icon_start` / `icon_end`: Lucide icons beside the words
-/// (`data-icon="inline-start"` / `"inline-end"`, the tighter side then); `disabled`: it alone takes no press.
+/// A trigger in `parent` (a tabs list) for the content of `value`, called `label` (drawn unless `content` is given:
+/// then what it makes is all it holds, in the order made, an icon that says it is at the start or end of its words
+/// tightening that side); `disabled`: it alone takes no press.
 pub fn tabs_trigger_node(
   parent : view::View,
   value : String,
   label : () -> String,
   disabled~ : () -> Bool = fn() -> Bool { false },
-  icon_start? : String,
-  icon_end? : String,
-  icon? : String,
   content? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
   let info = tabs_ctx.untracked(parent)
   let list = list_ctx.untracked(parent)
   let look = fn(v : view::View, st : TriggerState) -> Unit {
-    trigger_look(v, st, info.orientation, list.variant, label, icon_start, icon_end, icon, content)
+    trigger_look(v, st, info.orientation, list.variant, label, content)
   }
   match list.group {
     Some(g) =>
@@ -198,9 +196,6 @@ fn trigger_look(
   orientation : TabsOrientation,
   variant : () -> TabsListVariant,
   label : () -> String,
-  icon_start : Option[String],
-  icon_end : Option[String],
-  icon : Option[String],
   content : Option[(view::View) -> Unit],
 ) -> Unit {
   let s = fn() -> shadcn_tokens::TabsScale { shadcn_tokens::scale(v).navigation.tabs }
@@ -248,8 +243,8 @@ fn trigger_look(
   let pad = fn() -> (Double, Double) {
     let sc = s()
     (
-      if icon_start is Some(_) || icons.start() { sc.trigger_pad_icon } else { sc.trigger_pad_x },
-      if icon_end is Some(_) || icons.end() { sc.trigger_pad_icon } else { sc.trigger_pad_x },
+      if icons.start() { sc.trigger_pad_icon } else { sc.trigger_pad_x },
+      if icons.end() { sc.trigger_pad_icon } else { sc.trigger_pad_x },
     )
   }
   let radius = fn() -> Double { t().r(s().trigger_radius) }
@@ -326,31 +321,18 @@ fn trigger_look(
   }, at_once=true)
   // `currentColor`: an icon or a child made in it takes the words' colour.
   shadcn_parts::provide_text_ink(v, ink)
-  let glyph = fn(name : String) -> Unit {
-    shadcn_parts::lucide(v, name, signals::untracked(fn() -> Double { s().icon }))
-    ()
-  }
-  match icon {
-    Some(name) => glyph(name)
-    None => {
-      match icon_start {
-        Some(name) => glyph(name)
-        None => ()
-      }
-      match content {
-        Some(make) => make(v)
-        None =>
-        v.box(fn(text : view::View) -> Unit {
-          let step = signals::untracked(fn() -> shadcn_tokens::TextStep { s().text })
-          text.words(label, look=shadcn_parts::text_look(step, weight=shadcn_parts::tokens_weight(text))).ink(ink).shrink(0.0)
-          ()
-        })
-      }
-      match icon_end {
-        Some(name) => glyph(name)
-        None => ()
-      }
-    }
+  // Its type and its icons' size for what its children make (`Span`, an icon given no size: `size-4`).
+  shadcn_parts::provide_text_style(v, fn() -> shadcn_tokens::TextStep { s().text }, shadcn_parts::tokens_weight(v))
+  lucide::provide_size(v, fn() -> Double { s().icon })
+  match content {
+    // All it holds, in the order made (an icon, words in a `Span`); `label` still names it.
+    Some(make) => make(v)
+    None =>
+    v.box(fn(text : view::View) -> Unit {
+      let step = signals::untracked(fn() -> shadcn_tokens::TextStep { s().text })
+      text.words(label, look=shadcn_parts::text_look(step, weight=shadcn_parts::tokens_weight(text))).ink(ink).shrink(0.0)
+      ()
+    })
   }
 }
 
@@ -431,8 +413,9 @@ pub fn TabsList(
   }, label=shadcn_parts::live_getter(label, label_by), loc=loc)
 }
 
-/// `<TabsTrigger value="account" label="Account" />`; with icons: `icon_start="app-window"`; icon-only:
-/// `icon="house" label="Home"` (the label read out); any content: `<TabsTrigger value="x" label="X">…</TabsTrigger>`.
+/// `<TabsTrigger value="account" label="Account" />`; with an icon: `<TabsTrigger value="a"><lucide::AppWindow
+/// ref_view={shadcn::inline_start} /><Span text="Preview" /></TabsTrigger>`; icon-only: `<TabsTrigger value="home"
+/// label="Home"><lucide::House /></TabsTrigger>` (the label read out).
 pub fn TabsTrigger(
   parent : view::View,
   value~ : String,
@@ -440,9 +423,6 @@ pub fn TabsTrigger(
   label_by? : () -> String,
   into disabled~ : view::Live[Bool] = .Is(false),
   disabled_by? : () -> Bool,
-  icon_start? : String,
-  icon_end? : String,
-  icon? : String,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
@@ -451,9 +431,6 @@ pub fn TabsTrigger(
     value,
     shadcn_parts::live_getter(label, label_by),
     disabled=shadcn_parts::live_getter(disabled, disabled_by),
-    icon_start?=icon_start,
-    icon_end?=icon_end,
-    icon?=icon,
     content?=children,
     loc=loc,
   )

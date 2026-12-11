@@ -1,0 +1,158 @@
+// Lucide's icons drawn as Invar nodes, as `lucide-react` draws them: `<ArrowUp />` is an icon 24 points across, in the
+// words' colour where it is, stroked 2 of its 24 units wide (round caps and joins). Each icon is a tag (and its path
+// data a function, `arrow_up_paths`): an icon no one draws is no part of a binary.
+//
+// What holds an icon may say its size and colour for all it holds (`provide_size`, `provide_ink`): a library's button
+// sizing what it holds (`[&_svg]:size-4`), its words' colour (`currentColor`). An icon's own `size` / `color` come first.
+
+import "paint"
+import "pixels"
+import "ui"
+import "view"
+
+fn no_size() -> Option[Double] {
+  None
+}
+
+fn same_size(a : Option[Double], b : Option[Double]) -> Bool {
+  a == b
+}
+
+/// The size an icon is drawn where none is said on it (none: 24, `lucide-react`'s).
+pub let size_ctx : ui::Context[Option[Double]] = ui::Context::new(no_size, same=same_size)
+
+fn no_ink() -> Option[() -> Int64] {
+  None
+}
+
+fn same_ink(a : Option[() -> Int64], b : Option[() -> Int64]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x, y)
+    (None, None) => true
+    _ => false
+  }
+}
+
+/// The colour an icon is drawn in where none is said on it (`currentColor`; none: the theme's foreground).
+pub let ink_ctx : ui::Context[Option[() -> Int64]] = ui::Context::new(no_ink, same=same_ink)
+
+/// Icons in `v`'s subtree are `size` points across where they say no size of their own.
+pub fn provide_size(v : view::View, size : () -> Double) -> Unit {
+  size_ctx.provide_by(v, fn() -> Option[Double] { Some(size()) })
+}
+
+/// Icons in `v`'s subtree are drawn in `ink` where they say no colour of their own (the words' colour there).
+pub fn provide_ink(v : view::View, ink : () -> Int64) -> Unit {
+  ink_ctx.provide_is(v, Some(ink))
+}
+
+fn no_watch() -> Option[(view::View) -> Unit] {
+  None
+}
+
+fn same_watch(a : Option[(view::View) -> Unit], b : Option[(view::View) -> Unit]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x, y)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let watch_ctx : ui::Context[Option[(view::View) -> Unit]] = ui::Context::new(no_watch, same=same_watch)
+
+/// Icons made in `v`'s subtree are told to `on_made` (the nearest such `v`'s), each its node as it is made: a part that
+/// lays out by whether it holds an icon (CSS's `has-[>svg]`) counts what it is told, letting go with the node
+/// (`View::owns`). The icon knows nothing of who is told, or why.
+pub fn watch(v : view::View, on_made : (view::View) -> Unit) -> Unit {
+  watch_ctx.provide_is(v, Some(on_made))
+}
+
+/// How finely an icon's curves are cut: for this many pixels a point (a 3x screen's, with room).
+let cut_px_per_pt : Double = 4.0
+
+/// The outlines of an icon of path data `paths` drawn `size` points across: each element's subpaths, points on a grid
+/// `size` wide.
+fn outlines(paths : Array[String], size : Double) -> Array[(Array[Double], Bool)] {
+  let k = size / 24.0
+  let out : Array[(Array[Double], Bool)] = []
+  for d in paths {
+    for sub in pixels::svg_path(d, k * cut_px_per_pt) {
+      let (pts, closed) = sub
+      for i in 0..<pts.length() {
+        pts[i] = pts[i] * k
+      }
+      out.push((pts, closed))
+    }
+  }
+  out
+}
+
+/// The shapes of an icon of path data `paths`, `size` points across, in `ink`, stroked `stroke` points wide, filled with
+/// `fill` too where given.
+pub fn shapes(paths : Array[String], size : Double, ink : Int64, stroke? : Double, fill? : Int64) -> Array[paint::Shape] {
+  let o = outlines(paths, size)
+  let line = paint::shape_of(o, stroke=ink, width=stroke.unwrap_or(2.0 * size / 24.0))
+  match fill {
+    Some(f) => [paint::shape_of(o, fill=f), line]
+    None => [line]
+  }
+}
+
+/// An icon of path data `paths` in `parent` (what every tag makes): `size` points across (else what holds it says, else
+/// 24), in `color` (else what holds it says, else the theme's foreground), filled with `fill_by` where given, stroked
+/// `stroke_width` of its 24 units (`absolute_stroke_width`: that many points, whatever its size), `ref_view` given its
+/// node as it is made. It takes no press and says nothing (an icon is drawn, as `aria-hidden`).
+pub fn icon_node(
+  parent : view::View,
+  paths : () -> Array[String],
+  size? : Double,
+  color? : Int64,
+  color_by? : () -> Int64,
+  fill_by? : () -> Int64,
+  stroke_width~ : Double = 2.0,
+  absolute_stroke_width~ : Bool = false,
+  ref_view? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let said_size = size
+  let ink = match (color, color_by) {
+    (_, Some(f)) => f
+    (Some(c), None) => fn() -> Int64 { c }
+    (None, None) =>
+    match ink_ctx.untracked(parent) {
+      Some(f) => f
+      None => fn() -> Int64 { ui::tree_theme().fg }
+    }
+  }
+  parent.box(loc=loc, fn(node : view::View) -> Unit {
+    let size = fn() -> Double {
+      match said_size {
+        Some(s) => s
+        None => size_ctx.get(node).unwrap_or(24.0)
+      }
+    }
+    let data = paths()
+    node
+    .width(fn() -> Option[Double] { Some(size()) })
+    .height(fn() -> Option[Double] { Some(size()) })
+    .shrink(0.0)
+    .points(false)
+    .shapes(fn() -> Array[paint::Shape] {
+      let s = size()
+      let stroke = if absolute_stroke_width { stroke_width } else { stroke_width * s / 24.0 }
+      match fill_by {
+        Some(f) => shapes(data, s, 0x01010100L, stroke~, fill=f())
+        None => shapes(data, s, 0x01010100L, stroke~)
+      }
+    })
+    .tint(ink, loc=loc)
+    match watch_ctx.untracked(parent) {
+      Some(f) => f(node)
+      None => ()
+    }
+    match ref_view {
+      Some(f) => f(node)
+      None => ()
+    }
+  })
+}

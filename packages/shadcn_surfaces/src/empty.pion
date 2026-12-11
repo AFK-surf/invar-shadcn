@@ -5,6 +5,7 @@
 // description (`text-sm/relaxed`, the muted foreground; links in it given as pieces, underlined); the content (`max-w-sm
 // gap-2.5`) holds what is done about it.
 
+import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "view"
@@ -75,12 +76,13 @@ pub fn empty_content_node(parent : view::View, content : (view::View) -> Unit, l
   empty_column(parent, content, fn(s : shadcn_tokens::EmptyScale) -> Double { s.content_gap }, true, loc=loc)
 }
 
-/// The empty state's media, `mb-2` above the title: what `content` makes as it is, or (`Icon`) a muted tile with `icon`
-/// (a Lucide icon) or `content` in it.
-pub fn empty_media_node(parent : view::View, content : (view::View) -> Unit, variant~ : EmptyMediaVariant = EmptyMediaVariant::Default, icon? : String, loc~ : String = "") -> view::View {
+/// The empty state's media, `mb-2` above the title: what `content` makes as it is, or (`Icon`) a muted tile with it in
+/// it (an icon given no size `size-6`).
+pub fn empty_media_node(parent : view::View, content : (view::View) -> Unit, variant~ : EmptyMediaVariant = EmptyMediaVariant::Default, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(m : view::View) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(m) }
     let s = shadcn_tokens::tokens_now(m).scale.surfaces.empty
+    lucide::provide_size(m, fn() -> Double { s.media_icon })
     m.center().shrink(0.0).margin(fn() -> (Double, Double, Double, Double) { (0.0, 0.0, 0.0, t().scale.surfaces.empty.media_below) })
     if variant == EmptyMediaVariant::Icon {
       let side = fn() -> Option[Double] { Some(t().scale.surfaces.empty.media_side) }
@@ -91,21 +93,6 @@ pub fn empty_media_node(parent : view::View, content : (view::View) -> Unit, var
       .height(side)
       .radius(fn() -> Double { t().r(t().scale.surfaces.empty.media_radius) })
       .ground(fn() -> Int64 { t().palette.muted })
-      match icon {
-        Some(name) => {
-          icon_node(m, name, s.media_icon, ink)
-          ()
-        }
-        None => ()
-      }
-    } else {
-      match icon {
-        Some(name) => {
-          icon_node(m, name, s.media_icon, shadcn_parts::text_ink(m))
-          ()
-        }
-        None => ()
-      }
     }
     content(m)
   })
@@ -158,9 +145,9 @@ pub fn EmptyHeader(parent : view::View, children? : (view::View) -> Unit, loc~ :
   empty_header_node(parent, children_of(children), loc=loc)
 }
 
-/// `<EmptyMedia variant={.Icon} icon="folder" />`, or what its children make.
-pub fn EmptyMedia(parent : view::View, variant~ : EmptyMediaVariant = .Default, icon? : String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  empty_media_node(parent, children_of(children), variant=variant, icon?=icon, loc=loc)
+/// `<EmptyMedia variant={.Icon}><lucide::Folder /></EmptyMedia>`, or what its children make.
+pub fn EmptyMedia(parent : view::View, variant~ : EmptyMediaVariant = .Default, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  empty_media_node(parent, children_of(children), variant=variant, loc=loc)
 }
 
 /// `<EmptyTitle text="No projects yet" />`.

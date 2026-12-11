@@ -33,8 +33,9 @@ SOFTWARE.
 
 ## Lucide
 
-The icons in `packages/shadcn_parts/src/lucide_gen.pion` are generated from [Lucide](https://lucide.dev)'s icon nodes
-(`lucide-react` 0.474.0, the release ui.shadcn.com draws with, kept in `scripts/upstream/lucide.json`).
+The icons of `packages/lucide` (`src/icons_gen.pion`) are generated from [Lucide](https://lucide.dev)'s icon nodes
+(`lucide-react` 0.474.0, the release ui.shadcn.com draws with, kept in `packages/lucide/upstream/icons.json`); the
+package carries its own `LICENSE`.
 
     ISC License
     
