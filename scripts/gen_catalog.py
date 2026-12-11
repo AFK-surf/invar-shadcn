@@ -63,10 +63,51 @@ def package_sources(pkg):
     return out
 
 
-def validate(items):
+def all_component_packages():
+    pkgs_dir = os.path.join(ROOT, "packages")
+    if not os.path.isdir(pkgs_dir):
+        return []
+    return sorted(
+        d
+        for d in os.listdir(pkgs_dir)
+        if d.startswith("shadcn_") and os.path.isdir(os.path.join(pkgs_dir, d, "src"))
+    )
+
+
+def exports_tag(files, tag):
+    pat = re.compile(r"^pub fn " + re.escape(tag) + r"(\[[^\]]*\])?\(", re.M)
+    return any(not n.endswith("_test.pion") and pat.search(s) for n, s in files.items())
+
+
+def strip_comments_and_strings(s):
+    s = re.sub(r'"(\\.|[^"\\])*"', '""', s)
+    return re.sub(r"//[^\n]*", "", s)
+
+
+def tests_render_tag(files, tag):
+    jsx_pat = re.compile(r"<" + re.escape(tag) + r"\b")
+    call_pat = re.compile(r"(?<!fn )\b" + re.escape(tag) + r"\(")
+    for n, s in files.items():
+        if not n.endswith("_test.pion"):
+            continue
+        code = strip_comments_and_strings(s)
+        if jsx_pat.search(code) or call_pat.search(code):
+            return True
+    return False
+
+
+def validate(items, pkg_sources=None, written_pages=None):
     errors = []
     seen = set()
     cache = {}
+    written = pages_written() if written_pages is None else set(written_pages)
+    all_pkgs = sorted(pkg_sources.keys()) if pkg_sources is not None else all_component_packages()
+
+    def get_files(pkg):
+        if pkg_sources is not None:
+            return pkg_sources.get(pkg, {})
+        return cache.setdefault(pkg, package_sources(pkg))
+
     for e in items:
         slug = e.get("slug", "")
         if not slug or slug in seen:
@@ -82,28 +123,49 @@ def validate(items):
         status = e.get("status")
         if status not in ("done", "planned"):
             errors.append(f"{slug}: status must be done or planned, not {status!r}")
+        if e.get("docs_only"):
+            if e.get("package") or e.get("tag"):
+                errors.append(f"{slug}: a docs_only entry must leave package and tag empty")
         if status == "done":
             if e.get("docs_only"):
-                if slug not in pages_written():
+                if slug not in written:
                     errors.append(f"{slug}: a done docs_only entry must have a written showcase page")
                 continue
             pkg, tag = e.get("package"), e.get("tag")
             if not pkg or not tag:
                 errors.append(f"{slug}: a done component names its package and tag")
                 continue
-            files = cache.setdefault(pkg, package_sources(pkg))
+            files = get_files(pkg)
             if not files:
                 errors.append(f"{slug}: package {pkg} has no sources")
                 continue
-            exported = any(
-                not n.endswith("_test.pion") and re.search(r"^pub fn " + re.escape(tag) + r"(\[[^\]]*\])?\(", s, re.M)
-                for n, s in files.items()
-            )
-            tested = any(n.endswith("_test.pion") and re.search(r"<" + re.escape(tag) + r"\b", s) for n, s in files.items())
+            exported = exports_tag(files, tag)
+            tested = tests_render_tag(files, tag)
             if not exported:
-                errors.append(f"{slug}: {pkg} does not export pub fn {tag}(")
+                other = [p for p in all_pkgs if p != pkg and exports_tag(get_files(p), tag)]
+                if other:
+                    errors.append(f"{slug}: {pkg} does not export pub fn {tag}( (exported in {', '.join(other)})")
+                else:
+                    errors.append(f"{slug}: {pkg} does not export pub fn {tag}(")
             if not tested:
-                errors.append(f"{slug}: no test in {pkg} renders <{tag}>")
+                errors.append(f"{slug}: no test in {pkg} renders <{tag}> or calls {tag}(")
+        elif status == "planned":
+            if slug in written:
+                errors.append(f"{slug}: status is planned but showcase already has a written page")
+            if e.get("docs_only"):
+                continue
+            pkg, tag = e.get("package"), e.get("tag")
+            if not pkg or not tag:
+                errors.append(f"{slug}: a planned component names its package and tag")
+                continue
+            pkgs_to_check = list(all_pkgs)
+            if pkg not in pkgs_to_check:
+                pkgs_to_check.append(pkg)
+            exported_in = [p for p in pkgs_to_check if exports_tag(get_files(p), tag)]
+            if exported_in:
+                errors.append(
+                    f"{slug}: status is planned but pub fn {tag}( is already exported in {', '.join(exported_in)}"
+                )
     return errors
 
 
@@ -248,7 +310,7 @@ EXAMPLE_HEAD = re.compile(
 # The statements an example may make before its root tag: its state, as upstream's `useState` / `useEffect` come
 # before its `return` (a signal, a value derived from one, a timer on the tree's clock). Nothing else: a view is a tag.
 STATE_STATEMENT = re.compile(
-    r"^(let [a-z_][a-z0-9_]* = (signals::(signal|computed)|shadcn::FormState::new)\(|let \([a-z_][a-z0-9_]*, [a-z_][a-z0-9_]*\) = shadcn::data_table_models\(|ui::(after|after_active)\(parent, )"
+    r"^(let [a-z_][a-z0-9_]* = (?:signals::(signal|computed)|shadcn::FormState::new|shadcn::ControlId::new)\(|let \([a-z_][a-z0-9_]*, [a-z_][a-z0-9_]*\) = shadcn::data_table_models\(|ui::(after|after_active)\(parent, )"
 )
 
 
@@ -446,9 +508,8 @@ def twin_problems(where, shown, twins):
     its pages show (`shown`, `(slug, name)` pairs): one twin for each with the same component, in the pages' order, none
     twice, none the pages do not show."""
     out = []
-    names = [n for _, n in twins]
-    for name in sorted({n for n in names if names.count(n) > 1}):
-        out.append(f"{where}: example {name} is drawn {names.count(name)} times")
+    for pair in sorted({p for p in twins if twins.count(p) > 1}):
+        out.append(f"{where}: example {pair[0]}/{pair[1]} is drawn {twins.count(pair)} times")
     for pair in shown:
         if pair not in twins:
             out.append(f"{where}: example {pair[0]}/{pair[1]} is shown on its page and has no twin under {pair[0]}")
@@ -740,6 +801,100 @@ def self_test():
     expect(
         "a normal done component with empty package and tag is refused",
         validate([{"slug": "button", "name": "Button", "category": "actions", "package": "", "tag": "", "reference": "https://x", "status": "done", "description": "x"}]),
+    )
+    fake_pkgs = {
+        "shadcn_actions": {
+            "btn.pion": "pub fn FakeBtn(parent : view::View) -> view::View { parent }\n",
+            "btn_test.pion": "test \"t\" { FakeBtn(root) }\n",
+        },
+        "shadcn_forms": {
+            "other.pion": "pub fn Other(parent : view::View) -> view::View { parent }\n",
+        },
+        "shadcn_overlays": {
+            "combo.pion": "pub fn FakeCombo(parent : view::View) -> view::View { parent }\n",
+            "combo_test.pion": "test \"t\" { <FakeCombo /> }\n",
+        },
+    }
+    expect(
+        "a done component tested via direct Tag( call is accepted",
+        validate(
+            [{"slug": "fake-btn", "name": "FakeBtn", "category": "actions", "package": "shadcn_actions", "tag": "FakeBtn", "reference": "https://x", "status": "done", "description": "x"}],
+            pkg_sources=fake_pkgs,
+            written_pages=set(),
+        ),
+        0,
+    )
+    expect(
+        "a planned component whose tag is already exported in its package is refused",
+        validate(
+            [{"slug": "fake-btn", "name": "FakeBtn", "category": "actions", "package": "shadcn_actions", "tag": "FakeBtn", "reference": "https://x", "status": "planned", "description": "x"}],
+            pkg_sources=fake_pkgs,
+            written_pages=set(),
+        ),
+    )
+    expect(
+        "a planned component whose tag is already exported in another shadcn_* package is refused",
+        validate(
+            [{"slug": "fake-combo", "name": "FakeCombo", "category": "forms", "package": "shadcn_forms", "tag": "FakeCombo", "reference": "https://x", "status": "planned", "description": "x"}],
+            pkg_sources=fake_pkgs,
+            written_pages=set(),
+        ),
+    )
+    expect(
+        "a planned component that already has a written showcase page is refused",
+        validate(
+            [{"slug": "fake-future", "name": "FakeFuture", "category": "data", "package": "shadcn_data", "tag": "FakeFuture", "reference": "https://x", "status": "planned", "description": "x"}],
+            pkg_sources=fake_pkgs,
+            written_pages={"fake-future"},
+        ),
+    )
+    expect(
+        "a done component whose package does not match the actual exporting package is refused",
+        validate(
+            [{"slug": "fake-combo", "name": "FakeCombo", "category": "forms", "package": "shadcn_forms", "tag": "FakeCombo", "reference": "https://x", "status": "done", "description": "x"}],
+            pkg_sources=fake_pkgs,
+            written_pages=set(),
+        ),
+        2,
+    )
+    expect(
+        "a planned component with empty tag (attempting to bypass export check) is refused",
+        validate(
+            [{"slug": "fake-btn", "name": "FakeBtn", "category": "actions", "package": "shadcn_actions", "tag": "", "reference": "https://x", "status": "planned", "description": "x"}],
+            pkg_sources=fake_pkgs,
+            written_pages=set(),
+        ),
+    )
+    fake_comment_only = {
+        "shadcn_data": {
+            "chart.pion": "pub fn FakeChart(parent : view::View) -> view::View { parent }\n",
+            "chart_test.pion": 'test "FakeChart(root) <FakeChart />" {\n  // FakeChart(root) <FakeChart />\n}\n',
+        },
+    }
+    expect(
+        "a done component whose test only mentions Tag in strings or comments is refused",
+        validate(
+            [{"slug": "fake-chart", "name": "FakeChart", "category": "data", "package": "shadcn_data", "tag": "FakeChart", "reference": "https://x", "status": "done", "description": "x"}],
+            pkg_sources=fake_comment_only,
+            written_pages=set(),
+        ),
+    )
+    expect(
+        "a planned component marked docs_only with non-empty package/tag is refused",
+        validate(
+            [{"slug": "fake-chart", "name": "FakeChart", "category": "data", "package": "shadcn_data", "tag": "FakeChart", "reference": "https://x", "status": "planned", "docs_only": True, "description": "x"}],
+            pkg_sources=fake_comment_only,
+            written_pages=set(),
+        ),
+    )
+    expect(
+        "a done component tested via JSX <Tag /> is accepted",
+        validate(
+            [{"slug": "fake-combo", "name": "FakeCombo", "category": "overlays", "package": "shadcn_overlays", "tag": "FakeCombo", "reference": "https://x", "status": "done", "description": "x"}],
+            pkg_sources=fake_pkgs,
+            written_pages=set(),
+        ),
+        0,
     )
     if failed:
         print("\n".join("catalog self-test: " + f for f in failed), file=sys.stderr)

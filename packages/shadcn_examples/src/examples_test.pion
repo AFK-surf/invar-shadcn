@@ -609,3 +609,93 @@ test "DataTableDemo drives shared TableModel and TableColumns for selection, sor
   debug_assert(t.clipboard() == "3u1reuv4", "Copy payment ID writes sorted first row id to clipboard, got \{t.clipboard()}")
   t.dispose()
 }
+
+test "card examples fit within 300pt container and CardDemo labels focus their inputs" {
+  for name in ["card-demo", "card-small", "card-image"] {
+    let make = match example_make(name) {
+      Some(f) => f
+      None => panic("missing example: " + name)
+    }
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        p.box(fn(col : view::View) -> Unit {
+          col.width(300.0)
+          make(col)
+          ()
+        })
+        ()
+      })
+      ()
+    }, w=300.0, h=600.0)
+    t.draw()
+    for d in t.drawn() {
+      if d.w > 0.0 {
+        debug_assert(d.x + d.w <= 300.5, "\{name} overflows 300pt container: x=\{d.x} w=\{d.w}")
+      }
+    }
+    t.dispose()
+  }
+
+  let t_focus = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <CardDemo />
+    </shadcn::ShadcnProvider>
+  }, w=480.0, h=600.0)
+  t_focus.draw()
+  t_focus.click(view::Role::Text, label="Email")
+  t_focus.draw()
+  let f1 = match t_focus.focused() {
+    Some(s) => s.label
+    None => "<none>"
+  }
+  debug_assert(f1 == "Email", "clicking Email label focuses Email input, got: " + f1)
+  t_focus.click(view::Role::Text, label="Password")
+  t_focus.draw()
+  let f2 = match t_focus.focused() {
+    Some(s) => s.label
+    None => "<none>"
+  }
+  debug_assert(f2 == "Password", "clicking Password label focuses Password input, got: " + f2)
+  t_focus.dispose()
+
+  let t_img = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      stage(p, "card-image", CardImage)
+      ()
+    })
+    ()
+  }, w=638.0, h=512.0)
+  t_img.draw()
+  let (_, by, _, bh) = t_img.get(view::Role::Button, label="View Event").rect
+  debug_assert(by >= 0.0 && by + bh <= 512.0, "card-image View Event clipped outside 512pt stage: y=\{by} h=\{bh} bottom=\{by + bh}")
+  t_img.dispose()
+
+  let t_narrow = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      p.box(fn(col : view::View) -> Unit {
+        col.width(300.0)
+        CardImage(col)
+        ()
+      })
+      ()
+    })
+    ()
+  }, w=300.0, h=600.0)
+  t_narrow.draw()
+  let mut img_w = 0.0
+  let mut img_h = 0.0
+  for d in t_narrow.drawn() {
+    match d.image {
+      Some((src, _, _)) => if src == "assets/card-image.png" {
+        img_w = d.w
+        img_h = d.h
+      }
+      None => ()
+    }
+  }
+  debug_assert(
+    (img_w - 300.0).abs() < 2.0 && (img_h - 168.75).abs() < 2.0,
+    "card-image cover in 300pt container should be ~300x168.75, got \{img_w}x\{img_h}",
+  )
+  t_narrow.dispose()
+}

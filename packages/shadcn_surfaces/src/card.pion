@@ -6,6 +6,7 @@
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -40,9 +41,12 @@ pub fn card_spacing(v : view::View) -> Double {
   }
 }
 
+let card_takes : Array[tw::Field] = [tw::Field::Width, tw::Field::Padding]
+
 /// A card in `parent`, its parts made by `content`. `width` / `max_width` as said (`w-full max-w-sm`: none and 384).
-pub fn card_node(parent : view::View, content : (view::View) -> Unit, size~ : CardSize = CardSize::Default, width? : Double, max_width? : Double, loc~ : String = "") -> view::View {
+pub fn card_node(parent : view::View, content : (view::View) -> Unit, size~ : CardSize = CardSize::Default, width? : Double, max_width? : Double, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(c : view::View) -> Unit {
+    let said = shadcn_parts::take_cls(c, "Card", cls, card_takes)
     // A footer closes it (`has-data-[slot=card-footer]:pb-0`).
     let footed = shadcn_parts::holds(c, slot_card_footer)
     card_ctx.provide_is(c, CardInfo::{ size, })
@@ -50,7 +54,13 @@ pub fn card_node(parent : view::View, content : (view::View) -> Unit, size~ : Ca
     let sp = fn() -> Double { card_spacing(c) }
     c
     .gap(sp)
-    .padding(fn() -> (Double, Double, Double, Double) { (0.0, sp(), 0.0, if footed.any() { 0.0 } else { sp() }) })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let base = (0.0, sp(), 0.0, if footed.any() { 0.0 } else { sp() })
+      match said {
+        Some(st) => st.padding_over(base)
+        None => base
+      }
+    })
     .radius(fn() -> Double { t().r(t().scale.surfaces.card.radius) })
     .ground(fn() -> Int64 { t().palette.card })
     .ink(fn() -> Int64 { t().palette.card_foreground })
@@ -60,8 +70,28 @@ pub fn card_node(parent : view::View, content : (view::View) -> Unit, size~ : Ca
     })
     .clips(true)
     .shrink(0.0)
-    .width(view::Live::Is(width))
     .max_width(view::Live::Is(max_width))
+    match said {
+      Some(st) =>
+      match st.width {
+        Some(tw::Len::Pt(w)) => {
+          c.width(Some(w))
+          ()
+        }
+        Some(tw::Len::Share(s)) => {
+          c.width_share(s)
+          ()
+        }
+        _ => {
+          c.width(view::Live::Is(width))
+          ()
+        }
+      }
+      None => {
+        c.width(view::Live::Is(width))
+        ()
+      }
+    }
     content(c)
   })
 }
@@ -207,8 +237,8 @@ fn children_or_none(children : Option[(view::View) -> Unit]) -> (view::View) -> 
 }
 
 /// `<Card size={.Sm} max_width={384.0}>…</Card>`
-pub fn Card(parent : view::View, size~ : CardSize = .Default, width? : Double, max_width? : Double, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  card_node(parent, children_or_none(children), size=size, width?=width, max_width?=max_width, loc=loc)
+pub fn Card(parent : view::View, size~ : CardSize = .Default, width? : Double, max_width? : Double, cls? : Array[tw::Style], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  card_node(parent, children_or_none(children), size=size, width?=width, max_width?=max_width, cls?=cls, loc=loc)
 }
 
 /// `<CardHeader border action={fn(a) { … }}>…</CardHeader>`
