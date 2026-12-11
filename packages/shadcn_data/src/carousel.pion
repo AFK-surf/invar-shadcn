@@ -1,0 +1,1053 @@
+// Carousel: shadcn/ui's `<Carousel>` (`apps/v4/registry/bases/radix/ui/carousel.tsx`, `style-nova.css`), built on
+// Embla Carousel semantics. Horizontal or vertical axis, `align` (`Start` / `Center` / `End`), `loop` wraparound,
+// fractional slide sizes (`share`: `basis-1/2`, `basis-1/3`), configurable slide gutter (`gap`: `-ml-4`/`pl-4`),
+// pointer/touch swipe with axis locking (`View::claims` + `on_drag`) and damped detent snapping (`motion::Snap` +
+// `View::moved_by`), keyboard arrows (`on_focused_key_first`), `CarouselPrevious` / `CarouselNext` (`variant="outline"`,
+// `size="icon-sm"`, `rounded-full`, `-left-12` / `-right-12` or `-top-12` / `-bottom-12` with 90° icon turn), and
+// `CarouselApi` (`scroll_prev`, `scroll_next`, `can_scroll_prev`, `can_scroll_next`, `selected_index`, `snap_count`,
+// `scroll_to`, `on_select`).
+
+import "lucide"
+import "motion"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+/// Quarter turn (90 degrees in radians, matching Tailwind's `rotate-90` on vertical nav buttons).
+let QUARTER_TURN : Double = 1.5707963267948966
+
+let KEY_LEFT : Int = 3
+let KEY_RIGHT : Int = 4
+let KEY_UP : Int = 5
+let KEY_DOWN : Int = 6
+
+/// Axis along which slides lay out and move (`orientation="horizontal" | "vertical"`).
+#derive(Eq)
+pub enum CarouselOrientation {
+  Horizontal
+  Vertical
+}
+
+/// How each snap point aligns its slide inside the viewport (`opts.align`: `"start" | "center" | "end"`).
+#derive(Eq)
+pub enum CarouselAlign {
+  Start
+  Center
+  End
+}
+
+/// Carousel options (`opts` in shadcn/ui / Embla Carousel).
+#derive(Eq)
+pub struct CarouselOpts {
+  pub align : CarouselAlign
+  pub loop : Bool
+  pub start_index : Int
+}
+
+/// Construct `CarouselOpts` with Embla's defaults (`align: .Center`, `loop: false`, `start_index: 0`).
+// @facade
+pub fn carousel_opts(align~ : CarouselAlign = .Center, loop~ : Bool = false, start_index~ : Int = 0) -> CarouselOpts {
+  CarouselOpts::{ align, loop, start_index }
+}
+
+/// Default `CarouselOpts` (`align: .Center`, `loop: false`, `start_index: 0`).
+pub fn CarouselOpts::default() -> CarouselOpts {
+  CarouselOpts::{ align: .Center, loop: false, start_index: 0 }
+}
+
+struct SlideEntry {
+  share : Double
+  fixed_size : Option[Double]
+}
+
+struct SnapLayout {
+  detents : Array[Double]
+  slide_to_snap : Array[Int]
+  item_pos : Array[Double]
+  item_size : Array[Double]
+  loop_span : Double
+  vp_main : Double
+  can_loop : Bool
+}
+
+struct CarouselState {
+  orientation : CarouselOrientation
+  opts : CarouselOpts
+  root : view::View
+  slides : shadcn_parts::Registry[SlideEntry]
+  gap : signals::Signal[Double]
+  vp_node : signals::Ref[Option[view::View]]
+  vp_rev : signals::Signal[Int]
+  selected : signals::Signal[Int]
+  motion_rev : signals::Signal[Int]
+  snap : signals::Ref[motion::Snap]
+  initialized : signals::Ref[Bool]
+  user_selected : signals::Ref[Bool]
+  pending_index : signals::Ref[Option[Int]]
+  listeners : Array[(Int, (Int) -> Unit)]
+  next_listener_id : signals::Ref[Int]
+  /// Reactive snap geometry derived from viewport size, gap, and live slides in tree order.
+  layout : signals::Computed[SnapLayout]
+}
+
+fn clamp_index(idx : Int, count : Int) -> Int {
+  if count <= 0 {
+    0
+  } else if idx < 0 {
+    0
+  } else if idx >= count {
+    count - 1
+  } else {
+    idx
+  }
+}
+
+fn compute_snap_layout(
+  entries : Array[SlideEntry],
+  vp_main : Double,
+  gap : Double,
+  align : CarouselAlign,
+  loop : Bool,
+) -> SnapLayout {
+  let n = entries.length()
+  if n == 0 {
+    return SnapLayout::{ detents: [], slide_to_snap: [], item_pos: [], item_size: [], loop_span: 0.0, vp_main, can_loop: false }
+  }
+  let item_pos : Array[Double] = []
+  let item_size : Array[Double] = []
+  let mut cursor = 0.0
+  let mut max_item_size = 0.0
+  for i = 0; i < n; i = i + 1 {
+    let sz = match entries[i].fixed_size {
+      Some(px) => if px > 0.0 { px } else { 0.0 }
+      None => {
+        let share = entries[i].share
+        let eff_share = if share > 0.0 { share } else { 1.0 }
+        if vp_main > 0.0 {
+          let raw = eff_share * (vp_main + gap) - gap
+          if raw > 0.0 { raw } else { 0.0 }
+        } else {
+          0.0
+        }
+      }
+    }
+    if sz > max_item_size {
+      max_item_size = sz
+    }
+    item_pos.push(cursor)
+    item_size.push(sz)
+    cursor = cursor + sz + gap
+  }
+  let total_size = if cursor > gap { cursor - gap } else { 0.0 }
+  let loop_span = cursor
+  let max_scroll = if total_size > vp_main { total_size - vp_main } else { 0.0 }
+  // Matching Embla `SlideLooper.canLoop`: removing any single slide (including its trailing gutter)
+  // must still leave enough content to cover the viewport (`loop_span - (max_item_size + gap) >= vp_main`,
+  // equivalently `total_size - max_item_size >= vp_main`), otherwise fall back to non-looping layout.
+  let can_loop = loop &&
+  n > 1 &&
+  (if vp_main > 0.0 {
+    total_size > vp_main + 0.5 && total_size - max_item_size >= vp_main - 0.1
+  } else {
+    true
+  })
+  let detents : Array[Double] = []
+  let slide_to_snap : Array[Int] = []
+  for i = 0; i < n; i = i + 1 {
+    let raw = match align {
+      Start => item_pos[i]
+      Center => item_pos[i] - (vp_main - item_size[i]) / 2.0
+      End => item_pos[i] - (vp_main - item_size[i])
+    }
+    if can_loop {
+      detents.push(raw)
+      slide_to_snap.push(detents.length() - 1)
+    } else {
+      let clamped = if raw < 0.0 {
+        0.0
+      } else if raw > max_scroll {
+        max_scroll
+      } else {
+        raw
+      }
+      if detents.is_empty() || (clamped - detents[detents.length() - 1]).abs() > 0.5 || vp_main <= 0.0 {
+        detents.push(clamped)
+      }
+      slide_to_snap.push(detents.length() - 1)
+    }
+  }
+  SnapLayout::{ detents, slide_to_snap, item_pos, item_size, loop_span, vp_main, can_loop }
+}
+
+/// Choose the nearest loop detent around the periodic ring `[detents - span, detents, detents + span]`.
+/// Returns `(snap_index, wrapped_start_pos)` where `wrapped_start_pos` is congruent to `cur_pos (mod loop_span)`
+/// and lies right beside `detents[snap_index]` so a spring transition never jumps the wrong way around the ring.
+fn pick_loop_detent(
+  cur_pos : Double,
+  vel_ps : Double,
+  lay : SnapLayout,
+  decel_rate : Double,
+) -> Option[(Int, Double)] {
+  let count = lay.detents.length()
+  if count <= 0 || lay.loop_span <= 0.0 {
+    return None
+  }
+  let span = lay.loop_span
+  let wrapped = cur_pos - (cur_pos / span).floor() * span
+  let ring : Array[Double] = []
+  for shift in [-span, 0.0, span] {
+    for d in lay.detents {
+      ring.push(d + shift)
+    }
+  }
+  match motion::snap_detent(wrapped, vel_ps, ring, decel_rate=decel_rate) {
+    Some(ri) => {
+      let idx = ri % count
+      let target_in_ring = ring[ri]
+      let target_canonical = lay.detents[idx]
+      let aligned_start = target_canonical + (wrapped - target_in_ring)
+      Some((idx, aligned_start))
+    }
+    None => None
+  }
+}
+
+fn CarouselState::reduced_motion(self : CarouselState) -> Bool {
+  signals::untracked(fn() { shadcn_tokens::tokens_now(self.root).reduced_motion })
+}
+
+fn CarouselState::scale(self : CarouselState) -> shadcn_tokens::CarouselScale {
+  signals::untracked(fn() { shadcn_tokens::tokens_now(self.root).scale.data.carousel })
+}
+
+fn CarouselState::sync_snap(self : CarouselState) -> SnapLayout {
+  let lay = self.layout.get()
+  let sc = self.scale()
+  let cur_snap = self.snap.v
+  let detents_changed = if cur_snap.detents.length() != lay.detents.length() {
+    true
+  } else {
+    let mut diff = false
+    for i = 0; i < lay.detents.length(); i = i + 1 {
+      if (cur_snap.detents[i] - lay.detents[i]).abs() > 0.01 {
+        diff = true
+        break
+      }
+    }
+    diff
+  }
+  if (detents_changed || !self.initialized.v || self.pending_index.v is Some(_)) &&
+  lay.detents.length() > 0 &&
+  lay.vp_main > 0.0 {
+    let count = lay.detents.length()
+    let pending = self.pending_index.v
+    self.pending_index.v = Option::None
+    let raw_idx = match pending {
+      Some(req) => req
+      None => if !self.initialized.v && !self.user_selected.v {
+        self.opts.start_index
+      } else {
+        self.selected.untracked()
+      }
+    }
+    let idx = if lay.can_loop {
+      let m = raw_idx % count
+      if m < 0 { m + count } else { m }
+    } else {
+      clamp_index(raw_idx, count)
+    }
+    self.initialized.v = true
+    let next_snap = motion::Snap::new(lay.detents, initial=idx, spec=motion::snappy_damped, decel_rate=sc.drag_decel)
+    self.snap.v = next_snap
+    if self.selected.untracked() != idx {
+      self.selected.set(idx)
+      if pending is Some(_) {
+        signals::untracked(fn() { self.notify_select(idx) })
+      }
+    }
+  }
+  lay
+}
+
+fn CarouselState::notify_select(self : CarouselState, idx : Int) -> Unit {
+  let cbs : Array[(Int) -> Unit] = []
+  for pair in self.listeners {
+    cbs.push(pair.1)
+  }
+  for f in cbs {
+    f(idx)
+  }
+}
+
+fn CarouselState::scroll_to_index(self : CarouselState, index : Int, jump : Bool) -> Unit {
+  self.user_selected.v = true
+  let lay = signals::untracked(fn() { self.sync_snap() })
+  let count = lay.detents.length()
+  if count <= 0 || lay.vp_main <= 0.0 {
+    // No measured snap layout yet: defer target until viewport and snaps settle so `on_select` only fires with valid indices.
+    self.pending_index.v = Some(index)
+    return
+  }
+  self.pending_index.v = Option::None
+  let target = if lay.can_loop {
+    let m = index % count
+    if m < 0 { m + count } else { m }
+  } else {
+    clamp_index(index, count)
+  }
+  let prev = self.selected.untracked()
+  let now = ui::clock_now()
+  let snap = self.snap.v
+  let target_pos = lay.detents[target]
+  if jump || self.reduced_motion() {
+    snap.target_index = target
+    snap.way.put(target_pos)
+  } else if lay.can_loop && lay.loop_span > 0.0 {
+    // Take shortest path around the loop ring.
+    let cur_pos = snap.value_at(now)
+    let mut delta = target_pos - cur_pos
+    let half = lay.loop_span / 2.0
+    while delta > half {
+      delta = delta - lay.loop_span
+    }
+    while delta < -half {
+      delta = delta + lay.loop_span
+    }
+    snap.way.put(target_pos - delta)
+    snap.snap_to(target, now)
+  } else {
+    snap.snap_to(target, now)
+  }
+  self.motion_rev.set(self.motion_rev.untracked() + 1)
+  if prev != target {
+    self.selected.set(target)
+    self.notify_select(target)
+  }
+}
+
+fn CarouselState::can_prev(self : CarouselState) -> Bool {
+  let lay = self.layout.get()
+  let count = lay.detents.length()
+  if count <= 1 {
+    false
+  } else if lay.can_loop {
+    true
+  } else {
+    self.selected.get() > 0
+  }
+}
+
+fn CarouselState::can_next(self : CarouselState) -> Bool {
+  let lay = self.layout.get()
+  let count = lay.detents.length()
+  if count <= 1 {
+    false
+  } else if lay.can_loop {
+    true
+  } else {
+    self.selected.get() < count - 1
+  }
+}
+
+/// Programmatic controller for a `<Carousel>` (obtained via `set_api`).
+// @facade
+pub struct CarouselApi {
+  priv state : CarouselState
+}
+
+/// Move to the previous snap point (wraps to last when `loop: true`).
+pub fn CarouselApi::scroll_prev(self : CarouselApi) -> Unit {
+  if !signals::untracked(fn() { self.state.can_prev() }) {
+    return
+  }
+  let cur = self.state.selected.untracked()
+  self.state.scroll_to_index(cur - 1, false)
+}
+
+/// Move to the next snap point (wraps to first when `loop: true`).
+pub fn CarouselApi::scroll_next(self : CarouselApi) -> Unit {
+  if !signals::untracked(fn() { self.state.can_next() }) {
+    return
+  }
+  let cur = self.state.selected.untracked()
+  self.state.scroll_to_index(cur + 1, false)
+}
+
+/// Whether `scroll_prev` can advance (followed inside reactive bindings).
+pub fn CarouselApi::can_scroll_prev(self : CarouselApi) -> Bool {
+  self.state.can_prev()
+}
+
+/// Whether `scroll_next` can advance (followed inside reactive bindings).
+pub fn CarouselApi::can_scroll_next(self : CarouselApi) -> Bool {
+  self.state.can_next()
+}
+
+/// Currently selected snap index, 0-based (followed inside reactive bindings).
+pub fn CarouselApi::selected_index(self : CarouselApi) -> Int {
+  let count = self.state.layout.get().detents.length()
+  clamp_index(self.state.selected.get(), count)
+}
+
+/// Total number of snap points (followed inside reactive bindings; Embla's `scrollSnapList().length`).
+pub fn CarouselApi::snap_count(self : CarouselApi) -> Int {
+  self.state.layout.get().detents.length()
+}
+
+/// Move to snap `index` (`jump=true` skips animation).
+pub fn CarouselApi::scroll_to(self : CarouselApi, index : Int, jump~ : Bool = false) -> Unit {
+  self.state.scroll_to_index(index, jump)
+}
+
+/// Subscribe to selection changes; returns an unsubscribe closure.
+pub fn CarouselApi::on_select(self : CarouselApi, f : (Int) -> Unit) -> () -> Unit {
+  let id = self.state.next_listener_id.v
+  self.state.next_listener_id.v = id + 1
+  self.state.listeners.push((id, f))
+  fn() {
+    let mut i = 0
+    while i < self.state.listeners.length() {
+      if self.state.listeners[i].0 == id {
+        self.state.listeners.remove(i)
+        break
+      }
+      i = i + 1
+    }
+  }
+}
+
+let carousel_ctx : ui::Context[Option[CarouselState]] = ui::Context::new(fn() { Option::None })
+
+fn use_carousel(v : view::View, part : String) -> Option[CarouselState] {
+  match carousel_ctx.try_untracked(v) {
+    Some(Some(st)) => Some(st)
+    _ => {
+      shadcn_parts::fault(v, "[CAROUSEL] \{part} must be used within a <Carousel />")
+      Option::None
+    }
+  }
+}
+
+fn apply_len_w(v : view::View, l : tw::Len) -> Unit {
+  match l {
+    Pt(p) => v.width(p)
+    Share(s) => v.width_share(s)
+  }
+}
+
+fn apply_len_h(v : view::View, l : tw::Len) -> Unit {
+  match l {
+    Pt(p) => v.height(p)
+    Share(s) => v.height_share(s)
+  }
+}
+
+fn apply_carousel_cls(v : view::View, st : Option[tw::Style]) -> Unit {
+  guard st is Some(s) else { return }
+  if s.width is Some(w) { apply_len_w(v, w) }
+  if s.height is Some(h) { apply_len_h(v, h) }
+  if s.max_width is Some(mw) { v.max_width(mw) }
+  if s.grow is Some(g) { v.grow(g) }
+  if s.shrink is Some(sh) { v.shrink(sh) }
+  if s.basis is Some(b) { v.basis(b) }
+  if s.pad_left is Some(_) || s.pad_top is Some(_) || s.pad_right is Some(_) || s.pad_bottom is Some(_) {
+    v.padding((
+      s.pad_left.unwrap_or(0.0),
+      s.pad_top.unwrap_or(0.0),
+      s.pad_right.unwrap_or(0.0),
+      s.pad_bottom.unwrap_or(0.0),
+    ))
+  }
+  if s.opacity is Some(op) { v.group_alpha(op) }
+}
+
+/// Root `<Carousel>` container builder (`role="region"`, `aria-roledescription="carousel"`).
+pub fn carousel_node(
+  parent : view::View,
+  orientation~ : CarouselOrientation = .Horizontal,
+  opts? : CarouselOpts,
+  set_api? : (CarouselApi) -> Unit,
+  cls? : Array[tw::Style],
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let opts = opts.unwrap_or(CarouselOpts::default())
+  let is_vert = orientation == .Vertical
+  parent.box(loc=loc, fn(root : view::View) {
+    let st_cls = shadcn_parts::take_cls(root, "Carousel", cls, [
+      tw::Field::Width,
+      tw::Field::Height,
+      tw::Field::MaxWidth,
+      tw::Field::Grow,
+      tw::Field::Shrink,
+      tw::Field::Basis,
+      tw::Field::Padding,
+      tw::Field::Opacity,
+    ])
+    apply_carousel_cls(root, st_cls)
+    let sc = shadcn_tokens::tokens_now(root).scale.data.carousel
+    let slides : shadcn_parts::Registry[SlideEntry] = shadcn_parts::Registry::new()
+    let gap = signals::signal(sc.gap)
+    let vp_node : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
+    let vp_rev = signals::signal(0)
+    let selected = signals::signal(if opts.start_index > 0 { opts.start_index } else { 0 })
+    let motion_rev = signals::signal(0)
+    let layout = signals::computed_ref(fn(_was : Option[SnapLayout]) -> SnapLayout {
+      let _vr = vp_rev.get()
+      let entries = slides.in_order()
+      let vp_m = match vp_node.v {
+        Some(vp) =>
+        match vp.laid_size_told() {
+          Some((w, h)) => if is_vert { h } else { w }
+          None => 0.0
+        }
+        None => 0.0
+      }
+      compute_snap_layout(entries, vp_m, gap.get(), opts.align, opts.loop)
+    })
+    let state = CarouselState::{
+      orientation,
+      opts,
+      root,
+      slides,
+      gap,
+      vp_node,
+      vp_rev,
+      selected,
+      motion_rev,
+      snap: signals::ref_new(motion::Snap::new([], spec=motion::snappy_damped, decel_rate=sc.drag_decel)),
+      initialized: signals::ref_new(false),
+      user_selected: signals::ref_new(false),
+      pending_index: signals::ref_new(Option::None),
+      listeners: [],
+      next_listener_id: signals::ref_new(0),
+      layout,
+    }
+    let api = CarouselApi::{ state }
+    carousel_ctx.provide_is(root, Some(state))
+    root.says(view::said(.Region, role_description="carousel"))
+    root.on_focused_key_first(fn(k : view::Key) -> Bool {
+      if k.code == KEY_LEFT {
+        api.scroll_prev()
+        true
+      } else if k.code == KEY_RIGHT {
+        api.scroll_next()
+        true
+      } else if is_vert && k.code == KEY_UP {
+        api.scroll_prev()
+        true
+      } else if is_vert && k.code == KEY_DOWN {
+        api.scroll_next()
+        true
+      } else {
+        false
+      }
+    })
+    if children is Some(body) {
+      body(root)
+    }
+    if set_api is Some(cb) {
+      cb(api)
+    }
+  })
+}
+
+/// shadcn's `<Carousel>` (root container with keyboard capture and `CarouselApi`).
+pub fn Carousel(
+  parent : view::View,
+  orientation~ : CarouselOrientation = .Horizontal,
+  opts? : CarouselOpts,
+  set_api? : (CarouselApi) -> Unit,
+  cls? : Array[tw::Style],
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  carousel_node(parent, orientation=orientation, opts?=opts, set_api?=set_api, cls?=cls, children?=children, loc=loc)
+}
+
+/// Viewport and sliding track (`overflow-hidden` + flex track with swipe drag and damped snap).
+pub fn carousel_content_node(
+  parent : view::View,
+  gap? : Double,
+  height? : Double,
+  cls? : Array[tw::Style],
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(vp : view::View) {
+    let st_cls = shadcn_parts::take_cls(vp, "CarouselContent", cls, [
+      tw::Field::Width,
+      tw::Field::Height,
+      tw::Field::MaxWidth,
+      tw::Field::Grow,
+      tw::Field::Shrink,
+      tw::Field::Padding,
+    ])
+    vp.clips(true)
+    match st_cls {
+      Some(s) if s.width is Some(w) => apply_len_w(vp, w)
+      _ => vp.width_share(1.0)
+    }
+    match st_cls {
+      Some(s) if s.height is Some(h) => apply_len_h(vp, h)
+      _ => if height is Some(h) { vp.height(h) }
+    }
+    if st_cls is Some(s) {
+      if s.max_width is Some(mw) { vp.max_width(mw) }
+      if s.grow is Some(g) { vp.grow(g) }
+      if s.shrink is Some(sh) { vp.shrink(sh) }
+      if s.pad_left is Some(_) || s.pad_top is Some(_) || s.pad_right is Some(_) || s.pad_bottom is Some(_) {
+        vp.padding((
+          s.pad_left.unwrap_or(0.0),
+          s.pad_top.unwrap_or(0.0),
+          s.pad_right.unwrap_or(0.0),
+          s.pad_bottom.unwrap_or(0.0),
+        ))
+      }
+    }
+    guard use_carousel(vp, "CarouselContent") is Some(state) else { return }
+    let next_gap = match gap {
+      Some(g) => if g >= 0.0 { g } else { 0.0 }
+      None => state.scale().gap
+    }
+    state.gap.set(next_gap)
+    state.vp_node.v = Some(vp)
+    state.vp_rev.set(state.vp_rev.untracked() + 1)
+    let is_vert = state.orientation == .Vertical
+    vp.box(fn(track : view::View) {
+      if is_vert {
+        track.width_share(1.0)
+      } else {
+        track.row(true)
+      }
+      track.gap(fn() { state.gap.get() })
+
+      // Drive track offset via compositor `View::moved_by` so `motion::Snap` settles smoothly at 60fps.
+      track.moved_by(
+        fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+          let _rev = state.motion_rev.get()
+          let _lay = state.sync_snap()
+          let pos = state.snap.v.value_at(t)
+          if is_vert { (0.0, -pos) } else { (-pos, 0.0) }
+        },
+        fn(_w : Double, _h : Double) -> Double {
+          let _rev = state.motion_rev.get()
+          let _lay = state.sync_snap()
+          state.snap.v.ends_at()
+        },
+      )
+
+      if children is Some(body) {
+        body(track)
+      }
+    })
+
+    // Swipe / pointer drag with axis disambiguation (matching `invar/headless` `SwipeActions`).
+    let start_ptr = signals::ref_new(0.0)
+    let start_pos = signals::ref_new(0.0)
+    let claimed = signals::ref_new(false)
+    let slop_shifted = signals::ref_new(false)
+    vp.claims(fn(dx : Double, dy : Double) -> Bool {
+      let sc = state.scale()
+      let ax = dx.abs()
+      let ay = dy.abs()
+      if is_vert {
+        ay > sc.drag_slop && ay > 2.0 * ax
+      } else {
+        ax > sc.drag_slop && ax > 2.0 * ay
+      }
+    })
+    vp.on_drag(fn(d : view::Drag) {
+      let lay = signals::untracked(fn() { state.sync_snap() })
+      if lay.detents.length() <= 1 || lay.vp_main <= 0.0 {
+        return
+      }
+      let sc = state.scale()
+      let ptr = if is_vert { d.wy } else { d.wx }
+      match d.kind {
+        .Down => {
+          start_ptr.v = ptr
+          start_pos.v = state.snap.v.value_at(d.at)
+          claimed.v = true
+          slop_shifted.v = false
+          state.snap.v.drag_to(start_pos.v)
+          state.motion_rev.set(state.motion_rev.untracked() + 1)
+        }
+        .Moved => {
+          guard claimed.v else { return }
+          if !slop_shifted.v {
+            let raw_d = ptr - start_ptr.v
+            if raw_d != 0.0 {
+              start_ptr.v = start_ptr.v + (if raw_d > 0.0 { sc.drag_slop } else { -sc.drag_slop })
+              slop_shifted.v = true
+            }
+          }
+          let delta = ptr - start_ptr.v
+          let raw_pos = start_pos.v - delta
+          if lay.can_loop {
+            state.snap.v.drag_to(raw_pos)
+          } else {
+            let _ = state.snap.v.drag_clamped(raw_pos, lay.vp_main, coeff=sc.rubber_band)
+          }
+          state.motion_rev.set(state.motion_rev.untracked() + 1)
+        }
+        .Up => {
+          guard claimed.v else { return }
+          claimed.v = false
+          slop_shifted.v = false
+          let cur_pos = state.snap.v.value_at(d.at)
+          let vel_ps = -(if is_vert { d.vy() } else { d.vx() }) * 1000.0
+          if lay.can_loop && lay.loop_span > 0.0 {
+            if pick_loop_detent(cur_pos, vel_ps, lay, sc.drag_decel) is Some((idx, aligned_start)) {
+              state.user_selected.v = true
+              if state.reduced_motion() {
+                state.scroll_to_index(idx, true)
+              } else {
+                state.snap.v.way.put(aligned_start)
+                state.snap.v.snap_to(idx, d.at)
+                state.motion_rev.set(state.motion_rev.untracked() + 1)
+                let prev = state.selected.untracked()
+                if prev != idx {
+                  state.selected.set(idx)
+                  state.notify_select(idx)
+                }
+              }
+            }
+          } else if state.reduced_motion() {
+            let chosen = motion::snap_detent(cur_pos, vel_ps, lay.detents, decel_rate=sc.drag_decel)
+            if chosen is Some(idx) {
+              state.scroll_to_index(idx, true)
+            }
+          } else {
+            let chosen = state.snap.v.release(cur_pos, vel_ps, d.at)
+            state.motion_rev.set(state.motion_rev.untracked() + 1)
+            if chosen is Some(idx) {
+              state.user_selected.v = true
+              let prev = state.selected.untracked()
+              if prev != idx {
+                state.selected.set(idx)
+                state.notify_select(idx)
+              }
+            }
+          }
+        }
+        .Off => {
+          guard claimed.v else { return }
+          claimed.v = false
+          slop_shifted.v = false
+          let cur_idx = state.selected.untracked()
+          state.scroll_to_index(cur_idx, state.reduced_motion())
+        }
+      }
+    })
+  })
+}
+
+/// shadcn's `<CarouselContent>`.
+pub fn CarouselContent(
+  parent : view::View,
+  gap? : Double,
+  height? : Double,
+  cls? : Array[tw::Style],
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  carousel_content_node(parent, gap?=gap, height?=height, cls?=cls, children?=children, loc=loc)
+}
+
+/// Single slide inside `<CarouselContent>` (`role="group"`, `aria-roledescription="slide"`, `basis-full` by default).
+pub fn carousel_item_node(
+  parent : view::View,
+  share~ : Double = 1.0,
+  cls? : Array[tw::Style],
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(item : view::View) {
+    let st_cls = shadcn_parts::take_cls(item, "CarouselItem", cls, [
+      tw::Field::Basis,
+      tw::Field::Padding,
+      tw::Field::Opacity,
+    ])
+    item.min_width(0.0)
+    item.shrink(0.0)
+    item.grow(0.0)
+    item.says(view::said(.Group, role_description="slide"))
+    if st_cls is Some(s) {
+      if s.pad_left is Some(_) || s.pad_top is Some(_) || s.pad_right is Some(_) || s.pad_bottom is Some(_) {
+        item.padding((
+          s.pad_left.unwrap_or(0.0),
+          s.pad_top.unwrap_or(0.0),
+          s.pad_right.unwrap_or(0.0),
+          s.pad_bottom.unwrap_or(0.0),
+        ))
+      }
+      if s.opacity is Some(op) { item.group_alpha(op) }
+    }
+    guard use_carousel(item, "CarouselItem") is Some(state) else {
+      if children is Some(body) { body(item) }
+      return
+    }
+    let fixed_size = match st_cls {
+      Some(s) => s.basis
+      None => Option::None
+    }
+    let eff_share = if share > 0.0 { share } else { 1.0 }
+    state.slides.add(item, SlideEntry::{ share: eff_share, fixed_size })
+    // Matching Embla `SlideFocus`: when keyboard focus moves into a slide's descendant, scroll its snap point into view.
+    item.reacts(fn() { item.focus_within() }, fn(has_focus : Bool) {
+      if has_focus {
+        signals::untracked(fn() {
+          let place = state.slides.place_of(item)
+          let lay = state.sync_snap()
+          if place >= 0 && place < lay.slide_to_snap.length() {
+            let snap_idx = lay.slide_to_snap[place]
+            if snap_idx >= 0 && snap_idx < lay.detents.length() && state.selected.untracked() != snap_idx {
+              state.scroll_to_index(snap_idx, true)
+            }
+          }
+        })
+      }
+    }, at_start=false)
+    let is_vert = state.orientation == .Vertical
+    let main_size = fn() -> Option[Double] {
+      match fixed_size {
+        Some(px) => Some(if px > 0.0 { px } else { 0.0 })
+        None => {
+          let lay = state.layout.get()
+          let vp_m = lay.vp_main
+          let g = state.gap.get()
+          if vp_m <= 0.0 {
+            Option::None
+          } else {
+            let sz = eff_share * (vp_m + g) - g
+            Some(if sz > 0.0 { sz } else { 0.0 })
+          }
+        }
+      }
+    }
+    if is_vert {
+      item.width_share(1.0)
+      item.height(main_size)
+    } else {
+      item.width(main_size)
+    }
+    // When `loop: true` and content overflows, wrap individual slides seamlessly around `loop_span`.
+    if state.opts.loop {
+      item.moved_by(
+        fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+          let _rev = state.motion_rev.get()
+          let lay = state.sync_snap()
+          if !lay.can_loop || lay.loop_span <= lay.vp_main || lay.loop_span <= 0.0 {
+            return (0.0, 0.0)
+          }
+          let place = state.slides.place_of(item)
+          if place < 0 || place >= lay.item_pos.length() {
+            return (0.0, 0.0)
+          }
+          let pos = state.snap.v.value_at(t)
+          let center_vp = pos + lay.vp_main / 2.0
+          let center_item = lay.item_pos[place] + lay.item_size[place] / 2.0
+          let diff = center_vp - center_item
+          let k = (diff / lay.loop_span).round()
+          let shift = k * lay.loop_span
+          if is_vert { (0.0, shift) } else { (shift, 0.0) }
+        },
+        fn(_w : Double, _h : Double) -> Double {
+          let _rev = state.motion_rev.get()
+          let _lay = state.sync_snap()
+          state.snap.v.ends_at()
+        },
+      )
+    }
+    if children is Some(body) {
+      body(item)
+    }
+  })
+}
+
+/// shadcn's `<CarouselItem>`.
+pub fn CarouselItem(
+  parent : view::View,
+  share~ : Double = 1.0,
+  cls? : Array[tw::Style],
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  carousel_item_node(parent, share=share, cls?=cls, children?=children, loc=loc)
+}
+
+fn carousel_nav_button(
+  parent : view::View,
+  is_prev : Bool,
+  variant : shadcn_actions::ButtonVariant,
+  variant_by : Option[() -> shadcn_actions::ButtonVariant],
+  size : shadcn_actions::ButtonSize,
+  label : String,
+  label_by : Option[() -> String],
+  cls : Option[Array[tw::Style]],
+  children : Option[(view::View) -> Unit],
+  loc : String,
+) -> view::View {
+  let part_name = if is_prev { "CarouselPrevious" } else { "CarouselNext" }
+  let merged_cls : Array[tw::Style] = [tw::rounded_full]
+  if cls is Some(extra) {
+    for c in extra {
+      merged_cls.push(c)
+    }
+  }
+  let state_opt = use_carousel(parent, part_name)
+  let is_vert = match state_opt {
+    Some(st) => st.orientation == .Vertical
+    None => false
+  }
+  let disabled_fn = fn() -> Bool {
+    match state_opt {
+      Some(st) => if is_prev { !st.can_prev() } else { !st.can_next() }
+      None => true
+    }
+  }
+  let on_press_fn = fn() -> Unit {
+    match state_opt {
+      Some(st) => {
+        let api = CarouselApi::{ state: st }
+        if is_prev { api.scroll_prev() } else { api.scroll_next() }
+      }
+      None => ()
+    }
+  }
+  let icon_body : (view::View) -> Unit = match children {
+    Some(c) => c
+    None =>
+    fn(v : view::View) {
+      let ico = if is_prev { lucide::ChevronLeft(v) } else { lucide::ChevronRight(v) }
+      if is_vert {
+        ico.turn(QUARTER_TURN)
+      }
+    }
+  }
+  let btn = shadcn_actions::Button(
+    parent,
+    label=label,
+    label_by?=label_by,
+    variant=variant,
+    variant_by?=variant_by,
+    size=size,
+    disabled_by=disabled_fn,
+    on_press=on_press_fn,
+    cls=merged_cls,
+    children=icon_body,
+    loc=loc,
+  )
+  let btn_ref = btn
+  btn.over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+    let t = shadcn_tokens::tokens(btn_ref)
+    let off = t.scale.data.carousel.button_offset
+    let fallback_sz = shadcn_actions::button_size_of(t.scale.actions.button, size).height
+    let (bw, bh) = btn_ref.laid_size_told().unwrap_or((fallback_sz, fallback_sz))
+    let (pw, ph) = match state_opt {
+      Some(st) => st.root.laid_size_told().unwrap_or((0.0, 0.0))
+      None => (0.0, 0.0)
+    }
+    if is_vert {
+      let lx = (pw - bw) / 2.0
+      if is_prev {
+        (Some(lx), Some(-off), Option::None, Option::None)
+      } else {
+        (Some(lx), Option::None, Option::None, Some(-off))
+      }
+    } else {
+      let ty = (ph - bh) / 2.0
+      if is_prev {
+        (Some(-off), Some(ty), Option::None, Option::None)
+      } else {
+        (Option::None, Some(ty), Some(-off), Option::None)
+      }
+    }
+  })
+  btn
+}
+
+/// Previous-slide navigation button (`variant="outline"`, `size="icon-sm"`, `rounded-full`, `-left-12` / `-top-12`).
+pub fn carousel_previous_node(
+  parent : view::View,
+  variant~ : shadcn_actions::ButtonVariant = .Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = .IconSm,
+  label~ : String = "Previous slide",
+  label_by? : () -> String,
+  cls? : Array[tw::Style],
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  carousel_nav_button(parent, true, variant, variant_by, size, label, label_by, cls, children, loc)
+}
+
+/// shadcn's `<CarouselPrevious>`.
+pub fn CarouselPrevious(
+  parent : view::View,
+  variant~ : shadcn_actions::ButtonVariant = .Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = .IconSm,
+  label~ : String = "Previous slide",
+  label_by? : () -> String,
+  cls? : Array[tw::Style],
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  carousel_previous_node(
+    parent,
+    variant=variant,
+    variant_by?=variant_by,
+    size=size,
+    label=label,
+    label_by?=label_by,
+    cls?=cls,
+    children?=children,
+    loc=loc,
+  )
+}
+
+/// Next-slide navigation button (`variant="outline"`, `size="icon-sm"`, `rounded-full`, `-right-12` / `-bottom-12`).
+pub fn carousel_next_node(
+  parent : view::View,
+  variant~ : shadcn_actions::ButtonVariant = .Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = .IconSm,
+  label~ : String = "Next slide",
+  label_by? : () -> String,
+  cls? : Array[tw::Style],
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  carousel_nav_button(parent, false, variant, variant_by, size, label, label_by, cls, children, loc)
+}
+
+/// shadcn's `<CarouselNext>`.
+pub fn CarouselNext(
+  parent : view::View,
+  variant~ : shadcn_actions::ButtonVariant = .Outline,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = .IconSm,
+  label~ : String = "Next slide",
+  label_by? : () -> String,
+  cls? : Array[tw::Style],
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  carousel_next_node(
+    parent,
+    variant=variant,
+    variant_by?=variant_by,
+    size=size,
+    label=label,
+    label_by?=label_by,
+    cls?=cls,
+    children?=children,
+    loc=loc,
+  )
+}

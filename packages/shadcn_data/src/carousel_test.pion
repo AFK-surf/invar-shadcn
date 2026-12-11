@@ -1,0 +1,838 @@
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+fn mount_carousel(
+  mode~ : shadcn_tokens::ShadcnMode = .Light,
+  reduced_motion~ : Bool = false,
+  body : (view::View) -> Unit,
+) -> ui::Tester {
+  let t = ui::Tester::tree(
+    fn(root : view::View) {
+      root.padding((80.0, 80.0, 80.0, 80.0))
+      shadcn_tokens::ShadcnProvider(root, mode=mode, reduced_motion=reduced_motion, ground=true, children=body)
+    },
+    w=640.0,
+    h=480.0,
+  )
+  t.frame(ms=0.0)
+  t
+}
+
+fn drawn_of(t : ui::Tester, id : view::NodeId) -> view::Drawn {
+  for d in t.drawn() {
+    if d.id == id {
+      return d
+    }
+  }
+  debug_assert(false, "drawn node not found for id")
+  t.drawn()[0]
+}
+
+fn count_role(t : ui::Tester, role : view::Role) -> Int {
+  let mut n = 0
+  for s in t.semantics() {
+    if !s.hidden && s.role == role {
+      n = n + 1
+    }
+  }
+  n
+}
+
+fn unwrap_api(r : signals::Ref[Option[CarouselApi]]) -> CarouselApi {
+  match r.v {
+    Some(a) => a
+    None => {
+      debug_assert(false, "set_api was not called")
+      abort("no api")
+    }
+  }
+}
+
+fn unwrap_view(r : signals::Ref[Option[view::View]]) -> view::View {
+  match r.v {
+    Some(v) => v
+    None => {
+      debug_assert(false, "view ref was not set")
+      abort("no view")
+    }
+  }
+}
+
+fn make_slide(v : view::View, n : Int, h~ : Double = 160.0) -> Unit {
+  v.box(fn(card : view::View) {
+    card.width_share(1.0)
+    card.height(h)
+    card.ground(0xF4F4F5FFL)
+    card.words("Slide \{n}")
+  })
+}
+
+test "carousel_horizontal_layout_buttons_aria_and_motion_light_and_dark" {
+  for mode in [shadcn_tokens::ShadcnMode::Light, shadcn_tokens::ShadcnMode::Dark] {
+    let api_ref : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+    let car_ref : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
+    let slide0_ref : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
+    let t = mount_carousel(mode=mode, fn(p : view::View) {
+      let c = Carousel(
+        p,
+        set_api=fn(a) { api_ref.v = Some(a) },
+        cls=[tw::w_px(320.0)],
+        children=fn(cv : view::View) {
+          CarouselContent(cv, children=fn(tr : view::View) {
+            for i = 0; i < 5; i = i + 1 {
+              let item = CarouselItem(tr, children=fn(iv : view::View) { make_slide(iv, i + 1) })
+              if i == 0 {
+                slide0_ref.v = Some(item)
+              }
+            }
+          })
+          CarouselPrevious(cv)
+          CarouselNext(cv)
+        },
+      )
+      car_ref.v = Some(c)
+    })
+    let tag = if mode == .Light { "carousel-h-light" } else { "carousel-h-dark" }
+    shadcn_parts::assert_craft(t, tag)
+
+    let api = unwrap_api(api_ref)
+    debug_assert(api.snap_count() == 5, "snap_count expected 5, got \{api.snap_count()}")
+    debug_assert(api.selected_index() == 0, "initial selected_index expected 0")
+    debug_assert(!api.can_scroll_prev(), "cannot scroll prev at 0")
+    debug_assert(api.can_scroll_next(), "can scroll next at 0")
+
+    // ARIA role checks (region for Carousel, group for each CarouselItem).
+    let n_car = count_role(t, view::Role::Region)
+    let n_slides = count_role(t, view::Role::Group)
+    debug_assert(n_car == 1, "expected 1 carousel region, got \{n_car}")
+    debug_assert(n_slides == 5, "expected 5 slide groups, got \{n_slides}")
+
+    // Nova button positioning: 28x28 IconSm, -left-12 (-48pt) / -right-12 (-48pt), vertically centered.
+    let car = drawn_of(t, unwrap_view(car_ref).id())
+    let prev = shadcn_parts::need(t, "Previous slide")
+    let next = shadcn_parts::need(t, "Next slide")
+    debug_assert((prev.w - 28.0).abs() < 0.5 && (prev.h - 28.0).abs() < 0.5, "prev IconSm 28x28: \{prev.w}x\{prev.h}")
+    debug_assert((next.w - 28.0).abs() < 0.5 && (next.h - 28.0).abs() < 0.5, "next IconSm 28x28: \{next.w}x\{next.h}")
+    debug_assert((prev.x - (car.x - 48.0)).abs() < 0.5, "prev -left-12: \{prev.x} vs \{car.x - 48.0}")
+    debug_assert((next.x + next.w - (car.x + car.w + 48.0)).abs() < 0.5, "next -right-12: \{next.x + next.w} vs \{car.x + car.w + 48.0}")
+    debug_assert((prev.y - (car.y + (car.h - prev.h) / 2.0)).abs() < 0.5, "prev vertically centered: \{prev.y}")
+    debug_assert((next.y - (car.y + (car.h - next.h) / 2.0)).abs() < 0.5, "next vertically centered: \{next.y}")
+
+    // Clicking CarouselNext (positioned outside Carousel's bounds!) advances to slide 1 smoothly.
+    let s0_id = unwrap_view(slide0_ref).id()
+    let x_before = drawn_of(t, s0_id).x
+    t.tap(next.x + next.w / 2.0, next.y + next.h / 2.0)
+    debug_assert(api.selected_index() == 1, "selected_index after next click: \{api.selected_index()}")
+    debug_assert(api.can_scroll_prev(), "can_scroll_prev after advancing")
+
+    // Frame-by-frame motion check: intermediate frames exist, no single-frame jump.
+    let mut mid_seen = false
+    let target_x = x_before - (320.0 + 16.0)
+    for _f = 0; _f < 40; _f = _f + 1 {
+      t.frame(ms=16.0)
+      let x_now = drawn_of(t, s0_id).x
+      if x_now < x_before - 5.0 && x_now > target_x + 5.0 {
+        mid_seen = true
+      }
+    }
+    debug_assert(mid_seen, "expected intermediate motion frames when scrolling to slide 1")
+    let x_after = drawn_of(t, s0_id).x
+    debug_assert((x_after - target_x).abs() < 1.0, "settled x expected \{target_x}, got \{x_after}")
+    shadcn_parts::assert_craft(t, "\{tag}-slide1")
+
+    // Clicking CarouselPrevious returns to slide 0.
+    t.tap(prev.x + prev.w / 2.0, prev.y + prev.h / 2.0)
+    for _f = 0; _f < 40; _f = _f + 1 {
+      t.frame(ms=16.0)
+    }
+    debug_assert(api.selected_index() == 0, "returned to 0")
+    debug_assert(!api.can_scroll_prev(), "prev disabled at 0")
+    // Clicking disabled CarouselPrevious stays at 0.
+    t.tap(prev.x + prev.w / 2.0, prev.y + prev.h / 2.0)
+    debug_assert(api.selected_index() == 0, "disabled prev is no-op")
+
+    // Advance to last slide -> next disabled.
+    api.scroll_to(4, jump=true)
+    t.frame(ms=16.0)
+    debug_assert(api.selected_index() == 4 && !api.can_scroll_next(), "next disabled at last slide")
+  }
+}
+
+test "carousel_vertical_orientation_buttons_and_keyboard" {
+  let api_ref : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+  let car_ref : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
+  let slide0_ref : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
+  let t = mount_carousel(fn(p : view::View) {
+    let c = Carousel(
+      p,
+      orientation=.Vertical,
+      opts=carousel_opts(align=.Start),
+      set_api=fn(a) { api_ref.v = Some(a) },
+      cls=[tw::w_px(260.0)],
+      children=fn(cv : view::View) {
+        CarouselContent(cv, height=200.0, gap=4.0, children=fn(tr : view::View) {
+          for i = 0; i < 4; i = i + 1 {
+            let item = CarouselItem(tr, share=0.5, children=fn(iv : view::View) { make_slide(iv, i + 1, h=98.0) })
+            if i == 0 {
+              slide0_ref.v = Some(item)
+            }
+          }
+        })
+        CarouselPrevious(cv)
+        CarouselNext(cv)
+      },
+    )
+    car_ref.v = Some(c)
+  })
+  shadcn_parts::assert_craft(t, "carousel-vertical")
+
+  let api = unwrap_api(api_ref)
+  // 4 slides of basis-1/2 with align=Start, loop=false -> 3 snap points (0, 1, 2).
+  debug_assert(api.snap_count() == 3, "vertical basis-1/2 snap_count expected 3, got \{api.snap_count()}")
+
+  let car = drawn_of(t, unwrap_view(car_ref).id())
+  let prev = shadcn_parts::need(t, "Previous slide")
+  let next = shadcn_parts::need(t, "Next slide")
+  debug_assert((prev.y - (car.y - 48.0)).abs() < 0.5, "vertical prev -top-12: \{prev.y} vs \{car.y - 48.0}")
+  debug_assert((next.y + next.h - (car.y + car.h + 48.0)).abs() < 0.5, "vertical next -bottom-12: \{next.y + next.h} vs \{car.y + car.h + 48.0}")
+  debug_assert((prev.x - (car.x + (car.w - prev.w) / 2.0)).abs() < 0.5, "vertical prev horizontally centered")
+  debug_assert((next.x - (car.x + (car.w - next.w) / 2.0)).abs() < 0.5, "vertical next horizontally centered")
+
+  // Focus inside carousel via Tab and navigate with ArrowDown / ArrowUp.
+  let y0 = drawn_of(t, unwrap_view(slide0_ref).id()).y
+  t.key(ui::key_tab)
+  t.key(KEY_DOWN)
+  for _f = 0; _f < 40; _f = _f + 1 {
+    t.frame(ms=16.0)
+  }
+  debug_assert(api.selected_index() == 1, "ArrowDown moved vertical carousel to 1, got \{api.selected_index()}")
+  let y1 = drawn_of(t, unwrap_view(slide0_ref).id()).y
+  debug_assert(y1 < y0 - 90.0, "slide 0 moved up: \{y0} -> \{y1}")
+  t.key(KEY_UP)
+  for _f = 0; _f < 40; _f = _f + 1 {
+    t.frame(ms=16.0)
+  }
+  debug_assert(api.selected_index() == 0, "ArrowUp returned vertical carousel to 0")
+}
+
+test "carousel_loop_opts_keyboard_and_on_select" {
+  let api_ref : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+  let events : Array[Int] = []
+  let t = mount_carousel(fn(p : view::View) {
+    Carousel(
+      p,
+      opts=carousel_opts(align=.Start, loop=true, start_index=0),
+      set_api=fn(a) { api_ref.v = Some(a) },
+      cls=[tw::w_px(300.0)],
+      children=fn(cv : view::View) {
+        CarouselContent(cv, children=fn(tr : view::View) {
+          for i = 0; i < 4; i = i + 1 {
+            CarouselItem(tr, children=fn(iv : view::View) { make_slide(iv, i + 1) })
+          }
+        })
+        CarouselPrevious(cv)
+        CarouselNext(cv)
+      },
+    )
+  })
+  let api = unwrap_api(api_ref)
+  let unsub = api.on_select(fn(idx) { events.push(idx) })
+  debug_assert(api.can_scroll_prev() && api.can_scroll_next(), "loop enables both prev and next at 0")
+
+  // Focus into carousel via Tab and wrap backward 0 -> 3 via ArrowLeft.
+  t.key(ui::key_tab)
+  t.key(KEY_LEFT)
+  debug_assert(api.selected_index() == 3, "loop wrap prev 0 -> 3, got \{api.selected_index()}")
+  // Wrap forward 3 -> 0 via ArrowRight.
+  t.key(KEY_RIGHT)
+  debug_assert(api.selected_index() == 0, "loop wrap next 3 -> 0, got \{api.selected_index()}")
+  debug_assert(events.length() == 2 && events[0] == 3 && events[1] == 0, "on_select recorded [3, 0]")
+
+  unsub()
+  api.scroll_next()
+  debug_assert(events.length() == 2, "unsubscribed listener not called")
+  shadcn_parts::assert_craft(t, "carousel-loop")
+}
+
+test "carousel_align_and_fractional_basis_snap_counts" {
+  let api_third : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+  let t = mount_carousel(fn(p : view::View) {
+    Carousel(
+      p,
+      opts=carousel_opts(align=.Start),
+      set_api=fn(a) { api_third.v = Some(a) },
+      cls=[tw::w_px(320.0)],
+      children=fn(cv : view::View) {
+        CarouselContent(cv, children=fn(tr : view::View) {
+          for i = 0; i < 5; i = i + 1 {
+            CarouselItem(tr, share=1.0 / 3.0, children=fn(iv : view::View) { make_slide(iv, i + 1) })
+          }
+        })
+        CarouselPrevious(cv)
+        CarouselNext(cv)
+      },
+    )
+  })
+  let api = unwrap_api(api_third)
+  // 5 slides at basis-1/3, align=Start, loop=false -> 3 snaps (slides 0-2, 1-3, 2-4).
+  debug_assert(api.snap_count() == 3, "basis-1/3 5 slides expected 3 snaps, got \{api.snap_count()}")
+  shadcn_parts::assert_craft(t, "carousel-basis-third")
+}
+
+test "carousel_drag_swipe_and_reduced_motion" {
+  let api_ref : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+  let vp_ref : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
+  let t = mount_carousel(reduced_motion=true, fn(p : view::View) {
+    Carousel(
+      p,
+      set_api=fn(a) { api_ref.v = Some(a) },
+      cls=[tw::w_px(300.0)],
+      children=fn(cv : view::View) {
+        let vp = CarouselContent(cv, children=fn(tr : view::View) {
+          for i = 0; i < 3; i = i + 1 {
+            CarouselItem(tr, children=fn(iv : view::View) { make_slide(iv, i + 1) })
+          }
+        })
+        vp_ref.v = Some(vp)
+        CarouselPrevious(cv)
+        CarouselNext(cv)
+      },
+    )
+  })
+  let api = unwrap_api(api_ref)
+  let vp = drawn_of(t, unwrap_view(vp_ref).id())
+  let mid_y = vp.y + vp.h / 2.0
+  // Fast flick left -> velocity projection lands on slide 2.
+  t.drag(vp.x + vp.w - 30.0, mid_y, vp.x + 40.0, mid_y, steps=8)
+  t.frame(ms=16.0)
+  debug_assert(api.selected_index() == 2, "fast flick left projected to slide 2, got \{api.selected_index()}")
+  // Reduced motion: scroll_prev settles in 1 frame with no lag.
+  api.scroll_prev()
+  t.frame(ms=16.0)
+  debug_assert(api.selected_index() == 1, "reduced motion scroll_prev -> 1")
+  // Slow drag right -> snaps back to slide 0.
+  t.drag(vp.x + 40.0, mid_y, vp.x + 220.0, mid_y, steps=40)
+  t.frame(ms=16.0)
+  debug_assert(api.selected_index() == 0, "slow drag right snapped back to 0, got \{api.selected_index()}")
+  shadcn_parts::assert_craft(t, "carousel-drag-reduced")
+}
+
+test "carousel_dynamic_slides_in_show_keep_tree_order" {
+  let show_mid = signals::signal(true)
+  let api_ref : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+  let t = mount_carousel(fn(p : view::View) {
+    Carousel(
+      p,
+      set_api=fn(a) { api_ref.v = Some(a) },
+      cls=[tw::w_px(300.0)],
+      children=fn(cv : view::View) {
+        CarouselContent(cv, children=fn(tr : view::View) {
+          CarouselItem(tr, children=fn(iv : view::View) { make_slide(iv, 1) })
+          ui::Show(tr, when=fn() { show_mid.get() }, children=fn(sv : view::View) {
+            CarouselItem(sv, children=fn(iv : view::View) { make_slide(iv, 2) })
+          })
+          CarouselItem(tr, children=fn(iv : view::View) { make_slide(iv, 3) })
+        })
+        CarouselPrevious(cv)
+        CarouselNext(cv)
+      },
+    )
+  })
+  let api = unwrap_api(api_ref)
+  debug_assert(api.snap_count() == 3, "3 slides initially")
+  show_mid.set(false)
+  t.frame(ms=16.0)
+  debug_assert(api.snap_count() == 2, "2 slides when middle hidden, got \{api.snap_count()}")
+  show_mid.set(true)
+  t.frame(ms=16.0)
+  debug_assert(api.snap_count() == 3, "3 slides restored when middle shown, got \{api.snap_count()}")
+  shadcn_parts::assert_craft(t, "carousel-show-hide")
+}
+
+test "carousel_start_index_align_modes_and_rounded_buttons" {
+  let api_ref : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+  let slide2_ref : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
+  let car_ref : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
+  let t = mount_carousel(fn(p : view::View) {
+    let c = Carousel(
+      p,
+      opts=carousel_opts(align=.Center, start_index=2),
+      set_api=fn(a) { api_ref.v = Some(a) },
+      cls=[tw::w_px(320.0)],
+      children=fn(cv : view::View) {
+        CarouselContent(cv, children=fn(tr : view::View) {
+          for i = 0; i < 5; i = i + 1 {
+            let item = CarouselItem(tr, share=0.5, children=fn(iv : view::View) { make_slide(iv, i + 1) })
+            if i == 2 {
+              slide2_ref.v = Some(item)
+            }
+          }
+        })
+        CarouselPrevious(cv)
+        CarouselNext(cv)
+      },
+    )
+    car_ref.v = Some(c)
+  })
+  let api = unwrap_api(api_ref)
+  debug_assert(api.selected_index() == 2, "start_index=2 expected 2, got \{api.selected_index()}")
+  // With align=.Center and share=0.5, slide 2 should be horizontally centered inside the carousel viewport.
+  let car = drawn_of(t, unwrap_view(car_ref).id())
+  let s2 = drawn_of(t, unwrap_view(slide2_ref).id())
+  let car_mid = car.x + car.w / 2.0
+  let s2_mid = s2.x + s2.w / 2.0
+  debug_assert((car_mid - s2_mid).abs() < 1.0, "align=Center centers slide 2: \{s2_mid} vs \{car_mid}")
+  // Nova style: CarouselPrevious / CarouselNext are rounded-full (radius >= 14 on 28x28).
+  let prev = shadcn_parts::need(t, "Previous slide")
+  let next = shadcn_parts::need(t, "Next slide")
+  debug_assert(prev.radius >= 14.0 && next.radius >= 14.0, "nav buttons rounded-full: \{prev.radius}, \{next.radius}")
+  shadcn_parts::assert_craft(t, "carousel-start-center")
+}
+
+test "carousel_parts_outside_root_report_fault" {
+  let t = mount_carousel(fn(p : view::View) {
+    CarouselPrevious(p)
+  })
+  let faults = shadcn_parts::take_trigger_faults()
+  let mut found = false
+  for f in faults {
+    if f.contains("[CAROUSEL]") {
+      found = true
+    }
+  }
+  debug_assert(found, "CarouselPrevious outside Carousel must report [CAROUSEL] fault")
+}
+
+test "carousel_loop_drag_wraps_from_last_to_first_and_first_to_last" {
+  for reduced in [false, true] {
+    let api_ref : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+    let t = mount_carousel(reduced_motion=reduced, fn(p : view::View) {
+      Carousel(
+        p,
+        cls=[tw::w_px(300.0)],
+        opts=carousel_opts(align=.Start, loop=true),
+        set_api=fn(a) { api_ref.v = Some(a) },
+        children=fn(cv : view::View) {
+          CarouselContent(cv, children=fn(tr : view::View) {
+            for i = 0; i < 4; i = i + 1 {
+              CarouselItem(tr, children=fn(iv : view::View) { make_slide(iv, i + 1) })
+            }
+          })
+          CarouselPrevious(cv)
+          CarouselNext(cv)
+        },
+      )
+    })
+    let api = unwrap_api(api_ref)
+    // From last slide (3), drag left 235 pt -> wraps around to 0.
+    api.scroll_to(3, jump=true)
+    t.frame(ms=16.0)
+    t.drag(350.0, 145.0, 115.0, 145.0, steps=32)
+    for _i = 0; _i < 50; _i = _i + 1 {
+      t.frame(ms=16.0)
+    }
+    debug_assert(
+      api.selected_index() == 0,
+      "loop drag left from last should wrap to 0, got \{api.selected_index()} (reduced=\{reduced})",
+    )
+    // From first slide (0), drag right 235 pt -> wraps around to 3.
+    t.drag(115.0, 145.0, 350.0, 145.0, steps=32)
+    for _i = 0; _i < 50; _i = _i + 1 {
+      t.frame(ms=16.0)
+    }
+    debug_assert(
+      api.selected_index() == 3,
+      "loop drag right from first should wrap to 3, got \{api.selected_index()} (reduced=\{reduced})",
+    )
+    shadcn_parts::assert_craft(t, "carousel-loop-drag-\{reduced}")
+  }
+}
+
+test "carousel_tab_focus_into_slide_scrolls_snap_into_view" {
+  let api_ref : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+  let t = mount_carousel(reduced_motion=true, fn(p : view::View) {
+    Carousel(
+      p,
+      cls=[tw::w_px(300.0)],
+      opts=carousel_opts(align=.Start, loop=false),
+      set_api=fn(a) { api_ref.v = Some(a) },
+      children=fn(cv : view::View) {
+        CarouselContent(cv, children=fn(tr : view::View) {
+          for i = 0; i < 3; i = i + 1 {
+            CarouselItem(tr, children=fn(iv : view::View) {
+              iv.padding((8.0, 8.0, 8.0, 8.0))
+              shadcn_actions::Button(iv, label="Action \{i}")
+            })
+          }
+        })
+        CarouselPrevious(cv)
+        CarouselNext(cv)
+      },
+    )
+  })
+  t.key(ui::key_tab)
+  t.key(ui::key_tab)
+  t.frame(ms=16.0)
+  let api = unwrap_api(api_ref)
+  let focused = match t.focused() {
+    Some(s) => s.label
+    None => "<none>"
+  }
+  debug_assert(
+    api.selected_index() == 1 && focused == "Action 1",
+    "Tab into slide 1 should scroll carousel to 1: focused=\{focused}, index=\{api.selected_index()}",
+  )
+  shadcn_parts::assert_craft(t, "carousel-tab-focus")
+}
+
+test "carousel_loop_disables_when_all_slides_fit_in_viewport" {
+  let api_ref : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+  let t = mount_carousel(reduced_motion=true, fn(p : view::View) {
+    Carousel(
+      p,
+      cls=[tw::w_px(300.0)],
+      opts=carousel_opts(align=.Start, loop=true),
+      set_api=fn(a) { api_ref.v = Some(a) },
+      children=fn(cv : view::View) {
+        CarouselContent(cv, children=fn(tr : view::View) {
+          CarouselItem(tr, share=0.5, children=fn(iv : view::View) { make_slide(iv, 1) })
+          CarouselItem(tr, share=0.5, children=fn(iv : view::View) { make_slide(iv, 2) })
+        })
+        CarouselPrevious(cv)
+        CarouselNext(cv)
+      },
+    )
+  })
+  let api = unwrap_api(api_ref)
+  debug_assert(
+    api.snap_count() == 1 && !api.can_scroll_prev() && !api.can_scroll_next(),
+    "all-fit loop carousel must collapse to 1 snap with prev/next disabled: count=\{api.snap_count()} prev=\{api.can_scroll_prev()} next=\{api.can_scroll_next()}",
+  )
+  shadcn_parts::assert_craft(t, "carousel-all-fit")
+}
+
+test "carousel_set_api_scroll_to_preserved_across_initial_layout" {
+  let api_ref : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+  let t = mount_carousel(reduced_motion=true, fn(p : view::View) {
+    Carousel(
+      p,
+      cls=[tw::w_px(300.0)],
+      opts=carousel_opts(align=.Start, loop=false),
+      set_api=fn(a) {
+        api_ref.v = Some(a)
+        a.scroll_to(2, jump=true)
+      },
+      children=fn(cv : view::View) {
+        CarouselContent(cv, children=fn(tr : view::View) {
+          for i = 0; i < 4; i = i + 1 {
+            CarouselItem(tr, children=fn(iv : view::View) { make_slide(iv, i + 1) })
+          }
+        })
+        CarouselPrevious(cv)
+        CarouselNext(cv)
+      },
+    )
+  })
+  let api = unwrap_api(api_ref)
+  debug_assert(
+    api.selected_index() == 2,
+    "set_api scroll_to(2) must survive first layout, got \{api.selected_index()}",
+  )
+  shadcn_parts::assert_craft(t, "carousel-set-api-scroll-to")
+}
+
+test "carousel_item_cls_basis_drives_drawn_width_and_snap_geometry" {
+  let first : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
+  let api_ref : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+  let t = mount_carousel(reduced_motion=true, fn(p : view::View) {
+    Carousel(
+      p,
+      cls=[tw::w_px(300.0)],
+      opts=carousel_opts(align=.Start, loop=false),
+      set_api=fn(a) { api_ref.v = Some(a) },
+      children=fn(cv : view::View) {
+        CarouselContent(cv, children=fn(tr : view::View) {
+          let basis100 : tw::Style = { ..tw::none, basis: Some(100.0) }
+          first.v = Some(CarouselItem(tr, cls=[basis100], children=fn(v : view::View) { make_slide(v, 1) }))
+          CarouselItem(tr, cls=[basis100], children=fn(v : view::View) { make_slide(v, 2) })
+          CarouselItem(tr, cls=[basis100], children=fn(v : view::View) { make_slide(v, 3) })
+          CarouselItem(tr, cls=[basis100], children=fn(v : view::View) { make_slide(v, 4) })
+        })
+      },
+    )
+  })
+  let w = drawn_of(t, unwrap_view(first).id()).w
+  let api = unwrap_api(api_ref)
+  debug_assert((w - 100.0).abs() < 0.5, "cls.basis=100 must draw 100 pt, got \{w}")
+  // 4 slides * 100 + 3 * 16 = 448 > 300 -> max_scroll = 148 -> detents [0, 116, 148] (3 snaps).
+  debug_assert(api.snap_count() == 3, "cls.basis=100 snap geometry expected 3 snaps, got \{api.snap_count()}")
+  shadcn_parts::assert_craft(t, "carousel-item-basis")
+}
+
+test "carousel_content_remount_without_gap_resets_to_default" {
+  let small = signals::signal(true)
+  let first : signals::Ref[Option[view::View]] = signals::ref_new(Option::None)
+  let draw = fn(track : view::View) -> Unit {
+    first.v = Some(CarouselItem(track, share=0.5, children=fn(v : view::View) { make_slide(v, 1) }))
+    CarouselItem(track, share=0.5, children=fn(v : view::View) { make_slide(v, 2) })
+  }
+  let t = mount_carousel(fn(p : view::View) {
+    Carousel(
+      p,
+      cls=[tw::w_px(300.0)],
+      children=fn(cv : view::View) {
+        ui::Show(cv, when=fn() { small.get() }, children=fn(v : view::View) { CarouselContent(v, gap=4.0, children=draw) })
+        ui::Show(cv, when=fn() { !small.get() }, children=fn(v : view::View) { CarouselContent(v, children=draw) })
+      },
+    )
+  })
+  let w0 = drawn_of(t, unwrap_view(first).id()).w
+  small.set(false)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  let w1 = drawn_of(t, unwrap_view(first).id()).w
+  debug_assert(
+    (w0 - 148.0).abs() < 0.5 && (w1 - 142.0).abs() < 0.5,
+    "remount without gap must reset to 16 pt: before \{w0} (expect 148), after \{w1} (expect 142)",
+  )
+  shadcn_parts::assert_craft(t, "carousel-content-gap-reset")
+}
+
+test "carousel_partial_overflow_equal_slides_falls_back_from_loop" {
+  let api_ref : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+  let slides : Array[view::View] = []
+  let t = mount_carousel(fn(p : view::View) {
+    Carousel(
+      p,
+      cls=[tw::w_px(300.0)],
+      opts=carousel_opts(align=.Start, loop=true),
+      set_api=fn(a) { api_ref.v = Some(a) },
+      children=fn(cv : view::View) {
+        CarouselContent(cv, children=fn(tr : view::View) {
+          for i = 0; i < 2; i = i + 1 {
+            slides.push(CarouselItem(tr, share=0.6, children=fn(v : view::View) { make_slide(v, i + 1) }))
+          }
+        })
+        CarouselPrevious(cv)
+        CarouselNext(cv)
+      },
+    )
+  })
+  let api = unwrap_api(api_ref)
+  // 2 * 60% overflows 300 pt (total 363.2), but removing one slide leaves 189.6 < 300 -> non-looping.
+  debug_assert(!api.can_scroll_prev(), "2x60% loop must fall back to non-looping: can_scroll_prev should be false")
+  debug_assert(api.can_scroll_next(), "2x60% still overflows viewport so can_scroll_next should be true")
+  api.scroll_next()
+  let mut worst = 0.0
+  for _i = 0; _i < 40; _i = _i + 1 {
+    t.frame(ms=16.0)
+    let one = drawn_of(t, slides[0].id())
+    let two = drawn_of(t, slides[1].id())
+    let left = if one.x < two.x { one.x } else { two.x }
+    let right = if one.x > two.x { one.x + one.w } else { two.x + two.w }
+    if left - 80.0 > worst { worst = left - 80.0 }
+    if 380.0 - right > worst { worst = 380.0 - right }
+  }
+  debug_assert(worst <= 16.5, "2x60% fallback must not uncover viewport edges: worst=\{worst}")
+  shadcn_parts::assert_craft(t, "carousel-partial-loop-equal")
+}
+
+test "carousel_partial_overflow_unequal_slides_falls_back_from_loop" {
+  // 250 + 16 + 100 + 16 + 100 = 482 > 300, but removing the widest slide (250) leaves 232 < 300 -> no loop.
+  let api_no_loop : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+  let t1 = mount_carousel(reduced_motion=true, fn(p : view::View) {
+    Carousel(
+      p,
+      cls=[tw::w_px(300.0)],
+      opts=carousel_opts(align=.Start, loop=true),
+      set_api=fn(a) { api_no_loop.v = Some(a) },
+      children=fn(cv : view::View) {
+        CarouselContent(cv, children=fn(tr : view::View) {
+          let b250 : tw::Style = { ..tw::none, basis: Some(250.0) }
+          let b100 : tw::Style = { ..tw::none, basis: Some(100.0) }
+          CarouselItem(tr, cls=[b250], children=fn(v : view::View) { make_slide(v, 1) })
+          CarouselItem(tr, cls=[b100], children=fn(v : view::View) { make_slide(v, 2) })
+          CarouselItem(tr, cls=[b100], children=fn(v : view::View) { make_slide(v, 3) })
+        })
+      },
+    )
+  })
+  let a1 = unwrap_api(api_no_loop)
+  debug_assert(
+    !a1.can_scroll_prev() && a1.can_scroll_next(),
+    "unequal [250,100,100] must disable loop: prev=\{a1.can_scroll_prev()} next=\{a1.can_scroll_next()}",
+  )
+  shadcn_parts::assert_craft(t1, "carousel-unequal-no-loop")
+  // 250 + 16 + 160 + 16 + 160 = 602, removing widest (250) leaves 352 >= 300 -> can loop.
+  let api_loop : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+  let t2 = mount_carousel(reduced_motion=true, fn(p : view::View) {
+    Carousel(
+      p,
+      cls=[tw::w_px(300.0)],
+      opts=carousel_opts(align=.Start, loop=true),
+      set_api=fn(a) { api_loop.v = Some(a) },
+      children=fn(cv : view::View) {
+        CarouselContent(cv, children=fn(tr : view::View) {
+          let b250 : tw::Style = { ..tw::none, basis: Some(250.0) }
+          let b160 : tw::Style = { ..tw::none, basis: Some(160.0) }
+          CarouselItem(tr, cls=[b250], children=fn(v : view::View) { make_slide(v, 1) })
+          CarouselItem(tr, cls=[b160], children=fn(v : view::View) { make_slide(v, 2) })
+          CarouselItem(tr, cls=[b160], children=fn(v : view::View) { make_slide(v, 3) })
+        })
+      },
+    )
+  })
+  let a2 = unwrap_api(api_loop)
+  debug_assert(
+    a2.can_scroll_prev() && a2.can_scroll_next(),
+    "unequal [250,160,160] covers viewport without widest slide so loop must stay enabled",
+  )
+  shadcn_parts::assert_craft(t2, "carousel-unequal-loop")
+}
+
+test "carousel_tab_focus_jumps_into_view_on_first_frame_under_normal_motion" {
+  let api_ref : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+  let t = mount_carousel(reduced_motion=false, fn(p : view::View) {
+    Carousel(
+      p,
+      cls=[tw::w_px(300.0)],
+      opts=carousel_opts(align=.Start, loop=false),
+      set_api=fn(a) { api_ref.v = Some(a) },
+      children=fn(cv : view::View) {
+        CarouselContent(cv, children=fn(tr : view::View) {
+          for i = 0; i < 3; i = i + 1 {
+            CarouselItem(tr, children=fn(iv : view::View) {
+              iv.padding((8.0, 8.0, 8.0, 8.0))
+              shadcn_actions::Button(iv, label="Action \{i}")
+            })
+          }
+        })
+        CarouselPrevious(cv)
+        CarouselNext(cv)
+      },
+    )
+  })
+  t.key(ui::key_tab)
+  t.key(ui::key_tab)
+  t.frame(ms=16.0)
+  let api = unwrap_api(api_ref)
+  let b = shadcn_parts::need(t, "Action 1")
+  debug_assert(
+    api.selected_index() == 1 && b.x >= 80.0 && b.x + b.w <= 380.5,
+    "Tab focus under normal motion must jump into viewport on first 16ms frame: idx=\{api.selected_index()} x=\{b.x} w=\{b.w}",
+  )
+  shadcn_parts::assert_craft(t, "carousel-tab-focus-immediate")
+}
+
+test "carousel_empty_scroll_to_defers_until_snaps_exist_without_invalid_select" {
+  let show_slides = signals::signal(false)
+  let api_ref : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+  let t = mount_carousel(reduced_motion=true, fn(p : view::View) {
+    Carousel(
+      p,
+      cls=[tw::w_px(300.0)],
+      opts=carousel_opts(align=.Start, loop=false),
+      set_api=fn(a) { api_ref.v = Some(a) },
+      children=fn(cv : view::View) {
+        CarouselContent(cv, children=fn(tr : view::View) {
+          ui::Show(tr, when=fn() { show_slides.get() }, children=fn(v : view::View) {
+            for i = 0; i < 3; i = i + 1 {
+              CarouselItem(v, children=fn(iv : view::View) { make_slide(iv, i + 1) })
+            }
+          })
+        })
+      },
+    )
+  })
+  let api = unwrap_api(api_ref)
+  let events : Array[Int] = []
+  let off = api.on_select(fn(i) { events.push(i) })
+  api.scroll_to(9)
+  debug_assert(
+    api.snap_count() == 0 && api.selected_index() == 0 && events.length() == 0,
+    "empty scroll_to must not emit on_select or set out-of-range index: idx=\{api.selected_index()} events=\{events.length()}",
+  )
+  // Once real slides appear, deferred target resolves to clamped last snap (2) and notifies once.
+  show_slides.set(true)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  debug_assert(
+    api.snap_count() == 3 && api.selected_index() == 2 && events.length() == 1 && events[0] == 2,
+    "deferred scroll_to should settle to clamped 2 and notify once: count=\{api.snap_count()} idx=\{api.selected_index()} events=\{events.length()}",
+  )
+  off()
+  shadcn_parts::assert_craft(t, "carousel-empty-scroll-to")
+}
+
+test "carousel_pre_layout_scroll_to_half_width_emits_only_settled_index" {
+  let events : Array[Int] = []
+  let api_ref : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+  let off_ref : signals::Ref[Option[() -> Unit]] = signals::ref_new(Option::None)
+  let t = mount_carousel(reduced_motion=true, fn(p : view::View) {
+    Carousel(
+      p,
+      cls=[tw::w_px(300.0)],
+      opts=carousel_opts(align=.Start, loop=false),
+      set_api=fn(a) {
+        api_ref.v = Some(a)
+        off_ref.v = Some(a.on_select(fn(i) { events.push(i) }))
+        a.scroll_to(9, jump=true)
+      },
+      children=fn(cv : view::View) {
+        CarouselContent(cv, children=fn(tr : view::View) {
+          for i = 0; i < 4; i = i + 1 {
+            CarouselItem(tr, share=0.5, children=fn(iv : view::View) { make_slide(iv, i + 1) })
+          }
+        })
+        CarouselPrevious(cv)
+        CarouselNext(cv)
+      },
+    )
+  })
+  let api = unwrap_api(api_ref)
+  debug_assert(
+    api.snap_count() == 3 && api.selected_index() == 2 && events == [2],
+    "4 half-width pre-layout scroll_to(9) must emit only [2]: snaps=\{api.snap_count()} idx=\{api.selected_index()} events=\{events.length()}",
+  )
+  if off_ref.v is Some(off) { off() }
+  shadcn_parts::assert_craft(t, "carousel-pre-layout-half-width")
+}
+
+test "carousel_pre_layout_scroll_to_all_fit_emits_no_select" {
+  let events : Array[Int] = []
+  let api_ref : signals::Ref[Option[CarouselApi]] = signals::ref_new(Option::None)
+  let off_ref : signals::Ref[Option[() -> Unit]] = signals::ref_new(Option::None)
+  let t = mount_carousel(reduced_motion=true, fn(p : view::View) {
+    Carousel(
+      p,
+      cls=[tw::w_px(300.0)],
+      opts=carousel_opts(align=.Start, loop=true),
+      set_api=fn(a) {
+        api_ref.v = Some(a)
+        off_ref.v = Some(a.on_select(fn(i) { events.push(i) }))
+        a.scroll_to(1, jump=true)
+      },
+      children=fn(cv : view::View) {
+        CarouselContent(cv, children=fn(tr : view::View) {
+          for i = 0; i < 2; i = i + 1 {
+            CarouselItem(tr, share=0.5, children=fn(iv : view::View) { make_slide(iv, i + 1) })
+          }
+        })
+        CarouselPrevious(cv)
+        CarouselNext(cv)
+      },
+    )
+  })
+  let api = unwrap_api(api_ref)
+  debug_assert(
+    api.snap_count() == 1 && api.selected_index() == 0 && events.length() == 0,
+    "2 half-width all-fit pre-layout scroll_to(1) must emit no event: snaps=\{api.snap_count()} idx=\{api.selected_index()} events=\{events.length()}",
+  )
+  if off_ref.v is Some(off) { off() }
+  shadcn_parts::assert_craft(t, "carousel-pre-layout-all-fit")
+}
