@@ -193,12 +193,13 @@ pub fn tooltip_node(
 /// What shows the nearest tooltip (`<TooltipTrigger asChild>…</TooltipTrigger>`): a trigger holding what `content`
 /// makes, which shows the tip as the mouse rests on it or the keyboard's focus comes to it. `wraps`: the box round `content` is the trigger, whatever it holds (shadcn's `<span>`
 /// round a disabled control, which takes no pointer itself).
-pub fn tooltip_trigger_node(parent : view::View, content : (view::View) -> Unit, wraps~ : Bool = false, as_child~ : Bool = false, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+pub fn tooltip_trigger_node(parent : view::View, content : (view::View) -> Unit, wraps~ : Bool = false, as_child~ : Bool = false, label~ : () -> String = fn() -> String { "" }, allow_repeat~ : Bool = false, loc~ : String = "") -> view::View {
   let info = tip_ctx.untracked(parent)
+  let repeat_says = fn() -> String { if allow_repeat { "" } else { info.says.get() } }
   // (`within`: the pointer anywhere over what the box holds, the box itself taking no press; a trigger is the control
   // that takes the presses over all it holds)
   let watch = fn(v : view::View, within : Bool) -> Unit {
-    info.tips.group.trigger(v, info.key, disabled=info.disabled, within=within, says=fn() -> String { info.says.get() })
+    info.tips.group.trigger(v, info.key, disabled=info.disabled, within=within, says=repeat_says)
   }
   if wraps {
     parent.box(loc=loc, fn(b : view::View) -> Unit {
@@ -211,7 +212,7 @@ pub fn tooltip_trigger_node(parent : view::View, content : (view::View) -> Unit,
     // (the group watches the leaf as it is made: its pointer, its press, its focus; the tip goes beside it)
     // (`held`: the slots hold the leaf now; while they do not, as two leaves leave the chain unclear, it shows nothing)
     let slot = shadcn_parts::TriggerSlot::new(attach=fn(v : view::View, held : () -> Bool) -> Unit {
-      info.tips.group.trigger(v, info.key, disabled=fn() -> Bool { (info.disabled)() || !held() }, within=false, says=fn() -> String { info.says.get() })
+      info.tips.group.trigger(v, info.key, disabled=fn() -> Bool { (info.disabled)() || !held() }, within=false, says=repeat_says)
     })
     info.slot.v = Some(slot)
     shadcn_parts::trigger_node(parent, slot, content, as_child~, label~, loc~)

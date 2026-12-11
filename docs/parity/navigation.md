@@ -1,4 +1,4 @@
-# Navigation parity: Tabs, Accordion, Collapsible, Breadcrumb, Pagination, ScrollArea, Resizable, Table, NavigationMenu
+# Navigation parity: Tabs, Accordion, Collapsible, Breadcrumb, Pagination, ScrollArea, Resizable, Table, NavigationMenu, Sidebar
 
 Every case below is the same control in the same state drawn twice: by ui.shadcn.com in Chrome and by Invar's native
 renderer, both at 3x, both set in Geist, compared pixel for pixel. Every difference left is listed with its measured
@@ -20,7 +20,7 @@ round Tabs' contents) is the page's, not the components': the twins restate it w
 example's e-mail addresses are at a real company's domain, which this repository's sources keep out
 (`scripts/check_hygiene.py`); the twin reads those words from the reference's `metrics.json` (`ref_words`).
 
-98 cells: Tabs 28, Accordion 12, Collapsible 4, Breadcrumb 6, Pagination 8, ScrollArea 6, Resizable 8, Table 8, NavigationMenu 18, each
+106 cells: Tabs 28, Accordion 12, Collapsible 4, Breadcrumb 6, Pagination 8, ScrollArea 6, Resizable 8, Table 8, NavigationMenu 18, Sidebar 8, each
 light and dark. States the page reaches by itself (hover, keyboard focus after a Tab, a click) are reached so; two are
 set by script and marked `forced` in `scripts/cases/navigation.mjs`: `accordion/disabled` (the `disabled` attribute on
 the second header: the example has no disabled item) and `scroll-area/vertical-scrolled` (scrolled 200 points).
@@ -38,6 +38,7 @@ the second header: the example has no disabled item) and `scroll-area/vertical-s
 | Resizable | 8 | 3.4 | 8 | `focus` dark  2 634 px | 1.00 |
 | Table | 8 | 6.3 | 0 | none | 0.98 |
 | NavigationMenu | 18 | 7.6 | 10 | `open-icon` light  1 337 px | 0.97 |
+| Sidebar | 8 | 8.0 | 6 | `basic`/`hover`/`focus` dark  792 px | 0.95 |
 
 No word or icon box is called out (`INK`, `INK COLOUR`): every one holds at least 0.80 of the reference's ink.
 The drawn extent of every cell (the box round everything that is not the ground) is within one device pixel of the
@@ -77,6 +78,7 @@ Parts measured on their own (device pixels, 3x; `x, y, w, h` of the part's own p
   (`flex items-center justify-center`), spilling past the hairline's point. The focus ring (a `box-shadow`) is drawn
   under the grip, not over it (`resizable_handle_drags_and_steps_panels_light_and_dark` pins the centring; the order
   of ring and grip is read in the `focus` cells: the grip's pixels are the border colour in both).
+- **Sidebar.** The focus ring was drawn as a child overlay box, which was clipped by `SidebarMenuButton`'s `.clips(true)`; it now uses `View::ring`. `SidebarInput` overwrote dark-mode `dark:bg-input/30` with `background`; it now preserves the input dark ground while clearing the shadow and setting height to 32 pt (`sidebar_focus_ring_and_input_dark_ground` pins both).
 - **Twins.** The Resizable example's panel words (`flex h-full items-center justify-center p-6`) sat at the top of a
   panel smaller than its padding: the twin's box now fills the panel without a content floor and centres them, as CSS
   does. The Table and Resizable examples' sizes were matched to the page's (rows, wrapping).
@@ -108,6 +110,7 @@ Parts measured on their own (device pixels, 3x; `x, y, w, h` of the part's own p
 | ScrollArea's thumb | 8 pt lower and 3.7 pt shorter than Chrome's (`Measured` above; 795 changed pixels in `vertical-hover` light) | Invar keeps a scroll bar clear of the round corners of what clips it (`View::corner_clear`, `view/src/scroll_bar.pion`), the example's `rounded-md` here; Chrome runs it from a point under the top. No way to turn that off: listed in `docs/invar-gaps.md`. |
 | Resizable keys | a drag moves the handle freely; the arrow keys step a twentieth of the group | `headless::split` steps its keys by its `step` and snaps a drag to it too: listed in `docs/invar-gaps.md`. |
 | NavigationMenu motion and panels | viewport zoom uses a critically damped spring (`duration=100ms, bounce=0.0`) instead of CSS `ease` so rapid reopen mid-close is C1 velocity-preserving; viewport resizes over 300 ms when switching triggers (Radix jumps in one frame); a leaving content is laid nowhere when another opens (Radix overlaps both); the indicator cross-fades between triggers (Radix jumps); open panels show 36–110 px at their smooth corners (`open-start`, `open-components`) and 44–1 337 px at fractional device-pixel edges (`open-list`, `open-simple`, `open-icon`) | Kept on purpose: Invar's frame-to-frame motion and overlap craft gates refuse single-frame size jumps and overlapping words; corners use Invar's smooth curve (decided repository-wide); fractional panel edges follow `beside` layout. The viewport lives inside the menu node for focus-containment, so later siblings can paint over it (sibling stacking gap in `docs/invar-gaps.md`). |
+| Sidebar's Search input corners | 745 px light / 792 px dark > 16 around the `rounded-lg` input (`[54, 198, 657, 84]`, 0.036 %–0.038 % of the cell) | Invar's smooth corners vs CSS circular arc and sub-pixel edge anti-aliasing around the input box. |
 
 ## Placed by hand
 
@@ -230,3 +233,11 @@ Chrome's source. Placed so, the rules and every row's words are where the refere
 | `navigation-menu/open-start` | light | 7.5 | 1.23 % | 110 | 0.98 | 1111x108 → 1182x642 |
 | `navigation-menu/viewport` | dark | 9.0 | 1.23 % | 0 | 0.99 | 1111x108 → 1054x38 |
 | `navigation-menu/viewport` | light | 9.1 | 1.23 % | 0 | 0.99 | 1111x108 → 1054x38 |
+| `sidebar/basic` | dark | 8.0 | 0.98 % | 792 | 0.95 | 768x2700 → 768x2700 |
+| `sidebar/basic` | light | 8.3 | 0.99 % | 745 | 0.95 | 768x2700 → 768x2700 |
+| `sidebar/focus` | dark | 8.0 | 1.00 % | 792 | 0.95 | 768x2700 → 768x2700 |
+| `sidebar/focus` | light | 8.3 | 1.01 % | 745 | 0.95 | 768x2700 → 768x2700 |
+| `sidebar/hover` | dark | 8.0 | 0.98 % | 792 | 0.95 | 768x2700 → 768x2700 |
+| `sidebar/hover` | light | 8.3 | 0.99 % | 745 | 0.95 | 768x2700 → 768x2700 |
+| `sidebar/trigger` | dark | 0.8 | 0.02 % | 0 | 1.00 | 84x84 → 84x84 |
+| `sidebar/trigger` | light | 1.4 | 0.02 % | 0 | 1.00 | 84x84 → 84x84 |

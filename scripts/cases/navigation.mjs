@@ -123,6 +123,14 @@ const navigationMenuCases = [
   nmOpen('open-icon', [520, 200], 'Without Viewport', 'With Icon', NC),
 ];
 
+const SB = '[data-slot=sidebar-container]';
+const sidebarCases = [
+  { id: 'basic', cell: [256, 900], find: { sel: SB }, inViewport: true },
+  { id: 'hover', cell: [256, 900], find: { sel: SB }, inViewport: true, steps: [{ hover: { sel: '[data-slot=sidebar-menu-button]', text: 'Routing' } }, { wait: 300 }] },
+  { id: 'focus', cell: [256, 900], find: { sel: SB }, inViewport: true, steps: [{ focus: { sel: '[data-slot=sidebar-menu-button]', text: 'Installation' } }, { wait: 300 }] },
+  { id: 'trigger', cell: [64, 64], find: { sel: '[data-slot=sidebar-trigger]' } },
+];
+
 export const CASES = {
   tabs: { example: 'tabs-example', cases: tabsCases },
   accordion: { example: 'accordion-example', cases: accordionCases },
@@ -133,8 +141,9 @@ export const CASES = {
   resizable: { example: 'resizable-example', cases: resizableCases },
   table: { example: 'table-example', cases: tableCases },
   'navigation-menu': { example: 'navigation-menu-example', cases: navigationMenuCases },
+  sidebar: { example: 'sidebar-example', cases: sidebarCases },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its
 // docs/parity/<wave>.md take them in.
-export const WAVES = {"navigation": ["tabs", "accordion", "collapsible", "breadcrumb", "pagination", "scroll-area", "resizable", "table", "navigation-menu"]};
+export const WAVES = {"navigation": ["tabs", "accordion", "collapsible", "breadcrumb", "pagination", "scroll-area", "resizable", "table", "navigation-menu", "sidebar"]};
