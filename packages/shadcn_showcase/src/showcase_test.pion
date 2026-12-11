@@ -26,13 +26,35 @@ fn sc_focused(t : ui::Tester) -> String {
   }
 }
 
+/// Whether `s` is drawn on the page now, as one run of words; the runs that say " built", for a failing check.
+fn sc_words(t : ui::Tester, s : String) -> (Bool, String) {
+  let seen : Array[String] = []
+  let mut found = false
+  for w in t.words() {
+    if w.0 == s {
+      found = true
+    }
+    if w.0.contains(" built") || w.0.contains("in the library") {
+      seen.push(w.0)
+    }
+  }
+  (found, seen.join(" | "))
+}
+
 test "showcase: the overview lists every component; each opens its page, a planned one a page saying so" {
   let state = ShowcaseState::new()
   let t = sc_tree(state)
   sc_assert(t.query(view::Role::Heading, label="Components") is Some(_), "the overview's title")
   t.click(view::Role::Button, label="Accordion", within=t.get(view::Role::Region, label="All Components"))
   t.draw()
-  sc_assert(state.route.get() == "accordion" && t.query(view::Role::Button, label="Open Accordion on ui.shadcn.com") is Some(_), "the planned page")
+  sc_assert(state.route.get() == "accordion" && t.query(view::Role::Button, label="Open Accordion on ui.shadcn.com") is Some(_), "a page still to come")
+  // built, its page still to come: said to be in the library, never "not built"
+  let built = sc_words(t, "Accordion is in the library: <shadcn::Accordion>, in the shadcn_navigation package (an app imports \"shadcn\" alone). Its page here is still being written; until it is, its documentation is the original's.")
+  sc_assert(built.0, "a built component's page says it is built: " + built.1)
+  state.route.set("calendar")
+  t.draw()
+  let planned = sc_words(t, "Calendar is not built in Invar shadcn yet. Until it is, its documentation is the original's.")
+  sc_assert(planned.0, "a planned component's page says it is not built: " + planned.1)
   state.route.set("")
   t.draw()
   shadcn_parts::assert_craft(t, "overview light")
