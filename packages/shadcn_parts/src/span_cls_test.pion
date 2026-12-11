@@ -1,0 +1,113 @@
+// A Span's `cls`: what an example's words say of themselves (separator-demo's `leading-none font-medium`,
+// `text-muted-foreground`), over what they take from where they are.
+
+import "shadcn_tokens"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+fn words_of(t : ui::Tester, w : String) -> view::Drawn {
+  match words_node(t, w) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no words \{w}\n\{dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+/// separator-demo, as an example writes it: `<div className="flex max-w-sm flex-col gap-4 text-sm">`.
+fn separator_demo(root : view::View, mode : () -> shadcn_tokens::ShadcnMode, width : Double) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode_by=>{ mode() } ground>
+    <ui::Col pad={24.0} gap={16.0} max_width={384.0} width={width}>
+      <ui::Col gap={6.0}>
+        <Span cls={[tw::leading_none, tw::font_medium]} text="shadcn/ui" />
+        <Span cls={[tw::text_muted_foreground]} text="The Foundation for your Design System" />
+      </ui::Col>
+      <Span text="A set of beautifully designed components that you can customize, extend, and build on." />
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+test "a_spans_cls_sets_its_words_line_weight_and_colour" {
+  let mode = signals::signal(shadcn_tokens::ShadcnMode::Light)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { separator_demo(root, fn() { mode.get() }, 432.0) }, w=600.0)
+  t.frame()
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let title = words_of(t, "shadcn/ui")
+  // `leading-none font-medium` on `text-sm`: a 14-point line at 500.
+  debug_assert(title.words_look.size == 14.0 && title.words_look.line == 14.0, "leading-none: \{title.words_look.line}")
+  debug_assert(title.words_look.weight == tk.scale.weight_medium, "font-medium: \{title.words_look.weight}")
+  debug_assert((title.h - 14.0).abs() < 0.01, "the line's height: \{title.h}")
+  debug_assert(title.ink == tk.palette.foreground, "its colour the page's")
+  // `text-muted-foreground`: the theme's, its size and line the page's (`text-sm`, 20).
+  let sub = words_of(t, "The Foundation for your Design System")
+  debug_assert(sub.ink == tk.palette.muted_foreground && sub.words_look.line == 20.0, "muted, text-sm")
+  // The words said nothing keep the page's.
+  let body = words_of(t, "A set of beautifully designed components that you can customize, extend, and build on.")
+  debug_assert(body.ink == tk.palette.foreground && body.words_look.weight == 400 && body.words_look.wrap, "a block of text")
+  assert_craft(t, "separator demo light")
+  // Dark while it runs: the theme colour follows.
+  mode.set(shadcn_tokens::ShadcnMode::Dark)
+  t.frame()
+  let dk = shadcn_tokens::ShadcnTokens::new(mode=shadcn_tokens::ShadcnMode::Dark)
+  debug_assert(words_of(t, "The Foundation for your Design System").ink == dk.palette.muted_foreground, "dark: muted, followed")
+  debug_assert(words_of(t, "shadcn/ui").ink == dk.palette.foreground, "dark: foreground")
+  assert_craft(t, "separator demo dark")
+  t.dispose()
+}
+
+test "a_spans_cls_in_a_narrow_column_wraps_and_keeps_its_type" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    separator_demo(root, fn() { shadcn_tokens::ShadcnMode::Light }, 200.0)
+  }, w=600.0)
+  t.frame()
+  let sub = words_of(t, "The Foundation for your Design System")
+  debug_assert(sub.w <= 152.0 && sub.h > 20.0, "wrapped within the column: \{sub.w}x\{sub.h}")
+  debug_assert(words_of(t, "shadcn/ui").words_look.line == 14.0, "leading-none kept")
+  assert_craft(t, "separator demo narrow")
+  t.dispose()
+}
+
+test "a_spans_cls_says_its_size_and_figures_over_the_parts_type" {
+  // In a part (a Button's `text-sm font-medium`), `text-xs tabular-nums` over it; its colour still the part's.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(b : view::View) -> Unit {
+      b.padding((24.0, 24.0, 24.0, 24.0))
+      provide_text_style(b, fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(b).text_sm }, 500)
+      provide_text_ink(b, fn() -> Int64 { 0x112233FFL })
+      Span(b, text=.Is("$100.00"), cls=[tw::text_xs, tw::tabular_nums])
+      ()
+    })
+  })
+  t.frame()
+  let d = words_of(t, "$100.00")
+  debug_assert(d.words_look.size == 12.0 && d.words_look.line == 16.0, "text-xs: \{d.words_look.size}/\{d.words_look.line}")
+  debug_assert(d.words_look.weight == 500 && d.words_look.tabular == Some(true), "the part's weight, tabular figures")
+  debug_assert(d.ink == 0x112233FFL, "the part's colour")
+  t.dispose()
+}
+
+test "nested_dark_in_cls_is_a_fault" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    Span(root, text=.Is("A"), cls=[tw::dark([tw::dark([tw::w(4.0)])])])
+    Span(root, text=.Is("B"), cls=[tw::dark([tw::dark([tw::text(tw::amber_50)])])])
+    ()
+  })
+  t.frame()
+  let f = take_trigger_faults()
+  debug_assert(f.length() == 2 && f[0].contains("nested dark") && f[1].contains("nested dark"), "nested dark faults: \{f.join("; ")}")
+  t.dispose()
+}
+
+test "a_field_a_span_does_not_read_is_a_fault" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    Span(root, text=.Is("Round"), cls=[tw::rounded_full, tw::bg(tw::amber_50)])
+    ()
+  })
+  t.frame()
+  let f = take_trigger_faults()
+  debug_assert(f.length() == 2 && f[0].contains("Span takes no radius") && f[1].contains("background colour"), "two faults: \{f.join("; ")}")
+  t.dispose()
+}

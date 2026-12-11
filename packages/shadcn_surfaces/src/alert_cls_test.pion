@@ -1,0 +1,181 @@
+// An Alert's `cls`, as alert-colors writes it: `max-w-md border-amber-200 bg-amber-50 text-amber-900
+// dark:border-amber-900 dark:bg-amber-950 dark:text-amber-50`. Its title and icon take the colour (the alert's
+// `currentColor`), its description keeps its own (`text-muted-foreground`, set on it, as shadcn's is); one side of its
+// padding said leaves the others and an action's room.
+
+import "lucide"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+fn alert_colors(root : view::View, mode : () -> shadcn_tokens::ShadcnMode, width : Double) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode_by=>{ mode() } ground>
+    <ui::Col pad={24.0} width={width}>
+      <Alert cls={[
+        tw::max_w_md,
+        tw::border(tw::amber_200),
+        tw::bg(tw::amber_50),
+        tw::text(tw::amber_900),
+        tw::dark([tw::border(tw::amber_900), tw::bg(tw::amber_950), tw::text(tw::amber_50)]),
+      ]}>
+      <lucide::TriangleAlert />
+      <AlertTitle text="Your subscription will expire in 3 days." />
+      <AlertDescription text="Renew now to avoid service interruption or upgrade to a paid plan to continue using the service." />
+      </Alert>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+/// The alert: the node with an edge holding the title.
+fn alert_box(t : ui::Tester) -> view::Drawn {
+  let w = word(t, "Your subscription will expire in 3 days.")
+  let mut found = w
+  for d in t.drawn() {
+    if d.edge.0 > 0.0 && d.x < w.x && d.y < w.y && d.x + d.w > w.x + w.w {
+      found = d
+    }
+  }
+  found
+}
+
+/// The icon's ink: the shape drawn left of the title.
+fn icon_ink(t : ui::Tester) -> Int64 {
+  let w = word(t, "Your subscription will expire in 3 days.")
+  for d in t.drawn() {
+    if !d.shapes.is_empty() && d.x < w.x && d.w == 16.0 {
+      return d.tint
+    }
+  }
+  debug_assert(false, "no icon\n\{shadcn_parts::dump(t)}")
+  0L
+}
+
+test "alert_colors_draws_its_ground_edge_title_and_icon_in_amber_light_and_dark_as_it_switches" {
+  let mode = signals::signal(shadcn_tokens::ShadcnMode::Light)
+  let t = ui::Tester::tree(fn(root : view::View) { alert_colors(root, fn() { mode.get() }, 600.0) }, w=700.0)
+  t.frame()
+  let lt = shadcn_tokens::ShadcnTokens::new()
+  let a = alert_box(t)
+  debug_assert(a.ground == tw::amber_50 && a.edge.1 == tw::amber_200, "bg-amber-50 border-amber-200")
+  // `max-w-md`: 448 of the 552 the column gives.
+  debug_assert(a.w == 448.0, "max-w-md: \{a.w}")
+  debug_assert(word(t, "Your subscription will expire in 3 days.").ink == tw::amber_900, "the title: text-amber-900")
+  debug_assert(icon_ink(t) == tw::amber_900, "the icon: currentColor")
+  let desc = "Renew now to avoid service interruption or upgrade to a paid plan to continue using the service."
+  debug_assert(word(t, desc).ink == lt.palette.muted_foreground, "the description: its own text-muted-foreground")
+  shadcn_parts::assert_craft(t, "alert colors light")
+  // Dark while it runs: the dark words, followed.
+  mode.set(shadcn_tokens::ShadcnMode::Dark)
+  t.frame()
+  let dk = shadcn_tokens::ShadcnTokens::new(mode=shadcn_tokens::ShadcnMode::Dark)
+  let b = alert_box(t)
+  debug_assert(b.ground == tw::amber_950 && b.edge.1 == tw::amber_900, "dark:bg-amber-950 dark:border-amber-900")
+  debug_assert(word(t, "Your subscription will expire in 3 days.").ink == tw::amber_50 && icon_ink(t) == tw::amber_50, "dark:text-amber-50")
+  debug_assert(word(t, desc).ink == dk.palette.muted_foreground, "the description: the dark muted foreground")
+  shadcn_parts::assert_craft(t, "alert colors dark")
+  // And back.
+  mode.set(shadcn_tokens::ShadcnMode::Light)
+  t.frame()
+  debug_assert(alert_box(t).ground == tw::amber_50, "light again")
+  t.dispose()
+}
+
+test "alert_colors_in_a_narrow_column_is_as_wide_as_the_column" {
+  let t = ui::Tester::tree(fn(root : view::View) { alert_colors(root, fn() { shadcn_tokens::ShadcnMode::Light }, 300.0) }, w=700.0)
+  t.frame()
+  debug_assert(alert_box(t).w == 252.0, "w-full under max-w-md: \{alert_box(t).w}")
+  shadcn_parts::assert_craft(t, "alert colors narrow")
+  t.dispose()
+}
+
+test "an_alerts_one_side_of_padding_leaves_the_others_and_its_actions_room" {
+  // `pl-6` (24): its left; its top, right and bottom its own; beside an action its right is still the action's room.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={12.0} width={500.0}>
+        <Alert cls={[tw::pl(6.0)]}><AlertTitle text="Left" /></Alert>
+        <Alert><AlertTitle text="Plain" /></Alert>
+        <Alert cls={[tw::pl(6.0), tw::pr(1.0)]}>
+          <AlertTitle text="With an action" />
+          <AlertAction><shadcn_actions::Button label="Undo" size={.Xs} /></AlertAction>
+        </Alert>
+        <Alert>
+          <AlertTitle text="Plain with an action" />
+          <AlertAction><shadcn_actions::Button label="Undo too" size={.Xs} /></AlertAction>
+        </Alert>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  let s = shadcn_tokens::ShadcnTokens::new().scale.surfaces.alert
+  let box_of = fn(w : String) -> view::Drawn {
+    let d = word(t, w)
+    let mut found = d
+    for e in t.drawn() {
+      if e.edge.0 > 0.0 && e.x < d.x && e.y < d.y && e.x + e.w > d.x + d.w {
+        found = e
+      }
+    }
+    found
+  }
+  let left = word(t, "Left")
+  let plain = word(t, "Plain")
+  debug_assert(left.x - box_of("Left").x == 1.0 + 24.0, "pl-6: \{left.x - box_of("Left").x}")
+  debug_assert(plain.x - box_of("Plain").x == 1.0 + s.pad_x, "its own px-2.5")
+  debug_assert(left.y - box_of("Left").y == plain.y - box_of("Plain").y, "its top its own")
+  debug_assert(box_of("Left").h == box_of("Plain").h, "its bottom its own")
+  // With an action: its words' column ends the action's room before the right edge, whatever `pr-1` says.
+  let act = word(t, "With an action")
+  let ref = word(t, "Plain with an action")
+  debug_assert(act.x - box_of("With an action").x == 25.0, "pl-6 beside an action")
+  let room = fn(w : String, d : view::Drawn) -> Double {
+    let b = box_of(w)
+    b.x + b.w - (d.x + d.w)
+  }
+  debug_assert(room("With an action", act) >= s.action_room && room("Plain with an action", ref) >= s.action_room, "the action's room kept")
+  shadcn_parts::assert_craft(t, "alert padding")
+  t.dispose()
+}
+
+test "an_alerts_top_padding_does_not_move_its_action" {
+  // `AlertAction` is positioned against the alert's padding box (`top-2 right-2` -> 1 pt border + 8 pt = 9 pt from
+  // the alert's top edge), whatever `pt-*` the alert's `cls` sets on the content column.
+  let s = shadcn_tokens::ShadcnTokens::new().scale.surfaces.alert
+  let k = shadcn_tokens::ShadcnTokens::new().scale.border
+  let expected = k + s.action_top
+  for padded in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} ground>
+        <ui::Col pad={24.0} width={500.0}>
+          <Alert cls={if padded { [tw::pt(12.0)] } else { [] }}>
+            <AlertTitle text="Your subscription will expire in 3 days." />
+            <AlertAction><shadcn_actions::Button label="Undo" size={.Xs} /></AlertAction>
+          </Alert>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    t.frame()
+    let offset = shadcn_parts::need(t, "Undo").y - alert_box(t).y
+    debug_assert(offset == expected, "action top (padded=\{padded}): \{offset} vs \{expected}")
+    shadcn_parts::assert_craft(t, "alert action pt")
+    t.dispose()
+  }
+}
+
+test "a_field_an_alert_does_not_read_is_a_fault" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    Alert(root, cls=[tw::rounded_full, tw::opacity(50.0)], children=fn(a : view::View) {
+      AlertTitle(a, text=.Is("A"))
+      ()
+    })
+    ()
+  })
+  t.frame()
+  let f = shadcn_parts::take_trigger_faults()
+  debug_assert(f.length() == 2 && f[0].contains("Alert takes no radius") && f[1].contains("Alert takes no opacity"), "faults: \{f.join("; ")}")
+  t.dispose()
+}

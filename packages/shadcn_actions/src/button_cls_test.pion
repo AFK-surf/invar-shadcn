@@ -1,0 +1,266 @@
+// A Button's `cls`: button-rounded (`<Button variant="outline" size="icon" className="rounded-full">`), its colours at
+// rest under the variant's states (hover, focus, invalid, dark), its opacity and move with the ones it has, its padding
+// beside an icon, and its seat in a group. What it does (a press, the keys, its name) is as without it.
+
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+/// The ground drawn inside `d`'s edge (a button's fill) and that fill's radius.
+fn fill_in(t : ui::Tester, d : view::Drawn) -> (Int64, Double) {
+  for e in t.drawn() {
+    if e.x == d.x + 1.0 && e.y == d.y + 1.0 && e.w == d.w - 2.0 && e.h == d.h - 2.0 {
+      return (e.ground, e.radius)
+    }
+  }
+  debug_assert(false, "no fill in \{d.x},\{d.y}\n\{shadcn_parts::dump(t)}")
+  (0L, 0.0)
+}
+
+fn words_of(t : ui::Tester, w : String) -> view::Drawn {
+  match shadcn_parts::words_node(t, w) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no words \{w}\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+test "button_rounded_is_round_its_frame_fill_and_ring_alike" {
+  let ran = signals::signal(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={32.0}>
+        <Button label="Submit" variant={.Outline} size={.Icon} cls={[tw::rounded_full]} on_press=>{ ran.set(ran.get() + 1) }>
+          <lucide::ArrowUp />
+        </Button>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  let b = shadcn_parts::need(t, "Submit")
+  debug_assert(b.w == b.h && b.w == shadcn_tokens::ShadcnTokens::new().scale.actions.button.icon_md.height, "size icon: \{b.w}x\{b.h}")
+  debug_assert(b.radius >= b.h * 0.5, "the frame round: \{b.radius}")
+  let (_g, fr) = fill_in(t, b)
+  debug_assert(fr >= b.h * 0.5 - 1.0, "the fill round too (bg-clip-padding): \{fr}")
+  // Its keys' ring round the same outline.
+  t.tab()
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::ring_on(t, shadcn_parts::need(t, "Submit")) is Some(_), "the focus ring")
+  debug_assert(shadcn_parts::need(t, "Submit").radius >= b.h * 0.5, "ringed round")
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 50.0)
+  t.click(view::Role::Button, label="Submit")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.get() == 2, "pressed by the keys and the pointer: \{ran.get()}")
+  shadcn_parts::assert_craft(t, "button rounded")
+  t.dispose()
+}
+
+test "a_buttons_ground_said_is_its_rest_its_states_still_the_variants" {
+  // `<Button variant="outline" className="bg-amber-50">`: amber at rest, the outline's hover ground while hovered,
+  // amber again after; disabled, faded as one; the keys' focus edge over its own; dark, the outline's own dark ground
+  // (`dark:bg-input/30` wins over a colour said for both themes) unless `dark:` says one.
+  for dark in [false, true] {
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Row pad={24.0} gap={16.0}>
+          <Button label="Amber" variant={.Outline} cls={[tw::bg(tw::amber_50), tw::border(tw::amber_200), tw::text(tw::amber_900)]} disabled_by=>{ off.get() } />
+          <Button label="Both" variant={.Outline} cls={[tw::bg(tw::amber_50), tw::dark([tw::bg(tw::amber_950)])]} />
+          <Button label="Plain" variant={.Outline} />
+        </ui::Row>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    t.frame()
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let rest = shadcn_actions_paint(tk, false)
+    let hover = shadcn_actions_paint(tk, true)
+    let amber = fn() -> view::Drawn { shadcn_parts::need(t, "Amber") }
+    if dark {
+      debug_assert(fill_in(t, amber()).0 == rest.ground, "dark: the outline's own dark ground")
+      debug_assert(amber().edge.1 == rest.edge, "dark: dark:border-input")
+      debug_assert(fill_in(t, shadcn_parts::need(t, "Both")).0 == tw::amber_950, "dark: dark:bg-amber-950")
+    } else {
+      debug_assert(fill_in(t, amber()).0 == tw::amber_50, "bg-amber-50 at rest")
+      debug_assert(amber().edge.1 == tw::amber_200, "border-amber-200 at rest")
+      debug_assert(fill_in(t, shadcn_parts::need(t, "Both")).0 == tw::amber_50, "light: bg-amber-50")
+    }
+    debug_assert(words_ink(t, "Amber") == tw::amber_900, "text-amber-900 at rest")
+    // Hovered: the variant's hover ground and words (`hover:bg-muted hover:text-foreground`); left: amber again.
+    let a = amber()
+    t.move_to(a.x + 4.0, a.y + 4.0)
+    shadcn_parts::run_ms(t, 400.0)
+    debug_assert(fill_in(t, amber()).0 == hover.ground, "hovered: the variant's hover ground")
+    debug_assert(words_ink(t, "Amber") == tk.palette.foreground, "hovered: hover:text-foreground")
+    shadcn_parts::assert_craft(t, "amber hovered dark=\{dark}")
+    t.move_to(400.0, 300.0)
+    shadcn_parts::run_ms(t, 400.0)
+    debug_assert(fill_in(t, amber()).0 == (if dark { rest.ground } else { tw::amber_50 }), "left: its rest again")
+    // The keys' focus: the ring's edge over the amber one (light; dark keeps `dark:border-input`).
+    t.tab()
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(amber().edge.1 == (if dark { rest.edge } else { tk.palette.ring }), "focused: focus-visible:border-ring")
+    debug_assert(shadcn_parts::ring_on(t, amber()) is Some(_), "and its ring")
+    shadcn_parts::assert_craft(t, "amber focused dark=\{dark}")
+    // Disabled: faded as one, its ground its rest's.
+    off.set(true)
+    shadcn_parts::run_ms(t, 300.0)
+    debug_assert(shadcn_parts::group_alpha_over(t, amber()) == tk.scale.disabled_alpha, "disabled: opacity-50 as one")
+    debug_assert(fill_in(t, amber()).0 == (if dark { rest.ground } else { tw::amber_50 }), "disabled: its rest ground")
+    shadcn_parts::assert_craft(t, "amber disabled dark=\{dark}")
+    t.dispose()
+  }
+}
+
+/// The outline's paint at rest or hovered, as `button_paint` says.
+fn shadcn_actions_paint(tk : shadcn_tokens::ShadcnTokens, hovered : Bool) -> ButtonPaint {
+  button_paint(tk, ButtonVariant::Outline, hovered, false, false)
+}
+
+test "a_buttons_opacity_and_move_said_go_with_its_own" {
+  // `opacity-50` with `disabled:opacity-50`: a quarter; `translate-x-0.5` with the press's `translate-y-px`.
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Row pad={24.0} gap={16.0}>
+        <Button label="Faded" cls={[tw::opacity(50.0), tw::translate_x(0.5)]} disabled_by=>{ off.get() } />
+        <Button label="Ref" />
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  let f = fn() -> view::Drawn { shadcn_parts::need(t, "Faded") }
+  debug_assert(shadcn_parts::group_alpha_over(t, f()) == 0.5, "opacity-50: \{shadcn_parts::group_alpha_over(t, f())}")
+  let x0 = f().x
+  let y0 = f().y
+  let rx = shadcn_parts::need(t, "Ref").x
+  // Held: down a point, still across 2.
+  let d = f()
+  t.press_at(d.x + 4.0, d.y + 4.0)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(f().y == y0 + shadcn_tokens::ShadcnTokens::new().scale.press_dy && f().x == x0, "held: nudged down, still moved across")
+  t.release(d.x + 4.0, d.y + 4.0)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(f().y == y0, "let go: back")
+  // The move is drawn, not laid out: its neighbour sits where it would beside it unmoved.
+  debug_assert(rx == x0 - 2.0 + f().w + 16.0, "moved 2 across, its neighbour where it was: \{x0} \{rx}")
+  off.set(true)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(shadcn_parts::group_alpha_over(t, f()) == 0.25, "disabled too: a quarter: \{shadcn_parts::group_alpha_over(t, f())}")
+  shadcn_parts::assert_craft(t, "faded moved")
+  t.dispose()
+}
+
+test "a_buttons_padding_said_is_each_side_but_beside_an_icon" {
+  // `pl-6` (24): its left where no icon is; beside an icon at its start the icon's `pl-2` wins
+  // (`has-data-[icon=inline-start]:pl-2`); its right its own.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0} align={.Start}>
+        <Button label="Wide" cls={[tw::pl(6.0)]} />
+        <Button label="Plain" />
+        <Button label="Iconed" cls={[tw::pl(6.0)]}>
+          <lucide::Plus ref_view={shadcn_parts::inline_start} />
+          <shadcn_parts::Span text="Add" />
+        </Button>
+        <Button label="Iconed ref">
+          <lucide::Plus ref_view={shadcn_parts::inline_start} />
+          <shadcn_parts::Span text="Add" />
+        </Button>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  let inset = fn(n : String) -> (Double, Double) {
+    let b = shadcn_parts::need(t, n)
+    let w = words_of(t, n)
+    (w.x - b.x, b.x + b.w - (w.x + w.w))
+  }
+
+  let m = shadcn_tokens::ShadcnTokens::new().scale.actions.button.md
+  debug_assert(inset("Wide").0 == 1.0 + 24.0 && inset("Wide").1 == inset("Plain").1, "pl-6, its right its own: \{inset("Wide").0} \{inset("Wide").1} vs \{inset("Plain").1}")
+  debug_assert(inset("Plain").0 == 1.0 + m.pad_x, "its own px")
+  let i = shadcn_parts::need(t, "Iconed")
+  let r = shadcn_parts::need(t, "Iconed ref")
+  debug_assert(i.w == r.w, "beside its icon: the icon's padding, not pl-6: \{i.w} vs \{r.w}")
+  shadcn_parts::assert_craft(t, "button padding")
+  t.dispose()
+}
+
+test "a_round_button_seated_in_a_group_is_round_at_its_outer_corners_alone" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0}>
+        <ButtonGroup label="Pill">
+          <Button label="Left" variant={.Outline} cls={[tw::rounded_full]} />
+          <Button label="Right" variant={.Outline} cls={[tw::rounded_full]} />
+        </ButtonGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  let corners_of = fn(n : String) -> (Double, Double, Double, Double) {
+    let b = shadcn_parts::need(t, n)
+    for d in t.drawn() {
+      if d.edge.0 == 1.0 && d.x + d.w == b.x + b.w && d.y == b.y {
+        match d.corners {
+          Some(c) => return c
+          None => ()
+        }
+      }
+    }
+    debug_assert(false, "no seated frame for \{n}\n\{shadcn_parts::dump(t)}")
+    (0.0, 0.0, 0.0, 0.0)
+  }
+  let (lt, rt, rb, lb) = corners_of("Left")
+  debug_assert(lt >= 16.0 && lb >= 16.0 && rt == 0.0 && rb == 0.0, "left: round outside, square inside: \{lt} \{rt} \{rb} \{lb}")
+  let (lt2, rt2, rb2, lb2) = corners_of("Right")
+  debug_assert(rt2 >= 16.0 && rb2 >= 16.0 && lt2 == 0.0 && lb2 == 0.0, "right: round outside: \{lt2} \{rt2} \{rb2} \{lb2}")
+  shadcn_parts::assert_craft(t, "pill group")
+  t.dispose()
+}
+
+test "an_expanded_secondary_button_keeps_its_expanded_ground_and_ink_over_cls" {
+  // Secondary's `aria-expanded:bg-secondary` and `aria-expanded:text-secondary-foreground` match its resting colours,
+  // yet still own the expanded state over a caller's resting `cls` colours.
+  let open = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} align={.Start}>
+        <OpenerTrigger open={open}>
+          <Button label="Color" variant={.Secondary} cls={[tw::bg(tw::amber_50), tw::text(tw::amber_900)]} />
+        </OpenerTrigger>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  let b = fn() -> view::Drawn { shadcn_parts::need(t, "Color") }
+  debug_assert(fill_in(t, b()).0 == tw::amber_50, "resting cls ground")
+  debug_assert(words_of(t, "Color").ink == tw::amber_900, "resting cls ink")
+  t.click(view::Role::Button, label="Color")
+  t.move_to(1.0, 1.0)
+  shadcn_parts::run_ms(t, 300.0)
+  let pal = shadcn_tokens::ShadcnTokens::new().palette
+  debug_assert(t.get(view::Role::Button, label="Color").expanded == Some(true), "expanded")
+  debug_assert(fill_in(t, b()).0 == pal.secondary, "expanded secondary ground: \{fill_in(t, b()).0} vs \{pal.secondary}")
+  debug_assert(words_of(t, "Color").ink == pal.secondary_foreground, "expanded secondary ink: \{words_of(t, "Color").ink} vs \{pal.secondary_foreground}")
+  shadcn_parts::assert_craft(t, "expanded secondary")
+  t.dispose()
+}
+
+test "a_field_a_button_does_not_read_is_a_fault" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    Button(root, label=.Is("X"), cls=[tw::text_xs, tw::h(4.0)])
+    ()
+  })
+  t.frame()
+  let f = shadcn_parts::take_trigger_faults()
+  debug_assert(f.length() == 2 && f[0].contains("Button takes no height") && f[1].contains("Button takes no text size"), "faults: \{f.join("; ")}")
+  t.dispose()
+}

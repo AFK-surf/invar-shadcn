@@ -1,0 +1,80 @@
+// What a `cls` costs a table of 50 rows by 6 columns, a `Span` in each cell: none said, one static list shared by every
+// cell, and a list of its own in each. Asserts zero extra reactive or drawn nodes over `none`; the timing numbers are
+// printed for the record (the median build and first frame of nine, after one of each untimed),
+// `pionc test --package shadcn_navigation --filter cls_cost`.
+
+import "bench"
+import "halt"
+import "shadcn_parts"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+fn cls_table(root : view::View, cls_of : (Int, Int) -> Option[Array[tw::Style]]) -> Unit {
+  table_node(root, fn(body : view::View) -> Unit {
+    table_body_node(body, fn(b : view::View) -> Unit {
+      for r in 0..<50 {
+        table_row_node(b, fn(row : view::View) -> Unit {
+          for c in 0..<6 {
+            table_cell_node(row, content=fn(cell : view::View) -> Unit {
+              shadcn_parts::Span(cell, text=.Is("R\{r}C\{c}"), cls?=cls_of(r, c))
+              ()
+            })
+            ()
+          }
+        })
+        ()
+      }
+    })
+    ()
+  })
+  ()
+}
+
+test "cls_cost_of_a_50_by_6_table" {
+  let shared : Array[tw::Style] = [tw::font_medium, tw::text(tw::amber_900)]
+  let ways : Array[(String, (Int, Int) -> Option[Array[tw::Style]])] = [
+    ("none", fn(_r : Int, _c : Int) -> Option[Array[tw::Style]] { None }),
+    ("shared static", fn(_r : Int, _c : Int) -> Option[Array[tw::Style]] { Some(shared) }),
+    (
+      "each its own",
+      fn(r : Int, c : Int) -> Option[Array[tw::Style]] {
+        Some([tw::w_px(40.0 + c.to_double()), tw::text(0x11223300L + (r * 6 + c).to_int64() * 256L + 255L)])
+      },
+    ),
+  ]
+  // (one of each first, untimed: what is made once for a program, made)
+  for way in ways {
+    let w = ui::Tester::tree(fn(root : view::View) -> Unit { cls_table(root, way.1) }, w=900.0, h=3000.0)
+    w.frame()
+    w.dispose()
+  }
+  let mut base_nodes = -1
+  let mut base_drawn = -1
+  for way in ways {
+    let (name, cls_of) = way
+    let times : Array[Double] = []
+    let mut nodes = 0
+    let mut drawn = 0
+    for _i in 0..<9 {
+      let n0 = signals::live_node_count()
+      let t0 = bench::now_ms()
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit { cls_table(root, cls_of) }, w=900.0, h=3000.0)
+      t.frame()
+      times.push(bench::now_ms() - t0)
+      nodes = signals::live_node_count() - n0
+      drawn = t.drawn().length()
+      t.dispose()
+    }
+    bench::sort_doubles(times)
+    halt::println("PROBE cls \{name}: \{bench::fmt_double(times[4], 1)} ms median of 9, \{nodes} reactive nodes alive, \{drawn} nodes drawn")
+    if base_nodes < 0 {
+      base_nodes = nodes
+      base_drawn = drawn
+    } else {
+      debug_assert(nodes == base_nodes, "cls \{name} added reactive nodes: \{nodes} vs \{base_nodes}")
+      debug_assert(drawn == base_drawn, "cls \{name} added drawn nodes: \{drawn} vs \{base_drawn}")
+    }
+  }
+}

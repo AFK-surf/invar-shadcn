@@ -3,7 +3,9 @@
 // `aspect-square w-full`, `flex-1`).
 
 import "motion"
+import "shadcn_parts"
 import "shadcn_tokens"
+import "tw"
 import "view"
 
 // `animate-pulse`: 50 % { opacity: .5 } on cubic-bezier(0.4, 0, 0.6, 1), each half eased.
@@ -18,9 +20,11 @@ pub fn pulse_alpha(k : Double, low : Double) -> Double {
   }
 }
 
-/// A skeleton in `parent`: `width` / `height` in points, or `share` of what holds it across (`w-2/3`); `full` as wide
-/// as what holds it (`w-full`); `grow` taking what is left of a row (`flex-1`); `aspect` as wide for as tall
-/// (`aspect-square` 1); `round` a circle (`rounded-full`).
+/// A skeleton in `parent`, sized and shaped as `cls` says (`[tw::h(4), tw::w_px(150.0)]`, `[tw::size(10),
+/// tw::rounded_full]`, `[tw::aspect_video, tw::w_full]`, `[tw::h(4), tw::flex_1]`): its box, radius, colour and opacity
+/// (the pulse fading it with what it says). `width` / `height` (points), `share`, `full`, `grow`, `aspect`, `round` say
+/// the same in the props it had before `cls` (`w-[..px]`, `h-[..px]`, `w-<a>/<b>`, `w-full`, `flex-1`, `aspect-*`,
+/// `rounded-full`), `cls` after them.
 pub fn skeleton_node(
   parent : view::View,
   width? : Double,
@@ -30,51 +34,67 @@ pub fn skeleton_node(
   grow~ : Bool = false,
   aspect? : Double,
   round~ : Bool = false,
+  cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
   parent.box(loc=loc, fn(s : view::View) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(s) }
-    s
-    .shrink(0.0)
-    .points(false)
-    .ground(fn() -> Int64 { t().palette.muted })
-    .radius(fn() -> Double {
-      if round { 1.0e6 } else { t().r(t().scale.surfaces.skeleton.radius) }
-    })
-    // `animate-pulse` fades the element as a whole (CSS opacity): what it holds with it.
-    .group_alpha(fn() -> Double {
-      let k = t().scale.surfaces.skeleton
-      pulse_alpha(s.cycle(k.pulse_ms), k.pulse_low)
-    })
+    let said = shadcn_parts::take_cls(s, "Skeleton", cls, skeleton_takes)
+    // What the props said, as the words they stand for, then `cls`: one style, each property written once.
+    let props : Array[tw::Style] = [{ ..tw::none, shrink: Some(0.0) }]
     match width {
-      Some(w) => s.width(Some(w))
-      None => s
+      Some(w) => props.push(tw::w_px(w))
+      None => ()
     }
     match height {
-      Some(h) => s.height(Some(h))
-      None => s
+      Some(h) => props.push({ ..tw::none, height: Some(tw::Len::Pt(h)) })
+      None => ()
     }
     match share {
-      Some(k) => s.width_share(k)
-      None => s
+      Some(k) => props.push(tw::w_pct(k))
+      None => ()
     }
     if full {
       // `w-full`: `width: 100%` of what holds it, whichever way that lays it out (never its height in a row)
-      s.width_share(1.0)
+      props.push(tw::w_full)
     }
     if grow {
-      s.grow(1.0).basis(Some(0.0)).shrink(1.0)
+      props.push(tw::flex_1)
     }
     match aspect {
-      Some(a) => s.aspect(a)
-      None => s
+      Some(a) => props.push({ ..tw::none, aspect: Some(a) })
+      None => ()
     }
+    if round {
+      props.push(tw::rounded_full)
+    }
+    let st = match said {
+      Some(c) => tw::merged(props).then(c)
+      None => tw::merged(props)
+    }
+    st.apply_box(s)
+    let fade = shadcn_parts::cls_opacity(said)
+    s
+    .points(false)
+    .ground(shadcn_parts::colour_over(s, said, shadcn_parts::ground_of, fn() -> Int64 { t().palette.muted }))
+    .radius(fn() -> Double { st.radius_over(t().r(t().scale.surfaces.skeleton.radius)) })
+    // `animate-pulse` fades the element as a whole (CSS opacity): what it holds with it, and with the opacity said.
+    .group_alpha(fn() -> Double {
+      let k = t().scale.surfaces.skeleton
+      pulse_alpha(s.cycle(k.pulse_ms), k.pulse_low) * fade
+    })
     ()
   })
 }
 
-/// `<Skeleton width={150.0} height={16.0} />`, `<Skeleton share={0.66} height={16.0} />`, `<Skeleton width={40.0}
-/// height={40.0} round />`, `<Skeleton full aspect={1.0} />`.
+/// What a skeleton's `cls` may say: its box, radius, colour and opacity.
+let skeleton_takes : Array[tw::Field] = [
+  tw::Field::Width, tw::Field::Height, tw::Field::MaxWidth, tw::Field::Grow, tw::Field::Shrink, tw::Field::Basis,
+  tw::Field::Aspect, tw::Field::Radius, tw::Field::Ground, tw::Field::Opacity,
+]
+
+/// `<Skeleton cls={[tw::h(4), tw::w_px(150.0)]} />`, `<Skeleton cls={[tw::size(10), tw::rounded_full]} />`,
+/// `<Skeleton cls={[tw::aspect_video, tw::w_full]} />`; before `cls`: `<Skeleton width={150.0} height={16.0} />`.
 pub fn Skeleton(
   parent : view::View,
   width? : Double,
@@ -84,7 +104,8 @@ pub fn Skeleton(
   grow~ : Bool = false,
   aspect? : Double,
   round~ : Bool = false,
+  cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
-  skeleton_node(parent, width?=width, height?=height, share?=share, full=full, grow=grow, aspect?=aspect, round=round, loc=loc)
+  skeleton_node(parent, width?=width, height?=height, share?=share, full=full, grow=grow, aspect?=aspect, round=round, cls?=cls, loc=loc)
 }

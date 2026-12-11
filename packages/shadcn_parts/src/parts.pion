@@ -8,6 +8,7 @@ import "paint"
 import "shadcn_tokens"
 import "signals"
 import "text"
+import "tw"
 import "ui"
 import "view"
 
@@ -139,8 +140,10 @@ pub fn provide_text_style(v : view::View, step : () -> shadcn_tokens::TextStep, 
 /// `<Span text="Generating" />`: words as the part they are in sets its own (its type: `provide_text_style`; its colour:
 /// `provide_text_ink`), on one line (a Button's `whitespace-nowrap`); outside any part, the page's (`text-sm`, regular,
 /// the foreground), wrapping as a block of text: the text a shadcn example writes among a part's children
-/// (`<Button><Spinner data-icon="inline-start" />Generating</Button>`), in the order written.
-pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+/// (`<Button><Spinner data-icon="inline-start" />Generating</Button>`), in the order written. `cls`: what an example's
+/// `<span>` / `<div>` of words says of them (`<Span cls={[tw::leading_none, tw::font_medium]} text="shadcn/ui" />`):
+/// their colour, size, weight, line and figures over what they take from where they are, and their box.
+pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
   let words_of = live_getter(text, text_by)
   let style = text_style_ctx.untracked(parent)
   let (step, weight, underline) = match style {
@@ -150,20 +153,43 @@ pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text
   // (in a part, its words keep to one line, as a Button's do; on their own, a block of text: wrapping to what holds it)
   let in_part = style is Some(_)
   parent.box(loc=loc, fn(w : view::View) -> Unit {
-    let look = text_look(signals::untracked(step), weight=weight, wrap=!in_part)
+    let said = take_cls(w, "Span", cls, span_takes)
+    let own = signals::untracked(step)
+    let (look_step, look_weight, tabular) = match said {
+      None => (own, weight, false)
+      Some(c) => {
+        let size = match c.text {
+          Some(t) => t.size
+          None => own.size
+        }
+        (shadcn_tokens::TextStep::{ size, line: c.line_of(size, own.line) }, c.weight.unwrap_or(weight), c.tabular.unwrap_or(false))
+      }
+    }
+    let look = text_look(look_step, weight=look_weight, wrap=!in_part, tabular~)
     match underline {
       // (the words' own decoration, as a Button's label: where it sits is the text's)
       Some(u) => w.words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(words_of()), underline: u() }] }, look~)
       None => w.words(words_of, look~)
     }
-    w.ink(text_ink(parent))
-    if in_part {
-      w.shrink(0.0)
-    } else {
+    w.ink(colour_over(w, said, ink_of, text_ink(parent)))
+    // Its box: a part's words do not shrink, words on their own may be narrower than they would be on one line; what
+    // `cls` says of the box over that.
+    let base = if in_part { { ..tw::none, shrink: Some(0.0) } } else { tw::none }
+    match said {
+      Some(c) => base.then(c).apply_box(w)
+      None => base.apply_box(w)
+    }
+    if !in_part {
       w.min_width(Some(0.0))
     }
   })
 }
+
+/// What a `Span`'s `cls` may say: its box, and its words' colour, size, weight, line and figures.
+let span_takes : Array[tw::Field] = [
+  tw::Field::Width, tw::Field::Height, tw::Field::MaxWidth, tw::Field::Grow, tw::Field::Shrink, tw::Field::Basis, tw::Field::Ink,
+  tw::Field::TextSize, tw::Field::Weight, tw::Field::Leading, tw::Field::Tabular,
+]
 
 // @facade
 /// Which side of a part's words an icon of its own is on (shadcn's `data-icon="inline-start"` / `"inline-end"`).
@@ -232,14 +258,16 @@ pub fn focus_ring(control : view::View, shown : () -> Bool, tone? : () -> Option
 }
 
 /// `active:translate-y-px`: `v` nudged down the style's press offset while it is held and `live`.
-/// `pressed`: whether it is held (its own node's, by default; a part in a trigger is held as the trigger is).
-pub fn press_nudge(v : view::View, live : () -> Bool, pressed? : () -> Bool) -> Unit {
+/// `pressed`: whether it is held (its own node's, by default; a part in a trigger is held as the trigger is). `plus`: a
+/// move of its own besides (a `cls`'s `translate-*`), the nudge added to it.
+pub fn press_nudge(v : view::View, live : () -> Bool, pressed? : () -> Bool, plus~ : (Double, Double) = (0.0, 0.0)) -> Unit {
   let held = match pressed {
     Some(f) => f
     None => fn() -> Bool { v.pressed() }
   }
+  let (px, py) = plus
   v.offset(fn() -> (Double, Double) {
-    if held() && live() { (0.0, shadcn_tokens::tokens(v).scale.press_dy) } else { (0.0, 0.0) }
+    if held() && live() { (px, py + shadcn_tokens::tokens(v).scale.press_dy) } else { (px, py) }
   })
 }
 
