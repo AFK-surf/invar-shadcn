@@ -69,11 +69,11 @@ test "field_parts_lay_out_as_shadcn_spaces_them" {
       Some(d) => debug_assert(d.ink == p.muted_foreground && d.h == 21.0, "description: muted, leading-normal")
       None => ()
     }
-    // A vertical field: label, input 8 under, its last description 8 under that (last:mt-0).
+    // A vertical field: label (`leading-snug`: 19.25), input 8 under, its last description 8 under that (last:mt-0).
     let street = y_of(t, "Street")
-    debug_assert(y_of(t, "Your street.") == street + 14.0 + 8.0 + 32.0 + 8.0, "gap-2 apart: \{y_of(t, "Your street.") - street}")
+    debug_assert(y_of(t, "Your street.") == street + 19.25 + 8.0 + 32.0 + 8.0, "gap-2 apart: \{y_of(t, "Your street.") - street}")
     // The separator: 20 high, 8 taken back each side, its words over the line on the background.
-    debug_assert(y_of(t, "Or") == street + 14.0 + 8.0 + 32.0 + 8.0 + 21.0 + 20.0 - 8.0, "gap-5, -my-2: \{y_of(t, "Or") - street}")
+    debug_assert(y_of(t, "Or") == street + 19.25 + 8.0 + 32.0 + 8.0 + 21.0 + 20.0 - 8.0, "gap-5, -my-2: \{y_of(t, "Or") - street}")
     match shadcn_parts::words_node(t, "Or") {
       Some(d) => debug_assert(d.ink == p.muted_foreground, "separator words: muted")
       None => ()
@@ -147,7 +147,7 @@ test "field_responsive_lies_in_a_row_from_28rem" {
     if across {
       debug_assert(input_y < label_y, "from 28rem: a row, the label centred on the input: \{label_y} \{input_y}")
     } else {
-      debug_assert(input_y == label_y + 14.0 + 8.0, "under 28rem: a column: \{input_y - label_y}")
+      debug_assert(input_y == label_y + 19.25 + 8.0, "under 28rem: a column: \{input_y - label_y}")
     }
     shadcn_parts::assert_craft(t, "responsive \{w}")
     t.dispose()
@@ -306,5 +306,34 @@ test "only_a_legend_of_the_legend_variant_pulls_the_description_after_it" {
     shadcn_parts::run_ms(t, 100.0)
     debug_assert(gap() == legend, "round \{round}: variant legend again: pulled")
   }
+  t.dispose()
+}
+
+test "nested_field_group_tightens_only_as_direct_child" {
+  // `[&>[data-slot=field-group]]:gap-4`: a FieldGroup directly inside another FieldGroup uses gap-4 (16pt),
+  // whereas one separated by a FieldSet keeps gap-5 (20pt).
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col width={240.0} gap={12.0}>
+        <FieldGroup>
+          <FieldGroup>
+            <Field><FieldLabel text="Direct A" /></Field>
+            <Field><FieldLabel text="Direct B" /></Field>
+          </FieldGroup>
+          <FieldSet>
+            <FieldGroup>
+              <Field><FieldLabel text="Set A" /></Field>
+              <Field><FieldLabel text="Set B" /></Field>
+            </FieldGroup>
+          </FieldSet>
+        </FieldGroup>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  let direct_gap = y_of(t, "Direct B") - y_of(t, "Direct A") - 19.25
+  let set_gap = y_of(t, "Set B") - y_of(t, "Set A") - 19.25
+  debug_assert((direct_gap - 16.0).abs() < 0.01, "direct nested FieldGroup should use gap-4 (16pt), got \{direct_gap}")
+  debug_assert((set_gap - 20.0).abs() < 0.01, "FieldGroup inside FieldSet should keep gap-5 (20pt), got \{set_gap}")
   t.dispose()
 }

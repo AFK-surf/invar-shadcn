@@ -225,11 +225,36 @@ const formCases = [
 export const CASES = {
   input: { example: 'input-example', docs: { order: ['input-demo', 'input-disabled'], skip: [] }, cases: inputCases },
   select: { example: 'select-example', docs: { order: ['select-demo'], skip: [] }, cases: selectCases },
-  label: { example: 'label-example', docs: { order: ['label-demo'], skip: [] }, cases: labelCases },
-  textarea: { example: 'textarea-example', docs: { order: ['textarea-demo', 'textarea-disabled'], skip: [] }, cases: textareaCases },
-  checkbox: { example: 'checkbox-example', docs: { order: ['checkbox-demo'], skip: [] }, cases: checkboxCases },
-  switch: { example: 'switch-example', docs: { order: ['switch-demo'], skip: [] }, cases: switchCases },
-  'radio-group': { example: 'radio-group-example', docs: { order: ['radio-group-demo'], skip: [] }, cases: radioCases },
+  label: { example: 'label-example', docs: { order: ['label-demo', 'field-demo', 'label-rtl'], skip: ['label-rtl'] }, cases: labelCases },
+  textarea: {
+    example: 'textarea-example',
+    docs: { order: ['textarea-demo', 'textarea-field', 'textarea-disabled', 'textarea-invalid', 'textarea-button', 'textarea-rtl'], skip: ['textarea-rtl'] },
+    cases: textareaCases,
+  },
+  checkbox: {
+    example: 'checkbox-example',
+    docs: {
+      order: ['checkbox-demo', 'checkbox-invalid', 'checkbox-basic', 'checkbox-description', 'checkbox-disabled', 'checkbox-group', 'checkbox-table', 'checkbox-rtl'],
+      skip: ['checkbox-rtl'],
+    },
+    cases: checkboxCases,
+  },
+  switch: {
+    example: 'switch-example',
+    docs: {
+      order: ['switch-demo', 'switch-description', 'switch-choice-card', 'switch-disabled', 'switch-invalid', 'switch-sizes', 'switch-rtl'],
+      skip: ['switch-rtl'],
+    },
+    cases: switchCases,
+  },
+  'radio-group': {
+    example: 'radio-group-example',
+    docs: {
+      order: ['radio-group-demo', 'radio-group-description', 'radio-group-choice-card', 'radio-group-fieldset', 'radio-group-disabled', 'radio-group-invalid', 'radio-group-rtl'],
+      skip: ['radio-group-rtl'],
+    },
+    cases: radioCases,
+  },
   slider: { example: 'slider-example', docs: { order: ['slider-demo'], skip: [] }, cases: sliderCases },
   field: { example: 'field-example', docs: { order: ['field-demo'], skip: [] }, cases: fieldCases },
   form: {
@@ -262,7 +287,11 @@ export const CASES = {
   },
   'input-group': { example: 'input-group-example', docs: { order: ['input-group-demo'], skip: [] }, cases: inputGroupCases },
   'input-otp': { example: 'input-otp-example', docs: { order: ['input-otp-demo'], skip: [] }, cases: otpCases },
-  'native-select': { example: 'native-select-example', docs: { order: ['native-select-demo'], skip: [] }, cases: nativeCases },
+  'native-select': {
+    example: 'native-select-example',
+    docs: { order: ['native-select-demo', 'native-select-groups', 'native-select-disabled', 'native-select-invalid', 'native-select-rtl'], skip: ['native-select-rtl'] },
+    cases: nativeCases,
+  },
   questionnaire: {
     example: 'questionnaire-example',
     docs: {
