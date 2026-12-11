@@ -15,6 +15,7 @@ import "shadcn_actions"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -126,6 +127,8 @@ fn command_group_place(info : CommandInfo, key : String) -> Int {
   rows.length()
 }
 
+let command_takes : Array[tw::Field] = [tw::Field::Width, tw::Field::MaxWidth, tw::Field::Radius, tw::Field::EdgeWidth, tw::Field::Edge]
+
 /// A palette in `parent`, called `label` (what a screen reader says it is): its parts made by `content`. `should_filter`
 /// false keeps every choice in the order written whatever is written (cmdk's `shouldFilter`); `loop`: ↓ past the
 /// last comes to the first.
@@ -135,10 +138,12 @@ pub fn command_node(
   label~ : () -> String = fn() -> String { "Command Palette" },
   should_filter~ : Bool = true,
   loop~ : Bool = false,
+  cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
   let in_dialog = command_dialog_ctx.untracked(parent)
   parent.box(loc=loc, fn(root : view::View) -> Unit {
+    let said = shadcn_parts::take_cls(root, "Command", cls, command_takes)
     let info = CommandInfo::{
       query: signals::signal(""),
       choices: shadcn_parts::Registry::new(),
@@ -154,17 +159,46 @@ pub fn command_node(
     command_ctx.provide_is(root, Some(info))
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(root) }
     let s = fn() -> shadcn_tokens::CommandScale { t().scale.overlays.command }
+    let edge_w = match said {
+      Some(st) =>
+      match st.edge_width {
+        Some(bw) if bw > 0.0 => bw
+        _ => 0.0
+      }
+      None => 0.0
+    }
     root
     .shrink(1.0)
     .min_height(Some(0.0))
     .padding(fn() -> (Double, Double, Double, Double) {
-      let p = s().pad
+      let p = s().pad + edge_w
       (p, p, p, p)
     })
-    .radius(fn() -> Double { t().r(s().radius) })
+    .radius(fn() -> Double {
+      let base = t().r(s().radius)
+      match said {
+        Some(st) => st.radius_over(base)
+        None => base
+      }
+    })
     .clips(true)
     .ground(fn() -> Int64 { t().palette.popover })
     .ink(fn() -> Int64 { t().palette.popover_foreground })
+    match said {
+      Some(st) => {
+        if st.max_width is Some(_) && st.width is None {
+          root.width_share(1.0)
+          ()
+        }
+        st.apply_box(root)
+        if edge_w > 0.0 {
+          let ink = shadcn_parts::colour_over(root, said, shadcn_parts::edge_of, fn() -> Int64 { t().palette.border })
+          root.edge(fn() -> (Double, Int64) { (edge_w, ink()) })
+          ()
+        }
+      }
+      None => ()
+    }
     shadcn_parts::provide_text_ink(root, fn() -> Int64 { t().palette.popover_foreground })
     let keys = fn() -> Array[Int] { shown_keys(info) }
     let choose = fn(k : Int) -> Unit {
@@ -532,10 +566,11 @@ pub fn Command(
   label_by? : () -> String,
   should_filter~ : Bool = true,
   loop~ : Bool = false,
+  cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  command_node(parent, kids(children), label=shadcn_parts::live_getter(label, label_by), should_filter=should_filter, loop=loop, loc=loc)
+  command_node(parent, kids(children), label=shadcn_parts::live_getter(label, label_by), should_filter=should_filter, loop=loop, cls?=cls, loc=loc)
 }
 
 /// `<CommandInput placeholder="Type a command or search..." />`

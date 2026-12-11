@@ -264,22 +264,34 @@ const comboboxCases = [
 export const CASES = {
   dialog: {
     example: 'dialog-example',
-    docs: { order: ['dialog-demo', 'dialog-close-button'], skip: [] },
+    docs: {
+      order: ['dialog-demo', 'dialog-close-button', 'dialog-no-close-button', 'dialog-sticky-footer', 'dialog-scrollable-content', 'dialog-rtl'],
+      skip: ['dialog-rtl'],
+    },
     cases: dialogCases,
   },
   popover: {
     example: 'popover-example',
-    docs: { order: ['popover-demo'], skip: [] },
+    docs: {
+      order: ['popover-demo', 'popover-basic', 'popover-alignments', 'popover-form', 'popover-rtl'],
+      skip: ['popover-rtl'],
+    },
     cases: popoverCases,
   },
   tooltip: {
     example: 'tooltip-example',
-    docs: { order: ['tooltip-demo'], skip: [] },
+    docs: {
+      order: ['tooltip-demo', 'tooltip-sides', 'tooltip-keyboard', 'tooltip-disabled', 'tooltip-rtl'],
+      skip: ['tooltip-rtl'],
+    },
     cases: tooltipCases,
   },
   'hover-card': {
     example: 'hover-card-example',
-    docs: { order: ['hover-card-demo'], skip: [] },
+    docs: {
+      order: ['hover-card-demo', 'hover-card-basic', 'hover-card-sides', 'hover-card-rtl'],
+      skip: ['hover-card-basic', 'hover-card-rtl'],
+    },
     cases: hoverCardCases,
   },
   'dropdown-menu': {
@@ -299,22 +311,34 @@ export const CASES = {
   },
   'alert-dialog': {
     example: 'alert-dialog-example',
-    docs: { order: ['alert-dialog-demo', 'alert-dialog-destructive'], skip: [] },
+    docs: {
+      order: ['alert-dialog-demo', 'alert-dialog-basic', 'alert-dialog-small', 'alert-dialog-media', 'alert-dialog-small-media', 'alert-dialog-destructive', 'alert-dialog-rtl'],
+      skip: ['alert-dialog-rtl'],
+    },
     cases: alertDialogCases,
   },
   sheet: {
     example: 'sheet-example',
-    docs: { order: ['sheet-demo', 'sheet-side'], skip: [] },
+    docs: {
+      order: ['sheet-demo', 'sheet-side', 'sheet-no-close-button', 'sheet-rtl'],
+      skip: ['sheet-rtl'],
+    },
     cases: sheetCases,
   },
   drawer: {
     example: 'drawer-example',
-    docs: { order: ['drawer-demo'], skip: [] },
+    docs: {
+      order: ['drawer-demo', 'drawer-scrollable-content', 'drawer-sides', 'drawer-dialog', 'drawer-rtl'],
+      skip: ['drawer-rtl'],
+    },
     cases: drawerCases,
   },
   command: {
     example: 'command-example',
-    docs: { order: ['command-demo'], skip: [] },
+    docs: {
+      order: ['command-demo', 'command-basic', 'command-shortcuts', 'command-groups', 'command-scrollable', 'command-rtl'],
+      skip: ['command-rtl'],
+    },
     cases: commandCases,
   },
   sonner: {
