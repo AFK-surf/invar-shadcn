@@ -1,0 +1,111 @@
+// Date helpers for the `shadcn` facade: en-US formatting (`format_date`, matching date-fns' `PPP` / `P` and
+// `toLocaleDateString("en-US", { day: "2-digit", month: "long", year: "numeric" })`), local host today (`today_local`),
+// and date/range constructors so apps importing `shadcn` alone need no direct `headless_core` import.
+
+import "headless_core"
+import "ui"
+
+// @facade
+/// A date formatting preset (en-US).
+/// - `Ppp`: date-fns `"PPP"`, e.g. `"June 12th, 2026"`.
+/// - `P`: date-fns `"P"`, e.g. `"06/12/2026"`.
+/// - `Long`: `"June 01, 2025"` (`toLocaleDateString("en-US", { day: "2-digit", month: "long", year: "numeric" })`).
+#derive(Eq)
+pub enum DateFormat {
+  Ppp
+  P
+  Long
+}
+
+// @facade
+/// Construct a proleptic Gregorian `CalDate` (`year`, `month` 1..=12, `day` 1..=31).
+pub fn cal_date(year : Int, month : Int, day : Int) -> headless_core::CalDate {
+  headless_core::CalDate::new(year, month, day)
+}
+
+// @facade
+/// Construct a normalised `DateRange` (`start` <= `end`).
+pub fn date_range(start : headless_core::CalDate, end : headless_core::CalDate) -> headless_core::DateRange {
+  headless_core::DateRange::normalized(start, end)
+}
+
+// @facade
+/// Today's local calendar date from the host wall clock (`ui::wall_ms` + `ui::utc_offset_min`).
+/// In `ui::Tester`, follows `Tester::set_wall` (UTC).
+pub fn today_local() -> headless_core::CalDate {
+  let ms = ui::wall_ms()
+  let offset_min = ui::utc_offset_min(ms)
+  let local_ms = ms + offset_min.to_double() * 60000.0
+  let days_f = local_ms / 86400000.0
+  let mut days = days_f.to_int()
+  if days.to_double() > days_f {
+    days = days - 1
+  }
+  headless_core::CalDate::from_epoch_days(days)
+}
+
+fn pad2(n : Int) -> String {
+  if n < 10 && n >= 0 {
+    "0\{n}"
+  } else {
+    "\{n}"
+  }
+}
+
+fn ordinal_en(day : Int) -> String {
+  let rem100 = day % 100
+  let suffix = if rem100 >= 11 && rem100 <= 13 {
+    "th"
+  } else {
+    match day % 10 {
+      1 => "st"
+      2 => "nd"
+      3 => "rd"
+      _ => "th"
+    }
+  }
+  "\{day}\{suffix}"
+}
+
+// @facade
+/// Format `date` in en-US according to `fmt` (default `DateFormat::Ppp`).
+pub fn format_date(date : headless_core::CalDate, fmt~ : DateFormat = DateFormat::Ppp) -> String {
+  match fmt {
+    Ppp => "\{headless_core::month_name_en(date.month)} \{ordinal_en(date.day)}, \{date.year}"
+    P => "\{pad2(date.month)}/\{pad2(date.day)}/\{date.year}"
+    Long => "\{headless_core::month_name_en(date.month)} \{pad2(date.day)}, \{date.year}"
+  }
+}
+
+/// Short en-US month name (`Jan`..`Dec`).
+pub fn month_short_en(month : Int) -> String {
+  match month {
+    1 => "Jan"
+    2 => "Feb"
+    3 => "Mar"
+    4 => "Apr"
+    5 => "May"
+    6 => "Jun"
+    7 => "Jul"
+    8 => "Aug"
+    9 => "Sep"
+    10 => "Oct"
+    11 => "Nov"
+    12 => "Dec"
+    _ => ""
+  }
+}
+
+/// Two-letter en-US weekday header (`Su`..`Sa`, react-day-picker default).
+pub fn weekday_short_en(weekday : Int) -> String {
+  match weekday {
+    0 => "Su"
+    1 => "Mo"
+    2 => "Tu"
+    3 => "We"
+    4 => "Th"
+    5 => "Fr"
+    6 => "Sa"
+    _ => ""
+  }
+}

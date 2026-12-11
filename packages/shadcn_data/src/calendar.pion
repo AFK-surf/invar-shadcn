@@ -1,0 +1,998 @@
+// Calendar: shadcn/ui's `<Calendar>` (react-day-picker v9 in the Nova style), built on `headless::calendar` and
+// `headless_core::CalendarCore`. Single, multiple and range selection, controlled or uncontrolled, multi-month grids,
+// label or month/year dropdown captions (reusing shadcn's Select popup look), optional week numbers, custom cell size
+// (`--cell-size`), named modifiers and a `day_button` render slot for custom day-cell content.
+
+import "headless"
+import "headless_core"
+import "lucide"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+/// Caption header layout (shadcn / react-day-picker `captionLayout`).
+#derive(Eq)
+pub enum CalendarCaptionLayout {
+  Label
+  Dropdown
+}
+
+/// Month name format inside the month dropdown (`short` default, `long` for `calendar-custom-days`).
+#derive(Eq)
+pub enum CalendarMonthFormat {
+  Short
+  Long
+}
+
+/// A named date predicate (`modifiers` in react-day-picker).
+pub struct CalendarModifier {
+  pub name : String
+  pub matches : (headless_core::CalDate) -> Bool
+}
+
+// @facade
+/// Create a named calendar modifier (`CalendarModifier`).
+pub fn calendar_modifier(name : String, matches : (headless_core::CalDate) -> Bool) -> CalendarModifier {
+  CalendarModifier::{ name, matches }
+}
+
+/// State of a day cell passed to a custom `day_button` render slot.
+pub struct CalendarDayInfo {
+  pub date : headless_core::CalDate
+  pub selected : Bool
+  pub range_start : Bool
+  pub range_end : Bool
+  pub in_range : Bool
+  pub today : Bool
+  pub outside : Bool
+  pub disabled : Bool
+  pub hidden : Bool
+  pub focused : Bool
+  pub modifiers : Array[String]
+}
+
+/// Whether `name` matched this day's modifiers.
+pub fn CalendarDayInfo::has_modifier(self : CalendarDayInfo, name : String) -> Bool {
+  for m in self.modifiers {
+    if m == name {
+      return true
+    }
+  }
+  false
+}
+
+fn parse_int_ascii(s : String) -> Int {
+  let mut acc = 0
+  let mut neg = false
+  let mut i = 0
+  let n = s.length()
+  while i < n {
+    let cu = s.code_unit_at(i)
+    if i == 0 && cu == 45 {
+      neg = true
+    } else if cu >= 48 && cu <= 57 {
+      acc = acc * 10 + (cu - 48)
+    }
+    i = i + 1
+  }
+  if neg { -acc } else { acc }
+}
+
+/// A compact caption dropdown (month or year) drawn as `cn-calendar-dropdown-root` + `cn-calendar-caption-label`,
+/// with a floating listbox in shadcn's Select popup style.
+fn caption_dropdown(
+  parent : view::View,
+  aria_label : String,
+  keys : () -> Array[String],
+  label_of : (String) -> String,
+  key_disabled : (String) -> Bool,
+  selected_key : () -> String,
+  on_pick : (String) -> Unit,
+  disabled : () -> Bool,
+  loc~ : String = "",
+) -> Unit {
+  let trigger_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  headless::selector(
+    parent,
+    fn() -> String { aria_label },
+    keys,
+    keys,
+    label_of,
+    fn(root : view::View, s : headless::Selector[String]) -> Unit {
+      root.shrink(0.0).row(true).lines_up(Some(view::Along::Middle))
+      let tr = s.trigger(root, fn(v : view::View, sl : headless::Selector[String]) -> Unit {
+        let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+        let sc = fn() -> shadcn_tokens::CalendarScale { t().scale.data.calendar }
+        let off = fn() -> Bool { sl.disabled() }
+        let ringed = fn() -> Bool { v.focus_shown() && !sl.is_open() }
+        v
+        .row(true)
+        .lines_up(Some(view::Along::Middle))
+        .shrink(0.0)
+        .height(fn() -> Option[Double] { Some(sc().dropdown_height) })
+        .padding(fn() -> (Double, Double, Double, Double) {
+          let b = t().scale.border
+          (b + sc().dropdown_pad_l, 0.0, b + sc().dropdown_pad_r, 0.0)
+        })
+        .gap(fn() -> Double { sc().dropdown_gap })
+        .radius(fn() -> Double { t().r(sc().cell_radius) })
+        .edge(fn() -> (Double, Int64) {
+          let tk = t()
+          (tk.scale.border, if ringed() { tk.palette.ring } else { tk.palette.input })
+        })
+        .group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
+        shadcn_parts::focus_ring(v, ringed)
+        shadcn_parts::words(
+          v,
+          fn() -> String {
+            let ks = sl.selected_keys()
+            if ks.length() > 0 { label_of(ks[0]) } else { label_of(selected_key()) }
+          },
+          fn() -> shadcn_tokens::TextStep { sc().caption_text },
+          fn() -> Int64 { t().palette.foreground },
+          weight=500,
+          wrap=false,
+        )
+        lucide::ChevronDown(v, size=signals::untracked(sc).dropdown_icon, color_by=fn() -> Int64 { t().palette.muted_foreground })
+      })
+      trigger_ref.v = Some(tr)
+      shadcn_parts::float_layer(root, fn(layer : view::View) -> Unit {
+        let ms = shadcn_tokens::tokens_now(layer).scale.forms.select.ms
+        shadcn_parts::overlay_show(layer, fn() -> Bool { s.is_open() }, ms, fn(host : view::View, shown : () -> Double) -> Unit {
+          let entering = fn() -> Bool { !host.leaving() }
+          host.over(true).points(fn() -> Bool { !host.leaving() })
+          host.box(fn(place : view::View) -> Unit {
+            let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
+            let sc = fn() -> shadcn_tokens::SelectScale { t().scale.forms.select }
+            let reduced = fn() -> Bool { t().reduced_motion }
+            match trigger_ref.v {
+              Some(tr_v) => {
+                place.beside(tr_v.id(), side=view::Side::Bottom, along=view::Along::Middle, offset=signals::untracked(sc).content_offset, padding=signals::untracked(sc).collision_pad)
+                place.min_width(fn() -> Option[Double] {
+                  let tw = match tr_v.laid_size_told() {
+                    Some((w, _)) => w
+                    None => 0.0
+                  }
+                  Some(shadcn_parts::dmax(sc().content_min_w, tw))
+                })
+                ()
+              }
+              None => ()
+            }
+            let shadow = signals::untracked(sc).shadow
+            place.box(fn(panel : view::View) -> Unit {
+              panel
+              .fills_across(true)
+              .max_height(240.0)
+              .radius(fn() -> Double { t().r(sc().content_radius) })
+              .ground(fn() -> Int64 { t().palette.popover })
+              .ink(fn() -> Int64 { t().palette.popover_foreground })
+              .ring(fn() -> (Double, Double, Int64) { (t().scale.border, 0.0, shadcn_tokens::alpha(t().palette.foreground, sc().content_ring_alpha)) })
+              .shadow(fn() -> (Double, Double, Int64) {
+                let k = shadow[0]
+                (k.sigma, k.dy, shadcn_tokens::alpha(k.ink, shown()))
+              })
+              .shadow_outside(true)
+              .clips(true)
+              .group_alpha(shown)
+              .scale(fn() -> Double { if reduced() { 1.0 } else { sc().zoom + (1.0 - sc().zoom) * shown() } }, about=view::Pivot::At(0.5, 0.0))
+              .offset(fn() -> (Double, Double) {
+                if reduced() || !entering() { (0.0, 0.0) } else { (0.0, -sc().slide * (1.0 - shown())) }
+              })
+              s.popup(panel, in_node=true, fn(pop : view::View) -> Unit {
+                ui::scroll_box(pop, fn(scroll : view::View) -> Unit {
+                  scroll.fills_across(true).min_height(0.0).shrink(1.0)
+                  s.listbox(scroll, fn(list : view::View) -> Unit {
+                    list
+                    .fills_across(true)
+                    .padding(fn() -> (Double, Double, Double, Double) {
+                      let p = sc().content_pad
+                      (p, p, p, p)
+                    })
+                    list.each(keys, fn(k : String) -> String { k }, fn(item_parent : view::View, k_sig : signals::Signal[String]) -> Unit {
+                      let k = signals::untracked(fn() -> String { k_sig.get() })
+                      let text_fn = fn() -> String { label_of(k) }
+                      let off_item = fn() -> Bool { key_disabled(k) }
+                      s.option(item_parent, k, text_fn, fn(opt : view::View, active : () -> Bool, chosen : () -> Bool) -> Unit {
+                        let ink = fn() -> Int64 {
+                          let p = t().palette
+                          if active() && !off_item() { p.accent_foreground } else { p.popover_foreground }
+                        }
+                        opt
+                        .row(true)
+                        .lines_up(Some(view::Along::Middle))
+                        .fills_across(true)
+                        .gap(fn() -> Double { sc().item_gap })
+                        .padding(fn() -> (Double, Double, Double, Double) { (sc().item_pad_l, sc().item_pad_y, sc().item_pad_r, sc().item_pad_y) })
+                        .radius(fn() -> Double { t().r(sc().item_radius) })
+                        .ground(fn() -> Int64 { if active() && !off_item() { t().palette.accent } else { 0L } })
+                        .group_alpha(fn() -> Double { if off_item() { t().scale.disabled_alpha } else { 1.0 } })
+                        shadcn_parts::words(opt, text_fn, fn() -> shadcn_tokens::TextStep { sc().text }, ink, wrap=false)
+                        opt.show(chosen, fn(mark : view::View) -> Unit {
+                          mark
+                          .over(true, edges=(None, Some(0.0), Some(0.0), Some(0.0)))
+                          .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) { (None, Some(0.0), Some(sc().indicator_right), Some(0.0)) })
+                          .center()
+                          .points(false)
+                          lucide::Check(mark, size=signals::untracked(sc).icon, color_by=ink)
+                        })
+                      })
+                      ()
+                    })
+                  })
+                })
+                ()
+              })
+            })
+          })
+        })
+      })
+    },
+    key_disabled=key_disabled,
+    disabled=disabled,
+    selected_by=fn() -> Array[String] { [selected_key()] },
+    on_selection_change=fn(ks : Array[String]) -> Unit {
+      if ks.length() > 0 {
+        on_pick(ks[0])
+      }
+    },
+    loc=loc,
+  )
+  ()
+}
+
+fn matched_modifiers(modifiers : Array[CalendarModifier], d : headless_core::CalDate) -> Array[String] {
+  let out : Array[String] = []
+  for m in modifiers {
+    if (m.matches)(d) {
+      out.push(m.name)
+    }
+  }
+  out
+}
+
+/// A calendar in `parent` (`calendar.tsx`), bound to `headless::calendar` and `headless_core::CalendarCore`.
+pub fn calendar_node(
+  parent : view::View,
+  label~ : () -> String = fn() -> String { "Calendar" },
+  mode~ : headless_core::CalendarMode = headless_core::CalendarMode::Single,
+  selected? : () -> Option[headless_core::CalDate],
+  on_selected? : (Option[headless_core::CalDate]) -> Unit,
+  range? : () -> Option[headless_core::DateRange],
+  on_range? : (Option[headless_core::DateRange]) -> Unit,
+  many? : () -> Array[headless_core::CalDate],
+  on_many? : (Array[headless_core::CalDate]) -> Unit,
+  month? : () -> headless_core::CalDate,
+  on_month? : (headless_core::CalDate) -> Unit,
+  default_month? : headless_core::CalDate,
+  today? : headless_core::CalDate,
+  number_of_months~ : Int = 1,
+  caption_layout~ : CalendarCaptionLayout = .Label,
+  month_format~ : CalendarMonthFormat = .Short,
+  button_variant~ : shadcn_actions::ButtonVariant = .Ghost,
+  show_outside_days~ : Bool = true,
+  show_week_number~ : Bool = false,
+  iso_week~ : Bool = false,
+  fixed_weeks~ : Bool = false,
+  week_start~ : Int = 0,
+  start_month? : headless_core::CalDate,
+  end_month? : headless_core::CalDate,
+  min_date? : headless_core::CalDate,
+  max_date? : headless_core::CalDate,
+  is_disabled? : (headless_core::CalDate) -> Bool,
+  required? : Bool,
+  max_selected~ : Int = 0,
+  range_min_days~ : Int = 0,
+  range_max_days~ : Int = 0,
+  cell_size? : Double,
+  modifiers~ : Array[CalendarModifier] = [],
+  day_button? : (view::View, CalendarDayInfo) -> Unit,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  cls? : Array[tw::Style],
+  loc~ : String = "",
+) -> view::View {
+  let today_val = match today {
+    Some(d) => d
+    None => today_local()
+  }
+  let initial = match default_month {
+    Some(d) => d
+    None =>
+    match month {
+      Some(mf) => signals::untracked(mf)
+      None =>
+      match selected {
+        Some(sf) =>
+        match signals::untracked(sf) {
+          Some(d) => d
+          None => today_val
+        }
+        None =>
+        match range {
+          Some(rf) =>
+          match signals::untracked(rf) {
+            Some(r) => r.start
+            None => today_val
+          }
+          None => today_val
+        }
+      }
+    }
+  }
+  let eff_start_month = match start_month {
+    Some(d) => Some(d)
+    None => if caption_layout == .Dropdown { Some(headless_core::CalDate::new(today_val.year - 100, 1, 1)) } else { None }
+  }
+  let eff_end_month = match end_month {
+    Some(d) => Some(d)
+    None => if caption_layout == .Dropdown { Some(headless_core::CalDate::new(today_val.year, 12, 31)) } else { None }
+  }
+  let (eff_selected, eff_on_selected) : (Option[() -> Option[headless_core::CalDate]], Option[(Option[headless_core::CalDate]) -> Unit]) = match (selected, on_selected) {
+    (Some(g), Some(s)) => (Some(g), Some(s))
+    (Some(g), None) => (Some(g), Some(fn(_d : Option[headless_core::CalDate]) -> Unit { () }))
+    (None, Some(cb)) => {
+      let sig : signals::Signal[Option[headless_core::CalDate]] = signals::signal(None)
+      (Some(fn() -> Option[headless_core::CalDate] { sig.get() }), Some(fn(d : Option[headless_core::CalDate]) -> Unit {
+        sig.set(d)
+        cb(d)
+      }))
+    }
+    (None, None) => (None, None)
+  }
+  let (eff_range, eff_on_range) : (Option[() -> Option[headless_core::DateRange]], Option[(Option[headless_core::DateRange]) -> Unit]) = match (range, on_range) {
+    (Some(g), Some(s)) => (Some(g), Some(s))
+    (Some(g), None) => (Some(g), Some(fn(_r : Option[headless_core::DateRange]) -> Unit { () }))
+    (None, Some(cb)) => {
+      let sig : signals::Signal[Option[headless_core::DateRange]] = signals::signal(None)
+      (Some(fn() -> Option[headless_core::DateRange] { sig.get() }), Some(fn(r : Option[headless_core::DateRange]) -> Unit {
+        sig.set(r)
+        cb(r)
+      }))
+    }
+    (None, None) => (None, None)
+  }
+  let (eff_many, eff_on_many) : (Option[() -> Array[headless_core::CalDate]], Option[(Array[headless_core::CalDate]) -> Unit]) = match (many, on_many) {
+    (Some(g), Some(s)) => (Some(g), Some(s))
+    (Some(g), None) => (Some(g), Some(fn(_ds : Array[headless_core::CalDate]) -> Unit { () }))
+    (None, Some(cb)) => {
+      let sig : signals::Signal[Array[headless_core::CalDate]] = signals::signal([])
+      (Some(fn() -> Array[headless_core::CalDate] { sig.get() }), Some(fn(ds : Array[headless_core::CalDate]) -> Unit {
+        sig.set(ds)
+        cb(ds)
+      }))
+    }
+    (None, None) => (None, None)
+  }
+  let (eff_month, eff_on_month) : (Option[() -> headless_core::CalDate], Option[(headless_core::CalDate) -> Unit]) = match (month, on_month) {
+    (Some(g), Some(s)) => (Some(g), Some(s))
+    (Some(g), None) => (Some(g), Some(fn(_m : headless_core::CalDate) -> Unit { () }))
+    (None, Some(cb)) => {
+      let init_core = headless_core::CalendarCore::new(
+        initial,
+        months=number_of_months,
+        start_month?=eff_start_month,
+        end_month?=eff_end_month,
+        min_date?=min_date,
+        max_date?=max_date,
+      )
+      let (y, m) = signals::untracked(fn() -> (Int, Int) { init_core.view_month() })
+      let sig : signals::Signal[headless_core::CalDate] = signals::signal(headless_core::CalDate::new(y, m, 1))
+      (Some(fn() -> headless_core::CalDate { sig.get() }), Some(fn(m : headless_core::CalDate) -> Unit {
+        sig.set(m)
+        cb(m)
+      }))
+    }
+    (None, None) => (None, None)
+  }
+  // react-day-picker defaults `required` to false (second click clears selection unless `required=true`).
+  let eff_required = match required {
+    Some(r) => r
+    None => false
+  }
+  let core = headless_core::CalendarCore::new(
+    initial,
+    mode~,
+    today=today_val,
+    week_start~,
+    fixed_weeks~,
+    min_date?=min_date,
+    max_date?=max_date,
+    is_disabled?=is_disabled,
+    months=number_of_months,
+    start_month?=eff_start_month,
+    end_month?=eff_end_month,
+    required=eff_required,
+    range_rule=headless_core::CalendarRangeRule::Extend,
+    range_min_days~,
+    range_max_days~,
+    max_selected~,
+    selected?=eff_selected,
+    on_selected?=eff_on_selected,
+    range?=eff_range,
+    on_range?=eff_on_range,
+    many?=eff_many,
+    on_many?=eff_on_many,
+    month?=eff_month,
+    on_month?=eff_on_month,
+  )
+  let transparent_bg = shadcn_parts::in_slot(parent, shadcn_parts::slot_card_content) || shadcn_parts::in_slot(parent, shadcn_parts::slot_popover_content)
+  headless::calendar(
+    parent,
+    core,
+    label,
+    fn(root : view::View, cal : headless::Calendar) -> Unit {
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(root) }
+      let sc = fn() -> shadcn_tokens::CalendarScale { t().scale.data.calendar }
+      let cs = fn() -> Double {
+        match cell_size {
+          Some(v) => v
+          None => sc().cell_size
+        }
+      }
+      let radius = fn() -> Double { t().r(sc().cell_radius) }
+      let st_cls = shadcn_parts::take_cls(root, "Calendar", cls, [
+        tw::Field::Width,
+        tw::Field::Height,
+        tw::Field::MaxWidth,
+        tw::Field::Grow,
+        tw::Field::Shrink,
+        tw::Field::Basis,
+        tw::Field::Padding,
+        tw::Field::Radius,
+        tw::Field::Ground,
+        tw::Field::Edge,
+        tw::Field::Opacity,
+      ])
+      match st_cls {
+        Some(s) => {
+          if s.width is Some(w) { apply_len_w(root, w) }
+          if s.height is Some(h) { apply_len_h(root, h) }
+          if s.max_width is Some(mw) { root.max_width(mw) }
+          if s.grow is Some(g) { root.grow(g) }
+          if s.shrink is Some(sh) { root.shrink(sh) } else { root.shrink(0.0) }
+          if s.basis is Some(b) { root.basis(b) }
+          if s.radius is Some(_) { root.radius(fn() -> Double { s.radius_over(0.0) }) }
+          if s.edge is Some(_) || shadcn_parts::cls_dark_said(s, shadcn_parts::edge_of) {
+            root.edge(fn() -> (Double, Int64) {
+              match shadcn_parts::cls_colour(root, s, shadcn_parts::edge_of) {
+                Some(c) => (t().scale.border, c)
+                None => (0.0, 0L)
+              }
+            })
+          }
+          if s.opacity is Some(op) { root.group_alpha(op) }
+        }
+        None => root.shrink(0.0)
+      }
+      root
+      .padding(fn() -> (Double, Double, Double, Double) {
+        let p = sc().pad
+        match st_cls {
+          Some(s) => s.padding_over((p, p, p, p))
+          None => (p, p, p, p)
+        }
+      })
+      .ground(shadcn_parts::colour_over(root, st_cls, shadcn_parts::ground_of, fn() -> Int64 {
+        if transparent_bg { 0L } else { t().palette.background }
+      }))
+      .ink(fn() -> Int64 { t().palette.foreground })
+      // Container holding the months row and the overlaid prev/next nav bar.
+      root.box(fn(frame : view::View) -> Unit {
+        frame.shrink(0.0)
+        // Months container (`relative flex flex-col md:flex-row gap-4`): stack vertically when the viewport cannot fit
+        // all months side by side, matching Nova's narrow-screen behaviour without breaking wide multi-month layouts.
+        frame.box(fn(months_row : view::View) -> Unit {
+          let count = core.months()
+          let cols = if show_week_number { 8.0 } else { 7.0 }
+          months_row
+          .row(fn() -> Bool {
+            if count <= 1 {
+              true
+            } else {
+              let needed = sc().pad * 2.0 + cols * cs() * count.to_double() + sc().months_gap * (count - 1).to_double()
+              ui::window_size_now().0 >= needed
+            }
+          })
+          .shrink(0.0)
+          .gap(fn() -> Double { sc().months_gap })
+          .lines_up(Some(view::Along::Start))
+          for offset in 0..<count {
+            cal.grid(months_row, offset, fn(month_box : view::View, grid : headless::CalendarGrid) -> Unit {
+              month_box.shrink(0.0).gap(fn() -> Double { sc().month_gap })
+              // Month caption (`flex h-(--cell-size) w-full items-center justify-center px-(--cell-size)`).
+              month_box.box(fn(cap : view::View) -> Unit {
+                cap
+                .row(true)
+                .fills_across(true)
+                .height(fn() -> Option[Double] { Some(cs()) })
+                .padding(fn() -> (Double, Double, Double, Double) {
+                  let px = cs()
+                  (px, 0.0, px, 0.0)
+                })
+                .lines_up(Some(view::Along::Middle))
+                .lies_along(view::Lies::Middle)
+                match caption_layout {
+                  Label =>
+                  shadcn_parts::words(
+                    cap,
+                    fn() -> String {
+                      let (y, m) = grid.month()
+                      "\{headless_core::month_name_en(m)} \{y}"
+                    },
+                    fn() -> shadcn_tokens::TextStep { sc().caption_text },
+                    fn() -> Int64 { t().palette.foreground },
+                    weight=500,
+                    wrap=false,
+                  )
+                  Dropdown =>
+                  cap.box(fn(dd_row : view::View) -> Unit {
+                    dd_row.row(true).shrink(0.0).gap(fn() -> Double { sc().dropdowns_gap }).lines_up(Some(view::Along::Middle))
+                    // Month dropdown.
+                    caption_dropdown(
+                      dd_row,
+                      "Choose the Month",
+                      fn() -> Array[String] { ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"] },
+                      fn(k : String) -> String {
+                        let m = parse_int_ascii(k)
+                        match month_format {
+                          Short => month_short_en(m)
+                          Long => headless_core::month_name_en(m)
+                        }
+                      },
+                      fn(k : String) -> Bool {
+                        let (y, _) = grid.month()
+                        let m = parse_int_ascii(k)
+                        for pair in core.month_choices(y) {
+                          if pair.0 == m {
+                            return !pair.1
+                          }
+                        }
+                        false
+                      },
+                      fn() -> String {
+                        let (_, m) = grid.month()
+                        "\{m}"
+                      },
+                      fn(k : String) -> Unit {
+                        let (y, _) = grid.month()
+                        let m = parse_int_ascii(k)
+                        let target = headless_core::CalDate::new(y, m, 1).add_months(-offset)
+                        core.go_to_month(target.year, target.month)
+                      },
+                      disabled,
+                    )
+                    // Year dropdown.
+                    caption_dropdown(
+                      dd_row,
+                      "Choose the Year",
+                      fn() -> Array[String] {
+                        let ys = core.year_choices()
+                        let out : Array[String] = []
+                        for y in ys {
+                          out.push("\{y}")
+                        }
+                        out
+                      },
+                      fn(k : String) -> String { k },
+                      fn(_k : String) -> Bool { false },
+                      fn() -> String {
+                        let (y, _) = grid.month()
+                        "\{y}"
+                      },
+                      fn(k : String) -> Unit {
+                        let (_, m) = grid.month()
+                        let y = parse_int_ascii(k)
+                        let target = headless_core::CalDate::new(y, m, 1).add_months(-offset)
+                        core.go_to_month(target.year, target.month)
+                      },
+                      disabled,
+                    )
+                  })
+                }
+              })
+              // Month grid (weekdays header + week rows).
+              month_box.box(fn(table : view::View) -> Unit {
+                table.shrink(0.0)
+                // Weekdays row (`flex`).
+                table.box(fn(wd_row : view::View) -> Unit {
+                  wd_row.row(true).shrink(0.0)
+                  if show_week_number {
+                    wd_row.box(fn(wnh : view::View) -> Unit {
+                      wnh.shrink(0.0).width(fn() -> Option[Double] { Some(cs()) })
+                    })
+                  }
+                  for col in 0..<7 {
+                    let wd = grid.weekday_at(col)
+                    grid.weekday(wd_row, col, fn(cell : view::View) -> Unit {
+                      cell
+                      .shrink(0.0)
+                      .width(fn() -> Option[Double] { Some(cs()) })
+                      .lines_up(Some(view::Along::Middle))
+                      .lies_along(view::Lies::Middle)
+                      shadcn_parts::words(
+                        cell,
+                        fn() -> String { weekday_short_en(wd) },
+                        fn() -> shadcn_tokens::TextStep { sc().weekday_text },
+                        fn() -> Int64 { t().palette.muted_foreground },
+                        weight=400,
+                        wrap=false,
+                      )
+                    })
+                    ()
+                  }
+                })
+                // Week rows (`mt-2 flex w-full`), keyed by each week's first epoch day so only `table.each` subscribes
+                // to `grid.weeks()` (no per-cell fan-out when turning months).
+                let week_starts = fn() -> Array[Int] {
+                  let ws = grid.weeks()
+                  let out : Array[Int] = []
+                  for w in ws {
+                    if w.length() > 0 {
+                      out.push(w[0].to_epoch_days())
+                    }
+                  }
+                  out
+                }
+                table.each(week_starts, fn(wk : Int) -> Int { wk }, fn(weeks_parent : view::View, wk_sig : signals::Signal[Int]) -> Unit {
+                  let week_first = headless_core::CalDate::from_epoch_days(signals::untracked(fn() -> Int { wk_sig.get() }))
+                  grid.week(weeks_parent, fn(w_row : view::View) -> Unit {
+                    w_row
+                    .row(true)
+                    .shrink(0.0)
+                    .margin(fn() -> (Double, Double, Double, Double) { (0.0, sc().week_gap, 0.0, 0.0) })
+                    if show_week_number {
+                      grid.week_number(w_row, fn() -> headless_core::CalDate { week_first }, iso=iso_week, fn(wn : view::View, num : () -> Int) -> Unit {
+                        wn
+                        .shrink(0.0)
+                        .width(fn() -> Option[Double] { Some(cs()) })
+                        .height(fn() -> Option[Double] { Some(cs()) })
+                        .lines_up(Some(view::Along::Middle))
+                        .lies_along(view::Lies::Middle)
+                        shadcn_parts::words(
+                          wn,
+                          fn() -> String { pad2(num()) },
+                          fn() -> shadcn_tokens::TextStep { sc().weekday_text },
+                          fn() -> Int64 { t().palette.muted_foreground },
+                          weight=400,
+                          wrap=false,
+                        )
+                      })
+                      ()
+                    }
+                    for col in 0..<7 {
+                      let cell_date = week_first.add_days(col)
+                      let date_at = fn() -> headless_core::CalDate { cell_date }
+                      // Outer day cell wrapper (`day`: range connectors, today background, hidden/outside visibility).
+                      w_row.box(fn(cell_box : view::View) -> Unit {
+                        cell_box
+                        .shrink(0.0)
+                        .width(fn() -> Option[Double] { Some(cs()) })
+                        .height(fn() -> Option[Double] { Some(cs()) })
+                        let mount_day = fn(host : view::View) -> Unit {
+                          grid.day(host, date_at, fn(btn : view::View, day : headless::CalendarDay) -> Unit {
+                            let is_hidden = fn() -> Bool { day.hidden() || (!show_outside_days && day.outside()) }
+                            let is_range_start = fn() -> Bool { day.range_start() }
+                            let is_range_end = fn() -> Bool { day.range_end() }
+                            let is_range_mid = fn() -> Bool {
+                              (day.in_range() || day.preview()) && !is_range_start() && !is_range_end()
+                            }
+                            let is_single_sel = fn() -> Bool {
+                              day.selected() && !is_range_start() && !is_range_end() && !is_range_mid()
+                            }
+                            let is_selected_any = fn() -> Bool {
+                              is_single_sel() || is_range_start() || is_range_end() || is_range_mid()
+                            }
+                            // Outer cell range connector & today ground (a single-day range has both start and end true,
+                            // so a multi-day span end is identified without reading `core.range()` in every cell).
+                            cell_box
+                            .alpha(fn() -> Double { if is_hidden() { 0.0 } else { 1.0 } })
+                            .ground(fn() -> Int64 {
+                              if is_hidden() {
+                                0L
+                              } else if is_range_start() && !is_range_end() {
+                                t().palette.muted
+                              } else if is_range_end() && !is_range_start() {
+                                t().palette.muted
+                              } else if day.today() && !is_selected_any() {
+                                t().palette.muted
+                              } else {
+                                0L
+                              }
+                            })
+                            .corners(fn() -> Option[(Double, Double, Double, Double)] {
+                              let r = radius()
+                              if is_range_start() && !is_range_end() {
+                                Some((r, 0.0, 0.0, r))
+                              } else if is_range_end() && !is_range_start() {
+                                Some((0.0, r, r, 0.0))
+                              } else if day.today() && !is_selected_any() {
+                                Some((r, r, r, r))
+                              } else {
+                                None
+                              }
+                            })
+                            let day_ground = fn() -> Int64 {
+                              let p = t().palette
+                              let dark = t().dark()
+                              if is_hidden() {
+                                0L
+                              } else if is_single_sel() || is_range_start() || is_range_end() {
+                                p.primary
+                              } else if is_range_mid() {
+                                p.muted
+                              } else if day.hovered() && !day.disabled() {
+                                if dark {
+                                  shadcn_tokens::alpha(p.muted, t().scale.actions.button.ghost_dark_hover)
+                                } else {
+                                  p.muted
+                                }
+                              } else {
+                                0L
+                              }
+                            }
+                            let day_ink = fn() -> Int64 {
+                              let p = t().palette
+                              if is_single_sel() || is_range_start() || is_range_end() {
+                                p.primary_foreground
+                              } else if day.disabled() || day.outside() {
+                                p.muted_foreground
+                              } else {
+                                p.foreground
+                              }
+                            }
+                            let day_corners = fn() -> Option[(Double, Double, Double, Double)] {
+                              let r = radius()
+                              if is_range_mid() {
+                                let tl = if col == 0 { r } else { 0.0 }
+                                let bl = if col == 0 { r } else { 0.0 }
+                                let tr = if col == 6 { r } else { 0.0 }
+                                let br = if col == 6 { r } else { 0.0 }
+                                Some((tl, tr, br, bl))
+                              } else {
+                                Some((r, r, r, r))
+                              }
+                            }
+                            btn
+                            .fill()
+                            .lines_up(Some(view::Along::Middle))
+                            .lies_along(view::Lies::Middle)
+                            .gap(fn() -> Double { sc().day_gap })
+                            .corners(day_corners)
+                            .ground(day_ground)
+                            .edge(fn() -> (Double, Int64) {
+                              if day.focus_shown() { (t().scale.border, t().palette.ring) } else { (0.0, 0L) }
+                            })
+                            .group_alpha(fn() -> Double {
+                              if is_hidden() {
+                                0.0
+                              } else if day.disabled() {
+                                t().scale.disabled_alpha
+                              } else {
+                                1.0
+                              }
+                            })
+                            shadcn_parts::focus_ring(btn, fn() -> Bool { day.focus_shown() })
+                            shadcn_parts::provide_text_ink(btn, day_ink)
+                            shadcn_parts::provide_text_style(btn, fn() -> shadcn_tokens::TextStep { sc().day_text }, 400)
+                            match day_button {
+                              Some(render_fn) => {
+                                // Rebuild custom day button content when date or any selection/modifier state changes.
+                                let info_sig = fn() -> CalendarDayInfo {
+                                  let d = day.date()
+                                  CalendarDayInfo::{
+                                    date: d,
+                                    selected: day.selected(),
+                                    range_start: day.range_start(),
+                                    range_end: day.range_end(),
+                                    in_range: day.in_range(),
+                                    today: day.today(),
+                                    outside: day.outside(),
+                                    disabled: day.disabled(),
+                                    hidden: is_hidden(),
+                                    focused: day.focused(),
+                                    modifiers: matched_modifiers(modifiers, d),
+                                  }
+                                }
+                                btn.box(fn(slot_box : view::View) -> Unit {
+                                  slot_box.lines_up(Some(view::Along::Middle)).lies_along(view::Lies::Middle).gap(fn() -> Double { sc().day_gap })
+                                  slot_box.pick(
+                                    fn() -> String {
+                                      let inf = info_sig()
+                                      let flags = (if inf.selected { 1 } else { 0 }) +
+                                      (if inf.range_start { 2 } else { 0 }) +
+                                      (if inf.range_end { 4 } else { 0 }) +
+                                      (if inf.in_range { 8 } else { 0 }) +
+                                      (if inf.today { 16 } else { 0 }) +
+                                      (if inf.outside { 32 } else { 0 }) +
+                                      (if inf.disabled { 64 } else { 0 }) +
+                                      (if inf.hidden { 128 } else { 0 }) +
+                                      (if inf.focused { 256 } else { 0 })
+                                      let parts : Array[String] = []
+                                      for n in inf.modifiers {
+                                        parts.push("\{n.length()}:\{n}")
+                                      }
+                                      let mods = parts.join("\u{1F}")
+                                      "\{inf.date.to_epoch_days()}:\{flags}:\{mods}"
+                                    },
+                                    fn(p : view::View, _k : String) -> Unit {
+                                      let inf = signals::untracked(info_sig)
+                                      render_fn(p, inf)
+                                    },
+                                  )
+                                })
+                              }
+                              None =>
+                              shadcn_parts::words(
+                                btn,
+                                fn() -> String { "\{day.date().day}" },
+                                fn() -> shadcn_tokens::TextStep { sc().day_text },
+                                day_ink,
+                                weight=400,
+                                wrap=false,
+                              )
+                            }
+                          })
+                          ()
+                        }
+                        if core.is_hidden(cell_date) {
+                          ()
+                        } else if show_outside_days {
+                          mount_day(cell_box)
+                        } else {
+                          cell_box.show(
+                            fn() -> Bool {
+                              let (y, m) = grid.month()
+                              cell_date.year == y && cell_date.month == m
+                            },
+                            at_once=true,
+                            fn(holder : view::View) -> Unit {
+                              holder.fill()
+                              mount_day(holder)
+                            },
+                          )
+                        }
+                      })
+                    }
+                  })
+                  ()
+                })
+              })
+            })
+            ()
+          }
+        })
+        // Overlaid prev/next navigation buttons (`absolute inset-x-0 top-0`, one pinned left and one pinned right so
+        // the caption dropdowns between them stay interactive).
+        let nav_btn_look = fn(is_prev : Bool) -> (view::View, headless::Button) -> Unit {
+          fn(v : view::View, b : headless::Button) -> Unit {
+            let off = fn() -> Bool { b.disabled() }
+            let paint = fn() -> shadcn_actions::ButtonPaint {
+              shadcn_actions::button_paint(t(), button_variant, b.hovered() && !off(), b.focus_shown(), false)
+            }
+            let edges = if is_prev { (Some(0.0), Some(0.0), None, None) } else { (None, Some(0.0), Some(0.0), None) }
+            v
+            .over(true, edges=edges)
+            .shrink(0.0)
+            .width(fn() -> Option[Double] { Some(cs()) })
+            .height(fn() -> Option[Double] { Some(cs()) })
+            .lines_up(Some(view::Along::Middle))
+            .lies_along(view::Lies::Middle)
+            .radius(radius)
+            .ground(fn() -> Int64 { paint().ground })
+            .edge(fn() -> (Double, Int64) {
+              let e = paint().edge
+              if e == 0L { (0.0, 0L) } else { (t().scale.border, e) }
+            })
+            .group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
+            shadcn_parts::focus_ring(v, fn() -> Bool { b.focus_shown() })
+            if is_prev {
+              lucide::ChevronLeft(v, size=signals::untracked(sc).nav_icon, color_by=fn() -> Int64 { paint().ink })
+            } else {
+              lucide::ChevronRight(v, size=signals::untracked(sc).nav_icon, color_by=fn() -> Int64 { paint().ink })
+            }
+          }
+        }
+        cal.prev_month(frame, nav_btn_look(true))
+        cal.next_month(frame, nav_btn_look(false))
+        ()
+      })
+    },
+    disabled~,
+    loc~,
+  )
+}
+
+/// `<shadcn::Calendar>`: shadcn/ui's calendar component (Nova style).
+pub fn Calendar(
+  parent : view::View,
+  into label~ : view::Live[String] = view::Live::Is("Calendar"),
+  label_by? : () -> String,
+  mode~ : headless_core::CalendarMode = headless_core::CalendarMode::Single,
+  selected? : () -> Option[headless_core::CalDate],
+  on_selected? : (Option[headless_core::CalDate]) -> Unit,
+  range? : () -> Option[headless_core::DateRange],
+  on_range? : (Option[headless_core::DateRange]) -> Unit,
+  many? : () -> Array[headless_core::CalDate],
+  on_many? : (Array[headless_core::CalDate]) -> Unit,
+  month? : () -> headless_core::CalDate,
+  on_month? : (headless_core::CalDate) -> Unit,
+  default_month? : headless_core::CalDate,
+  today? : headless_core::CalDate,
+  number_of_months~ : Int = 1,
+  caption_layout~ : CalendarCaptionLayout = .Label,
+  month_format~ : CalendarMonthFormat = .Short,
+  button_variant~ : shadcn_actions::ButtonVariant = .Ghost,
+  show_outside_days~ : Bool = true,
+  show_week_number~ : Bool = false,
+  iso_week~ : Bool = false,
+  fixed_weeks~ : Bool = false,
+  week_start~ : Int = 0,
+  start_month? : headless_core::CalDate,
+  end_month? : headless_core::CalDate,
+  min_date? : headless_core::CalDate,
+  max_date? : headless_core::CalDate,
+  is_disabled? : (headless_core::CalDate) -> Bool,
+  required? : Bool,
+  max_selected~ : Int = 0,
+  range_min_days~ : Int = 0,
+  range_max_days~ : Int = 0,
+  cell_size? : Double,
+  modifiers~ : Array[CalendarModifier] = [],
+  day_button? : (view::View, CalendarDayInfo) -> Unit,
+  into disabled~ : view::Live[Bool] = view::Live::Is(false),
+  disabled_by? : () -> Bool,
+  cls? : Array[tw::Style],
+  loc~ : String = "",
+) -> view::View {
+  let label_fn = match label_by {
+    Some(f) => f
+    None => label.to_getter()
+  }
+  let off_fn = match disabled_by {
+    Some(f) => f
+    None => disabled.to_getter()
+  }
+  calendar_node(
+    parent,
+    label=label_fn,
+    mode~,
+    selected?=selected,
+    on_selected?=on_selected,
+    range?=range,
+    on_range?=on_range,
+    many?=many,
+    on_many?=on_many,
+    month?=month,
+    on_month?=on_month,
+    default_month?=default_month,
+    today?=today,
+    number_of_months~,
+    caption_layout~,
+    month_format~,
+    button_variant~,
+    show_outside_days~,
+    show_week_number~,
+    iso_week~,
+    fixed_weeks~,
+    week_start~,
+    start_month?=start_month,
+    end_month?=end_month,
+    min_date?=min_date,
+    max_date?=max_date,
+    is_disabled?=is_disabled,
+    required?=required,
+    max_selected~,
+    range_min_days~,
+    range_max_days~,
+    cell_size?=cell_size,
+    modifiers~,
+    day_button?=day_button,
+    disabled=off_fn,
+    cls?=cls,
+    loc~,
+  )
+}

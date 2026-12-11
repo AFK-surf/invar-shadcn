@@ -1,5 +1,5 @@
-// The data components' parity cases (Carousel): see scripts/shadcn_cases.mjs for what a case says. Their Invar twins
-// are in packages/shadcn_twins/src/parity_data.pion.
+// The data components' parity cases (Carousel, Calendar): see scripts/shadcn_cases.mjs for what a case says. Their
+// Invar twins are in packages/shadcn_twins/src/parity_data.pion.
 
 const nth = (example, slot, n) => ({ example, sel: `[data-slot=${slot}]`, nth: n });
 
@@ -27,10 +27,41 @@ const carouselCases = [
   { id: 'with-gap', cell: [520, 280], find: nth('With Gap', 'carousel', 0) },
 ];
 
+// Frozen wall clock for Calendar cases: 2026-06-12T12:00:00Z (UTC) — Friday in row 2 (not first/last row), so today,
+// outside days, single/range across months, week numbers and custom day cells are all visible and deterministic.
+const CALENDAR_CLOCK = '2026-06-12T12:00:00Z';
+
+const calendarCases = [
+  { id: 'in-card', cell: [260, 290], find: nth('In Card', 'calendar', 0) },
+  { id: 'single-dropdown', cell: [260, 290], find: nth('Single', 'calendar', 0) },
+  { id: 'range-two-months', cell: [480, 290], find: nth('Range', 'calendar', 0) },
+  { id: 'week-numbers', cell: [290, 290], find: nth('Week Numbers', 'calendar', 0) },
+  { id: 'custom-days', cell: [400, 420], find: nth('Custom Days', 'calendar', 0) },
+  {
+    id: 'day-hover',
+    cell: [260, 290],
+    find: nth('In Card', 'calendar', 0),
+    steps: [{ hover: { example: 'In Card', sel: '[data-slot=calendar] button', text: '15' } }, { wait: 250 }],
+  },
+  {
+    id: 'day-focus',
+    cell: [260, 290],
+    find: nth('In Card', 'calendar', 0),
+    steps: [{ focus: { example: 'In Card', sel: '[data-slot=calendar] button', text: '15' } }, { wait: 250 }],
+  },
+  {
+    id: 'nav-next-hover',
+    cell: [260, 290],
+    find: nth('In Card', 'calendar', 0),
+    steps: [{ hover: { example: 'In Card', sel: '[data-slot=calendar] button[aria-label="Go to the Next Month"]' } }, { wait: 250 }],
+  },
+];
+
 export const CASES = {
   carousel: { example: 'carousel-example', cases: carouselCases },
+  calendar: { example: 'calendar-example', clock: CALENDAR_CLOCK, timezone: 'UTC', cases: calendarCases },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its
 // docs/parity/<wave>.md take them in.
-export const WAVES = {"data": ["carousel"]};
+export const WAVES = {"data": ["carousel", "calendar"]};

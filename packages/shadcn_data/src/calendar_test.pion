@@ -1,0 +1,531 @@
+import "headless_core"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+test "format_date_en_us_presets_and_ordinals" {
+  debug_assert(format_date(cal_date(2026, 6, 1), fmt=.Ppp) == "June 1st, 2026", "1st")
+  debug_assert(format_date(cal_date(2026, 6, 2), fmt=.Ppp) == "June 2nd, 2026", "2nd")
+  debug_assert(format_date(cal_date(2026, 6, 3), fmt=.Ppp) == "June 3rd, 2026", "3rd")
+  debug_assert(format_date(cal_date(2026, 6, 4), fmt=.Ppp) == "June 4th, 2026", "4th")
+  debug_assert(format_date(cal_date(2026, 6, 11), fmt=.Ppp) == "June 11th, 2026", "11th")
+  debug_assert(format_date(cal_date(2026, 6, 12), fmt=.Ppp) == "June 12th, 2026", "12th")
+  debug_assert(format_date(cal_date(2026, 6, 13), fmt=.Ppp) == "June 13th, 2026", "13th")
+  debug_assert(format_date(cal_date(2026, 6, 21), fmt=.Ppp) == "June 21st, 2026", "21st")
+  debug_assert(format_date(cal_date(2026, 6, 22), fmt=.Ppp) == "June 22nd, 2026", "22nd")
+  debug_assert(format_date(cal_date(2026, 6, 23), fmt=.Ppp) == "June 23rd, 2026", "23rd")
+  debug_assert(format_date(cal_date(2026, 1, 31), fmt=.Ppp) == "January 31st, 2026", "31st")
+  debug_assert(format_date(cal_date(2026, 6, 12), fmt=.P) == "06/12/2026", "P")
+  debug_assert(format_date(cal_date(2025, 6, 1), fmt=.Long) == "June 01, 2025", "Long")
+}
+
+test "today_local_follows_tester_wall_clock" {
+  // 2026-06-12 12:00:00 UTC in ms.
+  let epoch_days = cal_date(2026, 6, 12).to_epoch_days()
+  let wall = epoch_days.to_double() * 86400000.0 + 43200000.0
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(_v : view::View) -> Unit { () })
+  })
+  t.set_wall(wall)
+  t.frame()
+  let d = today_local()
+  debug_assert(d == cal_date(2026, 6, 12), "today_local follows set_wall: \{d.format_iso()}")
+  t.dispose()
+}
+
+test "calendar_single_selection_pointer_keyboard_light_and_dark" {
+  let mode_sig = signals::signal(shadcn_tokens::ShadcnMode::Light)
+  let picked : signals::Signal[Option[headless_core::CalDate]] = signals::signal(Some(cal_date(2026, 6, 12)))
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} mode_by={fn() -> shadcn_tokens::ShadcnMode { mode_sig.get() }}>
+      <Calendar
+        mode={.Single}
+        today={cal_date(2026, 6, 12)}
+        default_month={cal_date(2026, 6, 1)}
+        selected={fn() -> Option[headless_core::CalDate] { picked.get() }}
+        on_selected={fn(d : Option[headless_core::CalDate]) -> Unit { picked.set(d) }}
+      />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=480.0)
+  shadcn_parts::assert_craft(t, "calendar single light")
+  // Click June 15, 2026.
+  t.click(view::Role::GridCell, label="Monday, June 15, 2026")
+  t.frame()
+  debug_assert(picked.get() == Some(cal_date(2026, 6, 15)), "clicked June 15")
+  // Click next month button -> July 2026.
+  t.click(view::Role::Button, label="Go to the Next Month")
+  t.frame()
+  let grids = t.all(view::Role::Grid)
+  debug_assert(grids.length() == 1 && grids[0].label == "July 2026", "turned to July 2026: \{grids[0].label}")
+  // Switch to dark mode and check craft.
+  mode_sig.set(.Dark)
+  t.frame()
+  shadcn_parts::assert_craft(t, "calendar single dark")
+  t.dispose()
+}
+
+test "calendar_range_two_months_light_and_dark" {
+  let mode_sig = signals::signal(shadcn_tokens::ShadcnMode::Light)
+  let range_sig : signals::Signal[Option[headless_core::DateRange]] = signals::signal(
+    Some(date_range(cal_date(2026, 1, 12), cal_date(2026, 2, 11))),
+  )
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} mode_by={fn() -> shadcn_tokens::ShadcnMode { mode_sig.get() }}>
+      <Calendar
+        mode={.Range}
+        number_of_months={2}
+        today={cal_date(2026, 6, 12)}
+        default_month={cal_date(2026, 1, 1)}
+        range={fn() -> Option[headless_core::DateRange] { range_sig.get() }}
+        on_range={fn(r : Option[headless_core::DateRange]) -> Unit { range_sig.set(r) }}
+      />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=720.0, h=480.0)
+  let grids = t.all(view::Role::Grid)
+  debug_assert(grids.length() == 2 && grids[0].label == "January 2026" && grids[1].label == "February 2026", "two months shown")
+  shadcn_parts::assert_craft(t, "calendar range 2-month light")
+  mode_sig.set(.Dark)
+  t.frame()
+  shadcn_parts::assert_craft(t, "calendar range 2-month dark")
+  t.dispose()
+}
+
+test "calendar_dropdown_caption_and_week_numbers" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar
+        mode={.Single}
+        caption_layout={.Dropdown}
+        show_week_number={true}
+        today={cal_date(2026, 6, 12)}
+        default_month={cal_date(2026, 6, 1)}
+        start_month={cal_date(2025, 1, 1)}
+        end_month={cal_date(2027, 12, 1)}
+      />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=480.0)
+  let row_headers = t.all(view::Role::RowHeader)
+  debug_assert(row_headers.length() >= 4, "week number row headers shown: \{row_headers.length()}")
+  let combos = t.all(view::Role::Combobox)
+  debug_assert(combos.length() == 2, "month + year dropdown triggers: \{combos.length()}")
+  shadcn_parts::assert_craft(t, "calendar dropdown + week numbers")
+  // Open month dropdown and pick August.
+  t.click(view::Role::Combobox, label="Choose the Month")
+  for _i in 0..<10 {
+    t.frame(ms=16.0)
+  }
+  t.click(view::Role::Option, label="Aug")
+  for _i in 0..<10 {
+    t.frame(ms=16.0)
+  }
+  let grids = t.all(view::Role::Grid)
+  debug_assert(grids.length() == 1 && grids[0].label == "August 2026", "dropdown turned to August 2026: \{grids[0].label}")
+  t.dispose()
+}
+
+test "calendar_custom_cell_size_day_button_and_modifiers" {
+  let weekend_hits = signals::signal(0)
+  let mods : Array[CalendarModifier] = [
+    calendar_modifier("weekend", fn(d : headless_core::CalDate) -> Bool {
+      let wd = d.weekday()
+      wd == 0 || wd == 6
+    }),
+  ]
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar
+        mode={.Single}
+        today={cal_date(2026, 6, 12)}
+        default_month={cal_date(2026, 6, 1)}
+        cell_size={48.0}
+        modifiers={mods}
+        day_button={fn(p : view::View, day : CalendarDayInfo) -> Unit {
+          if day.has_modifier("weekend") && !day.outside {
+            weekend_hits.set(signals::untracked(fn() -> Int { weekend_hits.get() }) + 1)
+          }
+          <ui::Col in={p} align={.Middle} gap={2.0}>
+            <shadcn_parts::Span text="\{day.date.day}" />
+            <shadcn_parts::Span text={if day.has_modifier("weekend") { "$120" } else { "$100" }} />
+          </ui::Col>
+          ()
+        }}
+      />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0, h=600.0)
+  debug_assert(weekend_hits.get() == 8, "June 2026 has 8 weekend days: \{weekend_hits.get()}")
+  let cells = t.all(view::Role::GridCell)
+  let first_cell = shadcn_parts::need(t, cells[0].label, role=view::Role::GridCell)
+  debug_assert(first_cell.w == 48.0 && first_cell.h == 48.0, "cell_size 48x48")
+  shadcn_parts::assert_craft(t, "calendar custom day_button")
+  t.dispose()
+}
+
+test "calendar_keyboard_navigation_skips_disabled_and_selects" {
+  let picked : signals::Signal[Option[headless_core::CalDate]] = signals::signal(Some(cal_date(2026, 6, 12)))
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar
+        mode={.Single}
+        today={cal_date(2026, 6, 12)}
+        default_month={cal_date(2026, 6, 1)}
+        selected={fn() -> Option[headless_core::CalDate] { picked.get() }}
+        on_selected={fn(d : Option[headless_core::CalDate]) -> Unit { picked.set(d) }}
+        is_disabled={fn(d : headless_core::CalDate) -> Bool { d == cal_date(2026, 6, 13) }}
+      />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=480.0)
+  // Click June 12 to set roving focus there, then Tab into the grid, ArrowRight skips disabled June 13 -> June 14.
+  t.click(view::Role::GridCell, label="Today, Friday, June 12, 2026")
+  t.frame()
+  t.key(headless_core::key_tab)
+  t.frame()
+  debug_assert(t.focus_said().contains("June 12, 2026"), "Tab landed on June 12: \{t.focus_said()}")
+  t.key(headless_core::key_right)
+  t.frame()
+  debug_assert(t.focus_said().contains("June 14, 2026"), "ArrowRight skipped June 13 -> June 14: \{t.focus_said()}")
+  t.key(headless_core::key_enter)
+  t.frame()
+  debug_assert(picked.get() == Some(cal_date(2026, 6, 14)), "Enter selected June 14")
+  // PageDown moves to July 2026.
+  t.key(headless_core::key_page_down)
+  t.frame()
+  let grids = t.all(view::Role::Grid)
+  debug_assert(grids.length() == 1 && grids[0].label == "July 2026", "PageDown turned to July 2026: \{grids[0].label}")
+  shadcn_parts::assert_craft(t, "calendar keyboard nav")
+  t.dispose()
+}
+
+test "calendar_multiple_mode_and_bounds_disable_nav" {
+  let picked : signals::Signal[Array[headless_core::CalDate]] = signals::signal([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar
+        mode={.Multiple}
+        today={cal_date(2026, 6, 12)}
+        default_month={cal_date(2026, 6, 1)}
+        start_month={cal_date(2026, 6, 1)}
+        end_month={cal_date(2026, 6, 1)}
+        max_selected={2}
+        many={fn() -> Array[headless_core::CalDate] { picked.get() }}
+        on_many={fn(ds : Array[headless_core::CalDate]) -> Unit { picked.set(ds) }}
+      />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=480.0)
+  t.click(view::Role::GridCell, label="Wednesday, June 10, 2026")
+  t.frame()
+  t.click(view::Role::GridCell, label="Thursday, June 11, 2026")
+  t.frame()
+  debug_assert(picked.get().length() == 2, "two dates selected: \{picked.get().length()}")
+  // Clicking a 3rd date past max_selected=2 restarts selection from that date (react-day-picker semantics).
+  t.click(view::Role::GridCell, label="Monday, June 15, 2026")
+  t.frame()
+  debug_assert(picked.get() == [cal_date(2026, 6, 15)], "past max_selected=2 restarts from June 15")
+  // Nav buttons are disabled when start_month == end_month == current month.
+  t.click(view::Role::Button, label="Go to the Next Month")
+  t.frame()
+  let grids = t.all(view::Role::Grid)
+  debug_assert(grids.length() == 1 && grids[0].label == "June 2026", "next button blocked at end_month")
+  shadcn_parts::assert_craft(t, "calendar multiple bounds")
+  t.dispose()
+}
+
+test "calendar_disabled_and_fixed_weeks_and_week_start_monday" {
+  let picked : signals::Signal[Option[headless_core::CalDate]] = signals::signal(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar
+        mode={.Single}
+        today={cal_date(2026, 6, 12)}
+        default_month={cal_date(2026, 6, 1)}
+        fixed_weeks={true}
+        week_start={1}
+        show_outside_days={false}
+        disabled={true}
+        selected={fn() -> Option[headless_core::CalDate] { picked.get() }}
+        on_selected={fn(d : Option[headless_core::CalDate]) -> Unit { picked.set(d) }}
+      />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=480.0)
+  let headers = t.all(view::Role::ColumnHeader)
+  debug_assert(headers.length() == 7 && headers[0].label == "Monday", "week_start=1 starts on Monday: \{headers[0].label}")
+  let rows = t.all(view::Role::Row)
+  debug_assert(rows.length() == 6, "fixed_weeks=true shows 6 week rows: \{rows.length()}")
+  t.click(view::Role::GridCell, label="Monday, June 15, 2026")
+  t.frame()
+  debug_assert(picked.get() is None, "disabled calendar ignores clicks")
+  shadcn_parts::assert_craft(t, "calendar disabled fixed_weeks")
+  t.dispose()
+}
+
+test "calendar_cls_overrides_padding_and_ground" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar
+        mode={.Single}
+        today={cal_date(2026, 6, 12)}
+        default_month={cal_date(2026, 6, 1)}
+        cls={[tw::p(0.0)]}
+      />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=480.0)
+  let grid = shadcn_parts::need(t, "June 2026", role=view::Role::Grid)
+  // With p(0.0), the grid starts at x == 0 (no 8 pt calendar padding).
+  debug_assert(grid.x == 0.0, "cls p(0.0) removed calendar padding: grid.x=\{grid.x}")
+  shadcn_parts::assert_craft(t, "calendar cls p(0.0)")
+  t.dispose()
+}
+
+test "calendar_uncontrolled_callbacks_fire_without_getters" {
+  // Single: on_selected without selected
+  let seen_sel = signals::signal(0)
+  let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar
+        default_month={cal_date(2024, 2, 1)}
+        today={cal_date(2024, 2, 2)}
+        on_selected={fn(_d : Option[headless_core::CalDate]) -> Unit { seen_sel.set(seen_sel.get() + 1) }}
+      />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=480.0)
+  t1.click(view::Role::GridCell, label="Thursday, February 29, 2024")
+  t1.frame()
+  debug_assert(t1.all(view::Role::GridCell, selected=true).length() == 1, "uncontrolled single visually selected")
+  debug_assert(seen_sel.get() == 1, "on_selected fires without getter: \{seen_sel.get()}")
+  t1.dispose()
+
+  // Range: on_range without range
+  let seen_range : signals::Signal[Option[headless_core::DateRange]] = signals::signal(None)
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar
+        mode={.Range}
+        default_month={cal_date(2024, 2, 1)}
+        today={cal_date(2024, 2, 2)}
+        on_range={fn(r : Option[headless_core::DateRange]) -> Unit { seen_range.set(r) }}
+      />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=480.0)
+  t2.click(view::Role::GridCell, label="Thursday, February 29, 2024")
+  t2.frame()
+  debug_assert(seen_range.get() == Some(date_range(cal_date(2024, 2, 29), cal_date(2024, 2, 29))), "on_range fires without getter")
+  t2.dispose()
+
+  // Multiple: on_many without many
+  let seen_many : signals::Signal[Array[headless_core::CalDate]] = signals::signal([])
+  let t3 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar
+        mode={.Multiple}
+        default_month={cal_date(2024, 2, 1)}
+        today={cal_date(2024, 2, 2)}
+        on_many={fn(ds : Array[headless_core::CalDate]) -> Unit { seen_many.set(ds) }}
+      />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=480.0)
+  t3.click(view::Role::GridCell, label="Thursday, February 29, 2024")
+  t3.frame()
+  debug_assert(seen_many.get() == [cal_date(2024, 2, 29)], "on_many fires without getter")
+  t3.dispose()
+
+  // Month navigation: on_month without month
+  let seen_month : signals::Signal[Option[headless_core::CalDate]] = signals::signal(None)
+  let t4 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar
+        default_month={cal_date(2024, 2, 1)}
+        today={cal_date(2024, 2, 2)}
+        on_month={fn(m : headless_core::CalDate) -> Unit { seen_month.set(Some(m)) }}
+      />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=480.0)
+  t4.click(view::Role::Button, label="Go to the Next Month")
+  t4.frame()
+  debug_assert(seen_month.get() == Some(cal_date(2024, 3, 1)), "on_month fires without getter")
+  t4.dispose()
+}
+
+test "calendar_optional_single_deselects_on_second_click" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar mode={.Single} today={cal_date(2024, 2, 2)} />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=480.0)
+  t.click(view::Role::GridCell, label="Thursday, February 29, 2024")
+  t.frame()
+  debug_assert(t.all(view::Role::GridCell, selected=true).length() == 1, "first click selects")
+  t.click(view::Role::GridCell, label="Thursday, February 29, 2024")
+  t.frame()
+  debug_assert(t.all(view::Role::GridCell, selected=true).length() == 0, "second click clears optional single")
+  t.dispose()
+
+  // required=true retains selection on second click
+  let t_req = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar mode={.Single} today={cal_date(2024, 2, 2)} required={true} />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=480.0)
+  t_req.click(view::Role::GridCell, label="Thursday, February 29, 2024")
+  t_req.frame()
+  t_req.click(view::Role::GridCell, label="Thursday, February 29, 2024")
+  t_req.frame()
+  debug_assert(t_req.all(view::Role::GridCell, selected=true).length() == 1, "required=true keeps selection")
+  t_req.dispose()
+}
+
+test "calendar_range_first_click_delivers_same_day_range_and_extends" {
+  let r : signals::Signal[Option[headless_core::DateRange]] = signals::signal(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar
+        mode={.Range}
+        default_month={cal_date(2024, 2, 1)}
+        today={cal_date(2024, 2, 2)}
+        range={fn() -> Option[headless_core::DateRange] { r.get() }}
+        on_range={fn(x : Option[headless_core::DateRange]) -> Unit { r.set(x) }}
+      />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=480.0)
+  t.click(view::Role::GridCell, label="Thursday, February 29, 2024")
+  t.frame()
+  debug_assert(r.get() == Some(date_range(cal_date(2024, 2, 29), cal_date(2024, 2, 29))), "first click delivers same-day range")
+  t.click(view::Role::Button, label="Go to the Next Month")
+  t.frame()
+  t.click(view::Role::GridCell, label="Saturday, March 2, 2024")
+  t.frame()
+  debug_assert(r.get() == Some(date_range(cal_date(2024, 2, 29), cal_date(2024, 3, 2))), "second click extends leap range")
+  t.dispose()
+}
+
+test "calendar_multi_month_stacks_vertically_on_narrow_viewport" {
+  let narrow = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar number_of_months={2} today={cal_date(2024, 2, 2)} />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=360.0, h=720.0)
+  let a = shadcn_parts::need(narrow, "February 2024", role=view::Role::Grid)
+  let b = shadcn_parts::need(narrow, "March 2024", role=view::Role::Grid)
+  debug_assert(b.y >= a.y + a.h && b.x + b.w <= 360.0, "narrow stacks vertically: b.x=\{b.x} b.w=\{b.w} b.y=\{b.y} a.bottom=\{a.y + a.h}")
+  shadcn_parts::assert_craft(narrow, "calendar narrow two months")
+  narrow.dispose()
+
+  let wide = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar number_of_months={2} today={cal_date(2024, 2, 2)} />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0, h=400.0)
+  let wa = shadcn_parts::need(wide, "February 2024", role=view::Role::Grid)
+  let wb = shadcn_parts::need(wide, "March 2024", role=view::Role::Grid)
+  debug_assert(wb.x >= wa.x + wa.w && wb.x + wb.w <= 600.0, "wide lays out side by side")
+  wide.dispose()
+}
+
+test "calendar_hidden_outside_days_absent_from_a11y_host_mirror" {
+  let calls = signals::signal(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar
+        default_month={cal_date(2024, 2, 1)}
+        today={cal_date(2024, 2, 2)}
+        show_outside_days={false}
+        selected={fn() -> Option[headless_core::CalDate] { None }}
+        on_selected={fn(_d : Option[headless_core::CalDate]) -> Unit { calls.set(calls.get() + 1) }}
+      />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0, h=480.0)
+  t.set_a11y(true)
+  t.frame()
+  debug_assert(t.a11y_said().contains("February 29"), "in-month date present in live host mirror")
+  debug_assert(!t.a11y_said().contains("January 31"), "hidden outside day absent from host mirror")
+  t.dispose()
+}
+
+test "calendar_custom_day_button_rebuilds_on_reactive_modifier_change" {
+  let price = signals::signal(false)
+  let rendered = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar
+        default_month={cal_date(2024, 2, 1)}
+        today={cal_date(2024, 2, 2)}
+        modifiers={[calendar_modifier("offer", fn(_d : headless_core::CalDate) -> Bool { price.get() })]}
+        day_button={fn(p : view::View, d : CalendarDayInfo) -> Unit {
+          if d.date == cal_date(2024, 2, 29) {
+            rendered.set(d.has_modifier("offer"))
+          }
+          <shadcn_parts::Span in={p} text="day" />
+          ()
+        }}
+      />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0, h=480.0)
+  price.set(true)
+  t.frame()
+  debug_assert(rendered.get(), "Feb 29 custom cell receives live modifier update")
+  t.dispose()
+}
+
+test "calendar_month_observer_preserves_initial_bounds" {
+  let listener = fn(_m : headless_core::CalDate) -> Unit { () }
+  for observe in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root}>
+        {if observe {
+          <Calendar today={cal_date(2024, 2, 1)} start_month={cal_date(2024, 4, 1)} on_month={listener} />
+        } else {
+          <Calendar today={cal_date(2024, 2, 1)} start_month={cal_date(2024, 4, 1)} />
+        }}
+      </shadcn_tokens::ShadcnProvider>
+    }, w=480.0, h=480.0)
+    let gs = t.all(view::Role::Grid)
+    debug_assert(gs[0].label == "April 2024", "observe=\{observe} first grid=\{gs[0].label}")
+    t.dispose()
+  }
+}
+
+test "calendar_wide_narrow_wide_resize_on_same_instance" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar number_of_months={2} today={cal_date(2024, 2, 2)} />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=640.0, h=720.0)
+  for w in [640.0, 360.0, 640.0] {
+    t.resize(w, 720.0)
+    t.frame()
+    let a = shadcn_parts::need(t, "February 2024", role=view::Role::Grid)
+    let b = shadcn_parts::need(t, "March 2024", role=view::Role::Grid)
+    debug_assert(if w < 400.0 { b.y >= a.y + a.h && b.x + b.w <= w } else { b.x >= a.x + a.w }, "resize w=\{w}")
+  }
+  t.dispose()
+}
+
+test "calendar_modifier_key_preserves_element_boundaries" {
+  let price = signals::signal(false)
+  let rendered = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Calendar
+        default_month={cal_date(2024, 2, 1)}
+        today={cal_date(2024, 2, 2)}
+        modifiers={[
+          calendar_modifier("a", fn(_d : headless_core::CalDate) -> Bool { price.get() }),
+          calendar_modifier("b", fn(_d : headless_core::CalDate) -> Bool { price.get() }),
+          calendar_modifier("a\u{1F}b", fn(_d : headless_core::CalDate) -> Bool { !price.get() }),
+        ]}
+        day_button={fn(p : view::View, d : CalendarDayInfo) -> Unit {
+          if d.date == cal_date(2024, 2, 29) {
+            rendered.set(d.has_modifier("a") && d.has_modifier("b"))
+          }
+          <shadcn_parts::Span in={p} text="day" />
+          ()
+        }}
+      />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0, h=480.0)
+  price.set(true)
+  t.frame()
+  debug_assert(rendered.get(), "Feb 29 custom cell distinguishes [\"a\",\"b\"] from [\"a\\u{1F}b\"]")
+  t.dispose()
+}
