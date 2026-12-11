@@ -75,12 +75,13 @@ const codeCases = [
 ];
 
 export const CASES = {
-  message: { example: 'message-example', cases: messageCases },
-  bubble: { example: 'bubble-example', cases: bubbleCases },
-  marker: { example: 'marker-example', cases: markerCases },
-  trace: { example: 'trace-example', cases: traceCases },
-  attachment: { example: 'attachment-example', cases: attachmentCases },
-  'code-block': { example: 'code-block-example', cases: codeCases },
+  message: { example: 'message-example', cases: messageCases, docs: { order: ['message-demo'], skip: [] } },
+  bubble: { example: 'bubble-example', cases: bubbleCases, docs: { order: ['bubble-demo', 'bubble-variants'], skip: [] } },
+  marker: { example: 'marker-example', cases: markerCases, docs: { order: ['marker-demo'], skip: [] } },
+  trace: { example: 'trace-example', cases: traceCases, docs: { order: ['trace-demo'], skip: [] } },
+  attachment: { example: 'attachment-example', cases: attachmentCases, docs: { order: ['attachment-demo', 'attachment-states'], skip: [] } },
+  'code-block': { example: 'code-block-example', cases: codeCases, docs: { order: ['code-block-demo', 'code-block-diff'], skip: [] } },
+  'message-scroller': { example: 'message-scroller-example', cases: [], docs: { order: ['message-scroller-demo'], skip: [] } },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it).

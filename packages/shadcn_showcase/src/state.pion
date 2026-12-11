@@ -42,7 +42,17 @@ pub struct DocExample {
 /// same function. gen_catalog.py refuses a page showing a name no example marks.
 pub fn example(name : String, top~ : Bool = false) -> DocExample {
   match shadcn_examples::example_make(name) {
-    Some(make) => DocExample::{ name, make, top }
+    Some(fallback) => DocExample::{
+      name,
+      make: fn(p : view::View) -> view::View {
+        let nav = showcase_nav_ctx.untracked(p)
+        match shadcn_examples::example_make_nav(name, nav) {
+          Some(f) => f(p)
+          None => fallback(p)
+        }
+      },
+      top,
+    }
     None => panic("no example is marked \{name}")
   }
 }

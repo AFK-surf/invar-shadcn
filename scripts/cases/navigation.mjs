@@ -132,16 +132,16 @@ const sidebarCases = [
 ];
 
 export const CASES = {
-  tabs: { example: 'tabs-example', cases: tabsCases },
-  accordion: { example: 'accordion-example', cases: accordionCases },
-  collapsible: { example: 'collapsible-example', cases: collapsibleCases },
-  breadcrumb: { example: 'breadcrumb-example', cases: breadcrumbCases },
-  pagination: { example: 'pagination-example', cases: paginationCases },
-  'scroll-area': { example: 'scroll-area-example', cases: scrollCases },
-  resizable: { example: 'resizable-example', cases: resizableCases },
-  table: { example: 'table-example', cases: tableCases },
-  'navigation-menu': { example: 'navigation-menu-example', cases: navigationMenuCases },
-  sidebar: { example: 'sidebar-example', cases: sidebarCases },
+  tabs: { example: 'tabs-example', cases: tabsCases, docs: { order: ['tabs-demo', 'tabs-line'], skip: [] } },
+  accordion: { example: 'accordion-example', cases: accordionCases, docs: { order: ['accordion-demo', 'accordion-multiple'], skip: [] } },
+  collapsible: { example: 'collapsible-example', cases: collapsibleCases, docs: { order: ['collapsible-demo'], skip: [] } },
+  breadcrumb: { example: 'breadcrumb-example', cases: breadcrumbCases, docs: { order: ['breadcrumb-demo', 'breadcrumb-ellipsis'], skip: [] } },
+  pagination: { example: 'pagination-example', cases: paginationCases, docs: { order: ['pagination-demo'], skip: [] } },
+  'scroll-area': { example: 'scroll-area-example', cases: scrollCases, docs: { order: ['scroll-area-demo'], skip: [] } },
+  resizable: { example: 'resizable-example', cases: resizableCases, docs: { order: ['resizable-demo', 'resizable-vertical'], skip: [] } },
+  table: { example: 'table-example', cases: tableCases, docs: { order: ['table-demo'], skip: [] } },
+  'navigation-menu': { example: 'navigation-menu-example', cases: navigationMenuCases, docs: { order: ['navigation-menu-demo'], skip: [] } },
+  sidebar: { example: 'sidebar-example', cases: sidebarCases, docs: { order: ['sidebar-demo'], skip: [] } },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its
