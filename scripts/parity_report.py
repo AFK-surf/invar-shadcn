@@ -207,7 +207,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # The case ids each component defines, as capture_ref.mjs reads them.
 CASE_IDS_JS = (
     "import(process.argv[1]).then((m) => { const o = {}; "
-    "for (const [k, v] of Object.entries(m.CASES)) o[k] = (v.cases || []).map((c) => c.id); "
+    "for (const [k, v] of Object.entries(m.CASES)) { const d = v.docs || { order: [], skip: [] }; "
+    "o[k] = (v.cases || []).map((c) => c.id).concat(d.order.filter((x) => !d.skip.includes(x)).map((x) => `docs-${x}`)); } "
     "process.stdout.write(JSON.stringify(o)); })"
 )
 

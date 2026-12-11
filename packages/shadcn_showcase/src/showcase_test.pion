@@ -465,3 +465,30 @@ test "showcase: Copy Page's tables keep their columns, a page still to come says
   let form = page_markdown("Form", "x", "form")
   sc_assert(form.contains("(https://ui.shadcn.com/docs/forms)"), "Form's leads to where its entry leads:\n" + form)
 }
+
+test "showcase: the surfaces' pages, each section listed, each example live with its code, light and dark" {
+  let state = ShowcaseState::new()
+  let t = sc_tree(state)
+  for p in pages_surfaces() {
+    state.route.set(p.slug)
+    t.draw()
+    sc_assert(state.route.get() == p.slug, "\{p.slug}: its page")
+    let toc = t.get(view::Role::Navigation, label="On This Page")
+    for b in p.body {
+      match b {
+        Heading(h) => sc_assert(t.query(view::Role::Button, label=h, within=toc) is Some(_), "\{p.slug}: \{h} in On This Page")
+        Example(ex) => {
+          sc_assert(t.query(view::Role::Group, label="Preview: " + ex.name) is Some(_), "\{p.slug}: \{ex.name} shown")
+          sc_assert(shadcn_examples::example_source(ex.name).contains("pub fn "), "\{p.slug}: \{ex.name}'s code")
+        }
+        _ => ()
+      }
+    }
+    shadcn_parts::assert_craft(t, "\{p.slug} light")
+    state.dark.set(true)
+    t.draw()
+    shadcn_parts::assert_craft(t, "\{p.slug} dark")
+    state.dark.set(false)
+  }
+  t.dispose()
+}

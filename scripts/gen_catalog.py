@@ -21,6 +21,7 @@ What it writes, and nothing else (README.md's table of packages and tags is gen_
 import json
 import os
 import re
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -240,6 +241,10 @@ STATE_STATEMENT = re.compile(
 )
 
 
+# The `in={...}` prop, not a prop whose name ends so (`min={0.0}`)
+IN_PROP = re.compile(r"(?<![A-Za-z0-9_])in=\{")
+
+
 def root_opening(text):
     """The opening tag of an example's root (`text`: its function, strings blanked): from its `<` at the body's own depth
     to the `>` (or `/>`) that ends it, read as a tag is: a `>` inside `{...}` (an `=>`) or a string is no end. None where
@@ -268,7 +273,7 @@ def root_opening(text):
 def root_takes_parent(text):
     """Whether the root tag of an example's function (`text`) says `in={parent}` in its own opening tag."""
     head = root_opening(text)
-    return head is not None and "in={parent}" in head
+    return head is not None and re.search(r"(?<![A-Za-z0-9_])in=\{parent\}", head) is not None
 
 
 def example_problems(name, block):
@@ -276,12 +281,15 @@ def example_problems(name, block):
     out = []
     # (what the words of its strings say is no part of how it is written)
     text = re.sub(r'"(\\.|[^"\\])*"', '""', "\n".join(block))
+    # (nor what its comments say)
+    text = re.sub(r"//[^\n]*", "", text)
     if not EXAMPLE_HEAD.match(block[0] if block else ""):
         out.append(f"{name}: not `pub fn <PascalCase>(parent : view::View) -> view::View {{`")
     for m in BUILDER_CALL.finditer(text):
         out.append(f"{name}: a view built by hand (`{m.group(0)}`): write it as tags")
-    if text.count("in={") != 1:
-        out.append(f"{name}: `in={{...}}` {text.count('in={')} times: only the root tag takes it")
+    ins = len(IN_PROP.findall(text))
+    if ins != 1:
+        out.append(f"{name}: `in={{...}}` {ins} times: only the root tag takes it")
     elif not root_takes_parent(text):
         out.append(f"{name}: `in={{parent}}` is not on the root tag: only the root tag takes it")
     if re.search(r"(^|\s)(for|while)\s", text):
@@ -360,7 +368,7 @@ EXAMPLE_REF = re.compile(r'example\(\s*"([a-z0-9-]+)"')
 # An example's function named where it is shown or drawn, not its name: the one registry (examples_gen.pion) bypassed
 EXAMPLE_FN = re.compile(r"shadcn_examples::([A-Z][A-Za-z0-9]*)\b")
 # The examples a category's parity twins draw: the names its `<category>_docs()` lists
-TWIN_NAMES = re.compile(r"fn [a-z]+_docs\(\) -> Array\[String\] \{(.*?)\n\}", re.S)
+TWIN_NAMES = re.compile(r"fn [a-z]+_docs\(\) -> Array\[[^\n]*\] \{(.*?)\n\}", re.S)
 
 
 def binding_problems(where, text, examples, functions):
@@ -378,24 +386,109 @@ def binding_problems(where, text, examples, functions):
 
 def twin_names(text):
     """The examples a parity file's `<category>_docs()` lists, in its order ([] where it has none)."""
+    return [name for _, name in twin_pairs(text)]
+
+
+def twin_pairs(text):
+    """The `(component, example)` pairs a parity file's `<category>_docs()` lists, in its order ([] where it has none)."""
     m = TWIN_NAMES.search(text)
-    return re.findall(r'"([a-z0-9-]+)"', m.group(1)) if m else []
+    if not m:
+        return []
+    pairs = re.findall(r'\(\s*"([a-z0-9-]+)"\s*,\s*"([a-z0-9-]+)"\s*\)', m.group(1))
+    if pairs:
+        return pairs
+    names = re.findall(r'"([a-z0-9-]+)"', m.group(1))
+    if not names:
+        return []
+    slug_m = re.search(r'docs_case\(\s*"([a-z0-9-]+)"\s*,', text)
+    slug = slug_m.group(1) if slug_m else ""
+    return [(slug, n) for n in names]
+
+
+def page_examples(text):
+    """The `(slug, example)` pairs a `docs_<category>.pion` file shows, in page order."""
+    out = []
+    # Split into top-level function bodies so each `<slug>_page()` (or `pages_<cat>()`) pairs its own slug & examples.
+    parts = re.split(r"(?m)^(?:pub )?fn ", text)
+    for part in parts[1:]:
+        slugs = re.findall(r'slug:\s*"([a-z0-9-]+)"', part)
+        if not slugs:
+            continue
+        if len(slugs) == 1:
+            slug = slugs[0]
+            for name in EXAMPLE_REF.findall(part):
+                out.append((slug, name))
+        else:
+            for block in part.split("DocPage::{")[1:]:
+                sm = re.search(r'slug:\s*"([a-z0-9-]+)"', block)
+                if not sm:
+                    continue
+                for name in EXAMPLE_REF.findall(block):
+                    out.append((sm.group(1), name))
+    return out
 
 
 def twin_problems(where, shown, twins):
-    """The parity twins of a category (`twins`, its `<category>_docs()`) against the examples its pages show (`shown`):
-    one twin for each, in the pages' order, none twice, none the pages do not show."""
+    """The parity twins of a category (`twins`, `(component, name)` pairs from `<category>_docs()`) against the examples
+    its pages show (`shown`, `(slug, name)` pairs): one twin for each with the same component, in the pages' order, none
+    twice, none the pages do not show."""
     out = []
-    for name in sorted({n for n in twins if twins.count(n) > 1}):
-        out.append(f"{where}: example {name} is drawn {twins.count(name)} times")
-    for name in shown:
-        if name not in twins:
-            out.append(f"{where}: example {name} is shown on its page and has no twin")
-    for name in twins:
-        if name not in shown:
-            out.append(f"{where}: example {name} is drawn and no page shows it")
+    names = [n for _, n in twins]
+    for name in sorted({n for n in names if names.count(n) > 1}):
+        out.append(f"{where}: example {name} is drawn {names.count(name)} times")
+    for pair in shown:
+        if pair not in twins:
+            out.append(f"{where}: example {pair[0]}/{pair[1]} is shown on its page and has no twin under {pair[0]}")
+    for pair in twins:
+        if pair not in shown:
+            out.append(f"{where}: example {pair[0]}/{pair[1]} is drawn and no page for {pair[0]} shows it")
     if not out and twins != shown:
         out.append(f"{where}: the twins are not in the order the pages show them")
+    return out
+
+
+CASES_DOCS_JS = """
+import(process.argv[1]).then((m) => {
+  const out = {};
+  for (const [slug, def] of Object.entries(m.CASES)) {
+    if (def.docs) out[slug] = { order: def.docs.order || [], skip: def.docs.skip || [] };
+  }
+  process.stdout.write(JSON.stringify(out));
+});
+"""
+
+
+def read_cases_docs():
+    """{slug: {"order": [...], "skip": [...]}} as `scripts/cases/*.mjs` define them."""
+    url = "file://" + os.path.join(ROOT, "scripts", "shadcn_cases.mjs")
+    out = subprocess.run(["node", "-e", CASES_DOCS_JS, url], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise SystemExit(f"catalog: cannot read scripts/cases with node: {out.stderr.strip()}")
+    return json.loads(out.stdout)
+
+
+def docs_cases_problems(where, shown_pairs, cases_docs):
+    """Every example a page shows must be in its component's `docs.order` in `scripts/cases/*.mjs` and never in
+    `docs.skip`, and each written page's drawn order must match `docs.order` less `docs.skip`."""
+    out = []
+    by_slug = {}
+    for slug, name in shown_pairs:
+        by_slug.setdefault(slug, []).append(name)
+    for slug, shown in by_slug.items():
+        d = cases_docs.get(slug)
+        if not d:
+            out.append(f"{where}: {slug} has no `docs` entry in scripts/cases")
+            continue
+        order = d.get("order") or []
+        skip = set(d.get("skip") or [])
+        for name in shown:
+            if name in skip:
+                out.append(f"{where}: {slug}/{name} is shown on its page and listed in scripts/cases `skip`")
+            elif name not in order:
+                out.append(f"{where}: {slug}/{name} is shown on its page and missing from scripts/cases `docs.order`")
+        expected = [n for n in order if n not in skip]
+        if not out and expected != shown:
+            out.append(f"{where}: {slug}'s scripts/cases `docs` ({expected}) does not match the page ({shown})")
     return out
 
 
@@ -565,17 +658,28 @@ def self_test():
     expect("`in={parent}` on a tag inside the root, on the root's own line", example_problems("inline", inline))
     arrow = good[:2] + ['  <ui::Row in={parent} gap={8.0} on_tap=>{ 1 }>'] + good[3:]
     expect("a root whose props hold `=>`", example_problems("arrow", arrow), 0)
-    shown = ["button-demo", "button-outline", "button-ghost"]
+    minimum = good[:3] + ['    <shadcn::Slider min={0.0} />'] + good[4:]
+    expect("a prop named like `in` (`min={...}`)", example_problems("min", minimum), 0)
+    noted = good[:3] + ["    // (a word on it, for the reader)"] + good[3:]
+    expect("a comment in an example", example_problems("noted", noted), 0)
+    shown = [("button", "button-demo"), ("button", "button-outline"), ("button", "button-ghost")]
     expect("twins one to one with the page", twin_problems("t", shown, list(shown)), 0)
-    expect("a twin drawn twice in place of another", twin_problems("t", shown, ["button-demo", "button-ghost", "button-ghost"]), 2)
+    expect("a twin drawn twice in place of another", twin_problems("t", shown, [("button", "button-demo"), ("button", "button-ghost"), ("button", "button-ghost")]), 2)
     expect("a twin missing", twin_problems("t", shown, shown[:2]))
-    expect("a twin of an example no page shows", twin_problems("t", shown, shown + ["button-link"]))
+    expect("a twin of an example no page shows", twin_problems("t", shown, shown + [("button", "button-link")]))
     expect("twins out of the page's order", twin_problems("t", shown, [shown[1], shown[0], shown[2]]))
+    expect("a twin filed under another component", twin_problems("t", [("alert", "alert-demo")], [("badge", "alert-demo")]), 2)
+    cases_ok = {"alert": {"order": ["alert-demo", "alert-rtl"], "skip": ["alert-rtl"]}}
+    expect("cases docs match the page", docs_cases_problems("t", [("alert", "alert-demo")], cases_ok), 0)
+    cases_skipped = {"alert": {"order": ["alert-demo", "alert-rtl"], "skip": ["alert-rtl", "alert-demo"]}}
+    expect("a shown example put in scripts/cases skip", docs_cases_problems("t", [("alert", "alert-demo")], cases_skipped))
     funcs = {"ButtonOutline", "ButtonGhost"}
     expect("a page naming an example's function", binding_problems("t", 'Example(example("button-outline", shadcn_examples::ButtonGhost))', {"button-outline"}, funcs))
     expect("a page taking an example by its name", binding_problems("t", 'Example(example("button-outline"))', {"button-outline"}, funcs), 0)
     twins = 'fn actions_docs() -> Array[String] {\n  ["button-outline", "button-nope"]\n}'
     expect("a twin of an example none marks", binding_problems("t", twins, {"button-outline"}, funcs))
+    pairs = 'fn surfaces_docs() -> Array[(String, String)] {\n  [("alert", "alert-demo"), ("alert", "alert-nope")]\n}'
+    expect("a twin of an example none marks, listed with its component", binding_problems("t", pairs, {"alert-demo"}, funcs))
     expect("a twin drawing an example's function", binding_problems("t", 'docs_case("button", "button-outline", shadcn_examples::ButtonGhost)', {"button-outline"}, funcs))
     text = "\n".join(["// @example a", *good, "// @end", "// @example b", *good])
     expect("an example with no // @end", parse_examples(text, "t")[1])
@@ -628,16 +732,19 @@ def main():
         errors += stale_names(os.path.relpath(path, ROOT), text, names)
         errors += page_problems(os.path.relpath(path, ROOT), text, items, examples)
         errors += binding_problems(os.path.relpath(path, ROOT), text, examples, functions)
+    cases_docs = read_cases_docs()
     for c in CATEGORIES:
         path = os.path.join(SHOTS_SRC, f"parity_{c}.pion")
         twins = []
         if os.path.exists(path):
             text = open(path, encoding="utf-8").read()
             errors += binding_problems(os.path.relpath(path, ROOT), text, examples, functions)
-            twins = twin_names(text)
+            twins = twin_pairs(text)
         page = os.path.join(SHOWCASE_SRC, f"docs_{c}.pion")
-        shown = EXAMPLE_REF.findall(open(page, encoding="utf-8").read()) if os.path.exists(page) else []
+        shown = page_examples(open(page, encoding="utf-8").read()) if os.path.exists(page) else []
         errors += twin_problems(os.path.relpath(path, ROOT), shown, twins)
+        if shown:
+            errors += docs_cases_problems(os.path.relpath(page, ROOT), shown, cases_docs)
     if errors:
         for e in errors:
             print(f"catalog: {e}", file=sys.stderr)

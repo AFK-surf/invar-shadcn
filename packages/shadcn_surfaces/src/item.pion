@@ -92,7 +92,9 @@ pub fn item_paint(t : shadcn_tokens::ShadcnTokens, variant : ItemVariant, hovere
   (ground, edge)
 }
 
-/// An item in `parent`, its parts made by `content`; `on_press` makes it a link called `label`.
+/// An item in `parent`, its parts made by `content`; `on_press` makes it a link called `label`; `as_child`: the link
+/// `content` makes is drawn as this item (shadcn's `<Item asChild><a href="#">…</a></Item>`, Radix's Slot), named by the
+/// link, the item's parts its children.
 pub fn item_node(
   parent : view::View,
   content : (view::View) -> Unit,
@@ -100,6 +102,7 @@ pub fn item_node(
   size~ : ItemSize = ItemSize::Default,
   on_press? : () -> Unit,
   label~ : () -> String = fn() -> String { "" },
+  as_child~ : Bool = false,
   loc~ : String = "",
 ) -> view::View {
   let look = fn(v : view::View, hovered : () -> Bool, focused : () -> Bool) -> Unit {
@@ -132,16 +135,31 @@ pub fn item_node(
     .ground(ground)
     .edge(fn() -> (Double, Int64) { (t().scale.border, paint().1) })
     shadcn_parts::focus_ring(v, focused)
-    content(v)
+  }
+  if as_child {
+    // (Radix's Slot: the link it holds drawn as this item before the link's own children are made, so they are the
+    // item's parts; its role and name the link's; a press on it its own first, then the item's)
+    return shadcn_parts::look_child(
+      parent,
+      fn(v : view::View, p : shadcn_parts::Press) -> Unit {
+        look(v, fn() -> Bool { p.hovered() && !p.disabled() }, fn() -> Bool { p.focus_shown() })
+      },
+      content,
+      on_press?=on_press,
+      label~,
+      loc~,
+    )
   }
   match on_press {
     Some(press) =>
     shadcn_parts::pressable(parent, label, press, fn(v : view::View, p : shadcn_parts::Press) -> Unit {
       look(v, fn() -> Bool { p.hovered() }, fn() -> Bool { p.focus_shown() })
+      content(v)
     }, loc=loc)
     None =>
     parent.box(loc=loc, fn(v : view::View) -> Unit {
       look(v, fn() -> Bool { false }, fn() -> Bool { false })
+      content(v)
       v.says(fn() -> Option[view::Said] { Some(view::said(view::Role::ListItem, label=label())) })
     })
   }
@@ -232,6 +250,7 @@ pub fn item_title_node(parent : view::View, text : () -> String, content? : (vie
       .shrink(1.0)
       w.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Heading, label=text())) })
     })
+    shadcn_parts::provide_text_style(r, fn() -> shadcn_tokens::TextStep { step }, shadcn_parts::tokens_weight(r))
     match content {
       Some(c) => c(r)
       None => ()
@@ -312,7 +331,8 @@ pub fn item_separator_node(parent : view::View, loc~ : String = "") -> view::Vie
   })
 }
 
-/// `<Item variant={.Outline} size={.Sm}>…</Item>`; a link: `<Item label="Inbox" on_press=>{open()}>…</Item>`.
+/// `<Item variant={.Outline} size={.Sm}>…</Item>`; a link: `<Item label="Inbox" on_press=>{open()}>…</Item>`;
+/// `as_child`: the link it holds drawn as this item (shadcn's `<Item asChild><a href="#">…</a></Item>`), named by the link.
 pub fn Item(
   parent : view::View,
   variant~ : ItemVariant = .Default,
@@ -321,6 +341,7 @@ pub fn Item(
   on_press? : () -> Unit,
   into label~ : view::Live[String] = .Is(""),
   label_by? : () -> String,
+  as_child~ : Bool = false,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
@@ -334,6 +355,7 @@ pub fn Item(
     size=size,
     on_press?=on_press,
     label=shadcn_parts::live_getter(label, label_by),
+    as_child~,
     loc=loc,
   )
 }
