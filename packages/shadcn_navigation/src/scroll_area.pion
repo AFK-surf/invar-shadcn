@@ -5,6 +5,7 @@
 
 import "shadcn_parts"
 import "shadcn_tokens"
+import "tw"
 import "ui"
 import "view"
 
@@ -30,6 +31,11 @@ fn same_area(a : AreaInfo, b : AreaInfo) -> Bool {
 
 let area_ctx : ui::Context[AreaInfo] = ui::Context::new(no_area, same=same_area)
 
+let scroll_area_takes : Array[tw::Field] = [
+  tw::Field::Width, tw::Field::Height, tw::Field::MaxWidth, tw::Field::Grow, tw::Field::Shrink,
+  tw::Field::Padding, tw::Field::Radius, tw::Field::Ground, tw::Field::EdgeWidth, tw::Field::Edge, tw::Field::Opacity,
+]
+
 /// A scroll area in `parent`, `width` by `height` where given (else as what holds it lays it out), what it holds made
 /// by `content`, scrolled down (`orientation` `Vertical`) or across (`Horizontal`, or while a horizontal bar,
 /// `ScrollBar orientation={.Horizontal}`, lives in it); `scroll`: the caller's own (to read or put where it is; it
@@ -41,9 +47,11 @@ pub fn scroll_area_node(
   width? : Double,
   height? : Double,
   scroll? : view::Scroll,
+  cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
   parent.box(loc=loc, fn(area : view::View) -> Unit {
+    let said = shadcn_parts::take_cls(area, "ScrollArea", cls, scroll_area_takes)
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(area) }
     let sc = shadcn_tokens::tokens_now(area).scale.navigation.scroll_area
     let info = AreaInfo::{ bars: shadcn_parts::Registry::new() }
@@ -53,7 +61,41 @@ pub fn scroll_area_node(
       orientation == ScrollOrientation::Horizontal || info.bars.any(fn(o : ScrollOrientation) -> Bool { o == ScrollOrientation::Horizontal })
     }
     area_ctx.provide_is(area, info)
-    area.width(view::Live::Is(width)).height(view::Live::Is(height)).shrink(0.0).clips(true)
+    let base = { ..tw::none, shrink: Some(0.0) }
+    let box = match said {
+      Some(c) => base.then(c)
+      None => base
+    }
+    box.apply_box(area)
+    if box.width is None {
+      area.width(view::Live::Is(width))
+    }
+    if box.height is None {
+      area.height(view::Live::Is(height))
+    }
+    area.clips(true)
+    match said {
+      Some(c) => {
+        if c.radius is Some(_) {
+          area.radius(c.radius_over(0.0))
+        }
+        if c.ground is Some(_) || shadcn_parts::cls_dark_said(c, shadcn_parts::ground_of) {
+          area.ground(shadcn_parts::colour_over(area, said, shadcn_parts::ground_of, fn() -> Int64 { 0L }))
+        }
+        if c.edge_width is Some(_) || c.edge is Some(_) || shadcn_parts::cls_dark_said(c, shadcn_parts::edge_of) {
+          let w = c.edge_width.unwrap_or(0.0)
+          let edge_col = shadcn_parts::colour_over(area, said, shadcn_parts::edge_of, fn() -> Int64 { t().palette.border })
+          area.edge(fn() -> (Double, Int64) { (w, edge_col()) })
+        }
+        if c.pad_left is Some(_) || c.pad_top is Some(_) || c.pad_right is Some(_) || c.pad_bottom is Some(_) {
+          area.padding(c.padding_over((0.0, 0.0, 0.0, 0.0)))
+        }
+        if c.opacity is Some(_) {
+          area.group_alpha(shadcn_parts::cls_opacity(said))
+        }
+      }
+      None => ()
+    }
     // The bar: `w-2.5` less its `p-px` and its transparent `border-l`; round; on the border colour; out while the
     // pointer is anywhere over the area (its `near` the whole area) and as it scrolls.
     let bar : view::ScrollBar = {
@@ -85,10 +127,11 @@ pub fn ScrollArea(
   parent : view::View,
   width? : Double,
   height? : Double,
+  cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  scroll_area_node(parent, children_or_none(children), width?=width, height?=height, loc=loc)
+  scroll_area_node(parent, children_or_none(children), width?=width, height?=height, cls?=cls, loc=loc)
 }
 
 /// `<ScrollBar orientation={.Horizontal} />`: shadcn's bar part, said in the area it bars. Its area draws its bar along

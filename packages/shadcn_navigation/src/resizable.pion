@@ -8,6 +8,7 @@ import "headless"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -123,6 +124,11 @@ fn GroupInfo::beside(self : GroupInfo, h : view::View) -> Option[(view::NodeId, 
   }
 }
 
+let resizable_group_takes : Array[tw::Field] = [
+  tw::Field::Width, tw::Field::Height, tw::Field::MaxWidth, tw::Field::Grow, tw::Field::Shrink,
+  tw::Field::Radius, tw::Field::Ground, tw::Field::EdgeWidth, tw::Field::Edge, tw::Field::Opacity,
+]
+
 /// A group of resizable panels in `parent`, as long as what holds it lets it be (`h-full w-full`); its panels and
 /// handles made by `content`; `on_layout` told each panel's share (in percent, in the order they stand) as a handle
 /// moves them.
@@ -131,9 +137,12 @@ pub fn resizable_panel_group_node(
   content : (view::View) -> Unit,
   orientation~ : ResizableOrientation = ResizableOrientation::Horizontal,
   on_layout~ : (Array[Double]) -> Unit = fn(_s : Array[Double]) -> Unit { () },
+  cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
   parent.box(loc=loc, fn(g : view::View) -> Unit {
+    let said = shadcn_parts::take_cls(g, "ResizablePanelGroup", cls, resizable_group_takes)
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(g) }
     let info = GroupInfo::{
       orientation,
       parts: shadcn_parts::Registry::new(),
@@ -149,6 +158,26 @@ pub fn resizable_panel_group_node(
     }, on_layout, at_start=false)
     group_ctx.provide_is(g, info)
     g.row(orientation == ResizableOrientation::Horizontal).fills_across(true).grow(1.0).shrink(1.0).min_width(Some(0.0)).min_height(Some(0.0))
+    match said {
+      Some(c) => {
+        c.apply_box(g)
+        if c.radius is Some(_) {
+          g.radius(c.radius_over(0.0)).clips(true)
+        }
+        if c.ground is Some(_) || shadcn_parts::cls_dark_said(c, shadcn_parts::ground_of) {
+          g.ground(shadcn_parts::colour_over(g, said, shadcn_parts::ground_of, fn() -> Int64 { 0L }))
+        }
+        if c.edge_width is Some(_) || c.edge is Some(_) || shadcn_parts::cls_dark_said(c, shadcn_parts::edge_of) {
+          let w = c.edge_width.unwrap_or(0.0)
+          let edge_col = shadcn_parts::colour_over(g, said, shadcn_parts::edge_of, fn() -> Int64 { t().palette.border })
+          g.edge(fn() -> (Double, Int64) { (w, edge_col()) })
+        }
+        if c.opacity is Some(op) {
+          g.group_alpha(op)
+        }
+      }
+      None => ()
+    }
     content(g)
   })
 }
@@ -322,10 +351,11 @@ pub fn ResizablePanelGroup(
   parent : view::View,
   orientation~ : ResizableOrientation = .Horizontal,
   on_layout~ : (Array[Double]) -> Unit = fn(_s : Array[Double]) -> Unit { () },
+  cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  resizable_panel_group_node(parent, children_or_none(children), orientation=orientation, on_layout=on_layout, loc=loc)
+  resizable_panel_group_node(parent, children_or_none(children), orientation=orientation, on_layout=on_layout, cls?=cls, loc=loc)
 }
 
 /// `<ResizablePanel default_size={25.0}>…</ResizablePanel>` (percent of the group).
