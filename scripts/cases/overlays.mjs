@@ -296,17 +296,51 @@ export const CASES = {
   },
   'dropdown-menu': {
     example: 'dropdown-menu-example',
-    docs: { order: ['dropdown-menu-demo', 'dropdown-menu-checkboxes'], skip: [] },
+    docs: {
+      order: [
+        'dropdown-menu-demo',
+        'dropdown-menu-basic',
+        'dropdown-menu-submenu',
+        'dropdown-menu-shortcuts',
+        'dropdown-menu-icons',
+        'dropdown-menu-checkboxes',
+        'dropdown-menu-checkboxes-icons',
+        'dropdown-menu-radio-group',
+        'dropdown-menu-radio-icons',
+        'dropdown-menu-destructive',
+        'dropdown-menu-avatar',
+        'dropdown-menu-complex',
+        'dropdown-menu-rtl',
+      ],
+      skip: ['dropdown-menu-rtl'],
+    },
     cases: dropdownMenuCases,
   },
   'context-menu': {
     example: 'context-menu-example',
-    docs: { order: ['context-menu-demo'], skip: [] },
+    docs: {
+      order: [
+        'context-menu-demo',
+        'context-menu-basic',
+        'context-menu-submenu',
+        'context-menu-shortcuts',
+        'context-menu-groups',
+        'context-menu-icons',
+        'context-menu-checkboxes',
+        'context-menu-radio',
+        'context-menu-destructive',
+        'context-menu-rtl',
+      ],
+      skip: ['context-menu-rtl'],
+    },
     cases: contextMenuCases,
   },
   menubar: {
     example: 'menubar-example',
-    docs: { order: ['menubar-demo'], skip: [] },
+    docs: {
+      order: ['menubar-demo', 'menubar-checkbox', 'menubar-radio', 'menubar-submenu', 'menubar-icons', 'menubar-rtl'],
+      skip: ['menubar-rtl'],
+    },
     cases: menubarCases,
   },
   'alert-dialog': {
@@ -345,7 +379,7 @@ export const CASES = {
     example: 'sonner-example',
     docs: {
       order: ['sonner-demo', 'sonner-types', 'sonner-description', 'sonner-position'],
-      skip: ['sonner-position'],
+      skip: [],
     },
     cases: sonnerCases,
   },

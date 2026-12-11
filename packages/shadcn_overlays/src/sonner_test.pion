@@ -20,7 +20,7 @@ fn toast_cards(t : ui::Tester, dark : Bool) -> Array[view::Drawn] {
   let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
   let out : Array[view::Drawn] = []
   for d in t.drawn() {
-    if d.ground == tk.palette.popover && d.edge.1 == tk.palette.border && d.w > 300.0 {
+    if d.ground == tk.palette.popover && d.edge.1 == tk.palette.border && d.w >= 120.0 {
       out.push(d)
     }
   }
@@ -377,5 +377,70 @@ test "sonner_each_kind_carries_shadcns_icon_and_a_promise_its_end" {
   debug_assert(icon_in(t, "Not sent", names) == "octagon-x", "rejected: error's: \{icon_in(t, "Not sent", names)}")
   shadcn_parts::assert_craft(t, "toasts of each kind", first_line=false)
   t.dispose()
+  toasts_reset()
+}
+
+test "sonner_per_toast_position_overrides_toaster_default" {
+  toasts_reset()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Toaster position={.BottomRight} />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  toast("At top left", position=.TopLeft)
+  toast("At bottom right", position=.BottomRight)
+  shadcn_parts::run_ms(t, 600.0)
+  let mut tl_x = -1.0
+  let mut tl_y = -1.0
+  let mut br_x = -1.0
+  let mut br_y = -1.0
+  for d in t.drawn() {
+    if d.words == "At top left" {
+      tl_x = d.x
+      tl_y = d.y
+    }
+    if d.words == "At bottom right" {
+      br_x = d.x
+      br_y = d.y
+    }
+  }
+  debug_assert(tl_x > 0.0 && tl_x < 200.0 && tl_y > 0.0 && tl_y < 150.0, "TopLeft toast at (\{tl_x}, \{tl_y})")
+  debug_assert(br_x > 400.0 && br_y > 450.0, "BottomRight toast at (\{br_x}, \{br_y})")
+  t.dispose()
+  toasts_reset()
+}
+
+test "sonner_update_same_id_preserves_position_and_narrow_viewport_clamps_width" {
+  toasts_reset()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false) }, w=900.0, h=600.0)
+  toast("Loading", id="same", position=.TopLeft)
+  shadcn_parts::run_ms(t, 600.0)
+  toast("Complete", id="same")
+  shadcn_parts::run_ms(t, 600.0)
+  let w = match shadcn_parts::words_node(t, "Complete") {
+    Some(v) => v
+    None => panic("missing updated toast")
+  }
+  debug_assert(w.x < 150.0 && w.y < 150.0, "updated toast stayed at TopLeft: x=\{w.x} y=\{w.y}")
+  toast("Moved", id="same", position=.BottomRight)
+  shadcn_parts::run_ms(t, 600.0)
+  let w2 = match shadcn_parts::words_node(t, "Moved") {
+    Some(v) => v
+    None => panic("missing moved toast")
+  }
+  debug_assert(w2.x > 500.0 && w2.y > 450.0, "explicitly repositioned toast moved to BottomRight cleanly: x=\{w2.x} y=\{w2.y}")
+  t.dispose()
+  toasts_reset()
+
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false) }, w=900.0, h=600.0)
+  toast("Placed", position=.TopRight)
+  shadcn_parts::run_ms(t2, 600.0)
+  t2.resize(320.0, 480.0)
+  t2.frame()
+  let cs = toast_cards(t2, false)
+  debug_assert(cs.length() == 1, "missing card after resize")
+  let c = cs[0]
+  debug_assert(c.x >= 0.0 && c.x + c.w <= 320.5, "narrow toast card fits 320pt: x=\{c.x} w=\{c.w}")
+  t2.dispose()
   toasts_reset()
 }

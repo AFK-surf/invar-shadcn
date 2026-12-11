@@ -52,6 +52,7 @@ pub struct Toast {
   pub action : String
   pub on_action : ToastAction
   pub duration : Double
+  pub position : Option[ToasterPosition]
 }
 
 /// What a toast's action runs (compared as the same where it is the same function).
@@ -104,6 +105,7 @@ pub fn toast(
   action~ : String = "",
   on_action? : () -> Unit,
   duration? : Double,
+  position? : ToasterPosition,
   id~ : String = "",
 ) -> String {
   let key = if id.length() > 0 {
@@ -123,6 +125,7 @@ pub fn toast(
       None => no_action()
     },
     duration: duration.unwrap_or(-1.0),
+    position,
   }
   let all = given()
   let now = all.untracked()
@@ -130,7 +133,11 @@ pub fn toast(
   let mut found = false
   for x in now {
     if x.id == key {
-      out.push(t)
+      let kept_pos = match t.position {
+        Some(_) => t.position
+        None => x.position
+      }
+      out.push({ ..t, position: kept_pos })
       found = true
     } else {
       out.push(x)
@@ -203,7 +210,6 @@ pub fn toaster_node(
 ) -> view::View {
   let all = toasts_given.untracked()
   toasts_reduced.untracked().v = shadcn_tokens::tokens_now(parent).reduced_motion
-  let bottom = position == BottomLeft || position == BottomCenter || position == BottomRight
   shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(layer) }
     let s = fn() -> shadcn_tokens::SonnerScale { t().scale.overlays.sonner }
@@ -226,19 +232,39 @@ pub fn toaster_node(
       }
       0.0
     }
-    // The toasts still given, the newest first.
-    let order = fn() -> Array[String] {
+    // The toasts still given at `pos`, the newest first.
+    let pos_of = fn(x : Toast) -> ToasterPosition {
+      match x.position {
+        Some(p) => p
+        None => position
+      }
+    }
+    let pos_tag = fn(p : ToasterPosition) -> String {
+      match p {
+        TopLeft => "tl"
+        TopCenter => "tc"
+        TopRight => "tr"
+        BottomLeft => "bl"
+        BottomCenter => "bc"
+        BottomRight => "br"
+      }
+    }
+    let row_key = fn(x : Toast) -> String { "\{x.id}@\{pos_tag(pos_of(x))}" }
+    let order_at = fn(pos : ToasterPosition) -> Array[String] {
       let now = all.get()
       let out : Array[String] = []
       for i in 0..<now.length() {
-        out.push(now[now.length() - 1 - i].id)
+        let item = now[now.length() - 1 - i]
+        if pos_of(item) == pos {
+          out.push(row_key(item))
+        }
       }
       out
     }
-    let index_of = fn(id : String) -> Int {
-      let o = order()
+    let index_of = fn(rk : String, pos : ToasterPosition) -> Int {
+      let o = order_at(pos)
       for i in 0..<o.length() {
-        if o[i] == id {
+        if o[i] == rk {
           return i
         }
       }
@@ -247,7 +273,7 @@ pub fn toaster_node(
     headless::toaster(
       layer,
       fn() -> Array[Toast] { all.get() },
-      fn(x : Toast) -> String { x.id },
+      row_key,
       fn(x : Toast) -> (String, String) { (x.title, x.description) },
       fn(x : Toast) -> Double { if x.duration > 0.0 { x.duration } else { s().duration } },
       fn(region : view::View) -> Unit {
@@ -255,7 +281,7 @@ pub fn toaster_node(
         region.over(true).points(false)
       },
       fn(row : view::View, it : headless::ToastItem[Toast]) -> Unit {
-        let id = signals::untracked(fn() -> String { it.toast().id })
+        let id = signals::untracked(fn() -> String { row_key(it.toast()) })
         let way = motion::NodeWay::new(0.0)
         let spec = fn() -> motion::Spec { motion::tween_to(duration=s().ms, ease=shadcn_tokens::ease_css) }
         // (where motion is reduced, sonner's `transition: none; animation: none` on its toasts: in, out and along the
@@ -281,7 +307,12 @@ pub fn toaster_node(
             k
           }
         }
-        let i = fn() -> Int { index_of(id) }
+        let row_pos = fn() -> ToasterPosition { pos_of(it.toast()) }
+        let row_bottom = fn() -> Bool {
+          let p = row_pos()
+          p == BottomLeft || p == BottomCenter || p == BottomRight
+        }
+        let i = fn() -> Int { index_of(id, row_pos()) }
         // How far from the front's place it rests, away from the window's edge: the front at it; stacked, those behind
         // 14 nearer the edge each; spread out, by the heights of those in front and 14 between.
         let rest = fn() -> Double {
@@ -289,7 +320,7 @@ pub fn toaster_node(
           if n <= 0 {
             0.0
           } else if spread() {
-            let o = order()
+            let o = order_at(row_pos())
             let mut d = 0.0
             for j in 0..<n {
               d = d + height_of(o[j]) + s().gap
@@ -306,8 +337,18 @@ pub fn toaster_node(
         let size = fn() -> Double { if spread() || reduced() { 1.0 } else { 1.0 - s().step_scale * (if i() > 0 { i().to_double() } else { 0.0 }) } }
         let size_way = motion::NodeWay::new(signals::untracked(size))
         row.reacts(size, fn(k : Double) -> Unit { if reduced() { size_way.put(k) } else { size_way.go(row, k, spec()) } }, at_start=false)
-        let dir = if bottom { -1.0 } else { 1.0 }
+        let dir = fn() -> Double { if row_bottom() { -1.0 } else { 1.0 } }
         pointed.add(row, fn() -> Bool { row.pointed_in() })
+        let card_w = fn() -> Double {
+          let (ox, _) = match offset {
+            Some(o) => o
+            None => (s().offset, s().offset)
+          }
+          let ww = ui::window_size_now().0
+          let avail = ww - 2.0 * ox
+          let floor = if avail < 120.0 { 120.0 } else { avail }
+          if floor < s().width { floor } else { s().width }
+        }
         row
         // (placed from the window's top left: the toaster's rows hold no room of their own to place them from)
         .over(true, edges=(Some(0.0), Some(0.0), None, None))
@@ -317,15 +358,17 @@ pub fn toaster_node(
             None => (s().offset, s().offset)
           }
           let (ww, wh) = ui::window_size_now()
-          let x = match position {
+          let w = card_w()
+          let p = row_pos()
+          let x = match p {
             TopLeft | BottomLeft => ox
-            TopRight | BottomRight => ww - ox - s().width
-            _ => (ww - s().width) / 2.0
+            TopRight | BottomRight => ww - ox - w
+            _ => (ww - w) / 2.0
           }
-          (Some(x), Some(if bottom { wh - oy - height_of(id) } else { oy }), None, None)
+          (Some(x), Some(if row_bottom() { wh - oy - height_of(id) } else { oy }), None, None)
         })
         .points(true)
-        .width(fn() -> Option[Double] { Some(s().width) })
+        .width(fn() -> Option[Double] { Some(card_w()) })
         .group_alpha(fn() -> Double {
           let n = i()
           if n >= shown_most() { 0.0 } else { shown() }
@@ -333,9 +376,10 @@ pub fn toaster_node(
         .scale(fn() -> Double { size_way.shown(row) })
         .offset(fn() -> (Double, Double) {
           let h = height_of(id)
+          let d = dir()
           // (in from its edge, a whole of itself; out the same way: sonner's `translateY(100%)`)
-          let from = if reduced() { 0.0 } else { -dir * h * (1.0 - shown()) }
-          (it.dx(), dir * rest_way.shown(row) + from)
+          let from = if reduced() { 0.0 } else { -d * h * (1.0 - shown()) }
+          (it.dx(), d * rest_way.shown(row) + from)
         })
         row.reacts_by(
           fn() -> Double {
@@ -368,15 +412,23 @@ pub fn toaster_node(
         })
         toast_look(row, it, fn() -> Bool { i() == 0 || spread() })
       },
-      fn(id : String) -> Unit {
+      fn(rk : String) -> Unit {
         for x in all.untracked() {
-          if x.id == id {
+          if row_key(x) == rk {
             (x.on_action.run)()
+            gone_from(x.id)
+            return
           }
         }
-        gone_from(id)
       },
-      gone_from,
+      fn(rk : String) -> Unit {
+        for x in all.untracked() {
+          if row_key(x) == rk {
+            gone_from(x.id)
+            return
+          }
+        }
+      },
       key="sonner",
       label="Notifications",
       leave=signals::untracked(s).ms,

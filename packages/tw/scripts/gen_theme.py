@@ -54,6 +54,7 @@ THEME = [
     ("radius_md", "radius-md", "length"),
     ("radius_lg", "radius-lg", "length"),
     ("radius_xl", "radius-xl", "length"),
+    ("container_xs", "container-xs", "length"),
     ("container_sm", "container-sm", "length"),
     ("container_md", "container-md", "length"),
     ("container_lg", "container-lg", "length"),

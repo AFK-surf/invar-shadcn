@@ -9,6 +9,7 @@ import "headless"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -40,7 +41,7 @@ pub fn context_menu_node(
   disabled~ : () -> Bool = fn() -> Bool { false },
   loc~ : String = "",
 ) -> view::View {
-  parent.box(loc=loc, fn(root : view::View) -> Unit {
+  parent.contents(loc=loc, fn(root : view::View) -> Unit {
     let own = signals::signal(false)
     let set_open = fn(o : Bool) -> Unit {
       let was = own.untracked()
@@ -50,23 +51,27 @@ pub fn context_menu_node(
       }
     }
     context_ctx.provide_is(root, ContextInfo::{ open: fn() -> Bool { own.get() }, set_open, at: signals::signal((0.0, 0.0)), disabled })
-    root.shrink(0.0)
     content(root)
   })
 }
+
+let context_menu_trigger_takes : Array[tw::Field] = [tw::Field::Width, tw::Field::MaxWidth, tw::Field::Aspect, tw::Field::Radius, tw::Field::EdgeWidth, tw::Field::Edge]
 
 /// The area that asks for the nearest context menu (`<ContextMenuTrigger>…</ContextMenuTrigger>`): a box holding what
 /// `content` makes, a right click (a long press) anywhere in it asking for the menu where it is. As Radix's, it is an
 /// area and no control: no press, no key stop, nothing read out of its own; what it holds presses on its own. Said
 /// `as_child` (`<ContextMenuTrigger as_child><Button …/></ContextMenuTrigger>`), it hands that to the leaf made in it
 /// (`on_menu` on its slot), with the triggers round it.
-pub fn context_menu_trigger_node(parent : view::View, content : (view::View) -> Unit, as_child~ : Bool = false, loc~ : String = "") -> view::View {
+pub fn context_menu_trigger_node(parent : view::View, content : (view::View) -> Unit, as_child~ : Bool = false, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
   let info = context_ctx.untracked(parent)
   let ask = fn(m : view::Menu) -> Unit {
     info.at.set((m.wx, m.wy))
     (info.set_open)(true)
   }
   if as_child {
+    if cls is Some(_) {
+      shadcn_parts::fault(parent, "ContextMenuTrigger with as_child does not accept cls; pass cls to its child instead")
+    }
     let slot = shadcn_parts::TriggerSlot::new(on_menu=ask, disabled=info.disabled)
     return shadcn_parts::trigger_node(parent, slot, content, as_child=true, loc~)
   }
@@ -74,7 +79,31 @@ pub fn context_menu_trigger_node(parent : view::View, content : (view::View) -> 
     parent,
     ask,
     fn(v : view::View) -> Unit {
+      let said = shadcn_parts::take_cls(v, "ContextMenuTrigger", cls, context_menu_trigger_takes)
       v.shrink(0.0)
+      match said {
+        Some(st) => {
+          if st.max_width is Some(_) && st.width is None {
+            v.width_share(1.0)
+            ()
+          }
+          st.apply_box(v)
+          if st.radius is Some(_) {
+            v.radius(st.radius_over(0.0)).clips(true)
+            ()
+          }
+          match st.edge_width {
+            Some(bw) if bw > 0.0 => {
+              let ink = shadcn_parts::colour_over(v, said, shadcn_parts::edge_of, fn() -> Int64 { shadcn_tokens::palette(v).border })
+              v.edge(fn() -> (Double, Int64) { (bw, ink()) })
+              v.padding((bw, bw, bw, bw))
+              ()
+            }
+            _ => ()
+          }
+        }
+        None => ()
+      }
       content(v)
     },
     disabled=info.disabled,
@@ -164,8 +193,8 @@ pub fn ContextMenu(
 }
 
 /// `<ContextMenuTrigger><Card>…</Card></ContextMenuTrigger>`: the area a right click asks for the menu in.
-pub fn ContextMenuTrigger(parent : view::View, as_child~ : Bool = false, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  context_menu_trigger_node(parent, kids(children), as_child~, loc~)
+pub fn ContextMenuTrigger(parent : view::View, as_child~ : Bool = false, cls? : Array[tw::Style], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  context_menu_trigger_node(parent, kids(children), as_child~, cls?=cls, loc~)
 }
 
 /// `<ContextMenuContent side={.Top}>…</ContextMenuContent>`

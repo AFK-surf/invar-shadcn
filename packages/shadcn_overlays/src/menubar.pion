@@ -9,6 +9,7 @@ import "headless"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -61,12 +62,15 @@ let bar_menu_ctx : ui::Context[Option[BarMenuInfo]] = ui::Context::new(fn() -> O
 })
 
 /// A menubar in `parent` called `label`, its menus made by `content`.
-pub fn menubar_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+let menubar_takes : Array[tw::Field] = [tw::Field::Width, tw::Field::MaxWidth]
+
+pub fn menubar_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
   let info = BarInfo::{ bar: signals::ref_new(None), active: signals::signal(None), next: signals::ref_new(0), menus: shadcn_parts::Registry::new() }
   headless::menubar(parent, label, fn() -> Option[Int] { info.active.get() }, fn(k : Option[Int]) -> Unit { info.active.set(k) }, fn(
     v : view::View,
     mb : headless::Menubar[Int],
   ) -> Unit {
+    let said = shadcn_parts::take_cls(v, "Menubar", cls, menubar_takes)
     info.bar.v = Some(mb)
     bar_ctx.provide_is(v, Some(info))
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
@@ -83,6 +87,20 @@ pub fn menubar_node(parent : view::View, content : (view::View) -> Unit, label~ 
     })
     .radius(fn() -> Double { t().r(sc().radius) })
     .edge(fn() -> (Double, Int64) { (t().scale.border, t().palette.border) })
+    match said {
+      Some(st) => {
+        if st.width is Some(_) || st.max_width is Some(_) {
+          v.fills_across(false)
+          ()
+        }
+        if st.max_width is Some(_) && st.width is None {
+          v.width_share(1.0)
+          ()
+        }
+        st.apply_box(v)
+      }
+      None => ()
+    }
     content(v)
   }, rtl=shadcn_parts::is_rtl(parent), loc=loc)
 }
@@ -269,8 +287,8 @@ pub fn menubar_content_node(
 }
 
 /// `<Menubar>…</Menubar>`
-pub fn Menubar(parent : view::View, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  menubar_node(parent, kids(children), label=shadcn_parts::live_getter(label, label_by), loc=loc)
+pub fn Menubar(parent : view::View, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, cls? : Array[tw::Style], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  menubar_node(parent, kids(children), label=shadcn_parts::live_getter(label, label_by), cls?=cls, loc=loc)
 }
 
 /// `<MenubarMenu>…</MenubarMenu>`
