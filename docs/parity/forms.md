@@ -103,6 +103,12 @@ drawn in the same place to a device pixel.
 - Validation triggered by a pointer click on `Next` / `Submit` moves focus to the first invalid control without forcing
   `:focus-visible` (`visible=false`), keeping the destructive border visible as in Chrome while keyboard navigation keeps
   `visible=true`.
+- `FieldLabel` used `Label`'s `leading-none` (14 pt) instead of `.cn-field-label`'s `leading-snug` (19.25 pt); updated
+  to `leading-snug`, matching `ui.shadcn.com/docs/` (the main reference) and `shadcn add field` (`tailwind-merge`).
+- `FieldGroup`'s nested tightening (`[&>[data-slot=field-group]]:gap-4`) inherited across `FieldSet`; restricted to
+  direct-child `FieldGroup`s so groups inside a `FieldSet` keep `gap-5` (20 pt).
+- `SelectTrigger` without an explicit `width` now fills a vertical `Field`'s width (`[&>*]:w-full`), matching
+  `field-demo`'s equal-width Month / Year / CVV columns.
 
 ## Differences kept
 
@@ -113,6 +119,7 @@ drawn in the same place to a device pixel.
 | A box at a fraction of a point | 36 cells whose control's layout box is a fraction of a point wide, high or across: the native selects (laid out at `x` 56.33, 55.33, 64.33), the radio `fieldset` (227.5 wide, at 86.33) and `invalid` (291.94 wide), the radio `with-descriptions` cards (64.25 points high at 0, 72.25 and 144.5: their top and bottom edges, each a whole row across, 1 device pixel off Chrome's, 10 995 px dark and 10 837 light outside words and icons, ten such rows; the radios beside them likewise), the switch 18.39 points high (`default`, `focus`, `invalid`, the `basic` field: placed by the rule, its top edge on the reference's row and its bottom edge 1 device pixel lower, Chrome putting that edge on a whole pixel), and the `questionnaire` described choice cards (62.5 pt = 187.5 px at 3x across 512 pt = 1 536 px: Chrome alternates 189 / 186 / 189 px while Invar draws 188 / 188 / 188 px, 1–2 device pixels on 1 536 px-wide horizontal edges, amplified in `error` by the high-contrast destructive border and `aria-invalid` ring), light and dark | The rendering layer's one difference, `docs/invar-gaps.md` ("A box's painted edges are where it is laid out"): their box edges 1–2 device pixels off Chrome's, their words on them. |
 | NativeSelect's menu | No system `<select>`: pressed, it opens this library's `SelectContent` under it (`headless::selector`) | Invar has no native menu to open; listed as a proposal. The box itself is drawn as shadcn's `<select>`. |
 | The one-time code caret | Held still in the reference (`forced`); Invar's blinks as `animate-caret-blink` does (shown but from 20 % to 50 % of each second), drawn at 100 ms in | Taken where both show it. |
+| `FieldLabel` line-height on `/preview/` vs `/docs/` | 10 `/preview/` cells (`INK light checkbox/group`, `INK dark checkbox/group`, `INK light radio-group/basic`, `INK dark radio-group/basic`, `INK light radio-group/fieldset`, `INK dark radio-group/fieldset`, `INK light radio-group/disabled`, `INK dark radio-group/disabled`, `INK light radio-group/invalid`, `INK dark radio-group/invalid`) shift vertically by 3.25 pt/row (19.25 pt vs 14 pt) | On `ui.shadcn.com/preview/`, Tailwind v4's `@apply` places `.cn-field-label`'s `leading-snug` before `Label`'s `leading-none` (14 pt), whereas `ui.shadcn.com/docs/` (the main reference) and `shadcn add field` (`tailwind-merge`) compute `leading-snug` (19.25 pt). Invar follows `/docs/` and `style-nova.css`, where all 60 `docs-*` cells pass with 0 alarms. |
 
 ## Placed by hand
 

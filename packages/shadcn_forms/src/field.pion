@@ -40,6 +40,16 @@ pub struct FieldInfo {
   pub across : () -> Bool
   /// The `FieldContent`s it holds (`has-[>[data-slot=field-content]]`: lined up at the top, a checkbox nudged).
   contents : Option[shadcn_parts::Holds]
+  /// The field's own box, so direct children (`[&>*]:w-full`) can tell themselves apart from deeper descendants.
+  host : Option[view::View]
+}
+
+/// Whether `parent` is this field's own box (a direct child of the field, not nested inside another container).
+pub fn FieldInfo::is_direct(self : FieldInfo, parent : view::View) -> Bool {
+  match self.host {
+    Some(h) => physical_equal(h, parent)
+    None => false
+  }
 }
 
 /// Whether the field holds a `FieldContent` now (followed).
@@ -58,6 +68,7 @@ fn no_field() -> FieldInfo {
     invalid: fn() -> Bool { false },
     across: fn() -> Bool { false },
     contents: None,
+    host: None,
   }
 }
 
@@ -82,14 +93,15 @@ pub fn field_ink(v : view::View) -> Int64 {
 struct GroupInfo {
   real : Bool
   wide : signals::Signal[Double]
+  host : Option[view::View]
 }
 
 fn no_group() -> GroupInfo {
-  GroupInfo::{ real: false, wide: signals::signal(0.0) }
+  GroupInfo::{ real: false, wide: signals::signal(0.0), host: None }
 }
 
-fn new_group() -> GroupInfo {
-  { ..no_group(), real: true }
+fn new_group(host : view::View) -> GroupInfo {
+  GroupInfo::{ real: true, wide: signals::signal(0.0), host: Some(host) }
 }
 
 fn same_group(a : GroupInfo, b : GroupInfo) -> Bool {
@@ -275,13 +287,17 @@ pub fn field_legend_node(parent : view::View, text : () -> String, variant~ : ()
 /// `checkbox_group`: a group of checkboxes (`data-slot="checkbox-group"`), 12 apart, the set round it tightened too.
 /// `gap`: its own gap where the caller sets one, in Tailwind's spacing steps (`className="gap-3"`: `gap={3.0}`).
 pub fn field_group_node(parent : view::View, content : (view::View) -> Unit, checkbox_group~ : Bool = false, gap? : Double, loc~ : String = "") -> view::View {
-  let nested = group_ctx.untracked(parent).real
+  // `[&>[data-slot=field-group]]:gap-4`: direct child of a FieldGroup only (not across a FieldSet).
+  let nested = match group_ctx.untracked(parent).host {
+    Some(h) => physical_equal(h, parent)
+    None => false
+  }
   parent.by_room(loc=loc, fn(v : view::View, room : view::Room) -> Unit {
     if checkbox_group {
       shadcn_parts::mark(v, slot_checkbox_group)
     }
     note_field_part(parent, v)
-    let g = new_group()
+    let g = new_group(v)
     group_ctx.provide_is(v, g)
     v.reacts(fn() -> Double { room.width() }, fn(w : Double) -> Unit { g.wide.set(w) })
     v
@@ -325,7 +341,7 @@ pub fn field_node(
         FieldOrientation::Responsive => group.real && group.wide.get() >= fs().responsive_at
       }
     }
-    let info = FieldInfo::{ real: true, orientation, disabled, invalid, across, contents: Some(shadcn_parts::holds(f, slot_field_content)) }
+    let info = FieldInfo::{ real: true, orientation, disabled, invalid, across, contents: Some(shadcn_parts::holds(f, slot_field_content)), host: Some(f) }
     field_ctx.provide_is(f, info)
     // (`data-invalid:text-destructive`: what takes the ink round it, `currentColor`, takes it)
     shadcn_parts::provide_text_ink(f, fn() -> Int64 { field_ink(f) })

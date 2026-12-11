@@ -1175,3 +1175,168 @@ test "overlay batch-a responsive drawer-dialog, disabled tooltip, sticky footer,
     t_dr.dispose()
   }
 }
+
+test "forms-a examples: checkbox-table select-all, radio choice-card/disabled, switch choice-card/sizes, native-select, textarea" {
+  // CheckboxTable select-all toggles all 4 rows.
+  let t_cb = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      CheckboxTable(p)
+      ()
+    })
+    ()
+  }, w=600.0, h=400.0)
+  t_cb.draw()
+  debug_assert(t_cb.get(view::Role::Checkbox, label="Select Sarah Chen").check == Some(view::Check::On), "row 1 starts checked")
+  debug_assert(t_cb.get(view::Role::Checkbox, label="Select all").check == Some(view::Check::Off), "select-all starts unchecked")
+  t_cb.click(view::Role::Checkbox, label="Select all")
+  t_cb.draw()
+  debug_assert(
+    t_cb.get(view::Role::Checkbox, label="Select all").check == Some(view::Check::On)
+    && t_cb.get(view::Role::Checkbox, label="Select David Kim").check == Some(view::Check::On),
+    "select-all checks all rows",
+  )
+  t_cb.dispose()
+
+  // RadioGroupChoiceCard switches selection; RadioGroupDisabled refuses disabled item.
+  let t_rg = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      RadioGroupChoiceCard(p)
+      ()
+    })
+    ()
+  }, w=500.0, h=400.0)
+  t_rg.draw()
+  debug_assert(t_rg.get(view::Role::Radio, label="Plus").check == Some(view::Check::On), "Plus starts checked")
+  t_rg.click(view::Role::Radio, label="Pro")
+  t_rg.draw()
+  debug_assert(t_rg.get(view::Role::Radio, label="Pro").check == Some(view::Check::On), "Pro becomes checked")
+  t_rg.dispose()
+
+  let t_rgd = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      RadioGroupDisabled(p)
+      ()
+    })
+    ()
+  }, w=400.0, h=300.0)
+  t_rgd.draw()
+  t_rgd.click(view::Role::Radio, label="Disabled")
+  t_rgd.draw()
+  debug_assert(t_rgd.get(view::Role::Radio, label="Disabled").check == Some(view::Check::Off), "disabled radio stays unchecked")
+  debug_assert(t_rgd.get(view::Role::Radio, label="Option 2").check == Some(view::Check::On), "Option 2 stays checked")
+  t_rgd.dispose()
+
+  // SwitchChoiceCard toggles; SwitchSizes renders both sm and default switches; TextareaButton & NativeSelectGroups mount cleanly.
+  let t_sw = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      SwitchChoiceCard(p)
+      ()
+    })
+    ()
+  }, w=500.0, h=400.0)
+  t_sw.draw()
+  debug_assert(t_sw.get(view::Role::Switch, label="Enable notifications").check == Some(view::Check::On), "notifications switch starts on")
+  t_sw.click(view::Role::Switch, label="Share across devices")
+  t_sw.draw()
+  debug_assert(t_sw.get(view::Role::Switch, label="Share across devices").check == Some(view::Check::On), "share switch toggles on")
+  t_sw.dispose()
+
+  let t_misc = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      <ui::Col in={p} gap={12.0}>
+        <SwitchSizes />
+        <NativeSelectGroups />
+        <TextareaButton />
+      </ui::Col>
+      ()
+    })
+    ()
+  }, w=500.0, h=600.0)
+  t_misc.draw()
+  debug_assert(t_misc.query(view::Role::Switch, label="Small") is Some(_), "SwitchSizes Small present")
+  debug_assert(t_misc.query(view::Role::Button, label="Send message") is Some(_), "TextareaButton Send message present")
+  t_misc.dispose()
+
+  // Narrow 300pt container: max-w-md / max-w-sm / max-w-xs forms-a examples fit without overflowing.
+  for pair in [
+    ("checkbox-demo", CheckboxDemo),
+    ("field-demo", FieldDemo),
+    ("switch-choice-card", SwitchChoiceCard),
+    ("switch-description", SwitchDescription),
+    ("switch-invalid", SwitchInvalid),
+    ("radio-group-fieldset", RadioGroupFieldset),
+    ("radio-group-choice-card", RadioGroupChoiceCard),
+    ("radio-group-invalid", RadioGroupInvalid),
+    ("textarea-field", TextareaField),
+    ("textarea-invalid", TextareaInvalid),
+    ("textarea-button", TextareaButton),
+  ] {
+    let (name, make) = pair
+    let tn = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        p.box(fn(col : view::View) -> Unit {
+          col.width(300.0)
+          make(col)
+          ()
+        })
+        ()
+      })
+      ()
+    }, w=300.0, h=600.0)
+    tn.draw()
+    for d in tn.drawn() {
+      debug_assert(d.x + d.w <= 300.5, "\{name} overflows 300pt container: right=\{d.x + d.w}")
+    }
+    tn.dispose()
+  }
+
+  // Wide 638pt stage: CheckboxDemo (384pt), RadioGroupChoiceCard (384pt), and RadioGroupInvalid (320pt)
+  // fill up to their max_width and remain horizontally centred on the stage.
+  for spec in [
+    ("checkbox-demo", CheckboxDemo, 127.0, 384.0),
+    ("radio-group-choice-card", RadioGroupChoiceCard, 127.0, 384.0),
+    ("radio-group-invalid", RadioGroupInvalid, 159.0, 320.0),
+  ] {
+    let (name, make, want_x, want_w) = spec
+    let tw = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        stage(p, name, make)
+        ()
+      })
+      ()
+    }, w=638.0, h=360.0)
+    tw.draw()
+    let mut min_x = 1.0e9
+    let mut max_r = 0.0
+    for d in tw.drawn() {
+      if d.w > 0.0 && d.h > 0.0 && d.w < 600.0 {
+        if d.x < min_x { min_x = d.x }
+        if d.x + d.w > max_r { max_r = d.x + d.w }
+      }
+    }
+    debug_assert(
+      (min_x - want_x).abs() <= 2.0 && max_r <= want_x + want_w + 2.0,
+      "\{name} on 638pt stage should start at x~\{want_x} within w=\{want_w}, got min_x=\{min_x} max_r=\{max_r}",
+    )
+    tw.dispose()
+  }
+
+  // FieldDemo: clicking Month / Year FieldLabels focuses their respective SelectTriggers.
+  let t_fd = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      FieldDemo(p)
+      ()
+    })
+    ()
+  }, w=600.0, h=800.0)
+  t_fd.draw()
+  for name in ["Month", "Year"] {
+    t_fd.click(view::Role::Text, label=name)
+    t_fd.draw()
+    match t_fd.focused() {
+      Some(f) => debug_assert(f.label == name, "clicking \{name} label should focus \{name} SelectTrigger, got \{f.label}")
+      None => debug_assert(false, "clicking \{name} label left focus None")
+    }
+  }
+  t_fd.dispose()
+}

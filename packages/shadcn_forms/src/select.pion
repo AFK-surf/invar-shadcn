@@ -70,6 +70,8 @@ struct SelectInfo {
   sel : signals::Ref[Option[headless::Selector[String]]]
   trigger : signals::Ref[Option[view::View]]
   invalid : () -> Bool
+  /// Whether this Select is a direct child of a Field (`[&>*]:w-full` applies only to direct children).
+  direct_field : Bool
 }
 
 fn no_catalog() -> shadcn_parts::Registry[Entry] {
@@ -83,6 +85,7 @@ fn no_select() -> SelectInfo {
     sel: signals::ref_new(None),
     trigger: signals::ref_new(None),
     invalid: fn() -> Bool { false },
+    direct_field: false,
   }
 }
 
@@ -126,7 +129,9 @@ pub fn select_node(
   let cat : shadcn_parts::Registry[Entry] = shadcn_parts::Registry::new()
   let sel : signals::Ref[Option[headless::Selector[String]]] = signals::ref_new(None)
   let trigger : signals::Ref[Option[view::View]] = signals::ref_new(None)
-  let info = fn(pass : SelectPass) -> SelectInfo { SelectInfo::{ pass, cat, sel, trigger, invalid } }
+  let field = field_of(parent)
+  let direct_field = field.is_direct(parent)
+  let info = fn(pass : SelectPass) -> SelectInfo { SelectInfo::{ pass, cat, sel, trigger, invalid, direct_field } }
   // The catalogue: the items, in a box laid out nowhere that draws nothing, kept as they come and go.
   parent.box(fn(c : view::View) -> Unit {
     select_ctx.provide_is(c, info(Catalog))
@@ -148,8 +153,12 @@ pub fn select_node(
     fn(root : view::View, s : headless::Selector[String]) -> Unit {
       sel.v = Some(s)
       select_ctx.provide_is(root, info(Live))
-      // A row, so the trigger keeps its own width (`w-fit`) whatever holds the select.
+      // A row, so the trigger keeps its own width (`w-fit`) whatever holds the select,
+      // except as a direct child of a vertical Field (`[&>*]:w-full`).
       root.shrink(0.0).row(true).lines_up(Some(view::Along::Middle))
+      if direct_field {
+        root.fills_across(fn() -> Bool { !(field.across)() })
+      }
       content(root)
     },
     initial_selected=if default_value != "" { [default_value] } else { [] },
@@ -185,6 +194,8 @@ pub fn select_trigger_node(parent : view::View, content : (view::View) -> Unit, 
     let sc = fn() -> shadcn_tokens::SelectScale { t().scale.forms.select }
     let border = fn() -> Double { t().scale.border }
     let off = fn() -> Bool { sl.disabled() }
+    // A press on its label gives it the keys, as `<label htmlFor>` does a select trigger.
+    bind_control(v, None, fn() -> Unit { v.ask_focus(visible=true) }, off)
     // The keys' ring while the trigger has them and the content is closed (open, Radix's content has the focus).
     let ringed = fn() -> Bool { v.focus_shown() && !sl.is_open() }
     let radius = fn() -> Double { t().r(if size == SelectSize::Sm { sc().radius_sm } else { sc().radius }) }
@@ -211,11 +222,14 @@ pub fn select_trigger_node(parent : view::View, content : (view::View) -> Unit, 
     )
     let seated = shadcn_actions::seat(parent, v, ring=sring)
     let lead = fn() -> (Double, Double) { shadcn_actions::seated_lead(seated, border()) }
+    let field = field_of(parent)
+    let fill_field = info.direct_field && width is None
     v
     .row(true)
     .lines_up(Some(view::Along::Middle))
     .lies_along(view::Lies::Between)
     .shrink(0.0)
+    .grow(fn() -> Double { if fill_field && !(field.across)() { 1.0 } else { 0.0 } })
     .width(view::Live::Is(width))
     .height(fn() -> Option[Double] { Some(height() - lead().1) })
     .padding(fn() -> (Double, Double, Double, Double) { (border() - lead().0 + sc().pad_l, 0.0, border() + sc().pad_r, 0.0) })

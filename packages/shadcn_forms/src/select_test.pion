@@ -446,3 +446,51 @@ test "an_icon_in_a_select_trigger_is_size_4" {
   debug_assert(icons.length() == 2 && icons[0].w == want && icons[1].w == want, "the globe and the chevron size-4")
   t.dispose()
 }
+
+test "select_trigger_fills_vertical_field_width" {
+  // As a direct child of a vertical Field (`[&>*]:w-full`), a SelectTrigger with no explicit width stretches to the
+  // field's width; nested inside an inner container under Field (or standalone) it keeps its natural content width.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col width={240.0} gap={12.0}>
+        <Field>
+          <FieldLabel text="Month" />
+          <Select label="Month">
+            <SelectTrigger>
+              <SelectValue placeholder="MM" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="01" text="01" />
+            </SelectContent>
+          </Select>
+          <ui::Col width={180.0}>
+            <Select label="Nested">
+              <SelectTrigger>
+                <SelectValue placeholder="MM" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="01" text="01" />
+              </SelectContent>
+            </Select>
+          </ui::Col>
+        </Field>
+        <Select label="Standalone">
+          <SelectTrigger>
+            <SelectValue placeholder="MM" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="01" text="01" />
+          </SelectContent>
+        </Select>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  let e = edged_boxes(t)
+  debug_assert(e.length() == 3, "three SelectTrigger boxes, got \{e.length()}")
+  debug_assert((e[0].0 - 240.0).abs() < 1.0, "direct-child SelectTrigger inside vertical Field should fill 240pt, got \{e[0].0}")
+  debug_assert(e[1].0 < 120.0 && (e[1].0 - e[2].0).abs() < 1.0, "nested SelectTrigger under Field->Col(180pt) should keep natural width (\{e[2].0}), got \{e[1].0}")
+  debug_assert(e[2].0 < 120.0, "standalone SelectTrigger should keep natural width, got \{e[2].0}")
+  shadcn_parts::assert_craft(t, "select trigger in vertical field")
+  t.dispose()
+}
