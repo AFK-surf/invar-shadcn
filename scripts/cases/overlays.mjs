@@ -385,7 +385,23 @@ export const CASES = {
   },
   combobox: {
     example: 'combobox-example',
-    docs: { order: ['combobox-demo'], skip: [] },
+    docs: {
+      order: [
+        'combobox-demo',
+        'combobox-basic',
+        'combobox-multiple',
+        'combobox-clear',
+        'combobox-groups',
+        'combobox-custom',
+        'combobox-invalid',
+        'combobox-disabled',
+        'combobox-auto-highlight',
+        'combobox-popup',
+        'combobox-input-group',
+        'combobox-rtl',
+      ],
+      skip: ['combobox-rtl'],
+    },
     cases: comboboxCases,
   },
 };
