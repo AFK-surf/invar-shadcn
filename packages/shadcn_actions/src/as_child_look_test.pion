@@ -1,0 +1,220 @@
+// A Button said `as_child` (shadcn's `<Button asChild><a href="/login">Login</a></Button>`, Radix's Slot): the link it
+// holds is drawn as the Button, a link still (its role, name and following its own), the Button's press after its own.
+
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// The node drawn as `name` of `role`, else a fault.
+fn drawn_as(t : ui::Tester, name : String, role : view::Role) -> view::Drawn {
+  shadcn_parts::need(t, name, role~)
+}
+
+/// The frame drawn with an edge as tall as `b`, before it in the row: the link drawn as a button.
+fn framed_before(t : ui::Tester, b : view::Drawn) -> view::Drawn {
+  for d in t.drawn() {
+    if d.edge.0 > 0.0 && d.h == b.h && d.x + d.w <= b.x {
+      return d
+    }
+  }
+  debug_assert(false, "no frame before \{b.x}\n\{shadcn_parts::dump(t)}")
+  b
+}
+
+/// The ground drawn inside `d`'s edge (a button's fill), else 0.
+fn fill_of(t : ui::Tester, d : view::Drawn) -> Int64 {
+  for e in t.drawn() {
+    if e.x == d.x + 1.0 && e.y == d.y + 1.0 && e.w == d.w - 2.0 && e.ground != 0L {
+      return e.ground
+    }
+  }
+  0L
+}
+
+/// The ink the words `w` are drawn in.
+fn ink_of(t : ui::Tester, w : String) -> Int64 {
+  match shadcn_parts::words_node(t, w) {
+    Some(d) => d.ink
+    None => 0L
+  }
+}
+
+test "a_link_in_a_button_said_as_child_is_drawn_as_the_button_a_link_still" {
+  let ran = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Row pad={24.0} gap={8.0}>
+        <Button as_child variant={.Outline} size={.Sm} on_press=>{ ran.v = ran.v + "button;" }>
+          <shadcn_parts::Link href="/login" on_press=>{ ran.v = ran.v + "link;" }>
+            <lucide::LogIn ref_view={shadcn_parts::inline_start} />
+            <shadcn_parts::Span text="Login" />
+          </shadcn_parts::Link>
+        </Button>
+        <Button label="Ref" variant={.Outline} size={.Sm}>
+          <lucide::LogIn ref_view={shadcn_parts::inline_start} />
+          <shadcn_parts::Span text="Login" />
+        </Button>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  debug_assert(shadcn_parts::take_trigger_faults().is_empty(), "no fault")
+  // A link to the screen reader, named by its words; no button of that name.
+  debug_assert(t.query(view::Role::Link, label="Login") is Some(_), "a link named by its words\n\{t.semantics_dump()}")
+  debug_assert(t.query(view::Role::Button, label="Login") is None, "no button")
+  let refb = drawn_as(t, "Ref", view::Role::Button)
+  let link = framed_before(t, refb)
+  // The Button's measures, edge, radius, fill and the tightened side by its icon, as a Button of the same size.
+  debug_assert(link.w == refb.w && link.h == refb.h, "the button's size: \{link.w}x\{link.h} vs \{refb.w}x\{refb.h}")
+  debug_assert(link.edge == refb.edge, "the button's edge")
+  debug_assert(fill_of(t, link) == fill_of(t, refb), "the button's ground")
+  // What it holds made after the look: the button's type and colour (a Span), its icon size (`size-3.5` at sm).
+  let s = shadcn_tokens::ShadcnTokens::new().scale.actions.button.sm
+  let mut icons = 0
+  for d in t.drawn() {
+    if !d.shapes.is_empty() && d.w == s.icon {
+      icons = icons + 1
+    }
+  }
+  debug_assert(icons == 2, "both icons the size's: \{icons}")
+  debug_assert(ink_of(t, "Login") != 0L, "its words drawn in the button's ink")
+  // Followed by a press: its own, then the Button's.
+  t.click(view::Role::Link, label="Login")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "link;button;", "its own press first: \{ran.v}")
+  // Enter follows it (a link's); Space does not.
+  ran.v = ""
+  t.tab()
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "link;button;", "Enter follows it: \{ran.v}")
+  ran.v = ""
+  t.key(ui::key_space)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "", "Space does not: \{ran.v}")
+  shadcn_parts::assert_craft(t, "link as a button")
+  t.dispose()
+}
+
+test "a_link_drawn_as_a_button_takes_its_hover_and_disabled_look" {
+  let off = signals::signal(false)
+  let ran = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Row pad={24.0} gap={8.0}>
+        <Button as_child disabled_by=>{ off.get() } on_press=>{ ran.v = ran.v + "button;" }>
+          <shadcn_parts::Link href="/login" on_press=>{ ran.v = ran.v + "link;" }><shadcn_parts::Span text="Login" /></shadcn_parts::Link>
+        </Button>
+        <Button label="Ref"><shadcn_parts::Span text="Login" /></Button>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  let refb = drawn_as(t, "Ref", view::Role::Button)
+  let link = framed_before(t, refb)
+  let rest = fill_of(t, link)
+  debug_assert(rest == fill_of(t, refb) && rest != 0L, "the default variant's ground at rest")
+  t.move_to(refb.x + 4.0, refb.y + 4.0)
+  shadcn_parts::run_ms(t, 300.0)
+  let ref_hover = fill_of(t, drawn_as(t, "Ref", view::Role::Button))
+  t.move_to(link.x + 4.0, link.y + 4.0)
+  shadcn_parts::run_ms(t, 300.0)
+  let hovered = fill_of(t, framed_before(t, refb))
+  debug_assert(hovered != rest && hovered == ref_hover, "hovered: the button's hover ground (hover:bg-primary/80)")
+  // Disabled as the Button says: faded as one (disabled:opacity-50), no press, no focus, read out so.
+  off.set(true)
+  shadcn_parts::run_ms(t, 300.0)
+  let (layers, least) = shadcn_parts::group_layers(t)
+  debug_assert(layers.contains(shadcn_tokens::ShadcnTokens::new().scale.disabled_alpha) && least == 1.0, "faded as one: \{layers.length()} layers, least shape \{least}")
+  t.click(view::Role::Link, label="Login")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "", "disabled: nothing followed: \{ran.v}")
+  t.dispose()
+}
+
+test "a_link_drawn_as_a_button_in_a_trigger_said_as_child_runs_its_own_then_the_buttons_then_the_triggers" {
+  let ran = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      Layer(col, name="slot", ran~, children=fn(o : view::View) -> Unit {
+        <Button in={o} as_child on_press=>{ ran.v = ran.v + "button;" }>
+          <shadcn_parts::Link href="/login" on_press=>{ ran.v = ran.v + "link;" }><shadcn_parts::Span text="Login" /></shadcn_parts::Link>
+        </Button>
+      })
+    })
+  })
+  t.frame()
+  debug_assert(shadcn_parts::take_trigger_faults().is_empty(), "no fault")
+  t.click(view::Role::Link, label="Login")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "link;button;slot;", "from the leaf out: \{ran.v}")
+  t.dispose()
+}
+
+test "a_look_handed_twice_or_to_what_takes_none_or_a_label_said_are_faults" {
+  let twice = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <Button in={root} as_child><Button as_child><shadcn_parts::Link href="/"><shadcn_parts::Span text="Two" /></shadcn_parts::Link></Button></Button>
+  })
+  twice.frame()
+  let f1 = shadcn_parts::take_trigger_faults()
+  debug_assert(f1.length() > 0 && f1[0].contains("each hand their look"), "two looks: a fault \{f1.length()}")
+  twice.dispose()
+  let toggle = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <Button in={root} as_child><Toggle label="Bold"><lucide::Bold /></Toggle></Button>
+  })
+  toggle.frame()
+  let f2 = shadcn_parts::take_trigger_faults()
+  debug_assert(f2.length() > 0 && f2[0].contains("takes none"), "a look to a toggle: a fault (no such thing upstream)")
+  toggle.dispose()
+  let named = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <Button in={root} as_child label="Login"><shadcn_parts::Link href="/"><shadcn_parts::Span text="Login" /></shadcn_parts::Link></Button>
+  })
+  named.frame()
+  let f3 = shadcn_parts::take_trigger_faults()
+  debug_assert(f3.length() > 0 && f3[0].contains("named by the link"), "a label said on the part: a fault")
+  named.dispose()
+}
+
+test "a_link_drawn_as_a_button_that_comes_and_goes_a_hundred_times_leaves_nothing_behind" {
+  let shown = signals::signal(true)
+  let box : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(col : view::View) -> Unit {
+      col.padding((24.0, 24.0, 24.0, 24.0))
+      box.v = Some(
+        Button(col, as_child=true, children=fn(o : view::View) -> Unit {
+          o.show(fn() -> Bool { shown.get() }, fn(s : view::View) -> Unit {
+            <shadcn_parts::Link in={s} href="/"><shadcn_parts::Span text="Login" /></shadcn_parts::Link>
+          }, at_once=true)
+        }),
+      )
+    })
+  })
+  t.frame()
+  let owned = fn() -> Int {
+    match box.v {
+      Some(b) => b.owned_count()
+      None => -1
+    }
+  }
+  shown.set(false)
+  shadcn_parts::run_ms(t, 20.0)
+  shown.set(true)
+  shadcn_parts::run_ms(t, 20.0)
+  let owned0 = owned()
+  let nodes0 = signals::live_node_count()
+  for _i in 0..<100 {
+    shown.set(false)
+    shadcn_parts::run_ms(t, 20.0)
+    shown.set(true)
+    shadcn_parts::run_ms(t, 20.0)
+  }
+  debug_assert(owned() == owned0, "nothing more kept: \{owned0} then \{owned()}")
+  debug_assert(signals::live_node_count() <= nodes0, "no more reactive nodes: \{nodes0} then \{signals::live_node_count()}")
+  debug_assert(t.query(view::Role::Link, label="Login") is Some(_), "the link there, drawn")
+  t.dispose()
+}

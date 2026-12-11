@@ -317,3 +317,81 @@ test "words_among_a_link_badges_children_are_underlined_while_it_is_hovered" {
   shadcn_parts::assert_craft(t, "link badge with a span")
   t.dispose()
 }
+
+test "a_link_in_a_badge_said_as_child_is_drawn_as_the_badge_a_link_still" {
+  // `<Badge asChild><a href="#">Open Link <ArrowUpRightIcon data-icon="inline-end" /></a></Badge>` (badge-link).
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Row pad={24.0} gap={16.0}>
+        <Badge as_child variant={.Outline}>
+          <shadcn_parts::Link href="#">
+            <shadcn_parts::Span text="Open Link" />
+            <lucide::ArrowUpRight ref_view={shadcn_parts::inline_end} />
+          </shadcn_parts::Link>
+        </Badge>
+        <Badge text="Ref" variant={.Outline} on_press=>{ () }>
+          <shadcn_parts::Span text="Open Link" />
+          <lucide::ArrowUpRight ref_view={shadcn_parts::inline_end} />
+        </Badge>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0)
+  t.frame()
+  debug_assert(shadcn_parts::take_trigger_faults().is_empty(), "no fault")
+  debug_assert(t.query(view::Role::Link, label="Open Link") is Some(_), "a link named by its words\n\{t.semantics_dump()}")
+  let refb = shadcn_parts::need(t, "Ref")
+  let mut link : Option[view::Drawn] = None
+  for d in t.drawn() {
+    if d.edge.0 > 0.0 && d.h == refb.h && d.x + d.w <= refb.x {
+      link = Some(d)
+    }
+  }
+  match link {
+    Some(l) => {
+      debug_assert(l.w == refb.w && l.edge == refb.edge && l.ground == refb.ground, "the badge's size, edge and ground: \{l.w} vs \{refb.w}")
+    }
+    None => debug_assert(false, "the link drawn as a badge\n\{shadcn_parts::dump(t)}")
+  }
+  // What it holds after the look: the icon the badge's size (`size-3`).
+  let m = shadcn_tokens::ShadcnTokens::new().scale.surfaces.badge
+  let mut icons = 0
+  for d in t.drawn() {
+    if !d.shapes.is_empty() && d.w == m.icon {
+      icons = icons + 1
+    }
+  }
+  debug_assert(icons == 2, "both icons the badge's size: \{icons}")
+  shadcn_parts::assert_craft(t, "link as a badge")
+  t.dispose()
+}
+
+test "a_link_has_no_look_of_its_own_its_words_as_where_it_is" {
+  // HTML's `<a>` under Tailwind's preflight: `color: inherit; text-decoration: inherit`. On the page, the page's words;
+  // in a destructive badge, the badge's colour and type.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={16.0}>
+        <shadcn_parts::Link href="/docs"><shadcn_parts::Span text="Plain" /></shadcn_parts::Link>
+        <Badge text="Holder" variant={.Destructive}>
+          <shadcn_parts::Link href="/docs"><shadcn_parts::Span text="Inside" /></shadcn_parts::Link>
+        </Badge>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0)
+  t.frame()
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let plain = word(t, "Plain")
+  let inside = word(t, "Inside")
+  debug_assert(plain.ink == p.foreground, "on the page: the foreground")
+  let badge_ink = badge_paint(shadcn_tokens::ShadcnTokens::new(), .Destructive, false, false, false).ink
+  debug_assert(badge_ink != p.foreground && inside.ink == badge_ink, "in the badge: the badge's words' colour")
+  debug_assert(inside.h < plain.h, "and its type (text-xs under text-sm): \{inside.h} vs \{plain.h}")
+  // No ground nor edge of its own.
+  for d in t.drawn() {
+    if d.x == plain.x && d.y == plain.y && d.w >= plain.w {
+      debug_assert(d.ground == 0L && d.edge.0 == 0.0, "nothing drawn of its own")
+    }
+  }
+  debug_assert(t.query(view::Role::Link, label="Plain") is Some(_) && t.query(view::Role::Link, label="Inside") is Some(_), "links")
+  t.dispose()
+}
