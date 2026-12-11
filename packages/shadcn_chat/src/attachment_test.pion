@@ -1,0 +1,100 @@
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn attachments(root : view::View, dark : Bool, state : signals::Signal[AttachmentState]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={16.0} width={440.0}>
+      <Attachment state_by=>{ state.get() }>
+        <AttachmentMedia><lucide::FileText /></AttachmentMedia>
+        <AttachmentContent>
+          <AttachmentTitle text="quarterly-report.pdf" />
+          <AttachmentDescription text="2.4 MB" />
+        </AttachmentContent>
+        <AttachmentActions><AttachmentAction label="Remove"><lucide::X /></AttachmentAction></AttachmentActions>
+      </Attachment>
+      <Attachment size={.Xs}><AttachmentMedia><lucide::Image /></AttachmentMedia></Attachment>
+      <Attachment orientation={.Vertical}>
+        <AttachmentMedia><lucide::File /></AttachmentMedia>
+        <AttachmentContent><AttachmentTitle text="notes.md" /></AttachmentContent>
+      </Attachment>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn card_round(t : ui::Tester, d : view::Drawn) -> view::Drawn {
+  let mut found = d
+  for e in t.drawn() {
+    if e.edge.0 == 1.0 && e.x <= d.x && e.y <= d.y && e.x + e.w >= d.x + d.w && e.y + e.h >= d.y + d.h {
+      found = e
+    }
+  }
+  found
+}
+
+test "attachments_lay_out_and_pass_craft" {
+  for dark in [false, true] {
+    let state = signals::signal(AttachmentState::Done)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { attachments(root, dark, state) }, w=480.0, h=500.0)
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    shadcn_parts::assert_craft(t, "attachments dark=\{dark}")
+    let title = said(t, "quarterly-report.pdf")
+    let card = card_round(t, title)
+    debug_assert(card.ground == p.card && card.edge == (1.0, p.border) && card.radius == 14.0 && card.w >= 160.0, "rounded-xl border bg-card min-w-40")
+    // With its media p-2 (over the words' px-2.5); media w-10, gap-2.
+    debug_assert(title.x == card.x + 1.0 + 8.0 + 40.0 + 8.0, "p-2, w-10 media, gap-2: \{title.x - card.x}")
+    debug_assert(title.words_look.weight == 500 && title.words_look.line == 17.5 && title.h == 17.5, "font-medium leading-tight")
+    let desc = said(t, "2.4 MB")
+    debug_assert(desc.ink == p.muted_foreground && desc.words_look.size == 12.0 && desc.words_look.line == 16.0 && desc.h == 16.0 && desc.y == title.y + title.h + 2.0, "text-xs (its own line, 16) muted mt-0.5: \{desc.words_look.line}")
+    t.dispose()
+  }
+}
+
+test "an_attachment_follows_its_state" {
+  let state = signals::signal(AttachmentState::Done)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { attachments(root, false, state) }, w=480.0, h=500.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  state.set(AttachmentState::Error)
+  t.frame(ms=300.0)
+  let card = card_round(t, said(t, "quarterly-report.pdf"))
+  debug_assert(card.edge.1 == shadcn_tokens::alpha(p.destructive, 0.3), "error: border-destructive/30")
+  debug_assert(said(t, "2.4 MB").ink == shadcn_tokens::alpha(p.destructive, 0.8), "error: the description destructive/80")
+  state.set(AttachmentState::Idle)
+  t.frame(ms=300.0)
+  debug_assert(card_round(t, said(t, "quarterly-report.pdf")).edge.1 == p.border, "idle: the edge back, dashed")
+  t.dispose()
+}
+
+test "attachment_measures_are_the_styles_data" {
+  let s = shadcn_tokens::ShadcnScale::of(.Nova).chat.attachment
+  debug_assert(s.md.media == 40.0 && s.sm.media == 32.0 && s.xs.media == 28.0 && s.least == 160.0 && s.column == 96.0 && s.column_words == 120.0 && s.group_gap == 12.0, "cn-attachment-*")
+}
+
+test "a_small_attachments_description_takes_text_xs_own_line" {
+  // `size="sm"`: media w-8 p-1.5 (44 with its edge 46); the words py-1.5 round a title `leading-tight` (15), mt-0.5 and a
+  // description whose `text-xs` sets its own line (16): 33, so the card is 47 high, as Chrome draws it.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={440.0}>
+        <Attachment size={.Sm}>
+          <AttachmentMedia><lucide::FileText /></AttachmentMedia>
+          <AttachmentContent>
+            <AttachmentTitle text="Small attachment" />
+            <AttachmentDescription text="PDF · 2.4 MB" />
+          </AttachmentContent>
+        </Attachment>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=200.0)
+  let title = said(t, "Small attachment")
+  let desc = said(t, "PDF · 2.4 MB")
+  let card = card_round(t, title)
+  debug_assert(title.h == 15.0 && desc.h == 16.0, "title 15, description 16: \{title.h} \{desc.h}")
+  debug_assert(card.h == 47.0, "the card 47 high: \{card.h}")
+  shadcn_parts::assert_craft(t, "small attachment")
+  t.dispose()
+}

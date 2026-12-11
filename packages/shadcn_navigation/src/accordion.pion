@@ -206,46 +206,54 @@ pub fn accordion_content_node(parent : view::View, content : (view::View) -> Uni
   }
   let label = fn() -> String { item.value }
   let room = fn(r : view::View) -> Unit {
-    let way = motion::NodeWay::new(if signals::untracked(is_open) { 1.0 } else { 0.0 })
-    let s = fn() -> shadcn_tokens::AccordionScale { shadcn_tokens::scale(r).navigation.accordion }
-    let shown = fn() -> Double { shadcn_parts::clamp01(way.shown(r)) }
-    let inner = r.box(fn(h : view::View) -> Unit {
-      h
-      .shrink(0.0)
-      .fills_across(true)
-      .padding(fn() -> (Double, Double, Double, Double) { (0.0, 0.0, 0.0, s().content_pad_bottom) })
+    opening_room(r, is_open, fn(h : view::View, _shown : () -> Double) -> Unit {
+      h.padding(fn() -> (Double, Double, Double, Double) { (0.0, 0.0, 0.0, shadcn_tokens::scale(h).navigation.accordion.content_pad_bottom) })
       content(h)
-    })
-    r.reacts(is_open, fn(o : Bool) -> Unit {
-      let to = if o { 1.0 } else { 0.0 }
-      if shadcn_tokens::tokens_now(r).reduced_motion {
-        way.put(to)
-      } else {
-        let sc = signals::untracked(s)
-        let (x1, y1, x2, y2) = sc.ease
-        way.go(r, to, motion::tween_to(duration=sc.ms, ease=motion::cubic_bezier(x1, y1, x2, y2)))
-      }
-    }, at_start=false)
-    r
-    .shrink(0.0)
-    .fills_across(true)
-    .clips(fn() -> Bool { shown() < 1.0 })
-    // Opening: as tall as its share of what it holds; what it holds kept at its top (View::opens lays it in the
-    // middle, moved up by the half that is cut).
-    .opens(fn() -> Option[Double] {
-      let k = shown()
-      if k >= 1.0 { None } else { Some(k) }
-    })
-    .laid_nowhere(fn() -> Bool { shown() <= 0.0 && !is_open() })
-    inner.offset(fn() -> (Double, Double) {
-      let k = shown()
-      if k >= 1.0 { (0.0, 0.0) } else { (0.0, -(1.0 - k) * inner.laid_size().1 * 0.5) }
     })
   }
   match info.acc {
     Some(a) => a.panel(parent, item.value, label, room, loc=loc)
     None => parent.box(loc=loc, room)
   }
+}
+
+/// `r` opening and closing as `is_open` says, as an accordion's content does (`animate-accordion-down` / `-up`): its
+/// height from nothing to that of what it holds over the accordion's time and back, what it holds laid out at its full
+/// height from the top and cut below; at once where motion is reduced, and as it is made (open or not, nothing moves).
+/// What it holds is made by `make` in a box as wide as `r`, given how much of it shows (followed: 0 closed, 1 open).
+pub fn opening_room(r : view::View, is_open : () -> Bool, make : (view::View, () -> Double) -> Unit) -> Unit {
+  let way = motion::NodeWay::new(if signals::untracked(is_open) { 1.0 } else { 0.0 })
+  let s = fn() -> shadcn_tokens::AccordionScale { shadcn_tokens::scale(r).navigation.accordion }
+  let shown = fn() -> Double { shadcn_parts::clamp01(way.shown(r)) }
+  let inner = r.box(fn(h : view::View) -> Unit {
+    h.shrink(0.0).fills_across(true)
+    make(h, shown)
+  })
+  r.reacts(is_open, fn(o : Bool) -> Unit {
+    let to = if o { 1.0 } else { 0.0 }
+    if shadcn_tokens::tokens_now(r).reduced_motion {
+      way.put(to)
+    } else {
+      let sc = signals::untracked(s)
+      let (x1, y1, x2, y2) = sc.ease
+      way.go(r, to, motion::tween_to(duration=sc.ms, ease=motion::cubic_bezier(x1, y1, x2, y2)))
+    }
+  }, at_start=false)
+  r
+  .shrink(0.0)
+  .fills_across(true)
+  .clips(fn() -> Bool { shown() < 1.0 })
+  // Opening: as tall as its share of what it holds; what it holds kept at its top (View::opens lays it in the
+  // middle, moved up by the half that is cut).
+  .opens(fn() -> Option[Double] {
+    let k = shown()
+    if k >= 1.0 { None } else { Some(k) }
+  })
+  .laid_nowhere(fn() -> Bool { shown() <= 0.0 && !is_open() })
+  inner.offset(fn() -> (Double, Double) {
+    let k = shown()
+    if k >= 1.0 { (0.0, 0.0) } else { (0.0, -(1.0 - k) * inner.laid_size().1 * 0.5) }
+  })
 }
 
 /// `<Accordion type={.Single} collapsible default_value={["item-1"]}>…</Accordion>`; controlled:

@@ -1,0 +1,196 @@
+// Message: shadcn/ui's `<Message align>` and its parts (`MessageGroup`, `MessageAvatar`, `MessageContent`,
+// `MessageHeader`, `MessageFooter`). A row as wide as what holds it, `gap-2`: an avatar (`min-w-8`, round, on the muted
+// ground, at the row's foot and lifted `-translate-y-8` over a footer) and the content, a column `gap-2.5` of what the
+// message says (bubbles, attachments, a header and a footer in `text-xs font-medium` muted words, `px-3`, none beside a
+// ghost bubble). `align={.End}`: the viewer's own, its content's parts at its end (`self-end`), its footer's words too.
+// Messages one after another are a group (`gap-2`).
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+/// shadcn's message `align`.
+#derive(Eq)
+pub enum MessageAlign {
+  Start
+  End
+}
+
+/// What a message's parts read of it.
+struct MessageInfo {
+  align : () -> MessageAlign
+  footer : shadcn_parts::Holds
+  ghost : shadcn_parts::Holds
+}
+
+fn no_message() -> Option[MessageInfo] {
+  None
+}
+
+fn same_message(a : Option[MessageInfo], b : Option[MessageInfo]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.align, y.align)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let message_ctx : ui::Context[Option[MessageInfo]] = ui::Context::new(no_message, same=same_message)
+
+/// Whether the message `v` is in says it is the viewer's own (`align={.End}`), read as it changes.
+fn message_ends(v : view::View) -> Bool {
+  match message_ctx.get(v) {
+    Some(m) => (m.align)() == MessageAlign::End
+    None => false
+  }
+}
+
+/// A group of messages in `parent`, made by `content`: a column `gap-2`.
+pub fn message_group_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(g : view::View) -> Unit {
+    g.fills_across(true).min_width(Some(0.0)).gap(fn() -> Double { shadcn_tokens::scale(g).chat.message.group_gap })
+    content(g)
+  })
+}
+
+/// A message in `parent`, its parts made by `content`, at `align`.
+pub fn message_node(parent : view::View, content : (view::View) -> Unit, align~ : () -> MessageAlign = fn() -> MessageAlign { MessageAlign::Start }, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(m : view::View) -> Unit {
+    let footer = shadcn_parts::holds(m, slot_message_footer)
+    let ghost = shadcn_parts::holds(m, variant_ghost)
+    message_ctx.provide_is(m, Some(MessageInfo::{ align, footer, ghost }))
+    m
+    .row(true)
+    // (the avatar `self-end`: its content as tall as the row, the avatar at its foot)
+    .lines_up(Some(view::Along::End))
+    .fills_across(true)
+    .min_width(Some(0.0))
+    .gap(fn() -> Double { shadcn_tokens::scale(m).chat.message.gap })
+    content(m)
+  })
+}
+
+/// A message's avatar (what `content` makes: an `Avatar`, initials): at least `min-w-8`, round on the muted ground, at
+/// the message's foot, lifted `-translate-y-8` where the message has a footer.
+pub fn message_avatar_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let info = message_ctx.untracked(parent)
+  parent.box(loc=loc, fn(a : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(a) }
+    a
+    .row(true)
+    .center()
+    .shrink(0.0)
+    .min_width(fn() -> Option[Double] { Some(t().scale.chat.message.avatar_least) })
+    .radius(fn() -> Double { 9999.0 })
+    .clips(true)
+    .ground(fn() -> Int64 { t().palette.muted })
+    .offset(fn() -> (Double, Double) {
+      match info {
+        Some(m) if m.footer.any() => (0.0, -t().scale.chat.message.avatar_lift)
+        _ => (0.0, 0.0)
+      }
+    })
+    content(a)
+  })
+}
+
+/// A message's content: a column `gap-2.5` as wide as the room left, its parts at its end in the viewer's own.
+pub fn message_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(c : view::View) -> Unit {
+    c
+    .grow(1.0)
+    .shrink(1.0)
+    .basis(Some(0.0))
+    .min_width(Some(0.0))
+    .lines_up(fn() -> Option[view::Along] { if message_ends(c) { Some(view::Along::End) } else { None } })
+    .gap(fn() -> Double { shadcn_tokens::scale(c).chat.message.content_gap })
+    content(c)
+  })
+}
+
+/// A message's header or footer: `text` and what `content` makes in a row, `text-xs font-medium` muted, `px-3` (none
+/// beside a ghost bubble); a footer's at the message's end in the viewer's own.
+fn message_side(parent : view::View, text : () -> String, content : Option[(view::View) -> Unit], footer : Bool, loc : String) -> view::View {
+  let info = message_ctx.untracked(parent)
+  parent.box(loc=loc, fn(h : view::View) -> Unit {
+    if footer {
+      shadcn_parts::mark(h, slot_message_footer)
+    }
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(h) }
+    let ink = fn() -> Int64 { t().palette.muted_foreground }
+    shadcn_parts::provide_text_ink(h, ink)
+    // (a `Span` among its children set as its own words)
+    shadcn_parts::provide_text_style(h, fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(h).chat.message.side_text }, shadcn_parts::tokens_weight(h))
+    h
+    .row(true)
+    .lines_up(Some(view::Along::Middle))
+    .lies_along(fn() -> view::Lies { if footer && message_ends(h) { view::Lies::End } else { view::Lies::Start } })
+    .min_width(Some(0.0))
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let k = match info {
+        Some(m) if m.ghost.any() => 0.0
+        _ => t().scale.chat.message.side_pad_x
+      }
+      (k, 0.0, k, 0.0)
+    })
+    h.show(fn() -> Bool { text() != "" }, fn(w : view::View) -> Unit {
+      shadcn_parts::words(w, text, fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(w).chat.message.side_text }, ink, weight=shadcn_parts::tokens_weight(w), wrap=false)
+      ()
+    })
+    match content {
+      Some(make) => make(h)
+      None => ()
+    }
+  })
+}
+
+/// A message's header: `text`, then what `content` makes.
+pub fn message_header_node(parent : view::View, text : () -> String, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  message_side(parent, text, content, false, loc)
+}
+
+/// A message's footer: `text`, then what `content` makes; the message's avatar lifted over it.
+pub fn message_footer_node(parent : view::View, text : () -> String, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  message_side(parent, text, content, true, loc)
+}
+
+fn kids(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {
+  match children {
+    Some(f) => f
+    None => fn(_v : view::View) -> Unit { () }
+  }
+}
+
+/// `<MessageGroup><Message>…</Message>…</MessageGroup>`.
+pub fn MessageGroup(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  message_group_node(parent, kids(children), loc~)
+}
+
+/// `<Message align={.End}><MessageContent>…</MessageContent></Message>`.
+pub fn Message(parent : view::View, align~ : MessageAlign = .Start, align_by? : () -> MessageAlign, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  message_node(parent, kids(children), align=match align_by {
+    Some(f) => f
+    None => fn() -> MessageAlign { align }
+  }, loc~)
+}
+
+/// `<MessageAvatar><Avatar>…</Avatar></MessageAvatar>`.
+pub fn MessageAvatar(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  message_avatar_node(parent, kids(children), loc~)
+}
+
+/// `<MessageContent><Bubble>…</Bubble></MessageContent>`.
+pub fn MessageContent(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  message_content_node(parent, kids(children), loc~)
+}
+
+/// `<MessageHeader text="Ada · 9:41" />`, or anything in it as children.
+pub fn MessageHeader(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  message_header_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+}
+
+/// `<MessageFooter text="Read" />`, or anything in it as children.
+pub fn MessageFooter(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  message_footer_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+}

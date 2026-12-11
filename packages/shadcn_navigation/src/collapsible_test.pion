@@ -191,3 +191,105 @@ test "a_collapsible_trigger_said_as_child_holding_nothing_is_no_control" {
   debug_assert(buttons == 0, "nothing to press: \{buttons}")
   t.dispose()
 }
+
+/// Whether the button `name` says it controls something (`aria-controls`), in `root`'s tree.
+fn says_controls(root : signals::Ref[Option[view::View]], name : String) -> Bool {
+  let order = match root.v {
+    Some(r) => r.tree.said_order()
+    None => []
+  }
+  let mut found = false
+  for sn in order {
+    match sn.said {
+      Some(said) => if said.role == view::Role::Button && said.label == name && said.controls is Some(_) { found = true }
+      None => ()
+    }
+  }
+  found
+}
+
+/// A collapsible whose content `opens` (as Trace's), open while `open` says so, its content 60 tall.
+fn Opening(parent : view::View, open~ : signals::Signal[Bool]) -> view::View {
+  collapsible_node(parent, fn() -> Bool { open.get() }, fn(o : Bool) -> Unit { open.set(o) }, fn(c : view::View) -> Unit {
+    collapsible_trigger_node(c, fn(s : view::View) -> Unit {
+      shadcn_actions::button_node(s, fn() -> String { "Toggle" }, fn() -> Unit { () })
+      ()
+    }, as_child=true)
+    collapsible_content_node(c, fn(h : view::View) -> Unit {
+      h.box(fn(b : view::View) -> Unit {
+        b.height(Some(60.0)).fills_across(true)
+        ()
+      })
+      ()
+    }, opens=true)
+    ()
+  })
+}
+
+/// A collapsible whose content `opens` (as Trace's), made open or not.
+fn opening(root : view::View, open : signals::Signal[Bool], at : signals::Ref[Option[view::View]]) -> Unit {
+  at.v = Some(root)
+  <shadcn_tokens::ShadcnProvider in={root} ground>
+    <ui::Col pad={24.0} gap={8.0} width={300.0}>
+      <Opening open={open} />
+      <shadcn_actions::Button label="After" />
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+test "a_collapsible_whose_content_opens_opens_and_closes_frame_by_frame_and_is_made_open_at_once" {
+  let at : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let open = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { opening(root, open, at) }, w=400.0, h=300.0)
+  let after = fn() -> Double { shadcn_parts::need(t, "After").y }
+  let closed = after()
+  for way in [true, false] {
+    t.click(view::Role::Button, label="Toggle")
+    let mut last = after()
+    let mut parts = 0
+    for _i in 0..<16 {
+      t.frame(ms=16.0)
+      let y = after()
+      debug_assert((y - last).abs() < 20.0, "open=\{way}: no jump: \{last} -> \{y}")
+      if y != last && y != closed && y != closed + 60.0 {
+        parts = parts + 1
+      }
+      last = y
+    }
+    debug_assert(parts >= 3, "open=\{way}: frames part of the way: \{parts}")
+    shadcn_parts::run_ms(t, 300.0)
+    debug_assert(after() == (if way { closed + 60.0 } else { closed }), "open=\{way}: settled: \{after()} closed \{closed}")
+    debug_assert(says_controls(at, "Toggle") == way, "open=\{way}: aria-controls while open")
+  }
+  t.dispose()
+  // Made open: there at once, nothing moving.
+  let open2 = signals::signal(true)
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit { opening(root, open2, at) }, w=400.0, h=300.0)
+  let first = shadcn_parts::need(t2, "After").y
+  t2.frame(ms=16.0)
+  debug_assert(shadcn_parts::need(t2, "After").y == first && first == closed + 60.0, "made open: at once: \{first}")
+  debug_assert(says_controls(at, "Toggle"), "made open: aria-controls")
+  t2.dispose()
+}
+
+test "a_collapsible_whose_content_opens_with_reduced_motion_is_there_at_once" {
+  let at : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let open = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    at.v = Some(root)
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Col pad={24.0} gap={8.0} width={300.0}>
+        <Opening open={open} />
+        <shadcn_actions::Button label="After" />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=300.0)
+  let closed = shadcn_parts::need(t, "After").y
+  t.click(view::Role::Button, label="Toggle")
+  t.frame(ms=16.0)
+  debug_assert(shadcn_parts::need(t, "After").y == closed + 60.0, "reduced motion: open at once: \{shadcn_parts::need(t, "After").y} \{closed}")
+  t.click(view::Role::Button, label="Toggle")
+  t.frame(ms=16.0)
+  debug_assert(shadcn_parts::need(t, "After").y == closed, "and closed at once")
+  t.dispose()
+}

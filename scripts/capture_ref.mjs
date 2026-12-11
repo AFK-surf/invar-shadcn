@@ -300,26 +300,35 @@ async function captureTheme(slug, theme, outDir, opts) {
   }
 }
 
-// Geist's static faces as TrueType (what Core Text and the other hosts take), fetched once.
+// Geist's static faces and Geist Mono's as TrueType (what Core Text and the other hosts take; the files Google Fonts
+// serves, unmodified, as the documentation site sets its code in), fetched once.
+const FACES = [
+  { family: 'Geist', file: 'Geist', weights: [400, 500, 600] },
+  { family: 'Geist+Mono', file: 'GeistMono', weights: [400] },
+];
+
 async function ensureFonts(dir) {
-  const weights = [400, 500, 600];
-  if (weights.every((w) => existsSync(join(dir, `Geist-${w}.ttf`)))) return;
+  const want = FACES.flatMap((f) => f.weights.map((w) => `${f.file}-${w}.ttf`));
+  if (want.every((n) => existsSync(join(dir, n)))) return;
   mkdirSync(dir, { recursive: true });
-  // A plain user agent is served TrueType rather than WOFF2.
-  const cssRes = await fetch(`https://fonts.googleapis.com/css2?family=Geist:wght@${weights.join(';')}`, { headers: { 'user-agent': 'Wget/1.21' } });
-  if (!cssRes.ok) throw new Error(`fonts: the stylesheet answered ${cssRes.status}`);
-  const css = await cssRes.text();
-  for (const block of css.split('@font-face').slice(1)) {
-    const w = (block.match(/font-weight:\s*(\d+)/) || [])[1];
-    const url = (block.match(/url\(([^)]+)\)/) || [])[1];
-    if (!w || !url) continue;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`fonts: ${url} answered ${res.status}`);
-    writeFileSync(join(dir, `Geist-${w}.ttf`), Buffer.from(await res.arrayBuffer()));
+  for (const face of FACES) {
+    if (face.weights.every((w) => existsSync(join(dir, `${face.file}-${w}.ttf`)))) continue;
+    // A plain user agent is served TrueType rather than WOFF2.
+    const cssRes = await fetch(`https://fonts.googleapis.com/css2?family=${face.family}:wght@${face.weights.join(';')}`, { headers: { 'user-agent': 'Wget/1.21' } });
+    if (!cssRes.ok) throw new Error(`fonts: the stylesheet of ${face.family} answered ${cssRes.status}`);
+    const css = await cssRes.text();
+    for (const block of css.split('@font-face').slice(1)) {
+      const w = (block.match(/font-weight:\s*(\d+)/) || [])[1];
+      const url = (block.match(/url\(([^)]+)\)/) || [])[1];
+      if (!w || !url) continue;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`fonts: ${url} answered ${res.status}`);
+      writeFileSync(join(dir, `${face.file}-${w}.ttf`), Buffer.from(await res.arrayBuffer()));
+    }
   }
-  const missing = weights.filter((w) => !existsSync(join(dir, `Geist-${w}.ttf`)));
-  if (missing.length) throw new Error(`fonts: Geist ${missing.join(', ')} not fetched into ${dir}`);
-  process.stderr.write(`fonts: Geist kept in ${dir}\n`);
+  const missing = want.filter((n) => !existsSync(join(dir, n)));
+  if (missing.length) throw new Error(`fonts: ${missing.join(', ')} not fetched into ${dir}`);
+  process.stderr.write(`fonts: Geist and Geist Mono kept in ${dir}\n`);
 }
 
 async function main() {

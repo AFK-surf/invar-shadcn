@@ -1,0 +1,397 @@
+// Attachment: shadcn/ui's `<Attachment state size orientation>` and its parts (`AttachmentGroup`, `AttachmentMedia`,
+// `AttachmentContent`, `AttachmentTitle`, `AttachmentDescription`, `AttachmentActions`, `AttachmentAction`). A file
+// sent with a message: a `rounded-xl` card edged on the card's ground, at least `min-w-40` across (`w-24` down a
+// column, `w-30` with words), its media (an icon or a picture on the muted ground, `w-10`), its title (`font-medium`,
+// one line) and description (`text-xs` muted) `leading-tight`, its actions (ghost icon buttons; at the top right of a
+// column). `state`: `idle` dashed, `uploading` / `processing` a picture at 60 % and the title's light sweeping across
+// it (drawn still until Invar has the sweep, docs/invar-gaps.md), `error` in the destructive colour. A group lays them
+// in a row that scrolls across, `gap-3`. Its trigger (`AttachmentTrigger`) is a button over the whole card, under its
+// actions; the card shows a ring of one point while what it holds has the keys.
+
+import "headless"
+import "lucide"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+/// shadcn's attachment `state`.
+#derive(Eq)
+pub enum AttachmentState {
+  Idle
+  Uploading
+  Processing
+  Error
+  Done
+}
+
+/// shadcn's attachment `size`.
+#derive(Eq)
+pub enum AttachmentSize {
+  Default
+  Sm
+  Xs
+}
+
+/// shadcn's attachment `orientation`.
+#derive(Eq)
+pub enum AttachmentOrientation {
+  Horizontal
+  Vertical
+}
+
+/// shadcn's attachment media `variant`.
+#derive(Eq)
+pub enum AttachmentMediaVariant {
+  Icon
+  Image
+}
+
+let slot_attachment_content : shadcn_parts::SlotName = shadcn_parts::SlotName::slot("attachment-content")
+
+let slot_attachment_media : shadcn_parts::SlotName = shadcn_parts::SlotName::slot("attachment-media")
+
+/// What an attachment's parts read of it.
+struct AttachmentInfo {
+  state : () -> AttachmentState
+  size : AttachmentSize
+  vertical : Bool
+  // Where its trigger is drawn: under all it holds (`absolute inset-0 z-10` under its actions' `z-20`).
+  under : Option[view::View]
+}
+
+fn no_attachment() -> Option[AttachmentInfo] {
+  None
+}
+
+fn same_attachment(a : Option[AttachmentInfo], b : Option[AttachmentInfo]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.state, y.state)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let attachment_ctx : ui::Context[Option[AttachmentInfo]] = ui::Context::new(no_attachment, same=same_attachment)
+
+fn attachment_info(v : view::View) -> AttachmentInfo {
+  match attachment_ctx.untracked(v) {
+    Some(i) => i
+    None => AttachmentInfo::{ state: fn() -> AttachmentState { AttachmentState::Done }, size: AttachmentSize::Default, vertical: false, under: None }
+  }
+}
+
+/// The measures of `size` in `s`.
+fn attachment_size_of(s : shadcn_tokens::AttachmentScale, size : AttachmentSize) -> shadcn_tokens::AttachmentSize {
+  match size {
+    Default => s.md
+    Sm => s.sm
+    Xs => s.xs
+  }
+}
+
+/// An attachment in `parent`, its parts made by `content`, at `state`, `size`, across or down a column.
+pub fn attachment_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  state~ : () -> AttachmentState = fn() -> AttachmentState { AttachmentState::Done },
+  size~ : AttachmentSize = AttachmentSize::Default,
+  vertical~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(a : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(a) }
+    let m = fn() -> shadcn_tokens::AttachmentSize { attachment_size_of(t().scale.chat.attachment, size) }
+    let words = shadcn_parts::holds(a, slot_attachment_content)
+    let media = shadcn_parts::holds(a, slot_attachment_media)
+    // (made first, so drawn under what it holds; a trigger said anywhere in it is made here)
+    let under = a.box(fn(u : view::View) -> Unit {
+      u.over(true, edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+      ()
+    })
+    attachment_ctx.provide_is(a, Some(AttachmentInfo::{ state, size, vertical, under: Some(under) }))
+    shadcn_parts::provide_text_ink(a, fn() -> Int64 { t().palette.card_foreground })
+    a
+    .row(!vertical)
+    .lines_up(if vertical { None } else { Some(view::Along::Middle) })
+    .shrink(0.0)
+    .min_width(fn() -> Option[Double] { if vertical { None } else { Some(t().scale.chat.attachment.least) } })
+    .width(fn() -> Option[Double] {
+      let s = t().scale.chat.attachment
+      if !vertical { None } else if words.any() { Some(s.column_words) } else { Some(s.column) }
+    })
+    .gap(fn() -> Double { m().gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let k = t().scale.border
+      let s = m()
+      // (`has-data-[slot=attachment-media]:p-2` over `has-data-[slot=attachment-content]:px-2.5 py-2`, as Chrome draws it)
+      if words.any() && !media.any() { (k + s.pad_x, k + s.pad_y, k + s.pad_x, k + s.pad_y) } else { (k + s.media_pad, k + s.media_pad, k + s.media_pad, k + s.media_pad) }
+    })
+    .radius(fn() -> Double { t().r(m().radius) })
+    .ground(fn() -> Int64 { t().palette.card })
+    .edge(fn() -> (Double, Int64) {
+      let tk = t()
+      (tk.scale.border, if state() == AttachmentState::Error { shadcn_tokens::alpha(tk.palette.destructive, tk.scale.chat.attachment.error_edge) } else { tk.palette.border })
+    })
+    .edge_dashed(fn() -> Bool { state() == AttachmentState::Idle })
+    // `focus-within:ring-1 ring-ring/50`: while what it holds has the keys.
+    .ring(fn() -> (Double, Double, Int64) {
+      let tk = t()
+      if a.focus_within() { (tk.scale.chat.attachment.focus_ring, 0.0, shadcn_tokens::alpha(tk.palette.ring, tk.scale.ring_alpha)) } else { (0.0, 0.0, 0L) }
+    })
+    content(a)
+  })
+}
+
+/// An attachment's media: what `content` makes (a Lucide icon `size-4`, `size-6` down a column; a picture covering
+/// it), a square `w-10` (`w-8` small, `w-7` extra small; all of a column's width) on the muted ground, `rounded-lg`. A
+/// picture shows at 60 % while it uploads or is processed; an errored one's ground and ink are the destructive colour.
+pub fn attachment_media_node(parent : view::View, content : (view::View) -> Unit, variant~ : AttachmentMediaVariant = AttachmentMediaVariant::Icon, loc~ : String = "") -> view::View {
+  let info = attachment_info(parent)
+  parent.box(loc=loc, fn(md : view::View) -> Unit {
+    shadcn_parts::mark(md, slot_attachment_media)
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(md) }
+    let m = fn() -> shadcn_tokens::AttachmentSize { attachment_size_of(t().scale.chat.attachment, info.size) }
+    let error = fn() -> Bool { (info.state)() == AttachmentState::Error }
+    let ink = fn() -> Int64 { if error() { t().palette.destructive } else { t().palette.foreground } }
+    shadcn_parts::provide_text_ink(md, ink)
+    // `[&_svg:not([class*='size-'])]:size-4` (`size-3.5` extra small, `size-6` down a column).
+    lucide::provide_size(md, fn() -> Double {
+      let s = t().scale.chat.attachment
+      if info.vertical { s.column_icon } else { attachment_size_of(s, info.size).icon }
+    })
+    let side = fn() -> Option[Double] { if info.vertical { None } else { Some(m().media) } }
+    md
+    .row(true)
+    .center()
+    .shrink(0.0)
+    .clips(true)
+    .width(side)
+    .height(side)
+    .fills_across(info.vertical)
+    .radius(fn() -> Double { t().r(m().media_radius) })
+    .ground(fn() -> Int64 {
+      let tk = t()
+      if error() { shadcn_tokens::alpha(tk.palette.destructive, tk.scale.chat.attachment.error_media) } else { tk.palette.muted }
+    })
+    .group_alpha(fn() -> Double {
+      let s = (info.state)()
+      if variant == AttachmentMediaVariant::Image && s != AttachmentState::Idle && s != AttachmentState::Done {
+        t().scale.chat.attachment.busy_image_alpha
+      } else {
+        1.0
+      }
+    })
+    if info.vertical {
+      // (`aspect-square`: as tall as it is wide)
+      md.aspect(1.0)
+    }
+    content(md)
+  })
+}
+
+/// An attachment's words: its title and description (what `content` makes), `leading-tight`, taking the room left
+/// (`px-1` down a column).
+pub fn attachment_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let info = attachment_info(parent)
+  parent.box(loc=loc, fn(c : view::View) -> Unit {
+    shadcn_parts::mark(c, slot_attachment_content)
+    c
+    .grow(1.0)
+    .shrink(1.0)
+    .basis(if info.vertical { None } else { Some(0.0) })
+    .min_width(Some(0.0))
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let k = if info.vertical { shadcn_tokens::scale(c).chat.attachment.column_pad } else { 0.0 }
+      (k, 0.0, k, 0.0)
+    })
+    content(c)
+  })
+}
+
+/// One line of an attachment's words, cut where it has no more room: the title at the attachment's type `leading-tight`
+/// (the content's), the description at `text-xs`'s own line (its `text-xs` sets the line on itself, over the content's
+/// `leading-tight`).
+fn attachment_line(parent : view::View, text : () -> String, ink : () -> Int64, weight : Int, title : Bool, loc : String) -> view::View {
+  let info = attachment_info(parent)
+  parent.box(loc=loc, fn(w : view::View) -> Unit {
+    let s = shadcn_tokens::tokens_now(w).scale.chat.attachment
+    let step = if title { attachment_size_of(s, info.size).text } else { shadcn_tokens::tokens_now(w).scale.text_xs }
+    w.min_width(Some(0.0)).margin(fn() -> (Double, Double, Double, Double) {
+      (0.0, if title { 0.0 } else { shadcn_tokens::scale(w).chat.attachment.description_gap }, 0.0, 0.0)
+    })
+    w.box(fn(x : view::View) -> Unit {
+      x.words(text, look=view::WordsLook::of(step.size, weight=weight, line=if title { step.size * s.line } else { step.line }, wrap=true, max_lines=1)).ink(ink).min_width(Some(0.0))
+      ()
+    })
+  })
+}
+
+/// An attachment's title: `text`, `font-medium`, one line.
+pub fn attachment_title_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  attachment_line(parent, text, shadcn_parts::text_ink(parent), shadcn_parts::tokens_weight(parent), true, loc)
+}
+
+/// An attachment's description: `text`, `text-xs` muted (the destructive colour at 80 % where it errored), one line.
+pub fn attachment_description_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  let info = attachment_info(parent)
+  let ink = fn() -> Int64 {
+    let tk = shadcn_tokens::tokens(parent)
+    if (info.state)() == AttachmentState::Error { shadcn_tokens::alpha(tk.palette.destructive, tk.scale.chat.attachment.error_text) } else { tk.palette.muted_foreground }
+  }
+  attachment_line(parent, text, ink, 400, false, loc)
+}
+
+/// An attachment's actions (what `content` makes: `AttachmentAction`s): a row at its end; down a column, over its top
+/// right corner (`top-3 right-3 gap-1`).
+pub fn attachment_actions_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let info = attachment_info(parent)
+  parent.box(loc=loc, fn(r : view::View) -> Unit {
+    let s = shadcn_tokens::tokens_now(r).scale.chat.attachment
+    if info.vertical {
+      r.over(true, edges=(None, Some(s.actions_inset), Some(s.actions_inset), None))
+    }
+    r.row(true).lines_up(Some(view::Along::Middle)).shrink(0.0).gap(fn() -> Double { if info.vertical { shadcn_tokens::scale(r).chat.attachment.actions_gap } else { 0.0 } })
+    content(r)
+  })
+}
+
+/// A group of attachments in `parent`, made by `content`: a row `gap-3 py-1` that scrolls across with no bar (`scrollbar-none`), each at its own width.
+pub fn attachment_group_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  ui::scroll_row(parent, fn(row : view::View) -> Unit {
+    let s = shadcn_tokens::tokens_now(row).scale.chat.attachment
+    row.gap(s.group_gap).padding((0.0, s.group_pad_y, 0.0, s.group_pad_y)).lines_up(Some(view::Along::Start))
+    content(row)
+  }, bar=false, loc=loc)
+}
+
+/// An attachment's trigger in `parent`: a button called `label` over the whole card (a link to `href` where one is
+/// said: shadcn's `asChild` on an `<a>`), `on_press` run as it is pressed,
+/// drawn under its actions (which stay pressable over it) and showing nothing of its own; a leaf, so said `as_child` in
+/// a trigger (a Dialog's) it is that trigger's control. Made where it is said (a mark holding nothing), drawn under what
+/// the attachment holds, let go with that mark (an attachment holds one trigger).
+pub fn attachment_trigger_node(
+  parent : view::View,
+  label : () -> String,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  href? : () -> String,
+  loc~ : String = "",
+) -> view::View {
+  let lf = shadcn_parts::leaf(parent, kind=if href is Some(_) { shadcn_parts::LeafKind::Other } else { shadcn_parts::LeafKind::Button })
+  let press = lf.press(on_press)
+  let off = lf.disabled(fn() -> Bool { false })
+  let look = fn(v : view::View) -> Unit {
+    lf.made(v, own=fn() { v.over(true, edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))) })
+  }
+  let control = fn(host : view::View) -> view::View {
+    let v = match (href, lf.expanded()) {
+      (Some(h), _) => headless::link(host, label, fn(_v : view::View) -> Unit { press() }, fn(v : view::View, _l : headless::Link) -> Unit { look(v) }, href=h, disabled=off)
+      (None, Some((open, controls))) =>
+      headless::disclosure(host, label, open, fn(_v : view::View) -> Unit { press() }, fn(v : view::View, _d : headless::Disclosure) -> Unit { look(v) }, disabled=off, controls~)
+      (None, None) => headless::button(host, label, fn(_v : view::View) -> Unit { press() }, fn(v : view::View, _b : headless::Button) -> Unit { look(v) }, disabled=off)
+    }
+    lf.wire(v)
+    v
+  }
+  match attachment_info(parent).under {
+    Some(under) =>
+    parent.box(loc=loc, fn(mark : view::View) -> Unit {
+      mark.width(Some(0.0)).height(Some(0.0)).points(false).over(true)
+      control(under).lives_with(mark)
+      ()
+    })
+    None => control(parent)
+  }
+}
+
+/// `<Attachment state={.Uploading}><AttachmentMedia>…</AttachmentMedia><AttachmentContent>…</AttachmentContent></Attachment>`.
+pub fn Attachment(
+  parent : view::View,
+  state~ : AttachmentState = .Done,
+  state_by? : () -> AttachmentState,
+  size~ : AttachmentSize = .Default,
+  orientation~ : AttachmentOrientation = .Horizontal,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  attachment_node(parent, kids(children), state=match state_by {
+    Some(f) => f
+    None => fn() -> AttachmentState { state }
+  }, size~, vertical=orientation == AttachmentOrientation::Vertical, loc~)
+}
+
+/// `<AttachmentMedia><lucide::FileText /></AttachmentMedia>`, or a picture as children (`variant={.Image}`).
+pub fn AttachmentMedia(parent : view::View, variant~ : AttachmentMediaVariant = .Icon, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  attachment_media_node(parent, kids(children), variant~, loc~)
+}
+
+/// `<AttachmentContent><AttachmentTitle text="report.pdf" /><AttachmentDescription text="2.4 MB" /></AttachmentContent>`.
+pub fn AttachmentContent(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  attachment_content_node(parent, kids(children), loc~)
+}
+
+/// `<AttachmentTitle text="report.pdf" />`.
+pub fn AttachmentTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  attachment_title_node(parent, shadcn_parts::live_getter(text, text_by), loc~)
+}
+
+/// `<AttachmentDescription text="2.4 MB" />`.
+pub fn AttachmentDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  attachment_description_node(parent, shadcn_parts::live_getter(text, text_by), loc~)
+}
+
+/// `<AttachmentActions><AttachmentAction label="Remove"><lucide::X /></AttachmentAction></AttachmentActions>`.
+pub fn AttachmentActions(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  attachment_actions_node(parent, kids(children), loc~)
+}
+
+/// `<AttachmentAction label="Remove"><lucide::X /></AttachmentAction>`: a ghost `icon-xs` Button holding its icon
+/// (`variant` / `size` its own where said).
+pub fn AttachmentAction(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  variant~ : shadcn_actions::ButtonVariant = .Ghost,
+  variant_by? : () -> shadcn_actions::ButtonVariant,
+  size~ : shadcn_actions::ButtonSize = .IconXs,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  shadcn_actions::button_node(
+    parent,
+    shadcn_parts::live_getter(label, label_by),
+    on_press,
+    variant=match variant_by {
+      Some(f) => f
+      None => fn() -> shadcn_actions::ButtonVariant { variant }
+    },
+    size~,
+    content?=children,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    loc~,
+  )
+}
+
+/// `<AttachmentGroup><Attachment>…</Attachment>…</AttachmentGroup>`.
+pub fn AttachmentGroup(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  attachment_group_node(parent, kids(children), loc~)
+}
+
+/// `<AttachmentTrigger label="Preview report.pdf" on_press=>{ open() }/>`, a link: `<AttachmentTrigger label="Open
+/// shadcn/ui" href="https://ui.shadcn.com" />`, or said `as_child` in a trigger
+/// (`<DialogTrigger as_child><AttachmentTrigger label="Preview report.pdf" /></DialogTrigger>`).
+pub fn AttachmentTrigger(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  href? : String,
+  href_by? : () -> String,
+  loc~ : String = "",
+) -> view::View {
+  attachment_trigger_node(parent, shadcn_parts::live_getter(label, label_by), on_press~, href?=shadcn_parts::opt_getter(href, href_by), loc~)
+}

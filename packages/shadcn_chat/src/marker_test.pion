@@ -1,0 +1,54 @@
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+fn markers(root : view::View, dark : Bool) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={16.0} width={400.0}>
+      <Marker>
+        <MarkerIcon><lucide::Info /></MarkerIcon>
+        <MarkerContent text="The model was switched" />
+      </Marker>
+      <Marker variant={.Separator}><MarkerContent text="Today" /></Marker>
+      <Marker variant={.Border}><MarkerContent text="Context compacted" /></Marker>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+test "markers_lay_out_each_variant_and_pass_craft" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { markers(root, dark) }, w=480.0, h=400.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    shadcn_parts::assert_craft(t, "markers dark=\{dark}")
+    // Default: an icon size-4, gap-2, the words muted text-sm.
+    let w = said(t, "The model was switched")
+    debug_assert(w.ink == p.muted_foreground && w.words_look.size == 14.0 && w.x == 24.0 + 16.0 + 8.0, "size-4 icon, gap-2, muted text-sm: \{w.x}")
+    // Separator: a line each side, mr-1 / ml-1 from the words, the words centred.
+    let today = said(t, "Today")
+    let lines : Array[view::Drawn] = []
+    for d in t.drawn() {
+      if d.h == 1.0 && d.ground == p.border && (d.y - (today.y + today.h / 2.0)).abs() < 1.0 {
+        lines.push(d)
+      }
+    }
+    debug_assert(lines.length() == 2, "two lines: \{lines.length()}\n\{shadcn_parts::dump(t)}")
+    if lines.length() == 2 {
+      let (a, b) = if lines[0].x < lines[1].x { (lines[0], lines[1]) } else { (lines[1], lines[0]) }
+      debug_assert(a.x == 24.0 && b.x + b.w == 376.0, "the lines from edge to edge")
+      debug_assert(today.x - (a.x + a.w) == 8.0 + 4.0 && b.x - (today.x + today.w) == 8.0 + 4.0, "gap-2 and mr-1 / ml-1")
+      debug_assert((a.w - b.w).abs() < 0.01, "the words centred")
+    }
+    // Border: a hairline at its foot, pb-2 under the words.
+    let cc = said(t, "Context compacted")
+    let foot = view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.h == 1.0 && d.ground == p.border && d.w == 352.0 && (d.y - (cc.y + cc.h + 8.0)).abs() < 0.01 })
+    debug_assert(foot, "border-b pb-2")
+    t.dispose()
+  }
+}
+
+test "marker_measures_are_the_styles_data" {
+  let m = shadcn_tokens::ShadcnScale::of(.Nova).chat.marker
+  debug_assert(m.gap == 8.0 && m.icon == 16.0 && m.line_gap == 4.0 && m.border_pad == 8.0 && m.least == 16.0, "cn-marker-*")
+}

@@ -1,0 +1,342 @@
+// Bubble: shadcn/ui's `<Bubble variant align>` and its parts (`BubbleGroup`, `BubbleContent`, `BubbleReactions`). A
+// column `gap-1` as wide as what it says, at most 80 % of what holds it (a ghost bubble all of it), at its end where it
+// is the viewer's own (`align={.End}`, or in a message that is); its content a `rounded-xl` box `px-3 py-2` of
+// `text-sm leading-relaxed` words wrapping in it, on the variant's ground (default: the primary; secondary; muted;
+// tinted: the primary's hue, light; outline: the background, edged; ghost: none, unpadded; destructive: its colour at
+// 10 %). Its reactions sit over its top or foot (`side`), `left-3` / `right-3` (`align`), three quarters out of it, a
+// round chip on the muted ground ringed in the card's colour. Bubbles one after another are a group (`gap-2`).
+
+import "color"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+/// shadcn's bubble `variant`.
+#derive(Eq)
+pub enum BubbleVariant {
+  Default
+  Secondary
+  Muted
+  Tinted
+  Outline
+  Ghost
+  Destructive
+}
+
+/// shadcn's bubble `align`.
+#derive(Eq)
+pub enum BubbleAlign {
+  Start
+  End
+}
+
+/// shadcn's bubble reactions' `side`.
+#derive(Eq)
+pub enum BubbleSide {
+  Top
+  Bottom
+}
+
+/// What a bubble's parts read of it.
+struct BubbleInfo {
+  variant : () -> BubbleVariant
+  ends : () -> Bool
+}
+
+fn no_bubble() -> Option[BubbleInfo] {
+  None
+}
+
+fn same_bubble(a : Option[BubbleInfo], b : Option[BubbleInfo]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.variant, y.variant)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let bubble_ctx : ui::Context[Option[BubbleInfo]] = ui::Context::new(no_bubble, same=same_bubble)
+
+/// `c` at OKLCH lightness `l` and `k` of its chroma, its hue kept (`oklch(from c l calc(c*k) h)`).
+pub fn relative_oklch(c : Int64, l : Double, k : Double) -> Int64 {
+  let o = color::oklab_to_oklch(color::srgb_to_oklab(color::unpack_rgba8(c)))
+  color::pack_rgba8(color::oklab_to_srgb_clip(color::oklch_to_oklab({ ..o, l, c: o.c * k })))
+}
+
+/// What a bubble's content is drawn with: its ground, its edge's colour (0: none) and its words' ink (`round` where the
+/// variant keeps the colour round it), as `variant` says on `t`.
+pub struct BubblePaint {
+  pub ground : Int64
+  pub edge : Int64
+  pub ink : Int64
+}
+
+/// The paint of `variant` on `t`; `round`: the words' colour round the bubble.
+pub fn bubble_paint(t : shadcn_tokens::ShadcnTokens, variant : BubbleVariant, round : Int64) -> BubblePaint {
+  let p = t.palette
+  let b = t.scale.chat.bubble
+  match variant {
+    Default => BubblePaint::{ ground: p.primary, edge: 0L, ink: p.primary_foreground }
+    Secondary => BubblePaint::{ ground: p.secondary, edge: 0L, ink: p.secondary_foreground }
+    Muted => BubblePaint::{ ground: p.muted, edge: 0L, ink: round }
+    Tinted => BubblePaint::{ ground: relative_oklch(p.primary, t.pick(b.tinted), b.tinted_chroma), edge: 0L, ink: p.foreground }
+    Outline => BubblePaint::{ ground: p.background, edge: p.border, ink: round }
+    Ghost => BubblePaint::{ ground: 0L, edge: 0L, ink: round }
+    Destructive => BubblePaint::{ ground: shadcn_tokens::alpha(p.destructive, t.pick(b.destructive_ground)), edge: 0L, ink: p.destructive }
+  }
+}
+
+/// The paint of `variant` on `t` while a content that presses is hovered (`[button,a]:hover`).
+pub fn bubble_hover_paint(t : shadcn_tokens::ShadcnTokens, variant : BubbleVariant, round : Int64) -> BubblePaint {
+  let p = t.palette
+  let b = t.scale.chat.bubble
+  let rest = bubble_paint(t, variant, round)
+  match variant {
+    Default => { ..rest, ground: shadcn_tokens::alpha(p.primary, b.primary_hover) }
+    Secondary => { ..rest, ground: shadcn_tokens::mix_oklch(p.secondary, p.foreground, b.toward_foreground) }
+    Muted => { ..rest, ground: shadcn_tokens::mix_oklch(p.muted, p.foreground, b.toward_foreground) }
+    Tinted => { ..rest, ground: relative_oklch(p.primary, t.pick(b.tinted_hover), b.tinted_hover_chroma) }
+    Outline => { ..rest, ground: if t.dark() { shadcn_tokens::alpha(p.input, b.outline_hover_dark) } else { p.muted }, ink: p.foreground }
+    Ghost => { ..rest, ground: if t.dark() { shadcn_tokens::alpha(p.muted, b.ghost_hover_dark) } else { p.muted }, ink: p.foreground }
+    Destructive => { ..rest, ground: shadcn_tokens::alpha(p.destructive, t.pick(b.destructive_hover)) }
+  }
+}
+
+/// A group of bubbles in `parent`, made by `content`: a column `gap-2`.
+pub fn bubble_group_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(g : view::View) -> Unit {
+    g.fills_across(true).min_width(Some(0.0)).gap(fn() -> Double { shadcn_tokens::scale(g).chat.bubble.group_gap })
+    content(g)
+  })
+}
+
+/// A bubble in `parent`, its parts made by `content`, of `variant`, at `align` (or at the end of a message that is the
+/// viewer's own). Made in the room what holds it gives: as wide as what it says, at most 80 % of that room.
+pub fn bubble_node(parent : view::View, content : (view::View) -> Unit, variant~ : () -> BubbleVariant = fn() -> BubbleVariant { BubbleVariant::Default }, align~ : () -> BubbleAlign = fn() -> BubbleAlign { BubbleAlign::Start }, loc~ : String = "") -> view::View {
+  let ends = fn() -> Bool { align() == BubbleAlign::End || message_ends(parent) }
+  // A row as wide as what holds it: the bubble at its start or end, a fifth of it left empty on the other side
+  // (`max-w-[80%]`: the bubble takes the rest at most), none for a ghost bubble (`max-w-full`).
+  parent.box(loc=loc, fn(row : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(row) }
+    let ghost = fn() -> Bool { variant() == BubbleVariant::Ghost }
+    row
+    .row(true)
+    .fills_across(true)
+    .min_width(Some(0.0))
+    .lies_along(fn() -> view::Lies { if ends() { view::Lies::End } else { view::Lies::Start } })
+    let spare = fn(before : Bool) -> Unit {
+      row.show(fn() -> Bool { !ghost() && ends() == before }, fn(sp : view::View) -> Unit {
+        sp.shrink(0.0).points(false).width_share(fn() -> Double { 1.0 - t().scale.chat.bubble.most })
+      }, at_once=true)
+    }
+    spare(true)
+    row.box(fn(b : view::View) -> Unit {
+      // (`data-variant="ghost"`: the message round it pads its header and footer none)
+      b.show(ghost, fn(g : view::View) -> Unit {
+        g.over(true).points(false)
+        shadcn_parts::mark(g, variant_ghost)
+      }, at_once=true)
+      bubble_ctx.provide_is(b, Some(BubbleInfo::{ variant, ends }))
+      b
+      .shrink(1.0)
+      .min_width(Some(0.0))
+      .lines_up(fn() -> Option[view::Along] { if ends() { Some(view::Along::End) } else { Some(view::Along::Start) } })
+      .gap(fn() -> Double { t().scale.chat.bubble.gap })
+      content(b)
+    })
+    spare(false)
+  })
+}
+
+/// A bubble's content: `text`, then what `content` makes, in a `rounded-xl` box `px-3 py-2` on the bubble's ground
+/// (a ghost bubble's none, unpadded and square), its words `text-sm leading-relaxed` wrapping in it.
+pub fn bubble_content_node(
+  parent : view::View,
+  text : () -> String,
+  content? : (view::View) -> Unit,
+  on_press? : () -> Unit,
+  href? : () -> String,
+  label~ : () -> String = fn() -> String { "" },
+  loc~ : String = "",
+) -> view::View {
+  let info = bubble_ctx.untracked(parent)
+  let variant = fn() -> BubbleVariant {
+    match info {
+      Some(b) => (b.variant)()
+      None => BubbleVariant::Default
+    }
+  }
+  match on_press {
+    Some(press) => {
+      // (called by its words where no label is said)
+      let name = fn() -> String {
+        let l = label()
+        if l == "" { text() } else { l }
+      }
+      chat_pressable(parent, name, press, href, fn(c : view::View, p : Pressed) -> Unit {
+        bubble_content_look(c, variant, text, content, p.hovered, true, focus=p.focus_shown)
+        // (`[button,a]:focus-visible:border-ring ring-3 ring-ring/50`)
+        shadcn_parts::focus_ring(c, p.focus_shown)
+      }, loc)
+    }
+    None => parent.box(loc=loc, fn(c : view::View) -> Unit { bubble_content_look(c, variant, text, content, fn() -> Bool { false }, false) })
+  }
+}
+
+/// A bubble content's own look in `c`; `presses`: a button or a link, its colours easing to the variant's hovered ones
+/// while `hovered`, its edge the ring's colour while `focus` (the keys' focus, shown).
+fn bubble_content_look(
+  c : view::View,
+  variant : () -> BubbleVariant,
+  text : () -> String,
+  content : Option[(view::View) -> Unit],
+  hovered : () -> Bool,
+  presses : Bool,
+  focus~ : () -> Bool = fn() -> Bool { false },
+) -> Unit {
+  {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(c) }
+    let round = shadcn_parts::text_ink(c)
+    let target = fn() -> BubblePaint { if hovered() { bubble_hover_paint(t(), variant(), round()) } else { bubble_paint(t(), variant(), round()) } }
+    let paint = if presses {
+      let ms = shadcn_tokens::tokens_now(c).scale.chat.bubble.press_ms
+      let ground = shadcn_parts::eases_colour(c, fn() -> Int64 { target().ground }, ms~)
+      let ink = shadcn_parts::eases_colour(c, fn() -> Int64 { target().ink }, ms~)
+      fn() -> BubblePaint { { ..target(), ground: ground(), ink: ink() } }
+    } else {
+      target
+    }
+    let ghost = fn() -> Bool { variant() == BubbleVariant::Ghost }
+    let ink = fn() -> Int64 { paint().ink }
+    shadcn_parts::provide_text_ink(c, ink)
+    // (a `Span` among its children set as its own words)
+    shadcn_parts::provide_text_style(c, fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(c).chat.bubble.text }, shadcn_tokens::tokens_now(c).scale.weight_normal)
+    c
+    .shrink(1.0)
+    .min_width(Some(0.0))
+    .clips(true)
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let s = t().scale.chat.bubble
+      let k = t().scale.border
+      if ghost() { (0.0, 0.0, 0.0, 0.0) } else { (k + s.pad_x, k + s.pad_y, k + s.pad_x, k + s.pad_y) }
+    })
+    .radius(fn() -> Double { if ghost() { 0.0 } else { t().r(t().scale.chat.bubble.radius) } })
+    .ground(fn() -> Int64 { paint().ground })
+    // (`border border-transparent`: room for an edge always, drawn by the outline variant alone)
+    .edge(fn() -> (Double, Int64) {
+      let e = if focus() { t().palette.ring } else { paint().edge }
+      if ghost() { (0.0, 0L) } else { (t().scale.border, e) }
+    })
+    c.show(fn() -> Bool { text() != "" }, fn(w : view::View) -> Unit {
+      shadcn_parts::words(w, text, fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(w).chat.bubble.text }, ink)
+      ()
+    })
+    match content {
+      Some(make) => make(c)
+      None => ()
+    }
+  }
+}
+
+/// A bubble's reactions (what `content` makes: emoji, a count, a button): over its `side` (top or foot), `align` (its
+/// start `left-3` or end `right-3`), three quarters out of it; a round chip on the muted ground ringed `ring-3` in the
+/// card's colour, `gap-1 px-1.5 py-0.5` (none round a button).
+pub fn bubble_reactions_node(parent : view::View, content : (view::View) -> Unit, side~ : BubbleSide = BubbleSide::Bottom, align~ : BubbleAlign = BubbleAlign::End, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(r : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(r) }
+    let s = shadcn_tokens::tokens_now(r).scale.chat.bubble
+    let buttons = shadcn_parts::holds(r, shadcn_parts::slot_button)
+    let inset = Some(s.reactions_inset)
+    r
+    .over(true, edges=(
+      if align == BubbleAlign::Start { inset } else { None },
+      if side == BubbleSide::Top { Some(0.0) } else { None },
+      if align == BubbleAlign::End { inset } else { None },
+      if side == BubbleSide::Bottom { Some(0.0) } else { None },
+    ))
+    .row(true)
+    .center()
+    .gap(fn() -> Double { t().scale.chat.bubble.reactions_gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let k = t().scale.chat.bubble
+      if buttons.any() { (0.0, 0.0, 0.0, 0.0) } else { (k.reactions_pad_x, k.reactions_pad_y, k.reactions_pad_x, k.reactions_pad_y) }
+    })
+    .radius(fn() -> Double { 9999.0 })
+    .ground(fn() -> Int64 { t().palette.muted })
+    .ring(fn() -> (Double, Double, Int64) { (t().scale.chat.bubble.reactions_ring, 0.0, t().palette.card) })
+    // `-translate-y-3/4` / `translate-y-3/4`: three quarters of its own height out of the bubble.
+    .offset(fn() -> (Double, Double) {
+      let h = match r.laid_size_told() {
+        Some((_, h)) => h
+        None => 0.0
+      }
+      let k = t().scale.chat.bubble.reactions_out
+      (0.0, if side == BubbleSide::Top { -k * h } else { k * h })
+    })
+    let ink = shadcn_parts::text_ink(r)
+    shadcn_parts::provide_text_ink(r, ink)
+    content(r)
+  })
+}
+
+/// `<BubbleGroup><Bubble>…</Bubble>…</BubbleGroup>`.
+pub fn BubbleGroup(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  bubble_group_node(parent, kids(children), loc~)
+}
+
+/// `<Bubble variant={.Muted} align={.End}><BubbleContent text="…" /></Bubble>`.
+pub fn Bubble(
+  parent : view::View,
+  variant~ : BubbleVariant = .Default,
+  variant_by? : () -> BubbleVariant,
+  align~ : BubbleAlign = .Start,
+  align_by? : () -> BubbleAlign,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  bubble_node(
+    parent,
+    kids(children),
+    variant=match variant_by {
+      Some(f) => f
+      None => fn() -> BubbleVariant { variant }
+    },
+    align=match align_by {
+      Some(f) => f
+      None => fn() -> BubbleAlign { align }
+    },
+    loc~,
+  )
+}
+
+/// `<BubbleContent text="Deploying to prod real quick." />`, or anything in it as children; a button:
+/// `<BubbleContent text="Show the diff" on_press=>{ show() } />`, a link where an `href` is said (shadcn's `asChild` on
+/// a `<button>` / an `<a>`; called by its words, or `label`).
+pub fn BubbleContent(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  on_press? : () -> Unit,
+  href? : String,
+  href_by? : () -> String,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  bubble_content_node(
+    parent,
+    shadcn_parts::live_getter(text, text_by),
+    content?=children,
+    on_press?=on_press,
+    href?=shadcn_parts::opt_getter(href, href_by),
+    label=shadcn_parts::live_getter(label, label_by),
+    loc~,
+  )
+}
+
+/// `<BubbleReactions side={.Top} align={.Start}>…</BubbleReactions>`.
+pub fn BubbleReactions(parent : view::View, side~ : BubbleSide = .Bottom, align~ : BubbleAlign = .End, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  bubble_reactions_node(parent, kids(children), side~, align~, loc~)
+}

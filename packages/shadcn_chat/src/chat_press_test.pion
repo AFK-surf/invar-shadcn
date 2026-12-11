@@ -1,0 +1,406 @@
+// The parts of a chat a person presses (shadcn's `asChild` on a `<button>` / an `<a>`): a trace's line, a marker, a
+// bubble's content, an attachment's trigger, a trace's collapsible. Each is a leaf: a button or a link of its own, and
+// said `as_child` in a trigger that trigger's one control, its own press first and then the slot's.
+
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// A test-only trigger said `as_child` round what `content` makes: `slot;` added to `ran` as its leaf is pressed.
+fn slot_round(parent : view::View, ran : signals::Ref[String], content : (view::View) -> Unit) -> Unit {
+  shadcn_parts::trigger_node(parent, shadcn_parts::TriggerSlot::new(on_press=fn() -> Unit { ran.v = ran.v + "slot;" }), content, as_child=true)
+  ()
+}
+
+fn controls(t : ui::Tester) -> Int {
+  let mut n = 0
+  for s in t.semantics() {
+    if (s.role == view::Role::Button || s.role == view::Role::Link) && !s.hidden {
+      n = n + 1
+    }
+  }
+  n
+}
+
+fn role_of(t : ui::Tester, label : String) -> Option[view::Role] {
+  for s in t.semantics() {
+    if s.label == label && !s.hidden {
+      return Some(s.role)
+    }
+  }
+  None
+}
+
+fn tab_onto(t : ui::Tester, label : String) -> Bool {
+  for _i in 0..<8 {
+    t.tab()
+    t.frame()
+    match t.focused() {
+      Some(n) if n.label == label => return true
+      _ => ()
+    }
+  }
+  false
+}
+
+test "a_trace_line_given_on_press_is_a_button_or_a_link_hovered_and_ringed" {
+  for dark in [false, true] {
+    let ran = ui::ref_new("")
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} gap={12.0} width={400.0}>
+          <Trace>
+            <TraceLine label="Read docs.ts" href="#rows" on_press=>{ ran.v = ran.v + "link;" }>
+              <TraceTitle text="Read apps/v4/lib/docs.ts" />
+            </TraceLine>
+            <TraceLine label="Ran the tests" status={.Error} on_press=>{ ran.v = ran.v + "button;" }>
+              <TraceTitle text="Ran the tests" />
+            </TraceLine>
+          </Trace>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=480.0, h=300.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    debug_assert(role_of(t, "Read docs.ts") == Some(view::Role::Link) && role_of(t, "Ran the tests") == Some(view::Role::Button), "a link with an href, a button without")
+    let link = said(t, "Read apps/v4/lib/docs.ts")
+    debug_assert(link.ink == p.muted_foreground, "muted at rest")
+    t.move_to(link.x + 4.0, link.y + 4.0)
+    shadcn_parts::run_ms(t, 300.0)
+    debug_assert(said(t, "Read apps/v4/lib/docs.ts").ink == p.foreground, "hovered: the foreground")
+    let bad = said(t, "Ran the tests")
+    t.move_to(bad.x + 4.0, bad.y + 4.0)
+    shadcn_parts::run_ms(t, 300.0)
+    debug_assert(said(t, "Ran the tests").ink == p.destructive, "an errored line hovered stays destructive")
+    debug_assert(said(t, "Read apps/v4/lib/docs.ts").ink == p.muted_foreground, "the other back to muted")
+    t.click(view::Role::Link, label="Read docs.ts")
+    t.click(view::Role::Button, label="Ran the tests")
+    shadcn_parts::run_ms(t, 50.0)
+    debug_assert(ran.v == "link;button;", "each pressed: \{ran.v}")
+    t.move_to(1.0, 1.0)
+    debug_assert(tab_onto(t, "Read docs.ts"), "the link takes the keys")
+    shadcn_parts::run_ms(t, 300.0)
+    let at = shadcn_parts::need(t, "Read docs.ts", role=view::Role::Link)
+    debug_assert(at.ring.0 == 3.0 && at.radius == 8.0, "rounded-md, ring-3 with the keys: \{at.ring.0} \{at.radius}")
+    shadcn_parts::assert_craft(t, "pressed trace lines dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "a_marker_and_a_bubble_given_on_press_are_buttons_or_links" {
+  let ran = ui::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={12.0} width={400.0}>
+        <Marker label="View the branch" href="#" on_press=>{ ran.v = ran.v + "marker;" }><MarkerContent text="Marker as a link" /></Marker>
+        <Marker label="Clock" on_press=>{ ran.v = ran.v + "clock;" }><MarkerContent text="Marker as a button" /></Marker>
+        <Bubble><BubbleContent text="This bubble is a link." href="#" on_press=>{ ran.v = ran.v + "bubble;" } /></Bubble>
+        <Bubble variant={.Secondary}><BubbleContent text="This one is a button." on_press=>{ ran.v = ran.v + "two;" } /></Bubble>
+        <Bubble><BubbleContent text="Only words" /></Bubble>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=400.0)
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let p = tk.palette
+  debug_assert(controls(t) == 4, "four controls, the plain bubble none: \{controls(t)}")
+  debug_assert(role_of(t, "View the branch") == Some(view::Role::Link) && role_of(t, "Clock") == Some(view::Role::Button), "a marker: link or button")
+  debug_assert(role_of(t, "This bubble is a link.") == Some(view::Role::Link) && role_of(t, "This one is a button.") == Some(view::Role::Button), "a bubble called by its words")
+  // A link marker's words underlined; a button marker's not.
+  let underlined = fn(w : String) -> Bool {
+    view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.runs.length() > 0 && d.runs[0].text == w && d.runs[0].underline })
+  }
+  debug_assert(underlined("Marker as a link") && !underlined("Marker as a button") && shadcn_parts::words_node(t, "Marker as a button") is Some(_), "[a]:underline")
+  let b = said(t, "Marker as a button")
+  t.move_to(b.x + 4.0, b.y + 4.0)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(said(t, "Marker as a button").ink == p.foreground, "a marker hovered: the foreground")
+  // A bubble hovered: its variant's hovered ground, eased.
+  let bub = shadcn_parts::need(t, "This bubble is a link.", role=view::Role::Link)
+  debug_assert(bub.ground == p.primary, "the primary at rest")
+  t.move_to(bub.x + 6.0, bub.y + 6.0)
+  t.frame(ms=16.0)
+  t.frame(ms=50.0)
+  let mid = shadcn_parts::need(t, "This bubble is a link.", role=view::Role::Link).ground
+  debug_assert(mid != p.primary && mid != shadcn_tokens::alpha(p.primary, 0.8), "on its way (transition-colors)")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(shadcn_parts::need(t, "This bubble is a link.", role=view::Role::Link).ground == shadcn_tokens::alpha(p.primary, 0.8), "hovered: bg-primary/80")
+  let two = shadcn_parts::need(t, "This one is a button.")
+  t.move_to(two.x + 6.0, two.y + 6.0)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(shadcn_parts::need(t, "This one is a button.").ground == shadcn_tokens::mix_oklch(p.secondary, p.foreground, 0.05), "secondary hovered: toward the foreground 5 %")
+  t.move_to(1.0, 1.0)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(tab_onto(t, "This one is a button."), "the bubble takes the keys")
+  let f = shadcn_parts::need(t, "This one is a button.")
+  debug_assert(f.ring.0 == 3.0 && f.edge.1 == p.ring, "focus-visible: border-ring, ring-3")
+  for w in ["View the branch", "Clock"] {
+    t.click(if w == "Clock" { view::Role::Button } else { view::Role::Link }, label=w)
+  }
+  t.click(view::Role::Link, label="This bubble is a link.")
+  t.click(view::Role::Button, label="This one is a button.")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "marker;clock;bubble;two;", "each pressed: \{ran.v}")
+  shadcn_parts::assert_craft(t, "pressed markers and bubbles")
+  t.dispose()
+}
+
+/// A pressed part of `kind` (a trace's line, a marker, a bubble's content, an attachment's trigger) in a slot.
+fn Round(parent : view::View, ran~ : signals::Ref[String], kind~ : Int) -> view::View {
+  parent.box(fn(b : view::View) -> Unit {
+    slot_round(b, ran, fn(s : view::View) -> Unit {
+      match kind {
+        0 => {
+          <Trace in={s}><TraceLine label="Leaf" on_press=>{ ran.v = ran.v + "own;" }><TraceTitle text="Explored 4 files" /></TraceLine></Trace>
+          ()
+        }
+        1 => {
+          <Marker in={s} label="Leaf" on_press=>{ ran.v = ran.v + "own;" }><MarkerContent text="Explored" /></Marker>
+          ()
+        }
+        2 => {
+          <Bubble in={s}><BubbleContent label="Leaf" text="A reply" on_press=>{ ran.v = ran.v + "own;" } /></Bubble>
+          ()
+        }
+        _ => {
+          <Attachment in={s}><AttachmentContent><AttachmentTitle text="report.pdf" /></AttachmentContent><AttachmentTrigger label="Leaf" on_press=>{ ran.v = ran.v + "own;" } /></Attachment>
+          ()
+        }
+      }
+    })
+  })
+}
+
+test "each_pressed_part_said_as_child_in_a_trigger_is_its_one_control" {
+  for kind in 0..<4 {
+    let ran = ui::ref_new("")
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} ground>
+        <ui::Col pad={24.0} gap={12.0} width={400.0}>
+          <Round ran={ran} kind={kind} />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=480.0, h=300.0)
+    debug_assert(controls(t) == 1, "kind \{kind}: one control: \{controls(t)}")
+    t.click(view::Role::Button, label="Leaf")
+    shadcn_parts::run_ms(t, 50.0)
+    debug_assert(ran.v == "own;slot;", "kind \{kind}: its own press, then the slot's: \{ran.v}")
+    debug_assert(shadcn_parts::take_trigger_faults().is_empty(), "kind \{kind}: no fault")
+    t.dispose()
+  }
+}
+
+fn triggered_attachments(root : view::View, ran : signals::Ref[String], with_trigger : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} ground>
+    <ui::Col pad={24.0} gap={12.0} width={400.0}>
+      <Attachment>
+        <AttachmentMedia><lucide::FileSearch /></AttachmentMedia>
+        <AttachmentContent><AttachmentTitle text="research-summary.pdf" /><AttachmentDescription text="Open preview dialog" /></AttachmentContent>
+        <AttachmentActions><AttachmentAction label="Copy link" on_press=>{ ran.v = ran.v + "copy;" }><lucide::Copy /></AttachmentAction></AttachmentActions>
+        <ui::Show when=>{ with_trigger.get() }>
+          <AttachmentTrigger label="Preview research-summary.pdf" on_press=>{ ran.v = ran.v + "preview;" } />
+        </ui::Show>
+      </Attachment>
+      <ui::Row>
+        <Attachment>
+          <AttachmentContent><AttachmentTitle text="plain.pdf" /></AttachmentContent>
+          <AttachmentActions><AttachmentAction label="Remove plain.pdf"><lucide::X /></AttachmentAction></AttachmentActions>
+          <AttachmentTrigger label="Open plain.pdf" href="https://ui.shadcn.com" />
+        </Attachment>
+      </ui::Row>
+      <ui::Row>
+        <Attachment>
+          <AttachmentContent><AttachmentTitle text="plain.pdf" /></AttachmentContent>
+          <AttachmentActions><AttachmentAction label="Remove plain.pdf"><lucide::X /></AttachmentAction></AttachmentActions>
+        </Attachment>
+      </ui::Row>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+test "an_attachments_trigger_covers_the_card_under_its_actions_and_goes_with_its_mark" {
+  let ran = ui::ref_new("")
+  let with_trigger = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { triggered_attachments(root, ran, with_trigger) }, w=480.0, h=300.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let card_round = fn(title : view::Drawn) -> view::Drawn {
+    let mut found = t.drawn()[0]
+    for d in t.drawn() {
+      if d.edge.0 == 1.0 && d.ground == p.card && d.x <= title.x && d.y <= title.y && d.x + d.w >= title.x + title.w && d.y + d.h >= title.y + title.h {
+        found = d
+      }
+    }
+    found
+  }
+  let card = fn() -> view::Drawn { card_round(said(t, "research-summary.pdf")) }
+  // It takes no room: a card with one as wide and tall as the same card without.
+  let mut plains : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.words == "plain.pdf" {
+      plains.push(card_round(d))
+    }
+  }
+  debug_assert(plains.length() == 2 && plains[0].w == plains[1].w && plains[0].h == plains[1].h, "no room taken (each as wide as what it holds): \{plains.length()}")
+  debug_assert(plains[0].w < 300.0, "w-fit, so the width says it: \{plains[0].w}")
+  debug_assert(role_of(t, "Open plain.pdf") == Some(view::Role::Link) && role_of(t, "Preview research-summary.pdf") == Some(view::Role::Button), "a link with an href, a button without")
+  for round in 0..<3 {
+    let trig = shadcn_parts::need(t, "Preview research-summary.pdf")
+    let c = card()
+    debug_assert(trig.x == c.x && trig.y == c.y && trig.w == c.w && trig.h == c.h, "round \{round}: inset-0 over the card: \{trig.x},\{trig.y} \{trig.w}x\{trig.h} card \{c.x},\{c.y} \{c.w}x\{c.h}")
+    // Its actions over it: a press on one runs its own alone; elsewhere on the card, the trigger.
+    ran.v = ""
+    t.click(view::Role::Button, label="Copy link")
+    let title = said(t, "research-summary.pdf")
+    t.touch(0, title.x + 4.0, title.y + 4.0)
+    t.touch(2, title.x + 4.0, title.y + 4.0)
+    shadcn_parts::run_ms(t, 50.0)
+    debug_assert(ran.v == "copy;preview;", "round \{round}: the action over it, the card under: \{ran.v}")
+    // Hidden, it goes with its mark; shown again, back over the card.
+    with_trigger.set(false)
+    t.frame(ms=1000.0)
+    debug_assert(t.drawn_by_name("Preview research-summary.pdf", role=view::Role::Button) is None, "round \{round}: hidden, gone")
+    with_trigger.set(true)
+    t.frame(ms=1000.0)
+  }
+  // `focus-within:ring-1`: the card ringed while its trigger has the keys; the other card not.
+  debug_assert(card().ring.0 == 0.0, "no ring at rest")
+  debug_assert(tab_onto(t, "Preview research-summary.pdf"), "the trigger takes the keys")
+  debug_assert(card().ring.0 == 1.0 && card().ring.2 == shadcn_tokens::alpha(p.ring, 0.5), "ring-1 ring-ring/50: \{card().ring.0}")
+  shadcn_parts::assert_craft(t, "an attachment's trigger")
+  t.dispose()
+}
+
+fn collapsibles(root : view::View, open : signals::Signal[Bool], err : signals::Signal[Bool], start_open : Bool, dark~ : Bool = false) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} gap={12.0} width={400.0}>
+      <Trace>
+        <TraceCollapsible open_by=>{ open.get() } on_open_change={fn(o : Bool) -> Unit { open.set(o) }}>
+          <TraceCollapsibleTrigger>
+            <TraceLine status_by=>{ if err.get() { .Error } else { .Done } }><TraceTitle text="Ran node --version" /></TraceLine>
+          </TraceCollapsibleTrigger>
+          <TraceCollapsibleContent><ui::Text text="v24.18.0" /></TraceCollapsibleContent>
+        </TraceCollapsible>
+        <TraceCollapsible default_open={start_open}>
+          <TraceCollapsibleTrigger label="Second"><TraceLine><TraceTitle text="Second" /></TraceLine></TraceCollapsibleTrigger>
+          <TraceCollapsibleContent><ui::Text text="made open" /></TraceCollapsibleContent>
+        </TraceCollapsible>
+      </Trace>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+fn chevron_turn(t : ui::Tester, near : view::Drawn) -> Double {
+  let mut turn = -1.0
+  for d in t.drawn() {
+    if d.w == 16.0 && d.h == 16.0 && (d.y - near.y).abs() < 4.0 && d.x > near.x + near.w {
+      turn = d.turn
+    }
+  }
+  turn
+}
+
+test "a_trace_collapsible_opens_its_content_beside_a_rail_its_chevron_turned" {
+  for dark in [false, true] {
+    let open = signals::signal(false)
+    let err = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { collapsibles(root, open, err, false, dark~) }, w=480.0, h=400.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    debug_assert(shadcn_parts::words_node(t, "v24.18.0") is None, "closed: no content")
+    debug_assert(t.get(view::Role::Button, label="Ran node --version").expanded == Some(false), "a button, read out collapsed")
+    let line = said(t, "Ran node --version")
+    debug_assert(chevron_turn(t, line) == 0.0, "the chevron at rest")
+    t.click(view::Role::Button, label="Ran node --version")
+    // Opening: frame by frame from nothing to its height, no jump.
+    let mut last = -1.0
+    let mut parts = 0
+    for _i in 0..<16 {
+      t.frame(ms=16.0)
+      match shadcn_parts::words_node(t, "v24.18.0") {
+        Some(_) => {
+          let second = said(t, "Second")
+          let step = second.y
+          if last >= 0.0 {
+            debug_assert(step - last < 20.0, "no jump: \{last} -> \{step}")
+          }
+          if last >= 0.0 && step > last {
+            parts = parts + 1
+          }
+          last = step
+        }
+        None => ()
+      }
+    }
+    debug_assert(parts >= 3, "opens over frames: \{parts}")
+    shadcn_parts::run_ms(t, 300.0)
+    debug_assert(open.get() && t.get(view::Role::Button, label="Ran node --version").expanded == Some(true), "open, read out expanded")
+    debug_assert((chevron_turn(t, said(t, "Ran node --version")) - 1.5707963267948966).abs() < 0.001, "rotate-90")
+    let chevron_in = fn(ink : Int64) -> Bool { view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.shapes.length() > 0 && d.turn > 1.5 && d.tint == ink }) }
+    let ln = said(t, "Ran node --version")
+    t.move_to(ln.x + 4.0, ln.y + 4.0)
+    shadcn_parts::run_ms(t, 300.0)
+    debug_assert(chevron_in(p.foreground) && said(t, "Ran node --version").ink == p.foreground, "hover:text-foreground, its line's too")
+    t.move_to(1.0, 1.0)
+    shadcn_parts::run_ms(t, 300.0)
+    debug_assert(chevron_in(p.muted_foreground) && said(t, "Ran node --version").ink == p.muted_foreground, "the pointer off it: muted")
+    let words = said(t, "v24.18.0")
+    let l = said(t, "Ran node --version")
+    // `mt-2 ml-[7px] border-l pl-4`: the rail one point wide 7 in, the words 16 after it.
+    let rail = view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.w == 1.0 && d.ground == p.border && d.x == 24.0 + 7.0 && d.y == l.y + l.h + 8.0 })
+    debug_assert(rail, "the rail: border-l, 7 in, mt-2")
+    debug_assert(words.x == 24.0 + 7.0 + 1.0 + 16.0, "pl-4: \{words.x}")
+    // An errored line in the trigger: the trigger's own colour (its chevron) destructive.
+    err.set(true)
+    shadcn_parts::run_ms(t, 300.0)
+    debug_assert(said(t, "Ran node --version").ink == p.destructive, "the errored line")
+    let chevron = view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.shapes.length() > 0 && d.turn > 1.5 && d.tint == p.destructive })
+    debug_assert(chevron, "has-[error]: the chevron destructive")
+    shadcn_parts::assert_craft(t, "trace collapsible open dark=\{dark}")
+    // Closed by its trigger.
+    t.click(view::Role::Button, label="Ran node --version")
+    shadcn_parts::run_ms(t, 300.0)
+    debug_assert(!open.get() && shadcn_parts::words_node(t, "v24.18.0") is None, "closed again")
+    t.dispose()
+  }
+}
+
+test "a_trace_collapsible_made_open_is_open_at_once" {
+  let open = signals::signal(false)
+  let err = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { collapsibles(root, open, err, true) }, w=480.0, h=400.0)
+  t.frame(ms=16.0)
+  let first = said(t, "made open")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(said(t, "made open").y == first.y, "no opening as it is made (Radix keeps it)")
+  t.dispose()
+}
+
+test "a_disabled_trace_collapsibles_trigger_keeps_its_muted_words_under_the_pointer" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <Trace>
+          <TraceCollapsible disabled>
+            <TraceCollapsibleTrigger><TraceLine><TraceTitle text="Off" /></TraceLine></TraceCollapsibleTrigger>
+            <TraceCollapsibleContent><ui::Text text="inside" /></TraceCollapsibleContent>
+          </TraceCollapsible>
+          <TraceCollapsible>
+            <TraceCollapsibleTrigger><TraceLine><TraceTitle text="On" /></TraceLine></TraceCollapsibleTrigger>
+            <TraceCollapsibleContent><ui::Text text="inside2" /></TraceCollapsibleContent>
+          </TraceCollapsible>
+        </Trace>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=300.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let off = said(t, "Off")
+  let rest = off.ink
+  t.move_to(off.x + 4.0, off.y + 4.0)
+  t.frame(ms=400.0)
+  debug_assert(rest == p.muted_foreground && said(t, "Off").ink == p.muted_foreground, "disabled: muted at rest and under the pointer")
+  let on = said(t, "On")
+  t.move_to(on.x + 4.0, on.y + 4.0)
+  t.frame(ms=400.0)
+  debug_assert(said(t, "On").ink == p.foreground, "enabled: the foreground under the pointer: \{said(t, "On").ink}")
+  t.dispose()
+}

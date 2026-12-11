@@ -1,0 +1,389 @@
+// Trace: shadcn/ui's `<Trace>` and its lines (`TraceLine`, `TraceIcon`, `TraceTitle`, `TraceDescription`): the steps of
+// a piece of work (reasoning, tool calls, sources) as a column `gap-2` of rows, each as wide as what it says, `gap-2
+// text-sm` in the muted foreground: an icon (`size-4`, `-ml-1` after a title), a title cut to one line, a quiet
+// description (the muted foreground at 70 %). `status`: `error` in the destructive colour, `pending` at 60 %, `running`
+// its title's light sweeping across it (`shimmer`: drawn still until Invar has the sweep, docs/invar-gaps.md).
+//
+// A line given `on_press` is a link or a button (shadcn's line in an `<a>` or a trigger's `<button>`): `rounded-md`, the
+// keys' ring, its words easing to the foreground while hovered (an errored one's staying destructive); a leaf, so said
+// `as_child` in a trigger (a Sheet's, a Dialog's) it is that trigger's control. A `TraceCollapsible` shows more under a
+// line: its trigger (a leaf in the collapsible's trigger, `as_child`) holds the line and a chevron turned a quarter
+// while open, the destructive colour where a line in it errored; its content opens as an accordion's, set in from the
+// line beside a rail (`border-l`).
+
+import "lucide"
+import "shadcn_navigation"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// shadcn's trace line `status`.
+#derive(Eq)
+pub enum TraceStatus {
+  Done
+  Running
+  Error
+  Pending
+}
+
+/// A part of a trace line, as the icon after a title reads it.
+#derive(Eq)
+enum TracePart {
+  TraceTitlePart
+  TraceOtherPart
+}
+
+/// What a trace line's parts read of it.
+struct TraceLineInfo {
+  status : () -> TraceStatus
+  parts : shadcn_parts::Registry[TracePart]
+}
+
+fn no_trace_line() -> Option[TraceLineInfo] {
+  None
+}
+
+fn same_trace_line(a : Option[TraceLineInfo], b : Option[TraceLineInfo]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.parts, y.parts)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let trace_line_ctx : ui::Context[Option[TraceLineInfo]] = ui::Context::new(no_trace_line, same=same_trace_line)
+
+/// What the lines in a pressed part (a line given `on_press`, a collapsible's trigger) read of it: whether it is
+/// hovered (`in-[a:hover,button:hover]:text-foreground`), and their statuses, the part's own colour destructive where one
+/// errored (`has-[[data-status=error]]:text-destructive`).
+struct TracePress {
+  hovered : () -> Bool
+  lines : shadcn_parts::Registry[() -> TraceStatus]
+}
+
+fn no_trace_press() -> Option[TracePress] {
+  None
+}
+
+fn same_trace_press(a : Option[TracePress], b : Option[TracePress]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x.lines, y.lines)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let trace_press_ctx : ui::Context[Option[TracePress]] = ui::Context::new(no_trace_press, same=same_trace_press)
+
+/// The words' colour of a pressed part and of the lines in it: destructive where `error`, the foreground hovered, else
+/// muted, eased (`transition-colors`).
+fn press_ink(v : view::View, error : () -> Bool, hovered : () -> Bool) -> () -> Int64 {
+  shadcn_parts::eases_colour(v, fn() -> Int64 {
+    let p = shadcn_tokens::tokens(v).palette
+    if error() { p.destructive } else if hovered() { p.foreground } else { p.muted_foreground }
+  }, ms=shadcn_tokens::tokens_now(v).scale.chat.trace.press_ms)
+}
+
+/// A pressed part's own look: `rounded-md`, the keys' ring, at most as wide as its room.
+fn press_look(v : view::View, focus_shown : () -> Bool) -> Unit {
+  v
+  .row(true)
+  .lines_up(Some(view::Along::Middle))
+  .shrink(1.0)
+  .min_width(Some(0.0))
+  .radius(fn() -> Double {
+    let t = shadcn_tokens::tokens(v)
+    t.r(t.scale.chat.trace.press_radius)
+  })
+  shadcn_parts::focus_ring(v, focus_shown)
+}
+
+/// A trace in `parent`, its lines made by `content`: a column `gap-2`.
+pub fn trace_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(t : view::View) -> Unit {
+    t.fills_across(true).min_width(Some(0.0)).lines_up(Some(view::Along::Start)).gap(fn() -> Double { shadcn_tokens::scale(t).chat.trace.gap })
+    content(t)
+  })
+}
+
+/// A trace line in `parent`, its parts made by `content`, at `status`; `on_press` makes it a button called `label`, a
+/// link to `href` where one is said (a leaf: said `as_child` in a trigger, that trigger's control).
+pub fn trace_line_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  status~ : () -> TraceStatus = fn() -> TraceStatus { TraceStatus::Done },
+  on_press? : () -> Unit,
+  href? : () -> String,
+  label~ : () -> String = fn() -> String { "" },
+  loc~ : String = "",
+) -> view::View {
+  match on_press {
+    Some(press) =>
+    chat_pressable(parent, label, press, href, fn(v : view::View, p : Pressed) -> Unit {
+      trace_press_ctx.provide_is(v, Some(TracePress::{ hovered: p.hovered, lines: shadcn_parts::Registry::new() }))
+      press_look(v, p.focus_shown)
+      trace_line_box(v, content, status, "")
+      ()
+    }, loc)
+    None => trace_line_box(parent, content, status, loc)
+  }
+}
+
+fn trace_line_box(parent : view::View, content : (view::View) -> Unit, status : () -> TraceStatus, loc : String) -> view::View {
+  let press = trace_press_ctx.untracked(parent)
+  parent.box(loc=loc, fn(l : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(l) }
+    let hovered = match press {
+      Some(pr) => {
+        pr.lines.add(l, status)
+        pr.hovered
+      }
+      None => fn() -> Bool { false }
+    }
+    shadcn_parts::provide_text_ink(l, press_ink(l, fn() -> Bool { status() == TraceStatus::Error }, hovered))
+    trace_line_ctx.provide_is(l, Some(TraceLineInfo::{ status, parts: shadcn_parts::Registry::new() }))
+    l
+    .row(true)
+    .lines_up(Some(view::Along::Middle))
+    .shrink(1.0)
+    .min_width(Some(0.0))
+    .gap(fn() -> Double { t().scale.chat.trace.line_gap })
+    .group_alpha(fn() -> Double { if status() == TraceStatus::Pending { t().scale.chat.trace.pending_alpha } else { 1.0 } })
+    content(l)
+  })
+}
+
+fn trace_part(parent : view::View, owner : view::View, part : TracePart) -> Unit {
+  match trace_line_ctx.untracked(parent) {
+    Some(i) => i.parts.add(owner, part)
+    None => ()
+  }
+}
+
+/// A trace line's icon: what `content` makes (a Lucide icon, a spinner), `size-4`; after a title, `-ml-1`.
+pub fn trace_icon_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let info = trace_line_ctx.untracked(parent)
+  parent.box(loc=loc, fn(i : view::View) -> Unit {
+    trace_part(parent, i, TracePart::TraceOtherPart)
+    let s = fn() -> Option[Double] { Some(shadcn_tokens::scale(i).chat.trace.icon) }
+    // (`[[data-slot=trace-title]~&]:-ml-1`: any title before it in the line, in the tree's order now)
+    let after_title = fn() -> Bool {
+      match info {
+        Some(l) => {
+          let at = l.parts.place_of(i)
+          let all = l.parts.in_order()
+          let mut seen = false
+          for k in 0..<all.length() {
+            if k < at && all[k] == TracePart::TraceTitlePart {
+              seen = true
+            }
+          }
+          seen
+        }
+        None => false
+      }
+    }
+    // `size-4 [&_svg:not([class*='size-'])]:size-4`
+    lucide::provide_size(i, fn() -> Double { shadcn_tokens::scale(i).chat.trace.icon })
+    i
+    .row(true)
+    .center()
+    .shrink(0.0)
+    .width(s)
+    .height(s)
+    .points(false)
+    .margin(fn() -> (Double, Double, Double, Double) { (if after_title() { -shadcn_tokens::scale(i).chat.trace.icon_after_title } else { 0.0 }, 0.0, 0.0, 0.0) })
+    content(i)
+  })
+}
+
+/// A trace line's title: `text` on one line, cut where it has no more room.
+pub fn trace_title_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(w : view::View) -> Unit {
+    trace_part(parent, w, TracePart::TraceTitlePart)
+    let ink = shadcn_parts::text_ink(w)
+    let s = shadcn_tokens::tokens_now(w).scale.chat.trace.text
+    w.shrink(1.0).min_width(Some(0.0))
+    w.box(fn(x : view::View) -> Unit {
+      x.words(text, look=view::WordsLook::of(s.size, line=s.line, wrap=true, max_lines=1)).ink(ink).min_width(Some(0.0))
+      ()
+    })
+  })
+}
+
+/// A trace line's description: `text`, as wide as it needs, the muted foreground at 70 %, its figures tabular.
+pub fn trace_description_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(w : view::View) -> Unit {
+    trace_part(parent, w, TracePart::TraceOtherPart)
+    let s = shadcn_tokens::tokens_now(w).scale.chat.trace.text
+    w.shrink(0.0)
+    w.box(fn(x : view::View) -> Unit {
+      x
+      .words(text, look=shadcn_parts::text_look(s, tabular=true))
+      .ink(fn() -> Int64 {
+        let tk = shadcn_tokens::tokens(x)
+        shadcn_tokens::alpha(tk.palette.muted_foreground, tk.scale.chat.trace.description_alpha)
+      })
+      ()
+    })
+  })
+}
+
+/// A collapsible of a trace in `parent` (`TraceCollapsible`), open while `open` says so, `on_open_change` told what it is
+/// to be as its trigger is pressed (never while `disabled`), its trigger and content made by `content`: as wide as the
+/// trace.
+pub fn trace_collapsible_node(
+  parent : view::View,
+  open : () -> Bool,
+  on_open_change : (Bool) -> Unit,
+  content : (view::View) -> Unit,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  shadcn_navigation::collapsible_node(parent, open, on_open_change, content, disabled~, loc~)
+  .fills_across(true)
+  .min_width(Some(0.0))
+}
+
+/// The trigger of the trace's collapsible in `parent`: a leaf in the collapsible's trigger (`as_child`), called `label`
+/// (said empty, by its words), holding what `content` makes (a line) and a chevron turned a quarter while open; `gap-1`,
+/// `rounded-md`, the keys' ring, its words muted, the foreground hovered, destructive where a line in it errored.
+pub fn trace_collapsible_trigger_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+  shadcn_navigation::collapsible_trigger_node(parent, fn(slot : view::View) -> Unit {
+    shadcn_parts::pressable(slot, label, fn() -> Unit { () }, fn(v : view::View, p : shadcn_parts::Press) -> Unit {
+      let lines : shadcn_parts::Registry[() -> TraceStatus] = shadcn_parts::Registry::new()
+      let hovered = fn() -> Bool { p.hovered() }
+      trace_press_ctx.provide_is(v, Some(TracePress::{ hovered, lines }))
+      let errored = fn() -> Bool { lines.any(fn(st : () -> TraceStatus) -> Bool { st() == TraceStatus::Error }) }
+      shadcn_parts::provide_text_ink(v, press_ink(v, errored, hovered))
+      press_look(v, fn() -> Bool { p.focus_shown() })
+      v.gap(fn() -> Double { shadcn_tokens::scale(v).chat.trace.trigger_gap })
+      content(v)
+      // (`group-aria-expanded:rotate-90`, `transition-transform`)
+      let turned = shadcn_parts::eases(v, fn() -> Double { if p.expanded() { quarter_turn } else { 0.0 } }, ms=shadcn_tokens::tokens_now(v).scale.chat.trace.press_ms)
+      trace_icon_node(v, fn(i : view::View) -> Unit {
+        lucide::ChevronRight(i).turn(fn() -> Double { turned() })
+        ()
+      })
+      ()
+    })
+    ()
+  }, as_child=true, label~, loc~)
+}
+
+/// A quarter of a turn (radians).
+let quarter_turn : Double = 1.5707963267948966
+
+/// The content of the trace's collapsible in `parent`, made by `content` while it is open: opening and closing as an
+/// accordion's (`animate-accordion-down` / `-up`), set in from the line (`mt-2 mb-1 ml-[calc(--spacing(2)-1px)] pr-1
+/// pl-4`) beside a rail (`border-l`), its words muted.
+pub fn trace_collapsible_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  shadcn_navigation::collapsible_content_node(parent, fn(h : view::View) -> Unit {
+    h.box(fn(row : view::View) -> Unit {
+      let s = fn() -> shadcn_tokens::TraceScale { shadcn_tokens::scale(row).chat.trace }
+      shadcn_parts::provide_text_ink(row, fn() -> Int64 { shadcn_tokens::tokens(row).palette.muted_foreground })
+      row
+      .row(true)
+      .shrink(0.0)
+      .fills_across(true)
+      .min_width(Some(0.0))
+      .padding(fn() -> (Double, Double, Double, Double) { (s().rail_in, s().rail_top, s().rail_pad_end, s().rail_foot) })
+      // The rail: `border-l` (Invar draws an edge on every side or none).
+      row.box(fn(rail : view::View) -> Unit {
+        rail.shrink(0.0).width(fn() -> Option[Double] { Some(shadcn_tokens::scale(rail).border) }).fills_across(true).ground(fn() -> Int64 { shadcn_tokens::tokens(rail).palette.border })
+        ()
+      })
+      row.box(fn(c : view::View) -> Unit {
+        c.grow(1.0).shrink(1.0).basis(Some(0.0)).min_width(Some(0.0)).padding(fn() -> (Double, Double, Double, Double) { (s().rail_pad, 0.0, 0.0, 0.0) })
+        content(c)
+      })
+      ()
+    })
+    ()
+  }, opens=true, loc~)
+  .fills_across(true)
+  .min_width(Some(0.0))
+}
+
+/// `<Trace><TraceLine>…</TraceLine>…</Trace>`.
+pub fn Trace(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  trace_node(parent, kids(children), loc~)
+}
+
+/// `<TraceLine status={.Running}><TraceIcon>…</TraceIcon><TraceTitle text="Searching" /></TraceLine>`; a link:
+/// `<TraceLine label="Read docs.ts" href="#rows" on_press=>{ open() }>…</TraceLine>`, a button without `href`, also said `as_child` in a trigger
+/// (`<SheetTrigger as_child><TraceLine label="Explored 4 files" on_press=>{ () }>…</TraceLine></SheetTrigger>`).
+pub fn TraceLine(
+  parent : view::View,
+  status~ : TraceStatus = .Done,
+  status_by? : () -> TraceStatus,
+  on_press? : () -> Unit,
+  href? : String,
+  href_by? : () -> String,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  trace_line_node(parent, kids(children), status=match status_by {
+    Some(f) => f
+    None => fn() -> TraceStatus { status }
+  }, on_press?=on_press, href?=shadcn_parts::opt_getter(href, href_by), label=shadcn_parts::live_getter(label, label_by), loc~)
+}
+
+/// `<TraceIcon><Icon name="search" /></TraceIcon>`.
+pub fn TraceIcon(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  trace_icon_node(parent, kids(children), loc~)
+}
+
+/// `<TraceTitle text="Searched the docs" />`.
+pub fn TraceTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  trace_title_node(parent, shadcn_parts::live_getter(text, text_by), loc~)
+}
+
+/// `<TraceDescription text="2.1s" />`.
+pub fn TraceDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
+  trace_description_node(parent, shadcn_parts::live_getter(text, text_by), loc~)
+}
+
+/// `<TraceCollapsible><TraceCollapsibleTrigger>…</TraceCollapsibleTrigger><TraceCollapsibleContent>…
+/// </TraceCollapsibleContent></TraceCollapsible>`; controlled: `open={true}` or `open_by=>{ open.get() }`, with
+/// `on_open_change={fn(o : Bool) -> Unit { open.set(o) }}`; `default_open`.
+pub fn TraceCollapsible(
+  parent : view::View,
+  open? : Bool,
+  open_by? : () -> Bool,
+  default_open~ : Bool = false,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let (now, change) = match shadcn_parts::opt_getter(open, open_by) {
+    Some(f) => (f, on_open_change)
+    None => {
+      let own = signals::signal(default_open)
+      (
+        fn() -> Bool { own.get() },
+        fn(o : Bool) -> Unit {
+          own.set(o)
+          on_open_change(o)
+        },
+      )
+    }
+  }
+  trace_collapsible_node(parent, now, change, kids(children), disabled=shadcn_parts::live_getter(disabled, disabled_by), loc~)
+}
+
+/// `<TraceCollapsibleTrigger><TraceLine>…</TraceLine></TraceCollapsibleTrigger>` (called by its words, or `label`).
+pub fn TraceCollapsibleTrigger(parent : view::View, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  trace_collapsible_trigger_node(parent, kids(children), label=shadcn_parts::live_getter(label, label_by), loc~)
+}
+
+/// `<TraceCollapsibleContent><CodeBlock>…</CodeBlock></TraceCollapsibleContent>`.
+pub fn TraceCollapsibleContent(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  trace_collapsible_content_node(parent, kids(children), loc~)
+}

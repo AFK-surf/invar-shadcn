@@ -1,0 +1,39 @@
+// A part of a chat a person presses (shadcn's `asChild` on an `<a>` or a `<button>`: a bubble's content, a marker, a
+// trace's line): a leaf, so said `as_child` in a trigger (a Sheet's, a Dialog's) it is that trigger's control.
+
+import "headless"
+import "shadcn_parts"
+import "view"
+
+/// How a pressed part looks: whether the pointer is over it, and whether it has the keys' focus, shown.
+struct Pressed {
+  hovered : () -> Bool
+  focus_shown : () -> Bool
+}
+
+/// A part in `parent` called `label`, `on_press` run as it is pressed: a link to `href` where one is said (read out a
+/// link, Enter alone following it), else a button; drawn by `look`.
+fn chat_pressable(
+  parent : view::View,
+  label : () -> String,
+  on_press : () -> Unit,
+  href : Option[() -> String],
+  look : (view::View, Pressed) -> Unit,
+  loc : String,
+) -> view::View {
+  match href {
+    Some(h) => {
+      let lf = shadcn_parts::leaf(parent, kind=shadcn_parts::LeafKind::Other)
+      let press = lf.press(on_press)
+      let link = headless::link(parent, label, fn(_v : view::View) -> Unit { press() }, fn(v : view::View, l : headless::Link) -> Unit {
+        lf.made(v, own=fn() { look(v, Pressed::{ hovered: fn() -> Bool { l.hovered() }, focus_shown: fn() -> Bool { l.focus_shown() } }) })
+      }, href=h, disabled=lf.disabled(fn() -> Bool { false }), loc=loc)
+      lf.wire(link)
+      link
+    }
+    None =>
+    shadcn_parts::pressable(parent, label, on_press, fn(v : view::View, p : shadcn_parts::Press) -> Unit {
+      look(v, Pressed::{ hovered: fn() -> Bool { p.hovered() }, focus_shown: fn() -> Bool { p.focus_shown() } })
+    }, loc=loc)
+  }
+}

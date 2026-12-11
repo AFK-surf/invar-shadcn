@@ -60,8 +60,10 @@ pub fn collapsible_trigger_node(parent : view::View, content : (view::View) -> U
   ), content, as_child~, label=label, loc=loc)
 }
 
-/// The content of the collapsible in `parent`, made by `content` while it is open.
-pub fn collapsible_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+/// The content of the collapsible in `parent`, made by `content` while it is open: there and gone at once (shadcn's
+/// default), or, `opens`, opening and closing as an accordion's content (`animate-accordion-down` / `-up`: what a
+/// component of it gives its content as a class, as Trace's does), kept while it closes.
+pub fn collapsible_content_node(parent : view::View, content : (view::View) -> Unit, opens~ : Bool = false, loc~ : String = "") -> view::View {
   let info = collapsible_ctx.untracked(parent)
   parent.box(loc=loc, fn(c : view::View) -> Unit {
     // (what its trigger controls while it is open)
@@ -71,8 +73,14 @@ pub fn collapsible_content_node(parent : view::View, content : (view::View) -> U
         info.panel.set(None)
       }
     })
-    c.shrink(0.0).laid_nowhere(fn() -> Bool { !(info.open)() })
-    c.show(info.open, content, at_once=true)
+    if opens {
+      opening_room(c, info.open, fn(h : view::View, shown : () -> Double) -> Unit {
+        h.show(fn() -> Bool { (info.open)() || shown() > 0.0 }, content, at_once=true)
+      })
+    } else {
+      c.shrink(0.0).laid_nowhere(fn() -> Bool { !(info.open)() })
+      c.show(info.open, content, at_once=true)
+    }
   })
 }
 

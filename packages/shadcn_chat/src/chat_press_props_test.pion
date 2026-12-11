@@ -1,0 +1,154 @@
+// The props the pressed parts and the trace's collapsible take, each given as a value and followed as it changes
+// (`x_by`); and the message scroller's `auto_scroll_by` and its button's `variant_by`.
+
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn said_of(t : ui::Tester, label : String) -> Option[ui::SemNode] {
+  for s in t.semantics() {
+    if s.label == label && !s.hidden {
+      return Some(s)
+    }
+  }
+  None
+}
+
+fn link_to(t : ui::Tester, label : String) -> String {
+  match said_of(t, label) {
+    Some(s) => if s.role == view::Role::Link { s.description } else { "(no link)" }
+    None => "(none)"
+  }
+}
+
+test "pressed_parts_take_their_label_and_href_and_follow_them" {
+  let name = signals::signal("one")
+  let to = signals::signal("#a")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={12.0} width={400.0}>
+        <Trace>
+          <TraceLine label_by=>{ "line " + name.get() } href_by=>{ to.get() } on_press=>{ () }><TraceTitle text="A line" /></TraceLine>
+          <TraceLine label="given line" href="#given" on_press=>{ () }><TraceTitle text="Given line" /></TraceLine>
+        </Trace>
+        <Marker label_by=>{ "marker " + name.get() } href_by=>{ to.get() } on_press=>{ () }><MarkerContent text="A marker" /></Marker>
+        <Marker label="given marker" href="#given" on_press=>{ () }><MarkerContent text="Given marker" /></Marker>
+        <Bubble><BubbleContent text="Words" label_by=>{ "bubble " + name.get() } href_by=>{ to.get() } on_press=>{ () } /></Bubble>
+        <Bubble><BubbleContent text="Given words" label="given bubble" href="#given" on_press=>{ () } /></Bubble>
+        <ui::Row><Attachment><AttachmentContent><AttachmentTitle text="a.pdf" /></AttachmentContent><AttachmentTrigger label_by=>{ "file " + name.get() } href_by=>{ to.get() } /></Attachment></ui::Row>
+        <ui::Row><Attachment><AttachmentContent><AttachmentTitle text="b.pdf" /></AttachmentContent><AttachmentTrigger label="given file" href="#given" /></Attachment></ui::Row>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=500.0)
+  for w in ["line", "marker", "bubble", "file"] {
+    debug_assert(link_to(t, "given " + w) == "#given", "\{w}: label and href given: \{link_to(t, "given " + w)}")
+    debug_assert(link_to(t, w + " one") == "#a", "\{w}: label_by and href_by: \{link_to(t, w + " one")}")
+  }
+  name.set("two")
+  to.set("#b")
+  t.frame(ms=100.0)
+  for w in ["line", "marker", "bubble", "file"] {
+    debug_assert(link_to(t, w + " two") == "#b", "\{w}: followed: \{link_to(t, w + " two")}")
+  }
+  t.dispose()
+}
+
+test "a_marker_that_presses_takes_the_keys_ring" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={400.0}>
+        <Marker label="Clock" on_press=>{ () }><MarkerContent text="Marker as a button" /></Marker>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=200.0)
+  debug_assert(shadcn_parts::need(t, "Clock").ring.0 == 0.0, "no ring at rest")
+  t.tab()
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::need(t, "Clock").ring.0 == 3.0, "ring-3 with the keys")
+  t.dispose()
+}
+
+test "a_trace_collapsible_takes_open_disabled_and_its_triggers_label_and_follows_them" {
+  let open = signals::signal(false)
+  let off = signals::signal(false)
+  let name = signals::signal("one")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={12.0} width={400.0}>
+        <Trace>
+          <TraceCollapsible open_by=>{ open.get() } disabled_by=>{ off.get() }>
+            <TraceCollapsibleTrigger label_by=>{ "run " + name.get() }><TraceLine><TraceTitle text="Ran it" /></TraceLine></TraceCollapsibleTrigger>
+            <TraceCollapsibleContent><MarkerContent text="followed content" /></TraceCollapsibleContent>
+          </TraceCollapsible>
+          <TraceCollapsible open={true} disabled>
+            <TraceCollapsibleTrigger label="given run"><TraceLine><TraceTitle text="Given" /></TraceLine></TraceCollapsibleTrigger>
+            <TraceCollapsibleContent><MarkerContent text="given content" /></TraceCollapsibleContent>
+          </TraceCollapsible>
+          <TraceCollapsible default_open={true}>
+            <TraceCollapsibleTrigger label="by default"><TraceLine><TraceTitle text="Default" /></TraceLine></TraceCollapsibleTrigger>
+            <TraceCollapsibleContent><MarkerContent text="default content" /></TraceCollapsibleContent>
+          </TraceCollapsible>
+        </Trace>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=400.0)
+  let disabled = fn(l : String) -> Bool {
+    match said_of(t, l) {
+      Some(s) => s.disabled
+      None => false
+    }
+  }
+  debug_assert(shadcn_parts::words_node(t, "given content") is Some(_) && disabled("given run"), "open and disabled given")
+  debug_assert(shadcn_parts::words_node(t, "default content") is Some(_), "default_open")
+  debug_assert(shadcn_parts::words_node(t, "followed content") is None && !disabled("run one"), "open_by, disabled_by at false")
+  open.set(true)
+  off.set(true)
+  name.set("two")
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(shadcn_parts::words_node(t, "followed content") is Some(_), "open_by followed")
+  debug_assert(disabled("run two"), "disabled_by and label_by followed")
+  t.dispose()
+}
+
+test "a_message_scrollers_auto_scroll_by_and_its_buttons_variant_by_are_followed" {
+  let auto = signals::signal(false)
+  let variant = signals::signal(shadcn_actions::ButtonVariant::Secondary)
+  let msgs = signals::signal(ids(30))
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col height={400.0} width={360.0}>
+        <MessageScrollerProvider auto_scroll_by=>{ auto.get() }>
+          <MessageScroller>
+            <MessageScrollerViewport>
+              <MessageScrollerContent
+                messages_by=>{ msgs.get() }
+                row={fn(v : view::View, id : String) -> Unit { <MessageScrollerItem in={v} message_id={id}><MarkerContent text={"Message " + id} /></MessageScrollerItem> }}
+              />
+            </MessageScrollerViewport>
+            <MessageScrollerButton variant_by=>{ variant.get() } />
+          </MessageScroller>
+        </MessageScrollerProvider>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=360.0, h=400.0)
+  t.frame(ms=100.0)
+  // (the given value false; turned on before anything comes, it follows what comes)
+  auto.set(true)
+  t.frame(ms=100.0)
+  let before = y_of(t, "m29")
+  msgs.set(ids(31))
+  t.frame(ms=1000.0)
+  debug_assert(y_of(t, "m30") > 300.0, "auto_scroll_by followed: the newest followed: \{y_of(t, "m30")} (m29 \{before} -> \{y_of(t, "m29")})")
+  // Its button, scrolled back from the end: its variant as said, then as followed.
+  t.wheel(180.0, 200.0, -400.0)
+  t.frame(ms=1000.0)
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  debug_assert(shadcn_parts::need(t, "Scroll to end").edge.1 != p.border, "variant: secondary (no edge of the border colour)")
+  variant.set(shadcn_actions::ButtonVariant::Outline)
+  t.frame(ms=300.0)
+  debug_assert(shadcn_parts::need(t, "Scroll to end").edge.1 == p.border, "variant_by followed: outline")
+  t.dispose()
+}
