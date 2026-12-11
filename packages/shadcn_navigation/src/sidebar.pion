@@ -1,0 +1,1758 @@
+// Sidebar: shadcn/ui's composable, themeable, and responsive sidebar (`SidebarProvider`, `Sidebar`, `SidebarHeader`,
+// `SidebarContent`, `SidebarFooter`, `SidebarGroup`, `SidebarGroupLabel`, `SidebarGroupAction`, `SidebarGroupContent`,
+// `SidebarMenu`, `SidebarMenuItem`, `SidebarMenuButton`, `SidebarMenuAction`, `SidebarMenuBadge`,
+// `SidebarMenuSkeleton`, `SidebarMenuSub`, `SidebarMenuSubItem`, `SidebarMenuSubButton`, `SidebarTrigger`,
+// `SidebarRail`, `SidebarInset`, `SidebarInput`, `SidebarSeparator`, and `use_sidebar`).
+//
+// Desktop: `16rem` (256 pt) expanded, `0` (`offcanvas`) or `3rem` (48 pt, `icon`, +16 pt for `floating`/`inset`)
+// collapsed, animated linearly over 200 ms. Mobile (`window width < 768`): renders inside `shadcn_overlays::Sheet`
+// (`18rem` = 288 pt). `Cmd/Ctrl+B` toggles the sidebar via `view::Keymap` + `on_action`.
+
+import "headless"
+import "lucide"
+import "motion"
+import "shadcn_actions"
+import "shadcn_forms"
+import "shadcn_overlays"
+import "shadcn_parts"
+import "shadcn_surfaces"
+import "shadcn_tokens"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+/// Which side of the layout the sidebar sits on.
+#derive(Eq)
+pub enum SidebarSide {
+  Left
+  Right
+}
+
+/// The sidebar's visual variant (`sidebar`, `floating`, or `inset`).
+#derive(Eq)
+pub enum SidebarVariant {
+  Sidebar
+  Floating
+  Inset
+}
+
+/// How the sidebar collapses (`offcanvas`, `icon`, or `none`).
+#derive(Eq)
+pub enum SidebarCollapsible {
+  Offcanvas
+  Icon
+  None
+}
+
+/// Whether the desktop sidebar is expanded or collapsed.
+#derive(Eq)
+pub enum SidebarState {
+  Expanded
+  Collapsed
+}
+
+/// `SidebarMenuButton`'s variant (`default` or `outline`).
+#derive(Eq)
+pub enum SidebarMenuButtonVariant {
+  Default
+  Outline
+}
+
+/// `SidebarMenuButton`'s size (`default` h-8, `sm` h-7, `lg` h-12).
+#derive(Eq)
+pub enum SidebarMenuButtonSize {
+  Default
+  Sm
+  Lg
+}
+
+/// `SidebarMenuSubButton`'s size (`sm` text-xs or `md` text-sm).
+#derive(Eq)
+pub enum SidebarMenuSubButtonSize {
+  Sm
+  Md
+}
+
+/// What a `Sidebar` registers with its `SidebarProvider` so `SidebarProvider` and `SidebarInset` know its variant,
+/// side, and collapsible mode even as sidebars come and go.
+struct RegisteredSidebar {
+  variant : SidebarVariant
+  side : SidebarSide
+  collapsible : SidebarCollapsible
+}
+
+/// Live sidebar state exposed by `use_sidebar`.
+pub struct SidebarInfo {
+  pub state : () -> SidebarState
+  pub open : () -> Bool
+  pub set_open : (Bool) -> Unit
+  pub open_mobile : () -> Bool
+  pub set_open_mobile : (Bool) -> Unit
+  pub is_mobile : () -> Bool
+  pub toggle_sidebar : () -> Unit
+  provided : Bool
+  width : Option[Double]
+  width_icon : Option[Double]
+  sidebars : shadcn_parts::Registry[RegisteredSidebar]
+}
+
+fn no_sidebar() -> SidebarInfo {
+  SidebarInfo::{
+    state: fn() -> SidebarState { SidebarState::Expanded },
+    open: fn() -> Bool { true },
+    set_open: fn(_o : Bool) -> Unit { () },
+    open_mobile: fn() -> Bool { false },
+    set_open_mobile: fn(_o : Bool) -> Unit { () },
+    is_mobile: fn() -> Bool { false },
+    toggle_sidebar: fn() -> Unit { () },
+    provided: false,
+    width: None,
+    width_icon: None,
+    sidebars: shadcn_parts::Registry::new(),
+  }
+}
+
+fn same_sidebar(a : SidebarInfo, b : SidebarInfo) -> Bool {
+  physical_equal(a.sidebars, b.sidebars)
+}
+
+let sidebar_ctx : ui::Context[SidebarInfo] = ui::Context::new(no_sidebar, same=same_sidebar)
+
+fn require_sidebar(v : view::View, part : String) -> SidebarInfo {
+  let info = sidebar_ctx.untracked(v)
+  if !info.provided {
+    shadcn_parts::fault(v, "[SIDEBAR] \{part} must be used inside a SidebarProvider")
+  }
+  info
+}
+
+/// Read the nearest `SidebarProvider`'s state and actions.
+// @facade
+pub fn use_sidebar(v : view::View) -> SidebarInfo {
+  require_sidebar(v, "use_sidebar")
+}
+
+/// Per-`Sidebar` context read by inner parts (`SidebarContent`, `SidebarGroupLabel`, `SidebarMenuButton`, etc.).
+struct SidebarOwn {
+  side : SidebarSide
+  variant : SidebarVariant
+  collapsible : SidebarCollapsible
+  /// True when desktop, collapsed, and `collapsible == Icon`.
+  icon_collapsed : () -> Bool
+  /// Animated 0..1 progress of icon-collapse (1.0 expanded, 0.0 collapsed).
+  expand_k : () -> Double
+  /// Unclipped host node on desktop where `SidebarRail` mounts (None on mobile or non-collapsible).
+  rail_host : Option[view::View]
+  /// Current animated desktop width of this sidebar (used by `SidebarRail`).
+  cur_w : () -> Double
+}
+
+fn no_sidebar_own() -> SidebarOwn {
+  SidebarOwn::{
+    side: SidebarSide::Left,
+    variant: SidebarVariant::Sidebar,
+    collapsible: SidebarCollapsible::Offcanvas,
+    icon_collapsed: fn() -> Bool { false },
+    expand_k: fn() -> Double { 1.0 },
+    rail_host: None,
+    cur_w: fn() -> Double { 0.0 },
+  }
+}
+
+fn same_sidebar_own(a : SidebarOwn, b : SidebarOwn) -> Bool {
+  a.side == b.side && a.variant == b.variant && a.collapsible == b.collapsible && physical_equal(a.icon_collapsed, b.icon_collapsed)
+}
+
+let sidebar_own_ctx : ui::Context[SidebarOwn] = ui::Context::new(no_sidebar_own, same=same_sidebar_own)
+
+/// Per-`SidebarMenuItem` context shared between `SidebarMenuButton`, `SidebarMenuAction`, and `SidebarMenuBadge`.
+struct MenuItemInfo {
+  hovered : () -> Bool
+  focused : signals::Signal[Bool]
+  active : signals::Signal[Bool]
+  button_size : signals::Signal[SidebarMenuButtonSize]
+  actions : Option[shadcn_parts::Holds]
+}
+
+fn no_menu_item() -> MenuItemInfo {
+  MenuItemInfo::{
+    hovered: fn() -> Bool { false },
+    focused: signals::signal(false),
+    active: signals::signal(false),
+    button_size: signals::signal(SidebarMenuButtonSize::Default),
+    actions: None,
+  }
+}
+
+fn same_menu_item(a : MenuItemInfo, b : MenuItemInfo) -> Bool {
+  physical_equal(a.focused, b.focused)
+}
+
+let menu_item_ctx : ui::Context[MenuItemInfo] = ui::Context::new(no_menu_item, same=same_menu_item)
+
+let slot_sidebar_menu_action : shadcn_parts::SlotName = shadcn_parts::SlotName::attr("sidebar", "menu-action")
+
+let sidebar_toggle_action : String = "sidebar.toggle"
+
+fn sidebar_keys() -> Array[view::Binding] {
+  let out : Array[view::Binding] = []
+  for b in headless::tooltip_keys {
+    out.push(b)
+  }
+  out.push(view::Binding::{ keys: [view::Stroke::{ code: ui::key_of_char('b'), mods: ui::mod_cmd }], action: sidebar_toggle_action, when: .Always })
+  out.push(view::Binding::{ keys: [view::Stroke::{ code: ui::key_of_char('b'), mods: ui::mod_ctrl }], action: sidebar_toggle_action, when: .Always })
+  out
+}
+
+fn linear_ease(x : Double) -> Double {
+  x
+}
+
+/// Linearly animated 0..1 scalar driven by `target` over `ms` (0 ms when reduced motion is enabled).
+fn sidebar_way(v : view::View, target : () -> Double) -> () -> Double {
+  let start = signals::untracked(target)
+  let way = motion::NodeWay::new(start)
+  let spec = fn() -> motion::Spec {
+    let tk = shadcn_tokens::tokens_now(v)
+    let dur = if tk.reduced_motion { 0.0 } else { tk.scale.navigation.sidebar.ms }
+    motion::tween_to(duration=dur, ease=linear_ease)
+  }
+  v.reacts(target, fn(next : Double) -> Unit { way.go(v, next, spec()) }, at_start=false)
+  fn() -> Double { way.shown(v) }
+}
+
+/// Sidebar-specific focus ring (`focus-visible:ring-2 ring-sidebar-ring`).
+fn sidebar_focus_ring(v : view::View, shown : () -> Bool) -> Unit {
+  v.ring(fn() -> (Double, Double, Int64) {
+    if shown() {
+      let tk = shadcn_tokens::tokens(v)
+      (tk.scale.navigation.sidebar.focus_ring, 0.0, tk.palette.sidebar_ring)
+    } else {
+      (0.0, 0.0, 0L)
+    }
+  })
+}
+
+fn sidebar_accessory_top(s : shadcn_tokens::SidebarScale, size : SidebarMenuButtonSize) -> Double {
+  match size {
+    SidebarMenuButtonSize::Default => s.item_accessory_top
+    SidebarMenuButtonSize::Sm => s.item_accessory_top_sm
+    SidebarMenuButtonSize::Lg => s.item_accessory_top_lg
+  }
+}
+
+fn first_inset_sidebar(info : SidebarInfo) -> Option[RegisteredSidebar] {
+  for sb in info.sidebars.items() {
+    if sb.variant == SidebarVariant::Inset {
+      return Some(sb)
+    }
+  }
+  None
+}
+
+// ---------------------------------------------------------------- SidebarProvider
+
+/// The sidebar's provider in `parent`: owns open/collapsed state (controlled via `open_by` + `on_open_change`, or
+/// uncontrolled from `default_open`), mobile drawer state (`window width < 768`), and the `Cmd/Ctrl+B` shortcut.
+pub fn sidebar_provider_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  default_open~ : Bool = true,
+  open_by? : () -> Bool,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  mobile_by? : () -> Bool,
+  width? : Double,
+  width_icon? : Double,
+  loc~ : String = "",
+) -> view::View {
+  shadcn_overlays::tooltip_provider_node(parent, fn(tp : view::View) -> Unit {
+    tp.fills_across(true).grow(1.0).shrink(0.0)
+    tp.box(loc=loc, fn(root : view::View) -> Unit {
+      let own_open = signals::signal(default_open)
+      let open_mobile_sig = signals::signal(false)
+      let open = match open_by {
+        Some(f) => f
+        None => fn() -> Bool { own_open.get() }
+      }
+      let set_open = fn(next : Bool) -> Unit {
+        match open_by {
+          Some(_) => on_open_change(next)
+          None => {
+            own_open.set(next)
+            on_open_change(next)
+          }
+        }
+      }
+      let is_mobile = match mobile_by {
+        Some(f) => f
+        None =>
+        fn() -> Bool {
+          let bp = shadcn_tokens::scale(root).navigation.sidebar.mobile_breakpoint
+          ui::window_size_now().0 < bp
+        }
+      }
+      let open_mobile = fn() -> Bool { open_mobile_sig.get() }
+      let set_open_mobile = fn(next : Bool) -> Unit { open_mobile_sig.set(next) }
+      let toggle_sidebar = fn() -> Unit {
+        if signals::untracked(is_mobile) {
+          set_open_mobile(!open_mobile_sig.untracked())
+        } else {
+          set_open(!signals::untracked(open))
+        }
+      }
+      let state = fn() -> SidebarState { if open() { SidebarState::Expanded } else { SidebarState::Collapsed } }
+      let sidebars : shadcn_parts::Registry[RegisteredSidebar] = shadcn_parts::Registry::new()
+      let info = SidebarInfo::{
+        state,
+        open,
+        set_open,
+        open_mobile,
+        set_open_mobile,
+        is_mobile,
+        toggle_sidebar,
+        provided: true,
+        width,
+        width_icon,
+        sidebars,
+      }
+      sidebar_ctx.provide_is(root, info)
+      root
+      .row(true)
+      .fills_across(true)
+      .grow(1.0)
+      .shrink(0.0)
+      .ground(fn() -> Int64 {
+        match first_inset_sidebar(info) {
+          Some(_) => shadcn_tokens::palette(root).sidebar
+          None => 0L
+        }
+      })
+      .keymap(view::Keymap::new(sidebar_keys()))
+      .on_action(sidebar_toggle_action, fn(_a : view::ActionAt) -> Bool {
+        toggle_sidebar()
+        true
+      })
+      content(root)
+    })
+    ()
+  }, delay_duration=0.0, loc=loc)
+}
+
+// ---------------------------------------------------------------- Sidebar
+
+/// The sidebar panel in `parent` (`side`: left/right; `variant`: sidebar/floating/inset; `collapsible`:
+/// offcanvas/icon/none). On mobile (`width < 768`), renders as a `Sheet`; on desktop, animates linearly over 200 ms.
+pub fn sidebar_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  side~ : SidebarSide = SidebarSide::Left,
+  variant~ : SidebarVariant = SidebarVariant::Sidebar,
+  collapsible~ : SidebarCollapsible = SidebarCollapsible::Offcanvas,
+  loc~ : String = "",
+) -> view::View {
+  let info = require_sidebar(parent, "Sidebar")
+  let s_now = fn(v : view::View) -> shadcn_tokens::SidebarScale { shadcn_tokens::scale(v).navigation.sidebar }
+  let expanded_w = fn(v : view::View) -> Double {
+    match info.width {
+      Some(w) => w
+      None => s_now(v).width
+    }
+  }
+  let icon_w = fn(v : view::View) -> Double {
+    match info.width_icon {
+      Some(w) => w
+      None => s_now(v).width_icon
+    }
+  }
+  if collapsible == SidebarCollapsible::None {
+    return parent.box(loc=loc, fn(sb : view::View) -> Unit {
+      info.sidebars.add(sb, RegisteredSidebar::{ variant, side, collapsible })
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(sb) }
+      sidebar_own_ctx.provide_is(sb, SidebarOwn::{
+        side,
+        variant,
+        collapsible,
+        icon_collapsed: fn() -> Bool { false },
+        expand_k: fn() -> Double { 1.0 },
+        rail_host: None,
+        cur_w: fn() -> Double { expanded_w(sb) },
+      })
+      shadcn_parts::provide_text_ink(sb, fn() -> Int64 { t().palette.sidebar_foreground })
+      let ord = match side {
+        SidebarSide::Left => 0
+        SidebarSide::Right => 2
+      }
+      sb
+      .order(ord)
+      .shrink(0.0)
+      .fills_across(true)
+      .width(fn() -> Option[Double] { Some(expanded_w(sb)) })
+      .ground(fn() -> Int64 { t().palette.sidebar })
+      .ink(fn() -> Int64 { t().palette.sidebar_foreground })
+      content(sb)
+    })
+  }
+  parent.box(loc=loc, fn(host : view::View) -> Unit {
+    info.sidebars.add(host, RegisteredSidebar::{ variant, side, collapsible })
+    let ord = match side {
+      SidebarSide::Left => 0
+      SidebarSide::Right => 2
+    }
+    host
+    .order(ord)
+    .shrink(0.0)
+    .fills_across(true)
+    // Mobile: renders inside `shadcn_overlays::Sheet`.
+    host.show(info.is_mobile, fn(mob : view::View) -> Unit {
+      let sheet_side = match side {
+        SidebarSide::Left => shadcn_overlays::Side::Left
+        SidebarSide::Right => shadcn_overlays::Side::Right
+      }
+      shadcn_overlays::sheet_node(mob, fn(sh : view::View) -> Unit {
+        let sc = shadcn_tokens::tokens_now(sh).scale.navigation.sidebar
+        shadcn_overlays::sheet_content_node(
+          sh,
+          fn(panel : view::View) -> Unit {
+            sidebar_ctx.provide_is(panel, info)
+            sidebar_own_ctx.provide_is(panel, SidebarOwn::{
+              side,
+              variant,
+              collapsible,
+              icon_collapsed: fn() -> Bool { false },
+              expand_k: fn() -> Double { 1.0 },
+              rail_host: None,
+              cur_w: fn() -> Double { 0.0 },
+            })
+            panel.box(fn(body : view::View) -> Unit {
+              body
+              .fills_across(true)
+              .grow(1.0)
+              .shrink(0.0)
+              .on_key(fn(k : view::Key) -> Bool {
+                if k.code == ui::key_of_char('b') && (k.mods == ui::mod_cmd || k.mods == ui::mod_ctrl) {
+                  (info.toggle_sidebar)()
+                  true
+                } else {
+                  false
+                }
+              })
+              content(body)
+            })
+            ()
+          },
+          side=sheet_side,
+          show_close_button=false,
+          panel_width=sc.width_mobile,
+          panel_ground=fn() -> Int64 { shadcn_tokens::palette(sh).sidebar },
+          panel_ink=fn() -> Int64 { shadcn_tokens::palette(sh).sidebar_foreground },
+          panel_gap=0.0,
+          title=fn() -> String { "Sidebar" },
+          description=fn() -> String { "Displays the mobile sidebar." },
+        )
+      }, open_by=info.open_mobile, on_open_change=info.set_open_mobile)
+      ()
+    }, at_once=true)
+    // Desktop: animated width gap + inner sidebar container.
+    host.show(fn() -> Bool { !(info.is_mobile)() }, fn(desk : view::View) -> Unit {
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(desk) }
+      let s = fn() -> shadcn_tokens::SidebarScale { t().scale.navigation.sidebar }
+      let is_floating = variant == SidebarVariant::Floating
+      let is_inset = variant == SidebarVariant::Inset
+      let k = sidebar_way(desk, fn() -> Double { if (info.open)() { 1.0 } else { 0.0 } })
+      let icon_collapsed = fn() -> Bool { collapsible == SidebarCollapsible::Icon && !(info.open)() }
+      let collapsed_w = fn() -> Double {
+        match collapsible {
+          SidebarCollapsible::Offcanvas => 0.0
+          SidebarCollapsible::Icon =>
+          if is_floating || is_inset {
+            icon_w(desk) + s().icon_extra + (if is_floating { s().icon_container_extra } else { 0.0 })
+          } else {
+            icon_w(desk)
+          }
+          SidebarCollapsible::None => expanded_w(desk)
+        }
+      }
+      let cur_w = fn() -> Double {
+        let lo = collapsed_w()
+        let hi = expanded_w(desk)
+        lo + (hi - lo) * k()
+      }
+      sidebar_own_ctx.provide_is(desk, SidebarOwn::{ side, variant, collapsible, icon_collapsed, expand_k: k, rail_host: Some(host), cur_w })
+      desk
+      .shrink(0.0)
+      .fills_across(true)
+      .width(fn() -> Option[Double] { Some(cur_w()) })
+      .clips(fn() -> Bool { collapsible == SidebarCollapsible::Offcanvas && k() < 1.0 })
+      // Container: in `offcanvas`, stays at full width and slides off its side so content doesn't squish.
+      desk.box(fn(container : view::View) -> Unit {
+        let pad = fn() -> Double { if is_floating || is_inset { s().outer_pad } else { 0.0 } }
+        container
+        .shrink(0.0)
+        .fills_across(true)
+        .grow(1.0)
+        .presses(fn() -> Bool { collapsible != SidebarCollapsible::Offcanvas || (info.open)() })
+        .width(fn() -> Option[Double] {
+          if collapsible == SidebarCollapsible::Offcanvas {
+            Some(expanded_w(container))
+          } else {
+            Some(cur_w())
+          }
+        })
+        .offset(fn() -> (Double, Double) {
+          if collapsible == SidebarCollapsible::Offcanvas {
+            let hidden = expanded_w(container) - cur_w()
+            match side {
+              SidebarSide::Left => (-hidden, 0.0)
+              SidebarSide::Right => (0.0, 0.0)
+            }
+          } else {
+            (0.0, 0.0)
+          }
+        })
+        .padding(fn() -> (Double, Double, Double, Double) {
+          let p = pad()
+          (p, p, p, p)
+        })
+        // Inner box (`cn-sidebar-inner`): bg-sidebar; floating adds rounded-lg, ring-1, shadow-sm.
+        container.box(fn(inner : view::View) -> Unit {
+          let b = fn() -> Double { t().scale.border }
+          shadcn_parts::provide_text_ink(inner, fn() -> Int64 { t().palette.sidebar_foreground })
+          inner
+          .shrink(0.0)
+          .fills_across(true)
+          .grow(1.0)
+          .ground(fn() -> Int64 { t().palette.sidebar })
+          .ink(fn() -> Int64 { t().palette.sidebar_foreground })
+          .radius(fn() -> Double { if is_floating { t().r(s().floating_radius) } else { 0.0 } })
+          .edge(fn() -> (Double, Int64) { if is_floating { (b(), t().palette.sidebar_border) } else { (0.0, 0L) } })
+          .shadow(fn() -> (Double, Double, Int64) {
+            if is_floating {
+              let sh = s().shadow[0]
+              (sh.sigma, sh.dy, sh.ink)
+            } else {
+              (0.0, 0.0, 0L)
+            }
+          })
+          .shadow_outside(true)
+          .padding(fn() -> (Double, Double, Double, Double) {
+            if is_floating {
+              let k_b = b()
+              (k_b, k_b, k_b, k_b)
+            } else if variant == SidebarVariant::Sidebar {
+              let k_b = b()
+              match side {
+                SidebarSide::Left => (0.0, 0.0, k_b, 0.0)
+                SidebarSide::Right => (k_b, 0.0, 0.0, 0.0)
+              }
+            } else {
+              (0.0, 0.0, 0.0, 0.0)
+            }
+          })
+          // Default sidebar variant's single-side border (`border-r` on left, `border-l` on right).
+          if variant == SidebarVariant::Sidebar {
+            inner.box(fn(line : view::View) -> Unit {
+              line
+              .over(true)
+              .points(false)
+              .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+                match side {
+                  SidebarSide::Left => (None, Some(0.0), Some(0.0), Some(0.0))
+                  SidebarSide::Right => (Some(0.0), Some(0.0), None, Some(0.0))
+                }
+              })
+              .width(fn() -> Option[Double] { Some(b()) })
+              .ground(fn() -> Int64 { t().palette.sidebar_border })
+            })
+            ()
+          }
+          content(inner)
+        })
+        ()
+      })
+      ()
+    }, at_once=true)
+  })
+}
+
+// ---------------------------------------------------------------- SidebarTrigger
+
+/// The button that toggles the nearest `SidebarProvider` (`variant="ghost" size="icon-sm"`, `PanelLeft` icon).
+pub fn sidebar_trigger_node(
+  parent : view::View,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  label~ : () -> String = fn() -> String { "Toggle Sidebar" },
+  cls? : Array[tw::Style],
+  loc~ : String = "",
+) -> view::View {
+  let info = require_sidebar(parent, "Sidebar")
+  shadcn_actions::button_node(
+    parent,
+    label,
+    fn() -> Unit {
+      on_press()
+      (info.toggle_sidebar)()
+    },
+    variant=fn() -> shadcn_actions::ButtonVariant { shadcn_actions::ButtonVariant::Ghost },
+    size=shadcn_actions::ButtonSize::IconSm,
+    content=fn(c : view::View) -> Unit {
+      lucide::PanelLeft(c)
+      ()
+    },
+    cls?=cls,
+    loc=loc,
+  )
+}
+
+// ---------------------------------------------------------------- SidebarRail
+
+/// The thin interactive rail along the sidebar's inner edge that toggles the sidebar on click (`tabIndex=-1`).
+/// Hidden on mobile (does not appear in the mobile Sheet's accessibility tree); on desktop, mounted on the
+/// sidebar's unclipped host so it remains clickable to reopen when `offcanvas` is collapsed.
+pub fn sidebar_rail_node(parent : view::View, loc~ : String = "") -> view::View {
+  let info = require_sidebar(parent, "SidebarRail")
+  let own = sidebar_own_ctx.untracked(parent)
+  parent.box(loc=loc, fn(marker : view::View) -> Unit {
+    marker.width(Some(0.0)).height(Some(0.0)).shrink(0.0).points(false)
+    match own.rail_host {
+      Some(host) => {
+        host.box(loc=loc, fn(rail : view::View) -> Unit {
+          rail.lives_with(marker)
+          let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(rail) }
+          let s = fn() -> shadcn_tokens::SidebarScale { t().scale.navigation.sidebar }
+          let offcanvas_closed = fn() -> Bool { own.collapsible == SidebarCollapsible::Offcanvas && !(info.open)() }
+          let rail_w = fn() -> Double { if offcanvas_closed() { s().rail_offcanvas_out } else { s().rail_w } }
+          rail
+          .over(true)
+          .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+            let w = (own.cur_w)()
+            match own.side {
+              SidebarSide::Left => (Some(w), Some(0.0), None, Some(0.0))
+              SidebarSide::Right => (None, Some(0.0), Some(w), Some(0.0))
+            }
+          })
+          .width(fn() -> Option[Double] { Some(rail_w()) })
+          .cursor(Some(view::Cursor::ResizeX))
+          .focusable(false)
+          .says(fn() -> Option[view::Said] { Some(view::said(view::Role::Button, label="Toggle Sidebar")) })
+          .on_press(fn() -> Unit { (info.toggle_sidebar)() })
+          // Hover indicator hairline (`after:w-[2px] hover:after:bg-sidebar-border`) along the sidebar's edge.
+          rail.box(fn(bar : view::View) -> Unit {
+            bar
+            .over(true)
+            .points(false)
+            .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+              match own.side {
+                SidebarSide::Left => (Some(0.0), Some(0.0), None, Some(0.0))
+                SidebarSide::Right => (None, Some(0.0), Some(0.0), Some(0.0))
+              }
+            })
+            .width(fn() -> Option[Double] { Some(s().rail_line) })
+            .ground(fn() -> Int64 { if rail.pointed() { t().palette.sidebar_border } else { 0L } })
+          })
+          ()
+        })
+        ()
+      }
+      None => ()
+    }
+  })
+}
+
+// ---------------------------------------------------------------- SidebarInset
+
+/// The main content area beside a `Sidebar`: fills remaining width (`flex-1`), styled as an elevated rounded card when
+/// paired with a `variant={.Inset}` sidebar on desktop.
+pub fn sidebar_inset_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let info = require_sidebar(parent, "Sidebar")
+  parent.box(loc=loc, fn(main : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(main) }
+    let s = fn() -> shadcn_tokens::SidebarScale { t().scale.navigation.sidebar }
+    let inset_active = fn() -> Option[RegisteredSidebar] {
+      if (info.is_mobile)() {
+        None
+      } else {
+        first_inset_sidebar(info)
+      }
+    }
+    main
+    .order(1)
+    .grow(1.0)
+    .shrink(1.0)
+    .fills_across(true)
+    .ground(fn() -> Int64 { t().palette.background })
+    .margin(fn() -> (Double, Double, Double, Double) {
+      match inset_active() {
+        Some(sb) => {
+          let m = s().inset_margin
+          let collapsed = !(info.open)()
+          match sb.side {
+            SidebarSide::Left => (if collapsed { m } else { 0.0 }, m, m, m)
+            SidebarSide::Right => (m, m, if collapsed { m } else { 0.0 }, m)
+          }
+        }
+        None => (0.0, 0.0, 0.0, 0.0)
+      }
+    })
+    .radius(fn() -> Double {
+      match inset_active() {
+        Some(_) => t().r(s().inset_radius)
+        None => 0.0
+      }
+    })
+    .shadow(fn() -> (Double, Double, Int64) {
+      match inset_active() {
+        Some(_) => {
+          let sh = s().shadow[0]
+          (sh.sigma, sh.dy, sh.ink)
+        }
+        None => (0.0, 0.0, 0L)
+      }
+    })
+    .shadow_outside(true)
+    .clips(fn() -> Bool { inset_active() is Some(_) })
+    content(main)
+  })
+}
+
+// ---------------------------------------------------------------- SidebarInput / Header / Footer / Separator / Content
+
+/// An input styled for the sidebar (`bg-background h-8 w-full shadow-none`).
+pub fn sidebar_input_node(
+  parent : view::View,
+  field : ui::Field,
+  label~ : () -> String = fn() -> String { "" },
+  placeholder~ : () -> String = fn() -> String { "" },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  invalid~ : () -> Bool = fn() -> Bool { false },
+  on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  on_submit~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  let inp = shadcn_forms::input_node(parent, field, label~, placeholder~, disabled~, invalid~, on_value_change~, on_submit~, loc~)
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(inp) }
+  inp
+  .height(fn() -> Option[Double] { Some(t().scale.navigation.sidebar.input_h) })
+  .ground(fn() -> Int64 {
+    let tk = t()
+    let p = tk.palette
+    let inp_scale = tk.scale.forms.input
+    if disabled() {
+      shadcn_tokens::alpha(p.input, tk.pick(inp_scale.disabled_ground))
+    } else if tk.dark() {
+      shadcn_tokens::alpha(p.input, inp_scale.dark_ground)
+    } else {
+      p.background
+    }
+  })
+  .shadow(fn() -> (Double, Double, Int64) { (0.0, 0.0, 0L) })
+  inp
+}
+
+/// The sidebar's sticky header (`flex-col gap-2 p-2`).
+pub fn sidebar_header_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(h : view::View) -> Unit {
+    let s = fn() -> shadcn_tokens::SidebarScale { shadcn_tokens::scale(h).navigation.sidebar }
+    h
+    .shrink(0.0)
+    .fills_across(true)
+    .gap(fn() -> Double { s().section_gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let p = s().section_pad
+      (p, p, p, p)
+    })
+    content(h)
+  })
+}
+
+/// The sidebar's sticky footer (`flex-col gap-2 p-2`).
+pub fn sidebar_footer_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(f : view::View) -> Unit {
+    let s = fn() -> shadcn_tokens::SidebarScale { shadcn_tokens::scale(f).navigation.sidebar }
+    f
+    .shrink(0.0)
+    .fills_across(true)
+    .gap(fn() -> Double { s().section_gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let p = s().section_pad
+      (p, p, p, p)
+    })
+    content(f)
+  })
+}
+
+/// A horizontal separator in the sidebar (`bg-sidebar-border mx-2`).
+pub fn sidebar_separator_node(parent : view::View, loc~ : String = "") -> view::View {
+  let sep = shadcn_surfaces::separator_node(parent, loc=loc)
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(sep) }
+  sep
+  .ground(fn() -> Int64 { t().palette.sidebar_border })
+  .margin(fn() -> (Double, Double, Double, Double) {
+    let mx = t().scale.navigation.sidebar.separator_mx
+    (mx, 0.0, mx, 0.0)
+  })
+  sep
+}
+
+/// The sidebar's scrollable body (`flex-1 min-h-0 flex-col gap-0`; `no-scrollbar`).
+pub fn sidebar_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let own = sidebar_own_ctx.untracked(parent)
+  parent.box(loc=loc, fn(c : view::View) -> Unit {
+    c.grow(1.0).shrink(1.0).fills_across(true).min_height(fn() -> Option[Double] { Some(0.0) }).clips(true)
+    let scroll = view::Scroll::new()
+    let bar : view::ScrollBar = { ..ui::tree_scroll_bar(), ink: fn() -> Int64 { 0L }, ink_held: fn() -> Int64 { 0L }, size: 0.0 }
+    c.scrolls(scroll, fn(inner : view::View) -> Unit {
+      inner
+      .fills_across(true)
+      .shrink(0.0)
+      .on_wheel_moves(fn(_w : view::Wheel) -> Bool { (own.icon_collapsed)() })
+      .claims(fn(dx : Double, dy : Double) -> Bool { (own.icon_collapsed)() && (dx.abs() >= 1.0 || dy.abs() >= 1.0) })
+      content(inner)
+    }, slop=ui::touch_slop(), bar=bar, fill=false)
+    c.fades((0.0, 0.0, 0.0, 0.0))
+  })
+}
+
+// ---------------------------------------------------------------- SidebarGroup*
+
+/// A group of items in the sidebar (`relative flex w-full min-w-0 flex-col p-2`).
+pub fn sidebar_group_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(g : view::View) -> Unit {
+    let s = fn() -> shadcn_tokens::SidebarScale { shadcn_tokens::scale(g).navigation.sidebar }
+    g
+    .shrink(0.0)
+    .fills_across(true)
+    .min_width(fn() -> Option[Double] { Some(0.0) })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let p = s().group_pad
+      (p, p, p, p)
+    })
+    content(g)
+  })
+}
+
+/// A group's label (`h-8 rounded-md px-2 text-xs font-medium text-sidebar-foreground/70`); hides smoothly (`-mt-8
+/// opacity-0`) when the sidebar collapses to icons.
+pub fn sidebar_group_label_node(parent : view::View, text : () -> String, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let own = sidebar_own_ctx.untracked(parent)
+  parent.box(loc=loc, fn(lbl : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(lbl) }
+    let s = fn() -> shadcn_tokens::SidebarScale { t().scale.navigation.sidebar }
+    let ink = fn() -> Int64 { shadcn_tokens::alpha(t().palette.sidebar_foreground, s().group_label_alpha) }
+    let visible = fn() -> Double {
+      if own.collapsible == SidebarCollapsible::Icon {
+        (own.expand_k)()
+      } else {
+        1.0
+      }
+    }
+    shadcn_parts::provide_text_ink(lbl, ink)
+    shadcn_parts::provide_text_style(lbl, fn() -> shadcn_tokens::TextStep { s().text_sm }, shadcn_parts::tokens_weight(lbl))
+    lucide::provide_size(lbl, fn() -> Double { s().icon })
+    lbl
+    .row(true)
+    .shrink(0.0)
+    .fills_across(true)
+    .lines_up(Some(view::Along::Middle))
+    .height(fn() -> Option[Double] { Some(s().group_label_h) })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let px = s().group_label_pad_x
+      (px, 0.0, px, 0.0)
+    })
+    .radius(fn() -> Double { t().r(s().item_radius) })
+    .margin(fn() -> (Double, Double, Double, Double) {
+      let mt = -(1.0 - visible()) * s().group_label_h
+      (0.0, mt, 0.0, 0.0)
+    })
+    .group_alpha(visible)
+    match content {
+      Some(make) => make(lbl)
+      None => {
+        shadcn_parts::words(lbl, text, fn() -> shadcn_tokens::TextStep { s().text_sm }, ink, weight=shadcn_parts::tokens_weight(lbl), wrap=false)
+        ()
+      }
+    }
+  })
+}
+
+/// An icon action pinned to the top-right of a `SidebarGroup` (`top-3.5 right-3 size-5 rounded-md`), hidden when
+/// icon-collapsed.
+pub fn sidebar_group_action_node(
+  parent : view::View,
+  label : () -> String,
+  on_press : () -> Unit,
+  content? : (view::View) -> Unit,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  as_child~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  let own = sidebar_own_ctx.untracked(parent)
+  parent.box(loc=loc, fn(host : view::View) -> Unit {
+    let s = fn() -> shadcn_tokens::SidebarScale { shadcn_tokens::scale(host).navigation.sidebar }
+    host
+    .over(true)
+    .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+      let sc = s()
+      (None, Some(sc.group_action_top), Some(sc.group_action_right), None)
+    })
+    host.show(fn() -> Bool { !(own.icon_collapsed)() && (own.collapsible != SidebarCollapsible::Icon || (own.expand_k)() >= 0.9) }, fn(slot : view::View) -> Unit {
+      let look = fn(v : view::View, p : shadcn_parts::Press) -> Unit {
+        let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+        let sc = fn() -> shadcn_tokens::SidebarScale { t().scale.navigation.sidebar }
+        let active_bg = fn() -> Bool { p.hovered() || p.pressed() }
+        let ink = fn() -> Int64 { if active_bg() { t().palette.sidebar_accent_foreground } else { t().palette.sidebar_foreground } }
+        let r = fn() -> Double { t().r(sc().item_radius) }
+        shadcn_parts::provide_text_ink(v, ink)
+        lucide::provide_size(v, fn() -> Double { sc().icon })
+        v
+        .row(true)
+        .shrink(0.0)
+        .lines_up(Some(view::Along::Middle))
+        .lies_along(view::Lies::Middle)
+        .width(fn() -> Option[Double] { Some(sc().action_box) })
+        .height(fn() -> Option[Double] { Some(sc().action_box) })
+        .radius(r)
+        .ground(fn() -> Int64 { if active_bg() { t().palette.sidebar_accent } else { 0L } })
+        .ink(ink)
+        .group_alpha(fn() -> Double { if p.disabled() { t().scale.disabled_alpha } else { 1.0 } })
+        sidebar_focus_ring(v, fn() -> Bool { p.focus_shown() })
+        match content {
+          Some(make) => if !as_child { make(v) }
+          None => ()
+        }
+      }
+      if as_child {
+        match content {
+          Some(make) => {
+            shadcn_parts::look_child(slot, look, make, on_press=on_press, disabled~, label~, loc~)
+            ()
+          }
+          None => ()
+        }
+      } else {
+        shadcn_parts::pressable(slot, label, on_press, look, disabled~, loc~)
+        ()
+      }
+    }, at_once=true)
+  })
+}
+
+/// The content wrapper of a `SidebarGroup` (`w-full text-sm`).
+pub fn sidebar_group_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(c : view::View) -> Unit {
+    c.shrink(0.0).fills_across(true)
+    shadcn_parts::provide_text_style(c, fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(c).navigation.sidebar.text }, 400)
+    content(c)
+  })
+}
+
+// ---------------------------------------------------------------- SidebarMenu*
+
+/// A vertical list of sidebar menu items (`flex w-full min-w-0 flex-col gap-0`).
+pub fn sidebar_menu_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(m : view::View) -> Unit {
+    m.shrink(0.0).fills_across(true).min_width(fn() -> Option[Double] { Some(0.0) }).says(fn() -> Option[view::Said] { Some(view::said(view::Role::List)) })
+    content(m)
+  })
+}
+
+/// One row of a `SidebarMenu` (`relative`), coordinating its button, optional `SidebarMenuAction`, and optional
+/// `SidebarMenuBadge`.
+pub fn sidebar_menu_item_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(item : view::View) -> Unit {
+    let focused = signals::signal(false)
+    let active = signals::signal(false)
+    let button_size = signals::signal(SidebarMenuButtonSize::Default)
+    let actions = Some(shadcn_parts::holds(item, slot_sidebar_menu_action))
+    menu_item_ctx.provide_is(item, MenuItemInfo::{ hovered: fn() -> Bool { item.pointed() }, focused, active, button_size, actions })
+    item.shrink(0.0).fills_across(true).points(true).says(fn() -> Option[view::Said] { Some(view::said(view::Role::ListItem)) })
+    content(item)
+  })
+}
+
+/// The interactive button of a `SidebarMenuItem`. Supports `Default` / `Outline` variants, `Default` / `Sm` / `Lg`
+/// sizes, `is_active`, `tooltip` (shown on the right when icon-collapsed on desktop), and `as_child` (`Link`).
+pub fn sidebar_menu_button_node(
+  parent : view::View,
+  label : () -> String,
+  on_press : () -> Unit,
+  content? : (view::View) -> Unit,
+  variant~ : () -> SidebarMenuButtonVariant = fn() -> SidebarMenuButtonVariant { SidebarMenuButtonVariant::Default },
+  size~ : SidebarMenuButtonSize = SidebarMenuButtonSize::Default,
+  is_active~ : () -> Bool = fn() -> Bool { false },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  tooltip? : () -> String,
+  as_child~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  let info = require_sidebar(parent, "Sidebar")
+  let own = sidebar_own_ctx.untracked(parent)
+  let item = menu_item_ctx.untracked(parent)
+  item.button_size.set(size)
+  let make_button = fn(host : view::View) -> view::View {
+    let look = fn(v : view::View, p : shadcn_parts::Press) -> Unit {
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+      let s = fn() -> shadcn_tokens::SidebarScale { t().scale.navigation.sidebar }
+      let b = fn() -> Double { t().scale.border }
+      v.reacts(is_active, fn(a : Bool) -> Unit { item.active.set(a) })
+      v.reacts(fn() -> Bool { p.focus_shown() }, fn(f : Bool) -> Unit { item.focused.set(f) })
+      let lit = fn() -> Bool { !p.disabled() && (p.hovered() || p.pressed() || is_active() || p.expanded()) }
+      let ground = fn() -> Int64 {
+        let tk = t()
+        if lit() {
+          tk.palette.sidebar_accent
+        } else {
+          match variant() {
+            SidebarMenuButtonVariant::Default => 0L
+            SidebarMenuButtonVariant::Outline => tk.palette.background
+          }
+        }
+      }
+      let ink = fn() -> Int64 {
+        let tk = t()
+        if lit() {
+          tk.palette.sidebar_accent_foreground
+        } else {
+          tk.palette.sidebar_foreground
+        }
+      }
+      let edge = fn() -> (Double, Int64) {
+        let tk = t()
+        match variant() {
+          SidebarMenuButtonVariant::Default => (0.0, 0L)
+          SidebarMenuButtonVariant::Outline => (b(), if lit() { tk.palette.sidebar_accent } else { tk.palette.sidebar_border })
+        }
+      }
+      let active_w = shadcn_parts::tokens_weight(v)
+      let weight = fn() -> Int { if is_active() { active_w } else { 400 } }
+      let step = fn() -> shadcn_tokens::TextStep {
+        match size {
+          SidebarMenuButtonSize::Sm => s().text_sm
+          SidebarMenuButtonSize::Default | SidebarMenuButtonSize::Lg => s().text
+        }
+      }
+      let r = fn() -> Double { t().r(s().item_radius) }
+      shadcn_parts::provide_text_ink(v, ink)
+      shadcn_parts::provide_text_style(v, step, if signals::untracked(is_active) { active_w } else { 400 })
+      lucide::provide_size(v, fn() -> Double { s().icon })
+      let has_action = fn() -> Bool {
+        match item.actions {
+          Some(h) => h.any()
+          None => false
+        }
+      }
+      v
+      .row(true)
+      .shrink(0.0)
+      .fills_across(true)
+      .lines_up(Some(view::Along::Middle))
+      .gap(fn() -> Double { s().button_gap })
+      .width(fn() -> Option[Double] { if (own.icon_collapsed)() { Some(s().button_icon_box) } else { None } })
+      .height(fn() -> Option[Double] {
+        let sc = s()
+        if (own.icon_collapsed)() {
+          Some(sc.button_icon_box)
+        } else {
+          Some(match size {
+            SidebarMenuButtonSize::Default => sc.button_h
+            SidebarMenuButtonSize::Sm => sc.button_h_sm
+            SidebarMenuButtonSize::Lg => sc.button_h_lg
+          })
+        }
+      })
+      .padding(fn() -> (Double, Double, Double, Double) {
+        let sc = s()
+        if (own.icon_collapsed)() {
+          if size == SidebarMenuButtonSize::Lg {
+            (0.0, 0.0, 0.0, 0.0)
+          } else {
+            let p_i = sc.button_pad
+            (p_i, p_i, p_i, p_i)
+          }
+        } else {
+          let p_b = sc.button_pad
+          let pr = if has_action() { sc.button_action_pad_r } else { p_b }
+          (p_b, p_b, pr, p_b)
+        }
+      })
+      .radius(r)
+      .ground(ground)
+      .edge(edge)
+      .ink(ink)
+      .clips(true)
+      .group_alpha(fn() -> Double { if p.disabled() { t().scale.disabled_alpha } else { 1.0 } })
+      sidebar_focus_ring(v, fn() -> Bool { p.focus_shown() })
+      match content {
+        Some(make) => if !as_child { make(v) }
+        None => {
+          v.pick(is_active, fn(host : view::View, act : Bool) -> Unit {
+            shadcn_parts::words(host, label, step, ink, weight=if act { active_w } else { 400 }, wrap=false)
+            ()
+          }, at_once=true)
+          ()
+        }
+      }
+    }
+    if as_child {
+      match content {
+        Some(make) => shadcn_parts::look_child(host, look, make, on_press=on_press, disabled~, label~, loc~)
+        None => host.box(loc=loc, fn(_v : view::View) -> Unit { () })
+      }
+    } else {
+      shadcn_parts::pressable(host, label, on_press, look, disabled~, loc~)
+    }
+  }
+  match tooltip {
+    Some(tip_text) =>
+    shadcn_overlays::tooltip_node(
+      parent,
+      fn(tip : view::View) -> Unit {
+        tip.fills_across(true)
+        shadcn_overlays::tooltip_trigger_node(tip, fn(tr : view::View) -> Unit {
+          make_button(tr)
+          ()
+        }, as_child=true, allow_repeat=true)
+        shadcn_overlays::tooltip_content_node(
+          tip,
+          fn(tc : view::View) -> Unit {
+            shadcn_parts::words(
+              tc,
+              tip_text,
+              fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(tc).overlays.tooltip.text },
+              fn() -> Int64 { shadcn_tokens::palette(tc).background },
+              wrap=false,
+            )
+            ()
+          },
+          side=shadcn_overlays::Side::Right,
+          align=shadcn_overlays::Align::Center,
+          label=tip_text,
+        )
+      },
+      disabled=fn() -> Bool { !(own.icon_collapsed)() || (info.is_mobile)() || tip_text() == "" },
+      loc=loc,
+    )
+    None => make_button(parent)
+  }
+}
+
+/// A secondary action button pinned to the right of a `SidebarMenuItem` (`size-5 right-1`), hidden when icon-collapsed.
+pub fn sidebar_menu_action_node(
+  parent : view::View,
+  label : () -> String,
+  on_press : () -> Unit,
+  content? : (view::View) -> Unit,
+  show_on_hover~ : Bool = false,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  as_child~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  let own = sidebar_own_ctx.untracked(parent)
+  let item = menu_item_ctx.untracked(parent)
+  parent.box(loc=loc, fn(host : view::View) -> Unit {
+    shadcn_parts::mark(host, slot_sidebar_menu_action)
+    let s = fn() -> shadcn_tokens::SidebarScale { shadcn_tokens::scale(host).navigation.sidebar }
+    host
+    .over(true)
+    .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+      let sc = s()
+      (None, Some(sidebar_accessory_top(sc, item.button_size.get())), Some(sc.item_accessory_right), None)
+    })
+    host.show(fn() -> Bool { !(own.icon_collapsed)() && (own.collapsible != SidebarCollapsible::Icon || (own.expand_k)() >= 0.9) }, fn(slot : view::View) -> Unit {
+      let look = fn(v : view::View, p : shadcn_parts::Press) -> Unit {
+        let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+        let sc = fn() -> shadcn_tokens::SidebarScale { t().scale.navigation.sidebar }
+        let lit = fn() -> Bool { p.hovered() || p.pressed() }
+        let ink = fn() -> Int64 {
+          let tk = t()
+          if lit() || item.active.get() || (item.hovered)() {
+            tk.palette.sidebar_accent_foreground
+          } else {
+            tk.palette.sidebar_foreground
+          }
+        }
+        let r = fn() -> Double { t().r(sc().item_radius) }
+        let shown_alpha = fn() -> Double {
+          let base = if p.disabled() { t().scale.disabled_alpha } else { 1.0 }
+          let info = sidebar_ctx.untracked(v)
+          if !show_on_hover || (info.is_mobile)() || (item.hovered)() || item.focused.get() || p.hovered() || p.focus_shown() || p.expanded() {
+            base
+          } else {
+            0.0
+          }
+        }
+        shadcn_parts::provide_text_ink(v, ink)
+        lucide::provide_size(v, fn() -> Double { sc().icon })
+        v
+        .row(true)
+        .shrink(0.0)
+        .lines_up(Some(view::Along::Middle))
+        .lies_along(view::Lies::Middle)
+        .width(fn() -> Option[Double] { Some(sc().action_box) })
+        .height(fn() -> Option[Double] { Some(sc().action_box) })
+        .radius(r)
+        .ground(fn() -> Int64 { if lit() { t().palette.sidebar_accent } else { 0L } })
+        .ink(ink)
+        .group_alpha(shown_alpha)
+        sidebar_focus_ring(v, fn() -> Bool { p.focus_shown() })
+        match content {
+          Some(make) => if !as_child { make(v) }
+          None => ()
+        }
+      }
+      if as_child {
+        match content {
+          Some(make) => {
+            shadcn_parts::look_child(slot, look, make, on_press=on_press, disabled~, label~, loc~)
+            ()
+          }
+          None => ()
+        }
+      } else {
+        shadcn_parts::pressable(slot, label, on_press, look, disabled~, loc~)
+        ()
+      }
+    }, at_once=true)
+  })
+}
+
+/// A non-interactive badge pinned to the right of a `SidebarMenuItem` (`h-5 min-w-5 px-1 text-xs font-medium
+/// tabular-nums`), hidden when icon-collapsed.
+pub fn sidebar_menu_badge_node(parent : view::View, text : () -> String, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let own = sidebar_own_ctx.untracked(parent)
+  let item = menu_item_ctx.untracked(parent)
+  parent.box(loc=loc, fn(host : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(host) }
+    let s = fn() -> shadcn_tokens::SidebarScale { t().scale.navigation.sidebar }
+    host
+    .over(true)
+    .points(false)
+    .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+      let sc = s()
+      (None, Some(sidebar_accessory_top(sc, item.button_size.get())), Some(sc.item_accessory_right), None)
+    })
+    host.show(fn() -> Bool { !(own.icon_collapsed)() && (own.collapsible != SidebarCollapsible::Icon || (own.expand_k)() >= 0.9) }, fn(badge : view::View) -> Unit {
+      let ink = fn() -> Int64 {
+        let tk = t()
+        if (item.hovered)() || item.active.get() {
+          tk.palette.sidebar_accent_foreground
+        } else {
+          tk.palette.sidebar_foreground
+        }
+      }
+      shadcn_parts::provide_text_ink(badge, ink)
+      badge
+      .row(true)
+      .shrink(0.0)
+      .points(false)
+      .lines_up(Some(view::Along::Middle))
+      .lies_along(view::Lies::Middle)
+      .height(fn() -> Option[Double] { Some(s().badge_h) })
+      .min_width(fn() -> Option[Double] { Some(s().badge_h) })
+      .padding(fn() -> (Double, Double, Double, Double) {
+        let px = s().badge_pad_x
+        (px, 0.0, px, 0.0)
+      })
+      .radius(fn() -> Double { t().r(s().item_radius) })
+      match content {
+        Some(make) => make(badge)
+        None => {
+          let w_med = shadcn_parts::tokens_weight(badge)
+          let st = signals::untracked(fn() -> shadcn_tokens::TextStep { s().text_sm })
+          badge.box(fn(w : view::View) -> Unit {
+            w.words(text, look={ ..shadcn_parts::text_look(st, weight=w_med, wrap=false), tabular: Some(true) }).ink(ink).min_width(Some(0.0))
+          })
+          ()
+        }
+      }
+    }, at_once=true)
+  })
+}
+
+/// A loading skeleton row for a `SidebarMenu` (`h-8 gap-2 rounded-md px-2`), with optional `16 x 16` icon skeleton.
+pub fn sidebar_menu_skeleton_node(parent : view::View, show_icon~ : Bool = false, width_share~ : Double = 0.7, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(sk : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(sk) }
+    let s = fn() -> shadcn_tokens::SidebarScale { t().scale.navigation.sidebar }
+    sk
+    .row(true)
+    .shrink(0.0)
+    .fills_across(true)
+    .lines_up(Some(view::Along::Middle))
+    .height(fn() -> Option[Double] { Some(s().skeleton_h) })
+    .gap(fn() -> Double { s().button_gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let px = s().button_pad
+      (px, 0.0, px, 0.0)
+    })
+    .radius(fn() -> Double { t().r(s().item_radius) })
+    let sc = signals::untracked(s)
+    if show_icon {
+      shadcn_surfaces::skeleton_node(sk, width=sc.icon, height=sc.icon)
+      ()
+    }
+    shadcn_surfaces::skeleton_node(sk, height=sc.skeleton_text_h, share=width_share)
+    ()
+  })
+}
+
+// ---------------------------------------------------------------- SidebarMenuSub*
+
+/// A nested submenu under a `SidebarMenuItem` (`mx-3.5 gap-1 border-l border-sidebar-border px-2.5 py-0.5`), hidden
+/// when icon-collapsed.
+pub fn sidebar_menu_sub_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let own = sidebar_own_ctx.untracked(parent)
+  parent.box(loc=loc, fn(host : view::View) -> Unit {
+    host.shrink(0.0).fills_across(true)
+    host.show(fn() -> Bool { !(own.icon_collapsed)() && (own.collapsible != SidebarCollapsible::Icon || (own.expand_k)() >= 0.9) }, fn(sub : view::View) -> Unit {
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(sub) }
+      let s = fn() -> shadcn_tokens::SidebarScale { t().scale.navigation.sidebar }
+      let b = fn() -> Double { t().scale.border }
+      sub
+      .shrink(0.0)
+      .fills_across(true)
+      .min_width(fn() -> Option[Double] { Some(0.0) })
+      .says(fn() -> Option[view::Said] { Some(view::said(view::Role::List)) })
+      .gap(fn() -> Double { s().sub_gap })
+      .margin(fn() -> (Double, Double, Double, Double) {
+        let mx = s().sub_mx
+        (mx, 0.0, mx, 0.0)
+      })
+      .padding(fn() -> (Double, Double, Double, Double) {
+        let sc = s()
+        (b() + sc.sub_pad_x, sc.sub_pad_y, sc.sub_pad_x, sc.sub_pad_y)
+      })
+      // Left hairline (`border-l border-sidebar-border`).
+      sub.box(fn(line : view::View) -> Unit {
+        line
+        .over(true)
+        .points(false)
+        .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) { (Some(0.0), Some(0.0), None, Some(0.0)) })
+        .width(fn() -> Option[Double] { Some(b()) })
+        .ground(fn() -> Int64 { t().palette.sidebar_border })
+      })
+      content(sub)
+    }, at_once=true)
+  })
+}
+
+/// One row of a `SidebarMenuSub` (`relative`).
+pub fn sidebar_menu_sub_item_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(item : view::View) -> Unit {
+    item.shrink(0.0).fills_across(true).says(fn() -> Option[view::Said] { Some(view::said(view::Role::ListItem)) })
+    content(item)
+  })
+}
+
+/// An interactive link/button inside a `SidebarMenuSubItem` (`h-7 gap-2 rounded-md px-2`), `size` `Sm` (`text-xs`) or
+/// `Md` (`text-sm`).
+pub fn sidebar_menu_sub_button_node(
+  parent : view::View,
+  label : () -> String,
+  on_press : () -> Unit,
+  content? : (view::View) -> Unit,
+  size~ : SidebarMenuSubButtonSize = SidebarMenuSubButtonSize::Md,
+  is_active~ : () -> Bool = fn() -> Bool { false },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  as_child~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  let look = fn(v : view::View, p : shadcn_parts::Press) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+    let s = fn() -> shadcn_tokens::SidebarScale { t().scale.navigation.sidebar }
+    let lit = fn() -> Bool { !p.disabled() && (p.hovered() || p.pressed() || is_active()) }
+    let ink = fn() -> Int64 { if lit() { t().palette.sidebar_accent_foreground } else { t().palette.sidebar_foreground } }
+    let step = fn() -> shadcn_tokens::TextStep {
+      match size {
+        SidebarMenuSubButtonSize::Sm => s().text_sm
+        SidebarMenuSubButtonSize::Md => s().text
+      }
+    }
+    let r = fn() -> Double { t().r(s().item_radius) }
+    shadcn_parts::provide_text_ink(v, ink)
+    shadcn_parts::provide_text_style(v, step, 400)
+    lucide::provide_size(v, fn() -> Double { s().icon })
+    v
+    .row(true)
+    .shrink(0.0)
+    .fills_across(true)
+    .min_width(fn() -> Option[Double] { Some(0.0) })
+    .lines_up(Some(view::Along::Middle))
+    .height(fn() -> Option[Double] { Some(s().sub_button_h) })
+    .gap(fn() -> Double { s().button_gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let px = s().button_pad
+      (px, 0.0, px, 0.0)
+    })
+    .radius(r)
+    .ground(fn() -> Int64 { if lit() { t().palette.sidebar_accent } else { 0L } })
+    .ink(ink)
+    .clips(true)
+    .group_alpha(fn() -> Double { if p.disabled() { t().scale.disabled_alpha } else { 1.0 } })
+    sidebar_focus_ring(v, fn() -> Bool { p.focus_shown() })
+    match content {
+      Some(make) => if !as_child { make(v) }
+      None => {
+        shadcn_parts::words(v, label, step, ink, wrap=false)
+        ()
+      }
+    }
+  }
+  if as_child {
+    match content {
+      Some(make) => shadcn_parts::look_child(parent, look, make, on_press=on_press, disabled~, label~, loc~)
+      None => parent.box(loc=loc, fn(_v : view::View) -> Unit { () })
+    }
+  } else {
+    shadcn_parts::pressable(parent, label, on_press, look, disabled~, loc~)
+  }
+}
+
+// ---------------------------------------------------------------- Pion-JSX tags
+
+/// `<SidebarProvider><Sidebar>…</Sidebar><SidebarInset>…</SidebarInset></SidebarProvider>`.
+pub fn SidebarProvider(
+  parent : view::View,
+  default_open~ : Bool = true,
+  open? : Bool,
+  open_by? : () -> Bool,
+  on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
+  mobile? : Bool,
+  mobile_by? : () -> Bool,
+  width? : Double,
+  width_icon? : Double,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let make = match children {
+    Some(f) => f
+    None => fn(_v : view::View) -> Unit { () }
+  }
+  let ob = match open_by {
+    Some(f) => Some(f)
+    None =>
+    match open {
+      Some(o) => Some(fn() -> Bool { o })
+      None => None
+    }
+  }
+  let mb = match mobile_by {
+    Some(f) => Some(f)
+    None =>
+    match mobile {
+      Some(m) => Some(fn() -> Bool { m })
+      None => None
+    }
+  }
+  sidebar_provider_node(parent, make, default_open~, open_by?=ob, on_open_change~, mobile_by?=mb, width?=width, width_icon?=width_icon, loc~)
+}
+
+/// `<Sidebar side={.Left} variant={.Sidebar} collapsible={.Offcanvas}>…</Sidebar>`.
+pub fn Sidebar(
+  parent : view::View,
+  side~ : SidebarSide = .Left,
+  variant~ : SidebarVariant = .Sidebar,
+  collapsible~ : SidebarCollapsible = .Offcanvas,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let make = match children {
+    Some(f) => f
+    None => fn(_v : view::View) -> Unit { () }
+  }
+  sidebar_node(parent, make, side~, variant~, collapsible~, loc~)
+}
+
+/// `<SidebarTrigger />`, toggling the nearest `SidebarProvider`.
+pub fn SidebarTrigger(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is("Toggle Sidebar"),
+  label_by? : () -> String,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  cls? : Array[tw::Style],
+  loc~ : String = "",
+) -> view::View {
+  sidebar_trigger_node(parent, on_press~, label=shadcn_parts::live_getter(label, label_by), cls?=cls, loc~)
+}
+
+/// `<SidebarRail />`, inside `<Sidebar>`.
+pub fn SidebarRail(parent : view::View, loc~ : String = "") -> view::View {
+  sidebar_rail_node(parent, loc~)
+}
+
+/// `<SidebarInset>…</SidebarInset>`, the main area beside `<Sidebar>`.
+pub fn SidebarInset(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let make = match children {
+    Some(f) => f
+    None => fn(_v : view::View) -> Unit { () }
+  }
+  sidebar_inset_node(parent, make, loc~)
+}
+
+/// `<SidebarInput field={f} placeholder="Search..." />`.
+pub fn SidebarInput(
+  parent : view::View,
+  field? : ui::Field,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  into placeholder~ : view::Live[String] = .Is(""),
+  placeholder_by? : () -> String,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  into invalid~ : view::Live[Bool] = .Is(false),
+  invalid_by? : () -> Bool,
+  on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  on_submit~ : (String) -> Unit = fn(_s : String) -> Unit { () },
+  loc~ : String = "",
+) -> view::View {
+  let f = match field {
+    Some(x) => x
+    None => ui::Field::new()
+  }
+  sidebar_input_node(
+    parent,
+    f,
+    label=shadcn_parts::live_getter(label, label_by),
+    placeholder=shadcn_parts::live_getter(placeholder, placeholder_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    on_value_change~,
+    on_submit~,
+    loc~,
+  )
+}
+
+/// `<SidebarHeader>…</SidebarHeader>`.
+pub fn SidebarHeader(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let make = match children {
+    Some(f) => f
+    None => fn(_v : view::View) -> Unit { () }
+  }
+  sidebar_header_node(parent, make, loc~)
+}
+
+/// `<SidebarFooter>…</SidebarFooter>`.
+pub fn SidebarFooter(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let make = match children {
+    Some(f) => f
+    None => fn(_v : view::View) -> Unit { () }
+  }
+  sidebar_footer_node(parent, make, loc~)
+}
+
+/// `<SidebarSeparator />`.
+pub fn SidebarSeparator(parent : view::View, loc~ : String = "") -> view::View {
+  sidebar_separator_node(parent, loc~)
+}
+
+/// `<SidebarContent>…</SidebarContent>`.
+pub fn SidebarContent(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let make = match children {
+    Some(f) => f
+    None => fn(_v : view::View) -> Unit { () }
+  }
+  sidebar_content_node(parent, make, loc~)
+}
+
+/// `<SidebarGroup>…</SidebarGroup>`.
+pub fn SidebarGroup(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let make = match children {
+    Some(f) => f
+    None => fn(_v : view::View) -> Unit { () }
+  }
+  sidebar_group_node(parent, make, loc~)
+}
+
+/// `<SidebarGroupLabel text="Application" />`.
+pub fn SidebarGroupLabel(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  sidebar_group_label_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+}
+
+/// `<SidebarGroupAction label="Add Project" on_press={...}><lucide::Plus /></SidebarGroupAction>`.
+pub fn SidebarGroupAction(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  as_child~ : Bool = false,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  sidebar_group_action_node(
+    parent,
+    shadcn_parts::live_getter(label, label_by),
+    on_press,
+    content?=children,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    as_child~,
+    loc~,
+  )
+}
+
+/// `<SidebarGroupContent>…</SidebarGroupContent>`.
+pub fn SidebarGroupContent(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let make = match children {
+    Some(f) => f
+    None => fn(_v : view::View) -> Unit { () }
+  }
+  sidebar_group_content_node(parent, make, loc~)
+}
+
+/// `<SidebarMenu>…</SidebarMenu>`.
+pub fn SidebarMenu(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let make = match children {
+    Some(f) => f
+    None => fn(_v : view::View) -> Unit { () }
+  }
+  sidebar_menu_node(parent, make, loc~)
+}
+
+/// `<SidebarMenuItem>…</SidebarMenuItem>`.
+pub fn SidebarMenuItem(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let make = match children {
+    Some(f) => f
+    None => fn(_v : view::View) -> Unit { () }
+  }
+  sidebar_menu_item_node(parent, make, loc~)
+}
+
+/// `<SidebarMenuButton label="Home" is_active={true} tooltip="Home" />`.
+pub fn SidebarMenuButton(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  variant~ : SidebarMenuButtonVariant = .Default,
+  variant_by? : () -> SidebarMenuButtonVariant,
+  size~ : SidebarMenuButtonSize = .Default,
+  into is_active~ : view::Live[Bool] = .Is(false),
+  is_active_by? : () -> Bool,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  tooltip? : String,
+  tooltip_by? : () -> String,
+  as_child~ : Bool = false,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let var_of = match variant_by {
+    Some(f) => f
+    None => fn() -> SidebarMenuButtonVariant { variant }
+  }
+  let tip_of = match tooltip_by {
+    Some(f) => Some(f)
+    None =>
+    match tooltip {
+      Some(s) => Some(fn() -> String { s })
+      None => None
+    }
+  }
+  sidebar_menu_button_node(
+    parent,
+    shadcn_parts::live_getter(label, label_by),
+    on_press,
+    content?=children,
+    variant=var_of,
+    size~,
+    is_active=shadcn_parts::live_getter(is_active, is_active_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    tooltip?=tip_of,
+    as_child~,
+    loc~,
+  )
+}
+
+/// `<SidebarMenuAction label="More" show_on_hover><lucide::MoreHorizontal /></SidebarMenuAction>`.
+pub fn SidebarMenuAction(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  show_on_hover~ : Bool = false,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  as_child~ : Bool = false,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  sidebar_menu_action_node(
+    parent,
+    shadcn_parts::live_getter(label, label_by),
+    on_press,
+    content?=children,
+    show_on_hover~,
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    as_child~,
+    loc~,
+  )
+}
+
+/// `<SidebarMenuBadge text="24" />`.
+pub fn SidebarMenuBadge(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  sidebar_menu_badge_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+}
+
+/// `<SidebarMenuSkeleton show_icon />`.
+pub fn SidebarMenuSkeleton(parent : view::View, show_icon~ : Bool = false, width_share~ : Double = 0.7, loc~ : String = "") -> view::View {
+  sidebar_menu_skeleton_node(parent, show_icon~, width_share~, loc~)
+}
+
+/// `<SidebarMenuSub>…</SidebarMenuSub>`.
+pub fn SidebarMenuSub(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let make = match children {
+    Some(f) => f
+    None => fn(_v : view::View) -> Unit { () }
+  }
+  sidebar_menu_sub_node(parent, make, loc~)
+}
+
+/// `<SidebarMenuSubItem>…</SidebarMenuSubItem>`.
+pub fn SidebarMenuSubItem(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let make = match children {
+    Some(f) => f
+    None => fn(_v : view::View) -> Unit { () }
+  }
+  sidebar_menu_sub_item_node(parent, make, loc~)
+}
+
+/// `<SidebarMenuSubButton label="Sub item" is_active={true} />`.
+pub fn SidebarMenuSubButton(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  on_press~ : () -> Unit = fn() -> Unit { () },
+  size~ : SidebarMenuSubButtonSize = .Md,
+  into is_active~ : view::Live[Bool] = .Is(false),
+  is_active_by? : () -> Bool,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  as_child~ : Bool = false,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  sidebar_menu_sub_button_node(
+    parent,
+    shadcn_parts::live_getter(label, label_by),
+    on_press,
+    content?=children,
+    size~,
+    is_active=shadcn_parts::live_getter(is_active, is_active_by),
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    as_child~,
+    loc~,
+  )
+}

@@ -71,7 +71,19 @@ fn sheet_slide(side : Side, slide : Double, k : Double) -> (Double, Double) {
 
 /// The overlay and the panel of the nearest sheet on `side`, made while it is open (and its way out): `content` (a
 /// header, a body, a footer) 16 points apart, the ✕ at its top right unless `show_close_button` is false.
-pub fn sheet_content_node(parent : view::View, content : (view::View) -> Unit, side~ : Side = Side::Right, show_close_button~ : Bool = true, loc~ : String = "") -> Unit {
+pub fn sheet_content_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  side~ : Side = Side::Right,
+  show_close_button~ : Bool = true,
+  panel_width? : Double,
+  panel_ground? : () -> Int64,
+  panel_ink? : () -> Int64,
+  panel_gap? : Double,
+  title? : () -> String,
+  description? : () -> String,
+  loc~ : String = "",
+) -> Unit {
   let info = dialog_ctx.untracked(parent)
   shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
     dialog_ctx.provide_is(layer, info)
@@ -102,9 +114,25 @@ pub fn sheet_content_node(parent : view::View, content : (view::View) -> Unit, s
         .points(false)
         .row(across)
         .lies_along(if side == Side::Right || side == Side::Bottom { view::Lies::End } else { view::Lies::Start })
+        let title_of = match title {
+          Some(f) => f
+          None => fn() -> String { info.title.now() }
+        }
+        let desc_of = match description {
+          Some(f) => f
+          None => fn() -> String { info.description.now() }
+        }
+        let ground_of = match panel_ground {
+          Some(f) => f
+          None => fn() -> Int64 { t().palette.popover }
+        }
+        let ink_of = match panel_ink {
+          Some(f) => f
+          None => fn() -> Int64 { t().palette.popover_foreground }
+        }
         headless::drawer(
           stage,
-          fn() -> String { info.title.now() },
+          title_of,
           info.open,
           fn() -> Unit { (info.set_open)(false) },
           fn(panel : view::View, _dr : headless::Drawer) -> Unit {
@@ -112,14 +140,22 @@ pub fn sheet_content_node(parent : view::View, content : (view::View) -> Unit, s
             told_panel(panel, info.panel)
             let reduced = fn() -> Bool { t().reduced_motion }
             if across {
-              panel.width_share(fn() -> Double { s().share }).max_width(fn() -> Option[Double] { Some(s().max_w) }).fills_across(true)
+              match panel_width {
+                Some(w) => panel.width(fn() -> Option[Double] { Some(w) }).fills_across(true)
+                None => panel.width_share(fn() -> Double { s().share }).max_width(fn() -> Option[Double] { Some(s().max_w) }).fills_across(true)
+              }
             } else {
               panel.fills_across(true)
             }
             panel
             .shrink(0.0)
-            .gap(fn() -> Double { s().gap })
-            .ink(fn() -> Int64 { t().palette.popover_foreground })
+            .gap(fn() -> Double {
+              match panel_gap {
+                Some(g) => g
+                None => s().gap
+              }
+            })
+            .ink(ink_of)
             // `shadow-lg`, its larger layer (one shadow a node).
             .shadow(fn() -> (Double, Double, Int64) {
               let k = s().shadow[0]
@@ -142,7 +178,7 @@ pub fn sheet_content_node(parent : view::View, content : (view::View) -> Unit, s
                   Side::Bottom => (Some(0.0), Some(w), Some(0.0), Some(0.0))
                 }
               })
-              .ground(fn() -> Int64 { t().palette.popover })
+              .ground(ground_of)
               .points(false)
             })
             panel.box(fn(line : view::View) -> Unit {
@@ -171,7 +207,7 @@ pub fn sheet_content_node(parent : view::View, content : (view::View) -> Unit, s
                 Side::Bottom => (0.0, w, 0.0, 0.0)
               }
             })
-            shadcn_parts::provide_text_ink(panel, fn() -> Int64 { t().palette.popover_foreground })
+            shadcn_parts::provide_text_ink(panel, ink_of)
             content(panel)
             if show_close_button {
               panel.box(fn(corner : view::View) -> Unit {
@@ -196,7 +232,7 @@ pub fn sheet_content_node(parent : view::View, content : (view::View) -> Unit, s
             Side::Bottom => headless::DrawerEdge::Bottom
             Side::Left => headless::DrawerEdge::Left
           },
-          description=fn() -> String { info.description.now() },
+          description=desc_of,
           // (the leaf that opened it, taken: one opened otherwise has none, the framework's own)
           loc=loc,
         )
