@@ -4,8 +4,10 @@
 //   $PIONC run packages/shadcn_showcase_app   (macOS / Linux; it links Invar's native host, so it lives outside the
 //                                              workspace like shadcn_shots)
 //
-//   (the site's typefaces, Geist and Geist Mono, are packages/shadcn_showcase/fonts, read from the repository's root)
-//   SHADCN_FONT_DIR=<dir>          those files from another directory
+//   (the site's typefaces, Geist and Geist Mono, are packages/shadcn_showcase/fonts, read from the repository's root;
+//   the examples' static demo images are packages/shadcn_showcase/assets)
+//   SHADCN_FONT_DIR=<dir>          those font files from another directory
+//   SHADCN_ASSET_DIR=<dir>         the static demo images from another directory
 //   SHADCN_SHOWCASE_SHOTS=<dir>    draw the showcase's window offscreen at 3x instead (1440 x 900: the components'
 //                                  overview, the Button page, and that page with its first example's code
 //                                  open, light and dark: <dir>/<page>-<theme>.png; the Button page in a phone's
@@ -32,7 +34,7 @@ fn use_fonts(dir : String) -> Bool {
 
 /// The showcase drawn offscreen into `dir`: the whole page, then each category, light and dark. The pictures that
 /// failed.
-fn shots(dir : String, fonts : String) -> Int {
+fn shots(dir : String, fonts : String, assets : String) -> Int {
   let mut failed = 0
   for dark in [false, true] {
     let theme = if dark { "dark" } else { "light" }
@@ -57,13 +59,14 @@ fn shots(dir : String, fonts : String) -> Int {
         state.code_open.add("button-demo")
       }
       let path = "\{dir}/\{v.0}-\{theme}.png"
-      // (a tree being drawn offscreen reads an environment of its own: its lines and faces are set in it)
+      // (a tree being drawn offscreen reads an environment of its own: its lines, faces and asset paths are set in it)
       let tree = fn(root : view::View) -> Unit {
         ui::set_web_lines(true)
         use_fonts(fonts)
+        use_assets(assets)
         shadcn_showcase::showcase_page(root, state)
       }
-      let ok = film::picture(tree, path~, w=v.2, h=v.3, scale=3.0, dark~, theme=fn() -> ui::Theme {
+      let ok = film::picture(tree, path~, w=v.2, h=v.3, scale=3.0, dark~, at=800.0, theme=fn() -> ui::Theme {
         tokens.ui_theme()
       })
       if !ok {
@@ -75,6 +78,19 @@ fn shots(dir : String, fonts : String) -> Int {
   failed
 }
 
+/// Map relative `assets/...` image paths used by the examples onto `dir` on desktop.
+fn use_assets(dir : String) -> Unit {
+  let h = hostapi::host()
+  let prev = h.image_load
+  h.image_load = fn(src : String, max_px : Int) -> Int {
+    if src.starts_with("assets/") {
+      prev("\{dir}/\{src.view(7, src.length()).to_string()}", max_px)
+    } else {
+      prev(src, max_px)
+    }
+  }
+}
+
 fn main() -> Int {
   host::install()
   ui::set_web_lines(true)
@@ -83,9 +99,12 @@ fn main() -> Int {
   if !use_fonts(fonts) {
     film::say("shadcn_showcase_app: the site's fonts not loaded from \{fonts}")
   }
+  let given_assets = ui::env("SHADCN_ASSET_DIR")
+  let assets = if given_assets != "" { given_assets } else { "packages/shadcn_showcase/assets" }
+  use_assets(assets)
   let out = ui::env("SHADCN_SHOWCASE_SHOTS")
   if out != "" {
-    return if shots(out, fonts) == 0 { 0 } else { 1 }
+    return if shots(out, fonts, assets) == 0 { 0 } else { 1 }
   }
   let state = shadcn_showcase::ShowcaseState::new()
   ui::run("Invar shadcn", fn(root : view::View) { shadcn_showcase::showcase_page(root, state) })

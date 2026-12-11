@@ -492,3 +492,30 @@ test "showcase: the surfaces' pages, each section listed, each example live with
   }
   t.dispose()
 }
+
+test "showcase: code_runs and text helpers preserve multi-byte UTF-8 without split-byte corruption" {
+  let colours = (0xCF222EFFL, 0x0A3069FFL, 0x0550AEFFL, 0x737373FFL)
+  let join_runs = fn(line : String) -> String {
+    let sb = StringBuilder()
+    for r in code_runs(line, 0x0A0A0AFFL, colours) {
+      sb.write_string(r.text)
+    }
+    sb.to_string()
+  }
+  let tree_line = "├── AlertTitle"
+  let got = join_runs(tree_line)
+  sc_assert(got == tree_line, "code_runs preserves box-drawing UTF-8: got=\{got}")
+  sc_assert(!got.contains("â"), "no split-byte â residue: got=\{got}")
+  // No U+0080..U+00FF (UTF-8 leading bytes 0xC2/0xC3) split-byte artifacts in box-drawing output
+  for i in 0..<got.length() {
+    let b = got.code_unit_at(i)
+    sc_assert(b != 0xC2 && b != 0xC3, "unexpected U+0080..U+00FF leading byte \{b} at \{i} in \{got}")
+  }
+  for sample in ["└── AlertDescription", "│   ├── 中文标题 🚀", "let k = \"⌘⇧\" // ── 测试"] {
+    let out = join_runs(sample)
+    sc_assert(out == sample, "code_runs round-trips UTF-8: want=\{sample}, got=\{out}")
+  }
+  sc_assert(first_lines("├── a\n└── b\n⌘", 2) == "├── a\n└── b", "first_lines preserves UTF-8")
+  sc_assert(md_cell("⌘ | ⇧") == "⌘ \\| ⇧", "md_cell preserves UTF-8")
+  sc_assert(lower("├── Alert") == "├── alert", "lower preserves UTF-8")
+}

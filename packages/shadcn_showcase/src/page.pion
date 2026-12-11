@@ -86,19 +86,16 @@ fn first_lines(s : String, n : Int) -> String {
   if n <= 0 {
     return s
   }
-  let sb = StringBuilder()
   let mut lines = 0
   for i in 0..<s.length() {
-    let c = s.code_unit_at(i)
-    if c == 10 {
+    if s.code_unit_at(i) == 10 {
       lines = lines + 1
       if lines >= n {
-        break
+        return s.view(0, i).to_string()
       }
     }
-    sb.write_char(c.unsafe_to_char())
   }
-  sb.to_string()
+  s
 }
 
 /// Example `name`'s code as the Code part shows it: the import an app writes, a blank line, then its source (the
@@ -170,8 +167,16 @@ fn code_runs(line : String, fg : Int64, colours : (Int64, Int64, Int64, Int64)) 
       }
       i = j
     } else {
-      plain.write_char(c.unsafe_to_char())
-      i = i + 1
+      let mut j = i + 1
+      while j < n {
+        let cj = line.code_unit_at(j)
+        if cj == 34 || is_word_char(cj) {
+          break
+        }
+        j = j + 1
+      }
+      plain.write_string(line.view(i, j).to_string())
+      i = j
     }
   }
   flush()
@@ -562,13 +567,22 @@ fn page_markdown(title : String, description : String, slug : String) -> String 
 /// A table cell as Markdown: its `|` escaped, as a union of literals (`"default" | "outline"`) is no column's end.
 fn md_cell(c : String) -> String {
   let sb = StringBuilder()
-  for i in 0..<c.length() {
-    let u = c.code_unit_at(i)
-    if u == 124 {
+  let n = c.length()
+  let mut start = 0
+  for i in 0..<n {
+    if c.code_unit_at(i) == 124 {
+      if i > start {
+        sb.write_string(c.view(start, i).to_string())
+      }
       sb.write_string("\\|")
-    } else {
-      sb.write_char(u.unsafe_to_char())
+      start = i + 1
     }
+  }
+  if start == 0 {
+    return c
+  }
+  if start < n {
+    sb.write_string(c.view(start, n).to_string())
   }
   sb.to_string()
 }
