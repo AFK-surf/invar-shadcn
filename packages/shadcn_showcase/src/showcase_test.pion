@@ -94,7 +94,7 @@ test "showcase: the sidebar moves between pages and the switch turns the page da
   t.click(view::Role::Button, label="Button", within=t.get(view::Role::Navigation, label="Docs"))
   t.draw()
   sc_assert(state.route.get() == "button", "Button")
-  t.click(view::Role::Button, label="Dark")
+  t.click(view::Role::Button, label="Toggle theme")
   t.draw()
   sc_assert(state.dark.get(), "dark")
   t.dispose()
@@ -153,4 +153,54 @@ test "showcase: Copy Page gives the page as Markdown" {
   sc_assert(md.contains("# Button\n") && md.contains("\n## Installation\n") && md.contains("pub fn ButtonDemo(parent : view::View)") && md.contains("| Prop | Type | Default |"), "the page as Markdown:\n" + md)
   shadcn_parts::assert_craft(t, "copied")
   t.dispose()
+}
+
+/// Whether a ring is drawn round the box at `rect` (the focused node's: half a point of slack).
+fn sc_ring_at(t : ui::Tester, rect : (Double, Double, Double, Double)) -> Bool {
+  let (x, y, w, h) = rect
+  for e in t.drawn() {
+    if e.ring.0 > 0.0 && (e.x - x).abs() < 0.5 && (e.y - y).abs() < 0.5 && (e.w - w).abs() < 0.5 && (e.h - h).abs() < 0.5 {
+      return true
+    }
+  }
+  false
+}
+
+/// Tab through every stop of the page on `route` (until the focus comes back round), each showing its ring: the
+/// links of the header, the sidebar, the overview's grid and On This Page among them. The labels reached.
+fn sc_every_stop_rings(route : String) -> Array[String] {
+  let t = sc_tree(ShowcaseState::new(route~))
+  let seen : Array[String] = []
+  let mut first = ""
+  for i in 0..<400 {
+    t.tab()
+    t.draw()
+    match t.focused() {
+      Some(s) => {
+        let key = s.label + "@" + s.rect.0.to_string() + "," + s.rect.1.to_string()
+        if i > 0 && key == first {
+          break
+        }
+        if i == 0 {
+          first = key
+        }
+        sc_assert(sc_ring_at(t, s.rect), "\{route}: \{s.label} has the focus and shows no ring")
+        seen.push(s.label)
+      }
+      None => ()
+    }
+  }
+  t.dispose()
+  seen
+}
+
+test "showcase: every stop of Tab's shows its ring, the site's own links too" {
+  let overview = sc_every_stop_rings("")
+  for l in ["Docs", "GitHub", "Search documentation...", "Toggle theme", "Accordion", "Calendar"] {
+    sc_assert(overview.contains(l), "the overview's stops hold \{l}: " + overview.join(" | "))
+  }
+  let page = sc_every_stop_rings("button")
+  for l in ["Usage", "Copy Page", "View Code"] {
+    sc_assert(page.contains(l), "the Button page's stops hold \{l}: " + page.join(" | "))
+  }
 }
