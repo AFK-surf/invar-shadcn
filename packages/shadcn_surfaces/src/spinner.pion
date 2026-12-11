@@ -7,22 +7,37 @@ import "shadcn_parts"
 import "shadcn_tokens"
 import "view"
 
-/// A spinner in `parent`, `size` points across (the style's `size-4` unless said), in `ink` (what holds it says, unless
+/// A spinner in `parent`, `size` points across (the style's `size-4` unless said; in a badge its icons' `size-3`), in `ink` (what holds it says, unless
 /// given); `label` is what it is read out as; `data_icon` the side of a part's words it stands at (shadcn's
 /// `data-icon="inline-start"`: a Button or Badge holding it tightens its padding there).
 pub fn spinner_node(parent : view::View, size? : Double, ink? : () -> Int64, label~ : () -> String = fn() -> String { "Loading" }, data_icon? : shadcn_parts::IconSide, loc~ : String = "") -> view::View {
-  let side = match size {
-    Some(s) => s
-    None => shadcn_tokens::tokens_now(parent).scale.surfaces.spinner.size
-  }
   let colour = match ink {
     Some(f) => f
     None => shadcn_parts::text_ink(parent)
   }
-  let node = lucide::LoaderCircle(parent, size=side, color_by=colour, loc=loc)
-  node.turn(fn() -> Double {
-    let period = shadcn_tokens::scale(node).surfaces.spinner.turn_ms
-    node.cycle(period) * 2.0 * 3.141592653589793
+  // Its own box first, so it can ask what holds it as it is made: a badge's `[&>svg]:size-3!` applies to direct
+  // children and wins over an explicit `size` (a button's `[&_svg:not([class*='size-'])]` passes it by).
+  let mut icon : Option[view::View] = None
+  let node = parent.box(loc=loc, fn(b : view::View) -> Unit {
+    let s = shadcn_tokens::tokens_now(b).scale.surfaces
+    let side = if shadcn_parts::child_of_slot(b, slot_badge) {
+      s.badge.icon
+    } else {
+      match size {
+        Some(v) => v
+        None => s.spinner.size
+      }
+    }
+    b.shrink(0.0)
+    icon = Some(lucide::LoaderCircle(b, size=side, color_by=colour, loc=loc))
+  })
+  let spin = match icon {
+    Some(i) => i
+    None => node
+  }
+  spin.turn(fn() -> Double {
+    let period = shadcn_tokens::scale(spin).surfaces.spinner.turn_ms
+    spin.cycle(period) * 2.0 * 3.141592653589793
   })
   node.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Status, label=label())) })
   match data_icon {

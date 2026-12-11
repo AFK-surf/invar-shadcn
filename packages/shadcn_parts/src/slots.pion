@@ -82,10 +82,12 @@ pub fn Holds::count(self : Holds) -> Int {
   self.n.get()
 }
 
-/// One name's entry down a subtree: the slot it is in (none: not in one), and what counts it (none: nothing).
+/// One name's entry down a subtree: the slot it is in (none: not in one), the node that said it (for direct-child
+/// rules like `&>svg`), and what counts it (none: nothing).
 struct Entry {
   name : SlotName
   in_slot : Bool
+  slot_at : Option[view::NodeId]
   holds : Option[signals::Signal[Int]]
 }
 
@@ -135,7 +137,7 @@ pub fn slot(v : view::View, name : SlotName) -> Unit {
     Some(e) => e.holds
     None => None
   }
-  put(v, Entry::{ name, in_slot: true, holds: held })
+  put(v, Entry::{ name, in_slot: true, slot_at: Some(v.id()), holds: held })
 }
 
 /// Whether `v` is in the slot `name` (`in-data-[slot=…]`): the nearest ancestor saying it (`v` itself not one). Read once, as `v` is made
@@ -147,16 +149,29 @@ pub fn in_slot(v : view::View, name : SlotName) -> Bool {
   }
 }
 
+/// Whether `v`'s direct parent is the slot `name` (`&>…` on a `data-slot`), not an ancestor further up. Read once,
+/// as `v` is made.
+pub fn child_of_slot(v : view::View, name : SlotName) -> Bool {
+  match v.parent() {
+    Some(p) =>
+    match entry_of(p, name) {
+      Some(e) => e.slot_at == Some(p.id())
+      None => false
+    }
+    None => false
+  }
+}
+
 /// `v` counts the parts of `name` made in it (`has-data-[slot=kbd]`), nearer counts of the same name excepted (a
 /// part that says `holds` of it again keeps its own). Said before what it holds is made; read with `Holds::any` /
 /// `count`, followed as they come and go.
 pub fn holds(v : view::View, name : SlotName) -> Holds {
   let n = signals::signal(0)
-  let was = match entry_of(v, name) {
-    Some(e) => e.in_slot
-    None => false
+  let (was, at) = match entry_of(v, name) {
+    Some(e) => (e.in_slot, e.slot_at)
+    None => (false, None)
   }
-  put(v, Entry::{ name, in_slot: was, holds: Some(n) })
+  put(v, Entry::{ name, in_slot: was, slot_at: at, holds: Some(n) })
   Holds::{ n, }
 }
 

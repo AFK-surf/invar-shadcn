@@ -171,17 +171,95 @@ const progressCases = [
 
 export const CASES = {
   card: { example: 'card-example', cases: cardCases },
-  alert: { example: 'alert-example', cases: alertCases },
-  badge: { example: 'badge-example', cases: badgeCases },
-  avatar: { example: 'avatar-example', cases: avatarCases },
-  separator: { example: 'separator-example', cases: separatorCases },
-  skeleton: { example: 'skeleton-example', cases: skeletonCases },
-  spinner: { example: 'spinner-example', cases: spinnerCases },
-  kbd: { example: 'kbd-example', cases: kbdCases },
-  empty: { example: 'empty-example', cases: emptyCases },
-  item: { example: 'item-example', cases: itemCases },
-  'aspect-ratio': { example: 'aspect-ratio-example', cases: aspectCases },
-  progress: { example: 'progress-example', cases: progressCases },
+  alert: {
+    example: 'alert-example',
+    // the documentation page's examples (alert.mdx), those drawn here in packages/shadcn_examples/src/surfaces.pion
+    docs: {
+      order: ['alert-demo', 'alert-basic', 'alert-destructive', 'alert-action', 'alert-colors', 'alert-rtl'],
+      skip: ['alert-rtl'],
+    },
+    cases: alertCases,
+  },
+  badge: {
+    example: 'badge-example',
+    docs: {
+      order: ['badge-demo', 'badge-variants', 'badge-icon', 'badge-spinner', 'badge-link', 'badge-colors', 'badge-rtl'],
+      skip: ['badge-rtl'],
+    },
+    cases: badgeCases,
+  },
+  avatar: {
+    example: 'avatar-example',
+    docs: {
+      order: ['avatar-demo', 'avatar-basic', 'avatar-badge', 'avatar-badge-icon', 'avatar-group', 'avatar-group-count', 'avatar-group-count-icon', 'avatar-size', 'avatar-dropdown', 'avatar-rtl'],
+      skip: ['avatar-rtl'],
+    },
+    cases: avatarCases,
+  },
+  separator: {
+    example: 'separator-example',
+    docs: {
+      order: ['separator-demo', 'separator-vertical', 'separator-menu', 'separator-list', 'separator-rtl'],
+      skip: ['separator-rtl'],
+    },
+    cases: separatorCases,
+  },
+  skeleton: {
+    example: 'skeleton-example',
+    docs: {
+      order: ['skeleton-demo', 'skeleton-avatar', 'skeleton-card', 'skeleton-text', 'skeleton-form', 'skeleton-table', 'skeleton-rtl'],
+      skip: ['skeleton-rtl'],
+    },
+    cases: skeletonCases,
+  },
+  spinner: {
+    example: 'spinner-example',
+    docs: {
+      order: ['spinner-demo', 'spinner-custom', 'spinner-size', 'spinner-button', 'spinner-badge', 'spinner-input-group', 'spinner-empty', 'spinner-rtl'],
+      skip: ['spinner-custom', 'spinner-rtl'],
+    },
+    cases: spinnerCases,
+  },
+  kbd: {
+    example: 'kbd-example',
+    docs: {
+      order: ['kbd-demo', 'kbd-group', 'kbd-button', 'kbd-tooltip', 'kbd-input-group', 'kbd-rtl'],
+      skip: ['kbd-rtl'],
+    },
+    cases: kbdCases,
+  },
+  empty: {
+    example: 'empty-example',
+    docs: {
+      order: ['empty-demo', 'empty-outline', 'empty-background', 'empty-avatar', 'empty-avatar-group', 'empty-input-group', 'empty-rtl'],
+      skip: ['empty-rtl'],
+    },
+    cases: emptyCases,
+  },
+  item: {
+    example: 'item-example',
+    docs: {
+      order: ['item-demo', 'item-variant', 'item-size', 'item-icon', 'item-avatar', 'item-image', 'item-group', 'item-header', 'item-link', 'item-dropdown', 'item-rtl'],
+      skip: ['item-rtl'],
+    },
+    cases: itemCases,
+  },
+  'aspect-ratio': {
+    example: 'aspect-ratio-example',
+    docs: {
+      order: ['aspect-ratio-demo', 'aspect-ratio-square', 'aspect-ratio-portrait', 'aspect-ratio-rtl'],
+      skip: ['aspect-ratio-rtl'],
+    },
+    cases: aspectCases,
+  },
+  progress: {
+    example: 'progress-example',
+    docs: {
+      order: ['progress-demo', 'progress-label', 'progress-controlled', 'progress-rtl'],
+      skip: ['progress-rtl'],
+    },
+    cases: progressCases,
+  },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its

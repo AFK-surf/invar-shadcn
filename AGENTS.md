@@ -83,7 +83,7 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   every part a person can put in a trigger: Button, a Badge or an Item that presses (`shadcn_parts::pressable`),
   BreadcrumbLink and the links in words (`shadcn_parts::leaf`, `Leaf::made` and `Leaf::wire` round a `headless`
   control), Toggle and ToggleGroupItem (`toggle_leaf_test.pion`), and `Link` (HTML's `<a>`: no look of its own, the
-  words of where it is). A part said `as_child` that is no trigger (`<Button as_child>`, `<Badge as_child>`: Radix's
+  words of where it is). A part said `as_child` that is no trigger (`<Button as_child>`, `<Badge as_child>`, `<Item as_child>`: Radix's
   Slot, `shadcn_parts::look_child`) hands its leaf its look too, with its press and `disabled`: only a `Link` takes a
   look, from one part; `Leaf::made` is the one place a leaf is drawn, by the look handed to it or by its own
   (`as_child_look_test.pion`). Anything else under a trigger said `as_child` that can be pressed or take the focus (an

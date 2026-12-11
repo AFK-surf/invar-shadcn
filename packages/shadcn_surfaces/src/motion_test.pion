@@ -169,7 +169,31 @@ test "spinner_in_a_button_takes_its_ink_and_tightens_its_padding" {
     debug_assert(spins[0].tint == p.primary_foreground, "currentColor: the button's words' colour")
     debug_assert(spins[0].x == b.x + 1.0 + 8.0, "data-icon=inline-start: pl-2 beside it: \{spins[0].x - b.x}")
     debug_assert(spins[1].tint == p.secondary_foreground, "and the badge's")
+    debug_assert(spins[0].w == 16.0, "size-4 in a button (its class names a size): \{spins[0].w}")
+    debug_assert(spins[1].w == 12.0, "[&>svg]:size-3! in a badge, over the spinner's size-4: \{spins[1].w}")
     shadcn_parts::assert_craft(t, "spinners in parts dark=\{dark}")
     t.dispose()
   }
+}
+
+test "badge_direct_child_spinner_beats_explicit_size_and_nested_keeps_default" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Badge>
+        <Spinner size={24.0} />
+        <ui::Row>
+          <Spinner />
+        </ui::Row>
+      </Badge>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let widths : Array[Double] = []
+  for d in t.drawn() {
+    if d.shapes.length() > 0 {
+      widths.push(d.w)
+    }
+  }
+  debug_assert(widths.length() == 2, "two spinners")
+  debug_assert(widths[0] == 12.0 && widths[1] == 16.0, "direct explicit=\{widths[0]}, nested default=\{widths[1]}")
+  t.dispose()
 }

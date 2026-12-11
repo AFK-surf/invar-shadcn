@@ -154,3 +154,26 @@ test "a_part_of_a_name_that_holds_its_own_counts_in_the_outer_one" {
   debug_assert(!inner_in.v, "not in the slot it says itself")
   t.dispose()
 }
+
+test "child_of_slot_matches_only_a_direct_child" {
+  let tag = SlotName::slot("direct-box")
+  let direct = signals::ref_new(false)
+  let nested = signals::ref_new(true)
+  let self_is = signals::ref_new(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(host : view::View) -> Unit {
+      slot(host, tag)
+      self_is.v = child_of_slot(host, tag)
+      host.box(fn(child : view::View) -> Unit {
+        direct.v = child_of_slot(child, tag)
+        child.box(fn(grand : view::View) -> Unit {
+          nested.v = child_of_slot(grand, tag)
+        })
+      })
+    })
+  })
+  debug_assert(!self_is.v, "slot node itself is not its own direct child")
+  debug_assert(direct.v, "direct child matches")
+  debug_assert(!nested.v, "grandchild does not match")
+  t.dispose()
+}

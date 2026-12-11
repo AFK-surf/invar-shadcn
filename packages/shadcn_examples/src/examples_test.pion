@@ -1,0 +1,177 @@
+import "shadcn"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+fn approx_eq(a : Double, b : Double) -> Bool {
+  let d = a - b
+  d > -0.5 && d < 0.5
+}
+
+test "surfaces_image_examples_have_visible_area" {
+  let mut visible = 0
+  let mut dims = ""
+  let checks : Array[(String, Double, Double, Int)] = [
+    ("aspect-ratio-demo", 384.0, 216.0, 1),
+    ("aspect-ratio-square", 192.0, 192.0, 1),
+    ("aspect-ratio-portrait", 160.0, 160.0 * 16.0 / 9.0, 1),
+    ("item-header", 128.0, 128.0, 3),
+  ]
+  for entry in checks {
+    let (name, want_w, want_h, want_count) = entry
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      match example_make(name) {
+        Some(f) => {
+          f(root)
+          ()
+        }
+        None => debug_assert(false, "missing example \{name}")
+      }
+    })
+    let mut matched = 0
+    for d in t.drawn() {
+      if d.image is Some(_) {
+        dims = dims + " \{name}=\{d.w}x\{d.h}"
+        if d.w > 0.0 && d.h > 0.0 {
+          visible = visible + 1
+        }
+        if approx_eq(d.w, want_w) && approx_eq(d.h, want_h) {
+          matched = matched + 1
+        }
+      }
+    }
+    debug_assert(matched == want_count, "\{name}: matched \{matched}/\{want_count} (\{want_w}x\{want_h});\{dims}")
+    t.dispose()
+  }
+  debug_assert(visible == 6, "all six images visible: \{visible}\{dims}")
+}
+
+test "item_dropdown_supports_typeahead_by_first_letter" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <ItemDropdown />
+    </shadcn::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  t.tab()
+  t.frame()
+  t.key(ui::key_code_down)
+  for _i in 0..<15 {
+    t.frame(ms=16.0)
+  }
+  let items = t.all(view::Role::MenuItem)
+  debug_assert(items.length() == 3, "opened: \{items.length()} items")
+  t.key(1109)
+  t.frame()
+  let on = match t.focused() {
+    Some(n) => n.id == items[1].id
+    None => false
+  }
+  debug_assert(on, "typing m focuses maxleiter; names=[\{items[0].label},\{items[1].label},\{items[2].label}]")
+  t.dispose()
+}
+
+test "alert_colors_uses_amber_cls_in_light_and_dark" {
+  let mode = signals::signal(shadcn::ShadcnMode::Light)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} mode_by={fn() -> shadcn::ShadcnMode { mode.get() }}>
+      <AlertColors />
+    </shadcn::ShadcnProvider>
+  }, w=600.0, h=400.0)
+  let mut box_light = false
+  let mut title_light = false
+  for d in t.drawn() {
+    if d.edge.0 > 0.0 {
+      box_light = true
+      debug_assert(d.ground == tw::amber_50, "light ground amber_50: \{d.ground}")
+      debug_assert(d.edge.1 == tw::amber_200, "light edge amber_200: \{d.edge.1}")
+    }
+    if d.words == "Your subscription will expire in 3 days." {
+      title_light = true
+      debug_assert(d.ink == tw::amber_900, "light title ink amber_900: \{d.ink}")
+    }
+  }
+  debug_assert(box_light && title_light, "light alert box and title drawn")
+  mode.set(.Dark)
+  t.frame()
+  let mut box_dark = false
+  let mut title_dark = false
+  for d in t.drawn() {
+    if d.edge.0 > 0.0 {
+      box_dark = true
+      debug_assert(d.ground == tw::amber_950, "dark ground amber_950: \{d.ground}")
+      debug_assert(d.edge.1 == tw::amber_900, "dark edge amber_900: \{d.edge.1}")
+    }
+    if d.words == "Your subscription will expire in 3 days." {
+      title_dark = true
+      debug_assert(d.ink == tw::amber_50, "dark title ink amber_50: \{d.ink}")
+    }
+  }
+  debug_assert(box_dark && title_dark, "dark alert box and title drawn")
+  t.dispose()
+}
+
+test "separator_demo_and_avatar_dropdown_apply_cls" {
+  let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <SeparatorDemo />
+    </shadcn::ShadcnProvider>
+  }, w=600.0, h=400.0)
+  let mut head_ok = false
+  let mut sub_ok = false
+  let mut body_ink = 0L
+  for d in t1.drawn() {
+    if d.words == "A set of beautifully designed components that you can customize, extend, and build on." {
+      body_ink = d.ink
+    }
+  }
+  for d in t1.drawn() {
+    if d.words == "shadcn/ui" {
+      head_ok = d.words_look.weight == 500
+    }
+    if d.words == "The Foundation for your Design System" {
+      sub_ok = d.ink != body_ink && d.ink != 0L
+    }
+  }
+  debug_assert(head_ok, "SeparatorDemo title uses font_medium")
+  debug_assert(sub_ok, "SeparatorDemo subtitle uses text_muted_foreground")
+  t1.dispose()
+
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <AvatarDropdown />
+    </shadcn::ShadcnProvider>
+  }, w=400.0, h=400.0)
+  match t2.drawn_by_name("Account", role=view::Role::Button) {
+    Some(b) => debug_assert(b.radius >= b.h * 0.5, "AvatarDropdown button uses rounded_full: r=\{b.radius}, h=\{b.h}")
+    None => debug_assert(false, "AvatarDropdown button drawn")
+  }
+  t2.dispose()
+}
+
+test "item_image_album_span_inherits_title_weight_and_line_height" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <ItemImage />
+    </shadcn::ShadcnProvider>
+  }, w=600.0, h=420.0)
+  let mut title = 0
+  let mut title_line = 0.0
+  let mut album = 0
+  let mut album_line = 0.0
+  for d in t.drawn() {
+    if d.words == "Midnight City Lights -" {
+      title = d.words_look.weight
+      title_line = d.words_look.line
+    }
+    if d.words == "Electric Nights" {
+      album = d.words_look.weight
+      album_line = d.words_look.line
+    }
+  }
+  debug_assert(
+    title == 500 && album == title && title_line == 19.25 && album_line == title_line,
+    "title=\{title}/\{title_line}, album=\{album}/\{album_line}, expected both 500/19.25",
+  )
+  t.dispose()
+}

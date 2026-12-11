@@ -1,0 +1,138 @@
+// An Item said `as_child` (shadcn's `<Item asChild><a href="#">…</a></Item>`, Radix's Slot): the link it holds is
+// drawn as the item, its parts made in the link after the look, a link still (its role, name and following its own),
+// the item's press after its own.
+
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// The widest node drawn with the edge `edge` round the words `w`: the item drawn round them.
+fn item_round(t : ui::Tester, w : String) -> view::Drawn {
+  let d = word(t, w)
+  let mut found : Option[view::Drawn] = None
+  for e in t.drawn() {
+    if e.edge.0 > 0.0 && e.x <= d.x && e.x + e.w >= d.x + d.w && e.y <= d.y && e.y + e.h >= d.y + d.h {
+      found = Some(e)
+    }
+  }
+  match found {
+    Some(e) => e
+    None => {
+      debug_assert(false, "no item round \{w}\n\{shadcn_parts::dump(t)}")
+      d
+    }
+  }
+}
+
+fn linked_items(root : view::View, ran : signals::Ref[String], off : signals::Signal[Bool]) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} ground>
+    <ui::Col pad={24.0} gap={16.0} width={448.0}>
+      <Item variant={.Outline} as_child on_press=>{ ran.v = ran.v + "item;" }>
+        <shadcn_parts::Link href="#" on_press=>{ ran.v = ran.v + "link;" } disabled_by=>{ off.get() }>
+          <ItemMedia variant={.Icon}>
+            <lucide::Inbox />
+          </ItemMedia>
+          <ItemContent>
+            <ItemTitle text="Visit our documentation" />
+            <ItemDescription text="Learn how to get started." />
+          </ItemContent>
+        </shadcn_parts::Link>
+      </Item>
+      <Item variant={.Outline} label="Ref" on_press=>{ () }>
+        <ItemMedia variant={.Icon}>
+          <lucide::Inbox />
+        </ItemMedia>
+        <ItemContent>
+          <ItemTitle text="Reference item" />
+          <ItemDescription text="Learn how to get started." />
+        </ItemContent>
+      </Item>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+test "a_link_in_an_item_said_as_child_is_drawn_as_the_item_a_link_still" {
+  let ran = ui::ref_new("")
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { linked_items(root, ran, off) })
+  t.frame()
+  debug_assert(shadcn_parts::take_trigger_faults().is_empty(), "no fault")
+  // A link to the screen reader, named by its words; no list item nor button of the item's own.
+  debug_assert(t.query(view::Role::Link) is Some(_), "a link\n\{t.semantics_dump()}")
+  let link = item_round(t, "Visit our documentation")
+  let refb = item_round(t, "Reference item")
+  // The item's look: its edge, radius, padding and size, as the item beside it.
+  debug_assert(link.edge == refb.edge && link.radius == refb.radius, "the item's edge and corners")
+  debug_assert(link.w == refb.w && link.h == refb.h, "the item's size: \{link.w}x\{link.h} vs \{refb.w}x\{refb.h}")
+  // Its parts made after the look, in the item: the title's words at the reference's place in it, its icon the
+  // item media's size (`size-4`), its description muted.
+  let a = word(t, "Visit our documentation")
+  let b = word(t, "Reference item")
+  debug_assert(a.x - link.x == b.x - refb.x && a.y - link.y == b.y - refb.y, "the title where the item puts it")
+  debug_assert(a.h == b.h && a.ink == b.ink, "the title in the item's type and colour")
+  let m = shadcn_tokens::ShadcnTokens::new().scale.surfaces.item
+  let mut icons = 0
+  for d in t.drawn() {
+    if !d.shapes.is_empty() && d.w == m.icon {
+      icons = icons + 1
+    }
+  }
+  debug_assert(icons == 2, "both icons the item's size: \{icons}")
+  // Followed by a press: its own, then the item's.
+  let (x, y, w, h) = (link.x, link.y, link.w, link.h)
+  t.tap(x + w * 0.5, y + h * 0.5)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "link;item;", "its own press first: \{ran.v}")
+  // Enter follows it (a link's); Space does not.
+  ran.v = ""
+  t.tab()
+  shadcn_parts::run_ms(t, 50.0)
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "link;item;", "Enter follows it: \{ran.v}")
+  ran.v = ""
+  t.key(ui::key_space)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "", "Space does not: \{ran.v}")
+  // Focused by the keyboard: the item's focus ring, on the link.
+  let ringed = item_round(t, "Visit our documentation")
+  debug_assert(ringed.ring.0 > 0.0, "the item's focus ring on the link")
+  shadcn_parts::assert_craft(t, "link as an item")
+  // Disabled as the link says: no press reaches it, nor the item.
+  off.set(true)
+  shadcn_parts::run_ms(t, 300.0)
+  ran.v = ""
+  t.tap(x + w * 0.5, y + h * 0.5)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(ran.v == "", "disabled: nothing followed: \{ran.v}")
+  t.dispose()
+}
+
+test "a_link_drawn_as_an_item_takes_its_hover_ground" {
+  let ran = ui::ref_new("")
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { linked_items(root, ran, off) })
+  t.frame()
+  let rest = item_round(t, "Visit our documentation")
+  t.move_to(rest.x + 4.0, rest.y + 4.0)
+  shadcn_parts::run_ms(t, 400.0)
+  let hovered = item_round(t, "Visit our documentation")
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  debug_assert(rest.ground != p.muted && hovered.ground == p.muted, "hovered: the item's hover ground (hover:bg-muted)")
+  t.dispose()
+}
+
+test "an_item_said_as_child_names_nothing_of_its_own" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <Item in={root} as_child label="Docs">
+      <shadcn_parts::Link href="#"><ItemContent><ItemTitle text="Docs" /></ItemContent></shadcn_parts::Link>
+    </Item>
+    ()
+  })
+  t.frame()
+  debug_assert(!shadcn_parts::take_trigger_faults().is_empty(), "a label said on an item said as_child is a fault: the link names it")
+  t.dispose()
+}
