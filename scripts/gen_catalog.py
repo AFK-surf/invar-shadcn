@@ -230,9 +230,11 @@ BUILDER_CALL = re.compile(
 )
 
 
-# How an example's function begins (a tag of its own: its parent in, its view out): one place to change as the
-# language's rules for tags change.
-EXAMPLE_HEAD = re.compile(r"^pub fn [A-Z][A-Za-z0-9]*\(parent : view::View\) -> view::View \{$")
+# How an example's function begins (a tag of its own: its parent in, its view out; optional defaulted `on_navigate~`
+# callback for navigation demos): one place to change as the language's rules for tags change.
+EXAMPLE_HEAD = re.compile(
+    r"^pub fn [A-Z][A-Za-z0-9]*\(parent : view::View(?:, on_navigate~ : \(String\) -> Unit = fn\(_[a-z_]* : String\) -> Unit \{ \(\) \})?\) -> view::View \{$"
+)
 
 # The statements an example may make before its root tag: its state, as upstream's `useState` / `useEffect` come
 # before its `return` (a signal, a value derived from one, a timer on the tree's clock). Nothing else: a view is a tag.
@@ -614,10 +616,27 @@ def render_examples():
         "pub fn example_make(name : String) -> Option[(view::View) -> view::View] {",
         "  match name {",
     ]
-    for name, _, fn_name in found:
-        out.append(f"    {pion_str(name)} => Some({fn_name})")
+    for name, src, fn_name in found:
+        if "on_navigate~" in src:
+            out.append(f"    {pion_str(name)} => Some(fn(p : view::View) -> view::View {{ {fn_name}(p) }})")
+        else:
+            out.append(f"    {pion_str(name)} => Some({fn_name})")
     out += [
         "    _ => None",
+        "  }",
+        "}",
+        "",
+        "/// The function of example `name`, passing `on_navigate` where the example accepts it.",
+        "pub fn example_make_nav(name : String, on_navigate : (String) -> Unit) -> Option[(view::View) -> view::View] {",
+        "  match name {",
+    ]
+    for name, src, fn_name in found:
+        if "on_navigate~" in src:
+            out.append(
+                f"    {pion_str(name)} => Some(fn(p : view::View) -> view::View {{ {fn_name}(p, on_navigate=on_navigate) }})"
+            )
+    out += [
+        "    _ => example_make(name)",
         "  }",
         "}",
         "",
@@ -714,9 +733,75 @@ def self_test():
     return 0
 
 
+def check_snippets():
+    """Verify each extracted example snippet compiles in complete isolation (no stage.pion, no helpers, no cross-snippet calls)."""
+    pionc = os.environ.get("PIONC", "")
+    if not pionc:
+        print("catalog: --check-snippets requires PIONC", file=sys.stderr)
+        return 1
+    ws_toml = open(os.path.join(ROOT, "pion.toml"), encoding="utf-8").read()
+    ws_deps = {}
+    in_deps = False
+    for line in ws_toml.splitlines():
+        if line.strip() == "[workspace.dependencies]":
+            in_deps = True
+            continue
+        if in_deps:
+            if line.startswith("["):
+                break
+            m = re.match(r"^([a-z_]+)\s*=\s*(.+)$", line.strip())
+            if m:
+                ws_deps[m.group(1)] = m.group(2)
+    found, errs = example_sources()
+    if errs:
+        for e in errs:
+            print(f"catalog: {e}", file=sys.stderr)
+        return 1
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        members = []
+        pkg_deps = "\n".join([
+            f'lucide = {{ path = "{os.path.join(ROOT, "packages", "lucide")}" }}',
+            f'shadcn = {{ path = "{os.path.join(ROOT, "packages", "shadcn")}" }}',
+            f'tw = {{ path = "{os.path.join(ROOT, "packages", "tw")}" }}',
+            "signals = { workspace = true }",
+            "view = { workspace = true }",
+            "ui = { workspace = true }",
+        ])
+        for i, (name, src, _) in enumerate(found):
+            pkg = f"s_{i}_{name.replace('-', '_')}"
+            members.append(pkg)
+            pdir = os.path.join(tmp, pkg)
+            os.makedirs(os.path.join(pdir, "src"))
+            with open(os.path.join(pdir, "pion.toml"), "w", encoding="utf-8") as f:
+                f.write(f'[package]\nname = "{pkg}"\nversion = "0.1.0"\nlicense = "MIT"\n\n[dependencies]\n{pkg_deps}\n')
+            with open(os.path.join(pdir, "src", "lib.pion"), "w", encoding="utf-8") as f:
+                f.write(src + "\n")
+        ws_lines = [
+            "[workspace]",
+            "members = [" + ", ".join(f'"{m}"' for m in members) + "]",
+            "",
+            "[workspace.dependencies]",
+            f"signals = {ws_deps['signals']}",
+            f"view = {ws_deps['view']}",
+            f"ui = {ws_deps['ui']}",
+            "",
+        ]
+        with open(os.path.join(tmp, "pion.toml"), "w", encoding="utf-8") as f:
+            f.write("\n".join(ws_lines))
+        out = subprocess.run([pionc, "check", "--json"], cwd=tmp, capture_output=True, text=True)
+        if out.returncode != 0 or '"ok":true' not in out.stdout:
+            print(f"catalog: standalone snippet check failed:\n{out.stdout}\n{out.stderr}", file=sys.stderr)
+            return 1
+    print(f"snippets ok: {len(found)} isolated standalone examples")
+    return 0
+
+
 def main():
     if "--self-test" in sys.argv[1:]:
         return self_test()
+    if "--check-snippets" in sys.argv[1:]:
+        return check_snippets()
     with open(SOURCE, encoding="utf-8") as f:
         items = json.load(f)["components"]
     errors = validate(items) + example_sources()[1]

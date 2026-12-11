@@ -45,11 +45,11 @@ test "showcase: the overview lists every component; each opens its page, a plann
   let state = ShowcaseState::new()
   let t = sc_tree(state)
   sc_assert(t.query(view::Role::Heading, label="Components") is Some(_), "the overview's title")
-  t.click(view::Role::Button, label="Accordion", within=t.get(view::Role::Region, label="All Components"))
+  t.click(view::Role::Button, label="Calendar", within=t.get(view::Role::Region, label="All Components"))
   t.draw()
-  sc_assert(state.route.get() == "accordion" && t.query(view::Role::Button, label="Open Accordion on ui.shadcn.com") is Some(_), "a page still to come")
+  sc_assert(state.route.get() == "calendar" && t.query(view::Role::Button, label="Open Calendar on ui.shadcn.com") is Some(_), "a page still to come")
   // built, its page still to come: said to be in the library, never "not built"
-  let built = sc_words(t, "Accordion is in the library: <shadcn::Accordion>, in the shadcn_navigation package (an app imports \"shadcn\" alone). Its page here is still being written; until it is, its documentation is the original's.")
+  let built = sc_words(t, "Calendar is in the library: <shadcn::Calendar>, in the shadcn_data package (an app imports \"shadcn\" alone). Its page here is still being written; until it is, its documentation is the original's.")
   sc_assert(built.0, "a built component's page says it is built: " + built.1)
   state.route.set("chart")
   t.draw()
@@ -131,7 +131,7 @@ test "showcase: catalogue" {
     sc_assert(e.reference.contains("ui.shadcn.com/docs/components/radix/"), "\{e.slug}'s reference")
   }
   sc_assert(catalog_entries().length() == 68 && done > 0, "upstream's 68 entries, some done")
-  sc_assert(page_of("button") is Some(_) && page_of("accordion") is None, "pages")
+  sc_assert(page_of("button") is Some(_) && page_of("accordion") is Some(_) && page_of("message") is Some(_) && page_of("carousel") is Some(_) && page_of("dialog") is Some(_) && page_of("input") is Some(_) && page_of("calendar") is None, "pages")
 }
 
 test "showcase: the table of contents takes the page to a section and marks the one reached" {
@@ -457,10 +457,10 @@ test "showcase: Copy Page's tables keep their columns, a page still to come says
     }
   }
   sc_assert(rows >= 3 && md.contains("\\|"), "the API table, its unions escaped:\n" + md)
-  let acc = page_markdown("Accordion", "x", "accordion")
-  match entry_of("accordion") {
-    Some(e) => sc_assert(acc.contains(pending_words(e)) && acc.contains("[Open Accordion on ui.shadcn.com](" + e.reference + ")"), "a page still to come:\n" + acc)
-    None => sc_assert(false, "accordion listed")
+  let cal = page_markdown("Calendar", "x", "calendar")
+  match entry_of("calendar") {
+    Some(e) => sc_assert(cal.contains(pending_words(e)) && cal.contains("[Open Calendar on ui.shadcn.com](" + e.reference + ")"), "a page still to come:\n" + cal)
+    None => sc_assert(false, "calendar listed")
   }
   let form = page_markdown("Form", "x", "form")
   sc_assert(form.contains("(https://ui.shadcn.com/docs/forms)"), "Form's leads to where its entry leads:\n" + form)
@@ -590,4 +590,116 @@ test "showcase: the actions and forms pages, each section listed, each example l
     state.dark.set(false)
   }
   t.dispose()
+}
+
+test "showcase: navigation, chat and data pages render every section and live example, light and dark" {
+  let state = ShowcaseState::new()
+  let t = sc_tree(state)
+  let groups = [pages_navigation(), pages_chat(), pages_data()]
+  for group in groups {
+    for p in group {
+      state.route.set(p.slug)
+      t.draw()
+      sc_assert(state.route.get() == p.slug, "\{p.slug}: its page")
+      let toc = t.get(view::Role::Navigation, label="On This Page")
+      for b in p.body {
+        match b {
+          Heading(h) => sc_assert(t.query(view::Role::Button, label=h, within=toc) is Some(_), "\{p.slug}: \{h} in On This Page")
+          Example(ex) => {
+            sc_assert(t.query(view::Role::Group, label="Preview: " + ex.name) is Some(_), "\{p.slug}: \{ex.name} shown")
+            sc_assert(shadcn_examples::example_source(ex.name).contains("pub fn "), "\{p.slug}: \{ex.name}'s code")
+          }
+          _ => ()
+        }
+      }
+      shadcn_parts::assert_craft(t, "\{p.slug} light")
+      state.dark.set(true)
+      t.draw()
+      shadcn_parts::assert_craft(t, "\{p.slug} dark")
+      state.dark.set(false)
+    }
+  }
+  t.dispose()
+}
+
+test "showcase: navigation and chat interactive previews respond to pointer and keyboard" {
+  // CodeBlock copy copies exact snippet text.
+  let t1 = sc_tree(ShowcaseState::new(route="code-block"))
+  let preview1 = t1.get(view::Role::Group, label="Preview: code-block-demo")
+  t1.click(view::Role::Button, label="Copy", within=preview1)
+  sc_assert(t1.clipboard() == "fn main() -> Int {\n  0\n}", "clipboard=[" + t1.clipboard() + "]")
+  t1.dispose()
+
+  // Breadcrumb links navigate the showcase route on pointer click and keyboard activation.
+  let s2 = ShowcaseState::new(route="breadcrumb")
+  let t2 = sc_tree(s2)
+  let preview2 = t2.get(view::Role::Group, label="Preview: breadcrumb-demo")
+  t2.click(view::Role::Link, label="Home", within=preview2)
+  t2.draw()
+  sc_assert(s2.route.get() == "", "breadcrumb Home click navigates to overview: " + s2.route.get())
+  sc_assert(t2.query(view::Role::Region, label="All Components") is Some(_), "overview rendered after Home click")
+  t2.dispose()
+
+  let s2b = ShowcaseState::new(route="breadcrumb")
+  let t2b = sc_tree(s2b)
+  let preview2b = t2b.get(view::Role::Group, label="Preview: breadcrumb-demo")
+  let comp_id = t2b.get(view::Role::Link, label="Components", within=preview2b).id
+  let mut reached_comp = false
+  for _ in 0..<200 {
+    t2b.tab()
+    match t2b.focused() {
+      Some(f) => if f.id == comp_id {
+        reached_comp = true
+        break
+      }
+      None => ()
+    }
+  }
+  sc_assert(reached_comp, "breadcrumb Components reachable by Tab")
+  t2b.key(ui::key_enter)
+  t2b.frame(ms=250.0)
+  sc_assert(s2b.route.get() == "", "breadcrumb Components keyboard navigates to overview: " + s2b.route.get())
+  t2b.dispose()
+
+  // NavigationMenu opens dropdown and selecting a link navigates the showcase route (pointer + keyboard).
+  let s3 = ShowcaseState::new(route="navigation-menu")
+  let t3 = sc_tree(s3)
+  let preview3 = t3.get(view::Role::Group, label="Preview: navigation-menu-demo")
+  t3.click(view::Role::Button, label="Components", within=preview3)
+  t3.frame(ms=250.0)
+  t3.click(view::Role::Link, label="Alert", within=preview3)
+  t3.frame(ms=250.0)
+  sc_assert(s3.route.get() == "alert", "navigation-menu Alert click navigates to alert: " + s3.route.get())
+  sc_assert(t3.query(view::Role::Heading, label="Alert") is Some(_), "Alert page rendered after selection")
+  t3.dispose()
+
+  let s3b = ShowcaseState::new(route="navigation-menu")
+  let t3b = sc_tree(s3b)
+  let preview3b = t3b.get(view::Role::Group, label="Preview: navigation-menu-demo")
+  let doc_id = t3b.get(view::Role::Link, label="Documentation", within=preview3b).id
+  let mut reached_doc = false
+  for _ in 0..<200 {
+    t3b.tab()
+    match t3b.focused() {
+      Some(f) => if f.id == doc_id {
+        reached_doc = true
+        break
+      }
+      None => ()
+    }
+  }
+  sc_assert(reached_doc, "navigation-menu Documentation reachable by Tab")
+  t3b.key(ui::key_enter)
+  t3b.frame(ms=250.0)
+  sc_assert(s3b.route.get() == "", "navigation-menu Documentation keyboard navigates to overview: " + s3b.route.get())
+  t3b.dispose()
+
+  // Accordion selects second item and collapses first.
+  let t4 = sc_tree(ShowcaseState::new(route="accordion"))
+  let preview4 = t4.get(view::Role::Group, label="Preview: accordion-demo")
+  t4.click(view::Role::Button, label="Is it styled?", within=preview4)
+  t4.frame(ms=300.0)
+  sc_assert(t4.get(view::Role::Button, label="Is it styled?", within=preview4).expanded == Some(true), "accordion second open")
+  sc_assert(t4.get(view::Role::Button, label="Is it accessible?", within=preview4).expanded == Some(false), "accordion first closed")
+  t4.dispose()
 }

@@ -122,10 +122,13 @@ P_OUT=$!
   ok "$OUT" && printf '%s' "$OUT" | grep -q '"failed":0'
 ) &
 P_TEST=$!
+python3 scripts/gen_catalog.py --check-snippets &
+P_SNIP=$!
 RC=0
 wait "$P_FMT" || RC=1
 wait "$P_CHK" || RC=1
 wait "$P_OUT" || RC=1
 wait "$P_TEST" || RC=1
+wait "$P_SNIP" || RC=1
 [ "$RC" -eq 0 ] && echo "gates ok"
 exit "$RC"

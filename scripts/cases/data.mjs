@@ -86,7 +86,7 @@ const chartCases = [
 ];
 
 export const CASES = {
-  carousel: { example: 'carousel-example', cases: carouselCases },
+  carousel: { example: 'carousel-example', cases: carouselCases, docs: { order: ['carousel-demo', 'carousel-sizes'], skip: [] } },
   calendar: { example: 'calendar-example', clock: CALENDAR_CLOCK, timezone: 'UTC', cases: calendarCases },
   chart: { example: 'chart-example', cases: chartCases },
 };
