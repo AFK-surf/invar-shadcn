@@ -45,8 +45,8 @@ Where the focus goes back as an overlay closes is the framework's: what had it a
 person pressed to open it. A dialog, an alert dialog, a sheet or a drawer opened again on its way out gives it back to
 what opened it then, to nothing where its caller opened it with nothing focused (`opener_test.pion`); a popover, a
 dropdown menu and a command dialog pressed open give it back to what was pressed, a combobox keeps it in its field
-(`focus_back_test.pion`). A context menu opened by a right press gives it back to nothing for now: a right press is no
-act the framework keeps (`docs/invar-gaps.md`; Radix gives it back to the button the right press focused).
+(`focus_back_test.pion`). A context menu opened by a right press gives it back to the button pressed, as Radix does
+(invar `d612a83`).
 
 Icons are children (`<DropdownMenuItem text="Profile"><lucide::User /><Span text="Profile" /></DropdownMenuItem>`).
 Every part that holds them sizes one given no size as Nova's `[&_svg:not([class*='size-'])]:size-4` does (menu items,

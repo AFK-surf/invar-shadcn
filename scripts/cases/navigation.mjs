@@ -98,6 +98,31 @@ const tableCases = [
   { id: 'hover', cell: [420, 200], find: { example: 'Simple', sel: TB }, steps: [{ hover: { example: 'Simple', sel: 'td', text: 'Marc Rodriguez' } }, { wait: 300 }] },
 ];
 
+// The navigation menu: the menu (`find`), its viewport or the open content taken in (`union`). Opened by a press on
+// its trigger, the pointer left on it (hovered, open); `focus`, the keys' ring on the first trigger.
+const NM = '[data-slot=navigation-menu]';
+const nmTrig = (example, text) => ({ example, sel: '[data-slot=navigation-menu-trigger]', text });
+const nmOpen = (id, cell, example, text, union) => ({
+  id, cell, find: { example, sel: NM }, union, inViewport: true,
+  steps: [{ click: nmTrig(example, text), stay: true }, { until: `document.querySelector('${union}')` }, { wait: 600 }],
+});
+const VP = '[data-slot=navigation-menu-viewport]';
+const NC = '[data-slot=navigation-menu-content][data-state=open]';
+const navigationMenuCases = [
+  { id: 'viewport', cell: [440, 72], find: { example: 'With Viewport', sel: NM } },
+  { id: 'focus', cell: [440, 72], find: { example: 'With Viewport', sel: NM }, steps: [{ focus: nmTrig('With Viewport', 'Getting started') }, { wait: 300 }] },
+  {
+    id: 'link-hover', cell: [440, 72], find: { example: 'With Viewport', sel: NM },
+    steps: [{ hover: { example: 'With Viewport', sel: '[data-slot=navigation-menu-link]', text: 'Documentation' } }, { wait: 300 }],
+  },
+  nmOpen('open-start', [480, 240], 'With Viewport', 'Getting started', VP),
+  nmOpen('open-components', [680, 320], 'With Viewport', 'Components', VP),
+  { id: 'no-viewport', cell: [480, 72], find: { example: 'Without Viewport', sel: NM } },
+  nmOpen('open-list', [480, 260], 'Without Viewport', 'List', NC),
+  nmOpen('open-simple', [480, 200], 'Without Viewport', 'Simple List', NC),
+  nmOpen('open-icon', [520, 200], 'Without Viewport', 'With Icon', NC),
+];
+
 export const CASES = {
   tabs: { example: 'tabs-example', cases: tabsCases },
   accordion: { example: 'accordion-example', cases: accordionCases },
@@ -107,8 +132,9 @@ export const CASES = {
   'scroll-area': { example: 'scroll-area-example', cases: scrollCases },
   resizable: { example: 'resizable-example', cases: resizableCases },
   table: { example: 'table-example', cases: tableCases },
+  'navigation-menu': { example: 'navigation-menu-example', cases: navigationMenuCases },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its
 // docs/parity/<wave>.md take them in.
-export const WAVES = {"navigation": ["tabs", "accordion", "collapsible", "breadcrumb", "pagination", "scroll-area", "resizable", "table"]};
+export const WAVES = {"navigation": ["tabs", "accordion", "collapsible", "breadcrumb", "pagination", "scroll-area", "resizable", "table", "navigation-menu"]};
