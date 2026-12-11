@@ -83,3 +83,28 @@ test "a_key_in_a_button_that_says_it_is_at_the_end_tightens_that_side" {
   debug_assert(plain.w - keyed.w == b.pad_x - b.pad_icon, "the end side tighter: \{plain.w - keyed.w}")
   t.dispose()
 }
+
+// Known gap, pinned as it is (docs/invar-gaps.md: no public reading of the box that lays a node out, slots skipped):
+// an icon made in a `ui::Show` right among an alert's parts is held by the show's slot, not by the alert's column, so
+// the alert does not count it (`has-[>svg]` would: a slot is no element). Once the framework gives that reading the
+// alert reads it and this turns: the icon in the icon column, the words beside it.
+test "known_gap_an_icon_in_a_show_among_an_alerts_parts_is_not_counted" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={12.0} width={480.0}>
+        <Alert>
+          <ui::Show when=>{ true }><lucide::CircleAlert /></ui::Show>
+          <AlertTitle text="Shown icon" />
+        </Alert>
+        <Alert><lucide::CircleAlert /><AlertTitle text="Plain icon" /></Alert>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=560.0)
+  t.frame()
+  let s = shadcn_tokens::ShadcnTokens::new().scale.surfaces.alert
+  let shown = shadcn_parts::words_node(t, "Shown icon").unwrap_or(t.drawn()[0])
+  let plain = shadcn_parts::words_node(t, "Plain icon").unwrap_or(t.drawn()[0])
+  // (as shadcn's would be: the same x, the icon's column before both)
+  debug_assert(plain.x - shown.x == s.icon + s.icon_gap, "the shown icon's alert has no icon column: \{plain.x - shown.x}")
+  t.dispose()
+}
