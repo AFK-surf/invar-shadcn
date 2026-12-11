@@ -545,3 +545,98 @@ test "command_keeps_its_parts_as_written_and_sorts_groups_of_no_heading_too" {
   debug_assert(r.length() == 2 && y("One") < y("Two") && y("Third") < y("Gone"), "cleared: as written again")
   t.dispose()
 }
+
+test "command: cls sets max_width, radius, and border without breaking defaults or accepting unsupported fields" {
+  // 1. Positive: explicit cls applies max-w-sm (384), rounded-lg (8), and 1pt border with theme border ink.
+  for dark in [false, true] {
+    let cmd_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }}>
+        <ui::Col width={560.0} align={.Middle}>
+          {
+            let c = <Command cls={[tw::max_w_sm, tw::rounded_lg, tw::border_1, tw::border_border]}>
+              <CommandInput placeholder="Search..." />
+              <CommandList>
+                <CommandGroup heading="Suggestions">
+                  <CommandItem text="Calendar" />
+                </CommandGroup>
+              </CommandList>
+            </Command>
+            cmd_ref.v = Some(c)
+          }
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=600.0, h=400.0)
+    let tokens = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let mut found = false
+    for d in t.drawn() {
+      match cmd_ref.v {
+        Some(v) if d.id == v.id() => {
+          found = true
+          debug_assert((d.w - 384.0).abs() < 1.0, "max-w-sm width: \{d.w}")
+          debug_assert((d.radius - tw::radius_lg).abs() < 0.5, "rounded-lg radius: \{d.radius}")
+          debug_assert(d.edge.0 == 1.0 && d.edge.1 == tokens.palette.border, "1pt border: \{d.edge.0} \{d.edge.1}")
+        }
+        _ => ()
+      }
+    }
+    debug_assert(found, "drawn command box found")
+    shadcn_parts::assert_craft(t, if dark { "command cls dark" } else { "command cls light" })
+    t.dispose()
+  }
+
+  // 2. Default (no cls) & border colour alone (no edge_width): zero border and default radius.
+  let def_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let col_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={560.0} gap={8.0}>
+        {
+          let d0 = <Command>
+            <CommandInput placeholder="Default" />
+          </Command>
+          def_ref.v = Some(d0)
+          let d1 = <Command cls={[tw::border(0xFF0000FFL)]}>
+            <CommandInput placeholder="Colour only" />
+          </Command>
+          col_ref.v = Some(d1)
+        }
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0, h=400.0)
+  let base_r = shadcn_tokens::ShadcnTokens::new().r(shadcn_tokens::ShadcnTokens::new().scale.overlays.command.radius)
+  let mut checked_def = false
+  let mut checked_col = false
+  for d in t2.drawn() {
+    match def_ref.v {
+      Some(v) if d.id == v.id() => {
+        checked_def = true
+        debug_assert(d.edge.0 == 0.0, "default has no border: \{d.edge.0}")
+        debug_assert((d.radius - base_r).abs() < 0.5, "default radius preserved: \{d.radius}")
+      }
+      _ => ()
+    }
+    match col_ref.v {
+      Some(v) if d.id == v.id() => {
+        checked_col = true
+        debug_assert(d.edge.0 == 0.0, "border colour alone adds no border width: \{d.edge.0}")
+        debug_assert((d.radius - base_r).abs() < 0.5, "border colour alone preserves radius: \{d.radius}")
+      }
+      _ => ()
+    }
+  }
+  debug_assert(checked_def && checked_col, "checked default and colour-only command boxes")
+  t2.dispose()
+
+  // 3. Negative: unsupported cls field (Margin) is rejected by take_cls.
+  let t3 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Command cls={[tw::mt(2.0)]}>
+        <CommandInput placeholder="Bad cls" />
+      </Command>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=300.0)
+  let faults = shadcn_parts::take_trigger_faults()
+  debug_assert(!faults.is_empty(), "unsupported cls field must be reported by take_cls")
+  t3.dispose()
+}

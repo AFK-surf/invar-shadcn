@@ -610,6 +610,82 @@ test "DataTableDemo drives shared TableModel and TableColumns for selection, sor
   t.dispose()
 }
 
+test "overlay batch-a previews open, render content, and respect show_close_button and shortcuts" {
+  // 1. AlertDialogMediaDemo opens with title and Share action.
+  let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <AlertDialogMediaDemo />
+    </shadcn::ShadcnProvider>
+  }, w=640.0, h=480.0)
+  t1.click(view::Role::Button, label="Share Project")
+  for _i in 0..<20 {
+    t1.frame(ms=16.0)
+  }
+  debug_assert(t1.query(view::Role::Button, label="Share") is Some(_), "AlertDialogMediaDemo opens Share action")
+  t1.dispose()
+
+  // 2. CommandShortcuts opens CommandDialog and shows Settings group with shortcuts.
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <CommandShortcuts />
+    </shadcn::ShadcnProvider>
+  }, w=640.0, h=480.0)
+  t2.click(view::Role::Button, label="Open Menu")
+  for _i in 0..<20 {
+    t2.frame(ms=16.0)
+  }
+  let mut saw_cmd_p = false
+  for d in t2.drawn() {
+    if d.words == "⌘P" {
+      saw_cmd_p = true
+    }
+  }
+  debug_assert(saw_cmd_p, "CommandShortcuts shows ⌘P shortcut")
+  t2.dispose()
+
+  // 3. DialogNoCloseButton opens without a top-right Close button.
+  let t3 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <DialogNoCloseButton />
+    </shadcn::ShadcnProvider>
+  }, w=640.0, h=480.0)
+  t3.click(view::Role::Button, label="No Close Button")
+  for _i in 0..<20 {
+    t3.frame(ms=16.0)
+  }
+  debug_assert(t3.query(view::Role::Button, label="Close") is None, "DialogNoCloseButton omits Close button")
+  t3.dispose()
+
+  // 4. PopoverForm opens with Width and Height inputs.
+  let t4 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <PopoverForm />
+    </shadcn::ShadcnProvider>
+  }, w=640.0, h=480.0)
+  t4.click(view::Role::Button, label="Open Popover")
+  for _i in 0..<20 {
+    t4.frame(ms=16.0)
+  }
+  debug_assert(
+    t4.query(view::Role::TextField, label="Width") is Some(_) && t4.query(view::Role::TextField, label="Height") is Some(_),
+    "PopoverForm opens Width and Height inputs",
+  )
+  t4.dispose()
+
+  // 5. SheetNoCloseButton opens without Close button.
+  let t5 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <SheetNoCloseButton />
+    </shadcn::ShadcnProvider>
+  }, w=640.0, h=480.0)
+  t5.click(view::Role::Button, label="Open Sheet")
+  for _i in 0..<20 {
+    t5.frame(ms=16.0)
+  }
+  debug_assert(t5.query(view::Role::Button, label="Close") is None, "SheetNoCloseButton omits Close button")
+  t5.dispose()
+}
+
 test "card examples fit within 300pt container and CardDemo labels focus their inputs" {
   for name in ["card-demo", "card-small", "card-image"] {
     let make = match example_make(name) {
@@ -950,4 +1026,152 @@ test "actions_previews_interactive_and_accessible" {
     debug_assert(bx + bw <= 300.5, "ToggleGroupFontWeightSelector button \{btn.label} overflows 300pt column: right=\{bx + bw}")
   }
   t6_narrow.dispose()
+}
+
+test "overlay batch-a responsive drawer-dialog, disabled tooltip, sticky footer, and drawer-sides" {
+  // 1. drawer-dialog: < 768pt opens bottom Drawer with Cancel; >= 768pt opens Dialog without Cancel.
+  for item in [(320.0, true), (767.0, true), (768.0, false)] {
+    let (vw, want_cancel) = item
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn::ShadcnProvider in={root}>
+        <DrawerDialogDemo />
+      </shadcn::ShadcnProvider>
+    }, w=vw, h=640.0)
+    t.click(view::Role::Button, label="Edit Profile")
+    for _i in 0..<80 {
+      t.frame(ms=16.0)
+    }
+    let caps : Array[String] = []
+    for n in t.all(view::Role::Button) {
+      caps.push(n.label)
+    }
+    let joined = caps.join("|")
+    debug_assert(caps.contains("Save changes") && caps.contains("Cancel") == want_cancel, "drawer-dialog w=\{vw}: buttons=\{joined}")
+    t.dispose()
+  }
+
+  // 2. tooltip-disabled: hovering the disabled button opens the tooltip via wraps trigger.
+  let t_tip = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <TooltipDisabled />
+    </shadcn::ShadcnProvider>
+  }, w=320.0, h=480.0)
+  let b = match t_tip.drawn_by_name("Disabled", role=.Button) {
+    Some(d) => d
+    None => panic("missing Disabled button")
+  }
+  t_tip.move_to(b.x + b.w / 2.0, b.y + b.h / 2.0)
+  for _i in 0..<80 {
+    t_tip.frame(ms=16.0)
+  }
+  debug_assert(t_tip.all(view::Role::Tooltip).length() == 1, "tooltip-disabled count=\{t_tip.all(view::Role::Tooltip).length()}")
+  t_tip.dispose()
+
+  // 3. dialog-sticky-footer: opens frame-by-frame in 570x320 viewport with Close inside viewport and clickable.
+  let t_sticky = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <DialogStickyFooter />
+    </shadcn::ShadcnProvider>
+  }, w=570.0, h=320.0)
+  t_sticky.click(view::Role::Button, label="Sticky Footer")
+  for _i in 0..<80 {
+    t_sticky.frame(ms=16.0)
+  }
+  let mut saw_close = false
+  let mut close_x = 0.0
+  let mut close_y = 0.0
+  for d in t_sticky.drawn() {
+    if d.words == "Close" {
+      saw_close = true
+      close_x = d.x + d.w / 2.0
+      close_y = d.y + d.h / 2.0
+      debug_assert(d.y >= 0.0 && d.y + d.h <= 320.0, "sticky Close outside 320pt viewport: y=\{d.y} h=\{d.h}")
+    }
+  }
+  debug_assert(saw_close, "sticky footer Close not drawn")
+  t_sticky.tap(close_x, close_y)
+  for _i in 0..<20 {
+    t_sticky.frame(ms=16.0)
+  }
+  debug_assert(t_sticky.all(view::Role::Dialog).is_empty(), "sticky footer Close dismisses dialog")
+  t_sticky.dispose()
+
+  // 4. drawer-sides: all 4 sides render scrollable Lorem ipsum paragraphs with actionable footer.
+  for side_label in ["Top", "Right", "Bottom", "Left"] {
+    let t_side = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn::ShadcnProvider in={root}>
+        <DrawerSides />
+      </shadcn::ShadcnProvider>
+    }, w=540.0, h=600.0)
+    t_side.click(view::Role::Button, label=side_label)
+    for _i in 0..<80 {
+      t_side.frame(ms=16.0)
+    }
+    let words : Array[String] = []
+    for d in t_side.drawn() {
+      if d.words != "" {
+        words.push(d.words)
+      }
+    }
+    debug_assert(words.contains("Submit") && words.join("|").contains("Lorem ipsum"), "drawer-sides \{side_label} missing body or footer")
+    t_side.click(view::Role::Button, label="Cancel")
+    for _i in 0..<30 {
+      t_side.frame(ms=16.0)
+    }
+    debug_assert(t_side.all(view::Role::Dialog).is_empty(), "drawer-sides \{side_label} Cancel closes drawer")
+    t_side.dispose()
+  }
+
+  // 5. dialog-sticky-footer: 570x780 frame-by-frame open (0 sizes_steady/frame_watch) then live resize to 570x320.
+  let t_sticky_resize = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <DialogStickyFooter />
+    </shadcn::ShadcnProvider>
+  }, w=570.0, h=780.0)
+  t_sticky_resize.click(view::Role::Button, label="Sticky Footer")
+  for _i in 0..<45 {
+    t_sticky_resize.frame(ms=16.0)
+  }
+  t_sticky_resize.resize(570.0, 320.0)
+  for _i in 0..<45 {
+    t_sticky_resize.frame(ms=16.0)
+  }
+  let mut saw_resized_close = false
+  for d in t_sticky_resize.drawn() {
+    if d.words == "Close" {
+      saw_resized_close = true
+      debug_assert(d.y >= 0.0 && d.y + d.h <= 320.0, "after resize Close y=\{d.y} h=\{d.h}")
+    }
+  }
+  debug_assert(saw_resized_close, "sticky footer Close missing after resize")
+  t_sticky_resize.dispose()
+
+  // 6. drawer-sides: Right and Bottom stay inside 570x320 both directly and after live resize from 570x780.
+  for cfg in [("Right", 780.0, true), ("Bottom", 780.0, true), ("Bottom", 320.0, false)] {
+    let (label, start_h, do_resize) = cfg
+    let t_dr = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn::ShadcnProvider in={root}>
+        <DrawerSides />
+      </shadcn::ShadcnProvider>
+    }, w=570.0, h=start_h)
+    t_dr.click(view::Role::Button, label=label)
+    for _i in 0..<45 {
+      t_dr.frame(ms=16.0)
+    }
+    if do_resize {
+      t_dr.resize(570.0, 320.0)
+      for _i in 0..<45 {
+        t_dr.frame(ms=16.0)
+      }
+    }
+    let mut saw_cancel = false
+    for d in t_dr.drawn() {
+      if d.words == "Cancel" {
+        saw_cancel = true
+        debug_assert(d.y >= 0.0 && d.y + d.h <= 320.0, "drawer \{label} (resize=\{do_resize}) Cancel y=\{d.y} h=\{d.h}")
+      }
+    }
+    debug_assert(saw_cancel, "drawer \{label} Cancel missing")
+    t_dr.dispose()
+  }
 }
