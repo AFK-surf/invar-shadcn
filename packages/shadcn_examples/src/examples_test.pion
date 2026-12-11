@@ -1753,3 +1753,327 @@ test "forms-b examples: input/slider/input-otp interactions, label focus, narrow
   debug_assert(reached_recovery, "Tab should reach recovery Role::Link in InputOTPForm")
   t_otp_narrow.dispose()
 }
+test "overlay batch-c combobox examples open frame-by-frame, filter, select, and fit narrow viewports" {
+  // 1. Direct-mount in 560x520 (zero sizes_steady / sizes_across) for all interactive combobox examples.
+  let direct_open : Array[(String, (view::View) -> view::View)] = [
+    ("combobox-basic", ComboboxBasic),
+    ("combobox-groups", ComboboxGroups),
+    ("combobox-custom", ComboboxCustom),
+    ("combobox-invalid", ComboboxInvalid),
+    ("combobox-auto-highlight", ComboboxAutoHighlight),
+    ("combobox-input-group", ComboboxInputGroup),
+  ]
+  for pair in direct_open {
+    let (name, make_ex) = pair
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        make_ex(p)
+        ()
+      })
+      ()
+    }, w=560.0, h=520.0)
+    t.click(view::Role::Button, label="Open")
+    for _i in 0..<35 {
+      t.frame(ms=16.0)
+    }
+    debug_assert(t.all(view::Role::Option).length() > 0, "\{name} opened options on direct mount")
+    t.dispose()
+  }
+
+  // 2. ComboboxMultiple: 320pt in 638pt stage, <=220.5pt in 300pt stage, and adds a 2nd chip.
+  let tm_wide = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      stage(p, "combobox-multiple", ComboboxMultiple)
+      ()
+    })
+    ()
+  }, w=638.0, h=288.0)
+  let mut tm_320 = false
+  for d in tm_wide.drawn() {
+    if d.edge.0 == 1.0 && (d.w - 320.0).abs() < 1.0 {
+      tm_320 = true
+    }
+  }
+  debug_assert(tm_320, "ComboboxMultiple renders 320pt wide in 638pt stage")
+  tm_wide.dispose()
+
+  let tm_narrow = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      stage(p, "combobox-multiple", ComboboxMultiple)
+      ()
+    })
+    ()
+  }, w=300.0, h=288.0)
+  let mut tm_220 = false
+  for d in tm_narrow.drawn() {
+    if d.edge.0 == 1.0 && d.w >= 210.0 && d.w <= 220.5 {
+      tm_220 = true
+    }
+  }
+  debug_assert(tm_220, "ComboboxMultiple shrinks to 220pt in 300pt stage")
+  tm_narrow.dispose()
+
+  // 3. ComboboxClear: starts with Next.js + Clear button; clicking Clear empties value.
+  let tc = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <ComboboxClear />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=400.0)
+  tc.click(view::Role::Button, label="Clear")
+  for _i in 0..<25 {
+    tc.frame(ms=16.0)
+  }
+  let mut has_open = false
+  for b in tc.all(view::Role::Button) {
+    if b.label == "Open" {
+      has_open = true
+    }
+  }
+  debug_assert(has_open, "ComboboxClear shows Open chevron after Clear")
+  tc.dispose()
+
+  // 4. ComboboxPopup: button trigger opens popup with Search input, selecting Argentina updates trigger.
+  let tp = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <ComboboxPopup />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=520.0)
+  tp.click(view::Role::Button, label="Select country")
+  for _i in 0..<35 {
+    tp.frame(ms=16.0)
+  }
+  debug_assert(tp.all(view::Role::Option).length() >= 10, "ComboboxPopup opens country list")
+  tp.click(view::Role::Option, label="Argentina")
+  for _i in 0..<35 {
+    tp.frame(ms=16.0)
+  }
+  let mut saw_argentina = false
+  for d in tp.drawn() {
+    if d.words == "Argentina" {
+      saw_argentina = true
+    }
+  }
+  debug_assert(saw_argentina, "ComboboxPopup updates trigger value to Argentina")
+  tp.dispose()
+
+  // 5. ComboboxDisabled: does not open.
+  let td = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <ComboboxDisabled />
+    </shadcn::ShadcnProvider>
+  }, w=560.0, h=400.0)
+  td.click(view::Role::Button, label="Open")
+  for _i in 0..<20 {
+    td.frame(ms=16.0)
+  }
+  debug_assert(td.all(view::Role::Option).length() == 0, "ComboboxDisabled stays closed")
+  td.dispose()
+
+  // 6. ComboboxPopup keyboard open -> auto-focus empty search field -> type "jap" -> only Japan; Esc closes.
+  let tpk = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      stage(p, "combobox-popup", ComboboxPopup)
+      ()
+    })
+    ()
+  }, w=638.0, h=420.0)
+  tpk.tab()
+  tpk.key(ui::key_code_enter)
+  for _i in 0..<25 {
+    tpk.frame(ms=16.0)
+  }
+  for n in tpk.semantics() {
+    debug_assert(n.value != "Select country", "popup search field must start empty, got: \{n.value}")
+  }
+  tpk.type_text("jap")
+  for _i in 0..<25 {
+    tpk.frame(ms=16.0)
+  }
+  let opts = tpk.all(view::Role::Option)
+  debug_assert(opts.length() == 1 && opts[0].label == "Japan", "keyboard popup search 'jap' leaves only Japan, got \{opts.length()}")
+  tpk.key(ui::key_escape)
+  for _i in 0..<25 {
+    tpk.frame(ms=16.0)
+  }
+  debug_assert(tpk.all(view::Role::Option).length() == 0, "Esc closes ComboboxPopup")
+  let back_label = match tpk.focused() {
+    Some(n) => n.label
+    None => "<none>"
+  }
+  debug_assert(back_label == "Select country", "Esc returns focus to Select country, got \{back_label}")
+  tpk.key(ui::key_code_enter)
+  for _i in 0..<25 {
+    tpk.frame(ms=16.0)
+  }
+  debug_assert(tpk.all(view::Role::Option).length() == 20, "Enter after Esc reopens all 20 options, got \{tpk.all(view::Role::Option).length()}")
+  tpk.dispose()
+
+  // 6b. Touch open does not immediately focus popup search field (typing does not filter until focused).
+  // 6b. ComboboxPopup mouse click open auto-focuses popup search input so typing filters immediately.
+  let tpm = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      stage(p, "combobox-popup", ComboboxPopup)
+      ()
+    })
+    ()
+  }, w=638.0, h=420.0)
+  tpm.click(view::Role::Button, label="Select country")
+  for _i in 0..<25 {
+    tpm.frame(ms=16.0)
+  }
+  debug_assert(tpm.all(view::Role::Option).length() == 20, "mouse click opens all 20 options")
+  tpm.type_text("jap")
+  for _i in 0..<25 {
+    tpm.frame(ms=16.0)
+  }
+  let m_opts = tpm.all(view::Role::Option)
+  debug_assert(m_opts.length() == 1 && m_opts[0].label == "Japan", "mouse open then type jap filters to Japan, got \{m_opts.length()}")
+  tpm.key(ui::key_escape)
+  for _i in 0..<25 {
+    tpm.frame(ms=16.0)
+  }
+  debug_assert(tpm.all(view::Role::Option).length() == 0, "Esc closes mouse-opened popup")
+  tpm.dispose()
+
+  // 6c. ComboboxPopup touch open (touch_raw / Finger pointing) does not auto-focus the search input.
+  let tpt = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      stage(p, "combobox-popup", ComboboxPopup)
+      ()
+    })
+    ()
+  }, w=638.0, h=420.0, pointing=ui::Pointing::Finger)
+  let (tx, ty, tw_, th_) = tpt.get(view::Role::Button, label="Select country").rect
+  tpt.touch_raw(0, 1, tx + tw_ / 2.0, ty + th_ / 2.0, tpt.time())
+  tpt.touch_raw(2, 1, tx + tw_ / 2.0, ty + th_ / 2.0, tpt.time() + 16.0)
+  for _i in 0..<25 {
+    tpt.frame(ms=16.0)
+  }
+  debug_assert(tpt.all(view::Role::Option).length() == 20, "touch opens all 20 options")
+  tpt.type_text("jap")
+  for _i in 0..<25 {
+    tpt.frame(ms=16.0)
+  }
+  debug_assert(tpt.all(view::Role::Option).length() == 20, "touch open does not focus search input immediately")
+  tpt.dispose()
+
+  // 7. ComboboxCustom draws Argentina once (custom children replace default text without duplicating).
+  let tcu = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      stage(p, "combobox-custom", ComboboxCustom)
+      ()
+    })
+    ()
+  }, w=638.0, h=420.0)
+  tcu.click(view::Role::Button, label="Open")
+  for _i in 0..<25 {
+    tcu.frame(ms=16.0)
+  }
+  let mut arg_count = 0
+  for d in tcu.drawn() {
+    if d.words == "Argentina" {
+      arg_count = arg_count + 1
+    }
+  }
+  debug_assert(arg_count == 1, "ComboboxCustom draws Argentina once, got \{arg_count}")
+  tcu.dispose()
+
+  // 8. ComboboxTrigger as_child leaf rebuild across ui::Show re-anchors popup to the new button.
+  let present = signals::signal(true)
+  let trb = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <ui::Col width={380.0} pad={28.0}>
+        <shadcn::Combobox>
+          <shadcn::ComboboxTrigger as_child>
+            <ui::Show when=>{ present.get() } at_once>
+              <shadcn::Button cls={[tw::w(60.0)]} label="Pick" />
+            </ui::Show>
+          </shadcn::ComboboxTrigger>
+          <shadcn::ComboboxContent>
+            <shadcn::ComboboxList>
+              <shadcn::ComboboxItem value="Japan" />
+            </shadcn::ComboboxList>
+          </shadcn::ComboboxContent>
+        </shadcn::Combobox>
+      </ui::Col>
+    </shadcn::ShadcnProvider>
+  }, w=600.0, h=400.0)
+  for attempt in [0, 1] {
+    if attempt == 1 {
+      present.set(false)
+      trb.frame()
+      present.set(true)
+      trb.frame()
+    }
+    trb.click(view::Role::Button, label="Pick")
+    for _i in 0..<25 {
+      trb.frame(ms=16.0)
+    }
+    let (ax, _, aw, _) = trb.get(view::Role::Button, label="Pick").rect
+    let mut found_pop = false
+    for d in trb.drawn() {
+      if d.shadow.0 > 0.0 && d.radius == 10.0 {
+        found_pop = true
+        debug_assert((d.w - aw).abs() < 1.0 && (d.x - ax).abs() < 1.0, "attempt=\{attempt} anchor=\{ax}/\{aw} popup=\{d.x}/\{d.w}")
+      }
+    }
+    debug_assert(found_pop, "rebuilt trigger popup missing on attempt \{attempt}")
+    trb.key(ui::key_escape)
+    for _i in 0..<25 {
+      trb.frame(ms=16.0)
+    }
+  }
+  trb.dispose()
+
+  // 9. Fractional widths: ComboboxChips w_pct(0.5) in 400pt -> 200pt; ComboboxContent w_pct(0.25 vs 0.5) -> 100pt vs 200pt.
+  let tf_chips = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <ui::Col width={400.0}>
+        <shadcn::Combobox multiple>
+          <shadcn::ComboboxChips cls={[tw::w_pct(0.5)]}>
+            <shadcn::ComboboxChipsInput />
+          </shadcn::ComboboxChips>
+        </shadcn::Combobox>
+      </ui::Col>
+    </shadcn::ShadcnProvider>
+  }, w=600.0, h=360.0)
+  let mut chips_w = 0.0
+  for d in tf_chips.drawn() {
+    if d.edge.0 == 1.0 {
+      chips_w = d.w
+    }
+  }
+  debug_assert((chips_w - 200.0).abs() < 1.0, "ComboboxChips w_pct(0.5) in 400pt should be 200pt, got \{chips_w}")
+  tf_chips.dispose()
+
+  let panel_ws : Array[Double] = []
+  for frac in [0.25, 0.5] {
+    let tf_pan = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn::ShadcnProvider in={root}>
+        <ui::Col width={400.0}>
+          <shadcn::Combobox>
+            <shadcn::ComboboxInput />
+            <shadcn::ComboboxContent cls={[tw::w_pct(frac)]}>
+              <shadcn::ComboboxList>
+                <shadcn::ComboboxItem value="Alpha" />
+              </shadcn::ComboboxList>
+            </shadcn::ComboboxContent>
+          </shadcn::Combobox>
+        </ui::Col>
+      </shadcn::ShadcnProvider>
+    }, w=600.0, h=400.0)
+    tf_pan.click(view::Role::Button, label="Open")
+    for _i in 0..<25 {
+      tf_pan.frame(ms=16.0)
+    }
+    let mut pw = 0.0
+    for d in tf_pan.drawn() {
+      if d.shadow.0 > 0.0 && d.radius == 10.0 {
+        pw = d.w
+      }
+    }
+    panel_ws.push(pw)
+    tf_pan.dispose()
+  }
+  debug_assert((panel_ws[0] - 100.0).abs() < 1.0 && (panel_ws[1] - 200.0).abs() < 1.0, "ComboboxContent w_pct(0.25/0.5) => \{panel_ws[0]}/\{panel_ws[1]}")
+}

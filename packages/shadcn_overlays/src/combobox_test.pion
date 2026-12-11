@@ -849,3 +849,158 @@ test "a_controlled_combobox_shows_the_callers_value_not_a_choice_it_refused" {
   debug_assert(says(t, "Astro") && !says(t, "Remix"), "the field says the caller's Astro, not the refused Remix")
   t.dispose()
 }
+
+test "combobox: chips cls, content cls, auto_highlight, and popup trigger work and reject unsupported cls" {
+  // 1. ComboboxChips cls: w_full + max_w_xs => 320pt wide in 600pt stage, shrinks to 240pt on resize.
+  let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={600.0} align={.Middle}>
+        <Combobox multiple default_value={["Next.js"]}>
+          <ComboboxChips cls={[tw::w_full, tw::max_w_xs]}>
+            <ComboboxValue />
+            <ComboboxChipsInput />
+          </ComboboxChips>
+          <ComboboxContent>
+            <ComboboxList>
+              <ComboboxItem value="Next.js" />
+              <ComboboxItem value="Astro" />
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0, h=400.0)
+  let mut saw_320 = false
+  for d in t1.drawn() {
+    if d.edge.0 == 1.0 && (d.w - 320.0).abs() < 1.0 {
+      saw_320 = true
+    }
+  }
+  debug_assert(saw_320, "ComboboxChips max_w_xs renders 320pt wide in 600pt container")
+  t1.dispose()
+
+  let t1n = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={240.0} align={.Middle}>
+        <Combobox multiple default_value={["Next.js"]}>
+          <ComboboxChips cls={[tw::w_full, tw::max_w_xs]}>
+            <ComboboxValue />
+            <ComboboxChipsInput />
+          </ComboboxChips>
+          <ComboboxContent>
+            <ComboboxList>
+              <ComboboxItem value="Next.js" />
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=300.0, h=400.0)
+  let mut saw_240 = false
+  for d in t1n.drawn() {
+    if d.edge.0 == 1.0 && (d.w - 240.0).abs() < 1.0 {
+      saw_240 = true
+    }
+  }
+  debug_assert(saw_240, "ComboboxChips w_full max_w_xs shrinks to 240pt container")
+  t1n.dispose()
+
+  // 2. ComboboxContent cls + align_offset: explicit w(60.0) = 240pt.
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Row pad={40.0}>
+        <Combobox>
+          <ComboboxInput placeholder="Select" />
+          <ComboboxContent align_offset={-28.0} cls={[tw::w(60.0)]}>
+            <ComboboxList>
+              <ComboboxItem value="Next.js" />
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0, h=400.0)
+  t2.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t2, 200.0)
+  let mut saw_popup_240 = false
+  for d in t2.drawn() {
+    if d.shadow.0 > 0.0 && (d.w - 240.0).abs() < 1.0 {
+      saw_popup_240 = true
+    }
+  }
+  debug_assert(saw_popup_240, "ComboboxContent cls w(60.0) renders 240pt popup")
+  t2.dispose()
+
+  // 3. auto_highlight highlights first matching item so Enter chooses it without ArrowDown.
+  let picked = signals::ref_new("")
+  let t3 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Row pad={40.0}>
+        <Combobox auto_highlight on_value_change={fn(ks : Array[String]) -> Unit { picked.v = ks.join(",") }}>
+          <ComboboxInput placeholder="Framework" />
+          <ComboboxContent>
+            <ComboboxList>
+              <ComboboxItem value="Next.js" />
+              <ComboboxItem value="SvelteKit" />
+              <ComboboxItem value="Astro" />
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0, h=400.0)
+  type_in(t3, "ast")
+  t3.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t3, 250.0)
+  debug_assert(picked.v == "Astro", "auto_highlight picks Astro on Enter, got \{picked.v}")
+  t3.dispose()
+
+  // 4. Popup mode: ComboboxTrigger as_child opens ComboboxContent containing ComboboxInput.
+  let t4 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Row pad={40.0}>
+        <Combobox default_value={["Select country"]}>
+          <ComboboxTrigger as_child>
+            <shadcn_actions::Button variant={.Outline} cls={[tw::w(64.0)]}>
+              <ComboboxValue />
+            </shadcn_actions::Button>
+          </ComboboxTrigger>
+          <ComboboxContent>
+            <ComboboxInput show_trigger={false} placeholder="Search" />
+            <ComboboxEmpty text="No items found." />
+            <ComboboxList>
+              <ComboboxItem value="Select country" />
+              <ComboboxItem value="Japan" />
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0, h=400.0)
+  t4.click(view::Role::Button, label="Select country")
+  shadcn_parts::run_ms(t4, 200.0)
+  debug_assert(shadcn_parts::words_node(t4, "Japan").is_some(), "popup combobox opens and shows Japan")
+  t4.click(view::Role::Option, label="Japan")
+  shadcn_parts::run_ms(t4, 250.0)
+  debug_assert(shadcn_parts::words_node(t4, "Japan").is_some(), "popup trigger updates ComboboxValue to Japan")
+  t4.dispose()
+
+  // 5. Negative tests: unsupported cls fields reported via faults on ComboboxChips and ComboboxContent.
+  let t_bad = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Combobox multiple>
+        <ComboboxChips cls={[tw::mt(2.0)]}>
+          <ComboboxValue />
+          <ComboboxChipsInput />
+        </ComboboxChips>
+        <ComboboxContent cls={[tw::mt(2.0)]}>
+          <ComboboxList>
+            <ComboboxItem value="A" />
+          </ComboboxList>
+        </ComboboxContent>
+      </Combobox>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=200.0)
+  debug_assert(shadcn_parts::take_trigger_faults().length() >= 2, "unsupported cls fields reported on ComboboxChips and ComboboxContent")
+  t_bad.dispose()
+}

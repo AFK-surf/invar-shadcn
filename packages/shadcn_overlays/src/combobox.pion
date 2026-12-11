@@ -19,6 +19,7 @@ import "shadcn_forms"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -53,7 +54,14 @@ struct ComboInfo {
   sel : signals::Ref[Option[headless::Selector[String]]]
   // (what its list goes under: its input group or its chips, kept while there; the first in the tree's order)
   anchors : shadcn_parts::Registry[view::View]
+  // (as_child triggers whose live leaf can rebuild across ui::Show)
+  trigger_slots : shadcn_parts::Registry[shadcn_parts::TriggerSlot]
+  // (whether the current open came from keyboard activation or touch on an as_child trigger)
+  opened_by_keys : signals::Ref[Bool]
+  opened_by_touch : signals::Ref[Bool]
   field : ui::Field
+  // (popup-mode search field inside ComboboxContent: independent of chosen value, starts empty)
+  popup_field : ui::Field
   multiple : Bool
   // (what it is read out as: its input says it)
   label : () -> String
@@ -68,7 +76,11 @@ fn no_combo() -> ComboInfo {
     rows: shadcn_parts::Registry::new(),
     sel: signals::ref_new(None),
     anchors: shadcn_parts::Registry::new(),
+    trigger_slots: shadcn_parts::Registry::new(),
+    opened_by_keys: signals::ref_new(false),
+    opened_by_touch: signals::ref_new(false),
     field: ui::Field::new(),
+    popup_field: ui::Field::new(),
     multiple: false,
     label: fn() -> String { "" },
     invalid: fn() -> Bool { false },
@@ -130,6 +142,7 @@ pub fn combobox_node(
   content : (view::View) -> Unit,
   label~ : () -> String = fn() -> String { "" },
   multiple~ : Bool = false,
+  auto_highlight~ : Bool = false,
   value_by? : () -> Array[String],
   default_value~ : Array[String] = [],
   on_value_change~ : (Array[String]) -> Unit = fn(_v : Array[String]) -> Unit { () },
@@ -142,13 +155,17 @@ pub fn combobox_node(
   let cat : shadcn_parts::Registry[ComboEntry] = shadcn_parts::Registry::new()
   let sel : signals::Ref[Option[headless::Selector[String]]] = signals::ref_new(None)
   let anchors : shadcn_parts::Registry[view::View] = shadcn_parts::Registry::new()
+  let trigger_slots : shadcn_parts::Registry[shadcn_parts::TriggerSlot] = shadcn_parts::Registry::new()
+  let opened_by_keys : signals::Ref[Bool] = signals::ref_new(false)
+  let opened_by_touch : signals::Ref[Bool] = signals::ref_new(false)
   let field = ui::Field::new()
+  let popup_field = ui::Field::new()
   let rows : shadcn_parts::Registry[ComboRow] = shadcn_parts::Registry::new()
   let said = fn() -> String {
     let n = label()
     if n != "" { n } else { "Combobox" }
   }
-  let info = fn(pass : ComboPass) -> ComboInfo { ComboInfo::{ pass, cat, rows, sel, anchors, field, multiple, label: said, invalid, disabled } }
+  let info = fn(pass : ComboPass) -> ComboInfo { ComboInfo::{ pass, cat, rows, sel, anchors, trigger_slots, opened_by_keys, opened_by_touch, field, popup_field, multiple, label: said, invalid, disabled } }
   // The catalogue: the items, in a box laid out nowhere that draws nothing, kept as they come and go.
   parent.box(fn(c : view::View) -> Unit {
     combo_ctx.provide_is(c, info(Catalog))
@@ -203,9 +220,67 @@ pub fn combobox_node(
       // the caller holds the value and kept another, that one (a controlled value is the caller's alone); several: the
       // chips say them, the field empty)
       field.set(if multiple { "" } else { chosen_words_of(sel, info(Live)) })
+      popup_field.set("")
     },
-    on_query_change=fn(q : String) -> Unit { query.set(q) },
+    on_query_change=fn(q : String) -> Unit {
+      query.set(q)
+      if auto_highlight {
+        match sel.v {
+          Some(s) => {
+            s.edge_active(false)
+            ()
+          }
+          None => ()
+        }
+      }
+    },
     loc=loc,
+  )
+  node.reacts(
+    fn() -> Bool {
+      match sel.v {
+        Some(s) => s.is_open()
+        None => false
+      }
+    },
+    fn(open : Bool) -> Unit {
+      if open {
+        let slots = signals::untracked(fn() -> Array[shadcn_parts::TriggerSlot] { trigger_slots.in_order() })
+        if slots.length() > 0 {
+          popup_field.set("")
+          query.set("")
+          match sel.v {
+            Some(s) => s.set_query("")
+            None => ()
+          }
+        }
+        if auto_highlight {
+          match sel.v {
+            Some(s) => {
+              if s.active_key() is None {
+                s.edge_active(false)
+                ()
+              }
+            }
+            None => ()
+          }
+        }
+      } else {
+        // Closing a popup combobox returns focus to the live trigger leaf without mutating the leaving list.
+        let slots = signals::untracked(fn() -> Array[shadcn_parts::TriggerSlot] { trigger_slots.in_order() })
+        for sl in slots {
+          match signals::untracked(fn() -> Option[view::View] { sl.node() }) {
+            Some(l) => {
+              l.ask_focus(visible=opened_by_keys.v)
+              break
+            }
+            None => ()
+          }
+        }
+        opened_by_touch.v = false
+      }
+    },
+    at_start=false,
   )
   // One chosen: the field says its words as it is made (`default_value`, the caller's value) and as the value or its
   // words change, by a person's choice or the caller's (base-ui's input value follows the value).
@@ -262,46 +337,81 @@ pub fn combobox_input_node(
   loc~ : String = "",
 ) -> Unit {
   let info = combo_ctx.untracked(parent)
-  if info.pass != Live {
+  if info.pass == Catalog {
     return
   }
+  let in_popup = info.pass == Popup
   guard selector_of(parent) is Some(s) else { return }
-  let group = shadcn_forms::input_group_node(
-    parent,
-    fn(mid : view::View) -> Unit {
-      <shadcn_forms::InputGroupInput
-        in={mid}
-        field={info.field}
-        label_by=>{ (info.label)() }
-        placeholder_by=>{ placeholder() }
-        disabled_by=>{ (info.disabled)() }
-        invalid_by=>{ (info.invalid)() }
-        on_submit={fn(_w : String) -> Unit { choose_highlighted(s) }} />
-      // (`group-has-data-[slot=combobox-clear]:hidden`: the chevron gives way to the clear button while it shows)
-      let clear_shows = fn() -> Bool { show_clear && s.selected_keys().length() > 0 }
-      shadcn_forms::input_group_addon_node(mid, align=shadcn_forms::InputGroupAlign::InlineEnd, fn(addon : view::View) -> Unit {
-        if show_trigger {
-          addon.show(fn() -> Bool { !clear_shows() }, fn(slot : view::View) -> Unit {
-            slot.shrink(0.0)
-            combobox_trigger_node(slot)
+  let active_field = if in_popup { info.popup_field } else { info.field }
+  let mount = fn(host : view::View) -> view::View {
+    shadcn_forms::input_group_node(
+      host,
+      fn(mid : view::View) -> Unit {
+        <shadcn_forms::InputGroupInput
+          in={mid}
+          field={active_field}
+          label_by=>{ (info.label)() }
+          placeholder_by=>{ placeholder() }
+          disabled_by=>{ (info.disabled)() }
+          invalid_by=>{ (info.invalid)() }
+          on_submit={fn(_w : String) -> Unit { choose_highlighted(s) }} />
+        // (`group-has-data-[slot=combobox-clear]:hidden`: the chevron gives way to the clear button while it shows)
+        let clear_shows = fn() -> Bool { show_clear && s.selected_keys().length() > 0 }
+        if show_trigger || show_clear {
+          shadcn_forms::input_group_addon_node(mid, align=shadcn_forms::InputGroupAlign::InlineEnd, fn(addon : view::View) -> Unit {
+            if show_trigger {
+              addon.show(fn() -> Bool { !clear_shows() }, fn(slot : view::View) -> Unit {
+                slot.shrink(0.0)
+                combobox_trigger_node(slot)
+              })
+            }
+            if show_clear {
+              addon.show(clear_shows, fn(slot : view::View) -> Unit {
+                slot.shrink(0.0)
+                combobox_clear_node(slot)
+              })
+            }
           })
         }
-        if show_clear {
-          addon.show(clear_shows, fn(slot : view::View) -> Unit {
-            slot.shrink(0.0)
-            combobox_clear_node(slot)
-          })
-        }
-      })
-      content(mid)
-    },
-    loc=loc,
-  )
+        content(mid)
+      },
+      loc=loc,
+    )
+  }
+  let group = if in_popup {
+    let mut g_ref : Option[view::View] = None
+    parent.box(fn(wrap : view::View) -> Unit {
+      wrap.fills_across(true).padding((4.0, 4.0, 4.0, 0.0))
+      g_ref = Some(mount(wrap))
+    })
+    match g_ref {
+      Some(g) => g
+      None => parent
+    }
+  } else {
+    mount(parent)
+  }
   // (`w-auto`: stretched by a column that stretches what it holds, as the browser does; where nothing stretches it, as
   // wide as its input's own width and its addon)
   s.add_scope(group)
-  info.anchors.add(group, group)
-  field_filters(group, info, s)
+  if in_popup {
+    group.reacts(fn() -> String { info.popup_field.text() }, fn(words : String) -> Unit {
+      s.set_query(words)
+    }, at_start=false)
+    shadcn_parts::each_open(group, fn() -> Unit {
+      info.popup_field.set("")
+      if !info.opened_by_touch.v {
+        group.at_moment(group.cause_at(), fn() -> Unit {
+          info.popup_field.focus()
+          ()
+        })
+      }
+      ()
+    })
+  } else {
+    info.anchors.add(group, group)
+    field_filters(group, info, s)
+  }
 }
 
 /// Enter in the field: the highlighted item chosen (the first that can be, where none is highlighted).
@@ -316,10 +426,48 @@ fn choose_highlighted(s : headless::Selector[String]) -> Unit {
 }
 
 /// The chevron that opens and closes the list (`ComboboxTrigger`): an `icon-xs` ghost button of the group, its
-/// `chevron-down` in the muted ink.
-pub fn combobox_trigger_node(parent : view::View, loc~ : String = "") -> Unit {
+/// `chevron-down` in the muted ink; or, with `as_child=true`, wires its child control as the combobox's trigger and
+/// anchor (for popup comboboxes whose input lives inside `ComboboxContent`).
+pub fn combobox_trigger_node(parent : view::View, as_child~ : Bool = false, content? : (view::View) -> Unit, loc~ : String = "") -> Unit {
   let info = combo_ctx.untracked(parent)
+  if info.pass != Live {
+    return
+  }
   guard selector_of(parent) is Some(s) else { return }
+  if as_child {
+    let slot = shadcn_parts::TriggerSlot::new(
+      on_press=fn() -> Unit {
+        let opening = !s.is_open()
+        let by = parent.tree.press_by_now()
+        info.opened_by_keys.v = opening && (by is Some(view::MenuBy::Keys))
+        info.opened_by_touch.v = opening && (by is Some(view::MenuBy::Pointer)) && signals::untracked(fn() -> Bool { ui::pointing() is ui::Pointing::Finger })
+        s.set_open(opening)
+      },
+      expanded=fn() -> Bool { s.is_open() },
+      haspopup=true,
+      disabled=info.disabled,
+    )
+    let v = shadcn_parts::trigger_node(parent, slot, kids(content), as_child=true, loc~)
+    info.trigger_slots.add(v, slot)
+    v.reacts_by(
+      fn() -> Option[view::View] { slot.node() },
+      fn(a : Option[view::View], b : Option[view::View]) -> Bool {
+        match (a, b) {
+          (Some(x), Some(y)) => x.id() == y.id()
+          (None, None) => true
+          _ => false
+        }
+      },
+      fn(leaf : Option[view::View]) -> Unit {
+        match leaf {
+          Some(l) => s.add_scope(l)
+          None => ()
+        }
+      },
+      at_start=true,
+    )
+    return
+  }
   shadcn_forms::input_group_button_node(
     parent,
     fn() -> String { "Open" },
@@ -364,9 +512,17 @@ pub fn combobox_clear_node(parent : view::View, loc~ : String = "") -> Unit {
   s.add_scope(node)
 }
 
+let combobox_box_takes : Array[tw::Field] = [tw::Field::Width, tw::Field::MaxWidth]
+
 /// The content: while the combobox is open (and its 100 ms way out), the list (what `content` makes) floating 6 under
-/// the input group, starting where it starts, as wide as it.
-pub fn combobox_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> Unit {
+/// the input group, starting where it starts (`align_offset`), as wide as it unless `cls` sets a width.
+pub fn combobox_content_node(
+  parent : view::View,
+  content : (view::View) -> Unit,
+  align_offset~ : Double = 0.0,
+  cls? : Array[tw::Style],
+  loc~ : String = "",
+) -> Unit {
   let info = combo_ctx.untracked(parent)
   match info.pass {
     Catalog => {
@@ -376,6 +532,7 @@ pub fn combobox_content_node(parent : view::View, content : (view::View) -> Unit
     Popup => return
     Live => ()
   }
+  let said = shadcn_parts::take_cls(parent, "ComboboxContent", cls, combobox_box_takes)
   guard selector_of(parent) is Some(s) else { return }
   shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
     combo_ctx.provide_is(layer, { ..info, pass: Popup })
@@ -386,12 +543,32 @@ pub fn combobox_content_node(parent : view::View, content : (view::View) -> Unit
       host.box(loc=loc, fn(place : view::View) -> Unit {
         let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
         let sc = fn() -> shadcn_tokens::ComboboxScale { t().scale.overlays.combobox }
-        // (what it goes beside and is as wide as: its first anchor there now, at each open it takes)
+        let explicit_len : Option[tw::Len] = match said {
+          Some(st) => st.width
+          None => None
+        }
+        // (what it goes beside and is as wide as: its first live anchor or as_child trigger leaf there now, at each open)
         shadcn_parts::each_open(place, fn() -> Unit {
+          let mut anchor : Option[view::View] = None
           let placed = signals::untracked(fn() -> Array[view::View] { info.anchors.in_order() })
-          match (if placed.length() > 0 { Some(placed[0]) } else { None }) {
+          if placed.length() > 0 {
+            anchor = Some(placed[0])
+          }
+          if anchor is None {
+            let slots = signals::untracked(fn() -> Array[shadcn_parts::TriggerSlot] { info.trigger_slots.in_order() })
+            for sl in slots {
+              match signals::untracked(fn() -> Option[view::View] { sl.node() }) {
+                Some(l) => {
+                  anchor = Some(l)
+                  break
+                }
+                None => ()
+              }
+            }
+          }
+          match anchor {
             Some(a) => {
-              place.beside(a.id(), side=view::Side::Bottom, along=view::Along::Start, offset=signals::untracked(sc).offset)
+              place.beside(a.id(), side=view::Side::Bottom, along=view::Along::Start, offset=signals::untracked(sc).offset, along_offset=align_offset)
               // (`w-(--anchor-width)`: the `min-w-[calc(…+--spacing(7))]` beside it is no valid width, the browser drops
               // it: `extra_w` 0)
               place.width(fn() -> Option[Double] {
@@ -399,13 +576,31 @@ pub fn combobox_content_node(parent : view::View, content : (view::View) -> Unit
                   Some((w, _)) => w
                   None => 0.0
                 }
-                Some(shadcn_parts::dmax(sc().min_w, aw + sc().extra_w))
+                match explicit_len {
+                  Some(tw::Len::Pt(w)) => Some(w)
+                  Some(tw::Len::Share(sh)) => {
+                    let base = if aw > 0.0 { aw } else { ui::window_size_now().0 }
+                    Some(base * sh)
+                  }
+                  None => Some(shadcn_parts::dmax(sc().min_w, aw + sc().extra_w))
+                }
               })
               ()
             }
             None => shadcn_parts::no_anchor(place, "ComboboxContent")
           }
         })
+        match said {
+          Some(st) =>
+          match st.max_width {
+            Some(mw) => {
+              place.max_width(Some(mw))
+              ()
+            }
+            None => ()
+          }
+          None => ()
+        }
         let shadow = signals::untracked(sc).shadow
         place.box(fn(panel : view::View) -> Unit {
           panel
@@ -414,8 +609,16 @@ pub fn combobox_content_node(parent : view::View, content : (view::View) -> Unit
           .clips(true)
           // `shadow-md`, its larger layer.
           popover_panel_look(panel, fn() -> shadcn_tokens::Radius { sc().radius }, fn() -> Double { sc().ring_alpha }, fn() -> shadcn_tokens::Shadow { shadow[0] })
-          // `slide-in-from-top-2` on the way in only.
-          panel_motion(panel, shown, fn() -> Double { sc().motion.zoom }, fn() -> (Double, Double) { if entering() { (0.0, -sc().motion.slide * (1.0 - shown())) } else { (0.0, 0.0) } }, about=view::Pivot::At(0.0, 0.0))
+          // `slide-in-from-top-2` on the way in only; cap total zoom travel on wide panels so wide full-bleed comboboxes stay smooth.
+          let zoom_of = fn() -> Double {
+            let z = sc().motion.zoom
+            let w = match place.laid_size_told() {
+              Some((pw, _)) => pw
+              None => 0.0
+            }
+            if w > 400.0 { 1.0 - (1.0 - z) * (400.0 / w) } else { z }
+          }
+          panel_motion(panel, shown, zoom_of, fn() -> (Double, Double) { if entering() { (0.0, -sc().motion.slide * (1.0 - shown())) } else { (0.0, 0.0) } }, about=view::Pivot::At(0.0, 0.0))
           shadcn_parts::provide_text_ink(panel, fn() -> Int64 { t().palette.popover_foreground })
           s.popup(panel, in_node=true, fn(pop : view::View) -> Unit {
             pop.fills_across(true)
@@ -468,7 +671,7 @@ fn any_shown(info : ComboInfo, s : headless::Selector[String]) -> Bool {
 
 /// An item: `value` (what is chosen), its words `text` and what `content` makes after them, disabled or not; shown
 /// while what is written matches its words.
-pub fn combobox_item_node(parent : view::View, value : String, text : () -> String, content~ : (view::View) -> Unit = fn(_v : view::View) -> Unit { () }, disabled~ : () -> Bool = fn() -> Bool { false }, loc~ : String = "") -> Unit {
+pub fn combobox_item_node(parent : view::View, value : String, text : () -> String, content? : (view::View) -> Unit, disabled~ : () -> Bool = fn() -> Bool { false }, loc~ : String = "") -> Unit {
   let info = combo_ctx.untracked(parent)
   match info.pass {
     Catalog => {
@@ -510,8 +713,13 @@ pub fn combobox_item_node(parent : view::View, value : String, text : () -> Stri
         shadcn_parts::provide_text_ink(v, ink)
         // (an icon in it given no size: `[&_svg:not([class*='size-'])]:size-4`)
         lucide::provide_size(v, fn() -> Double { sc().icon })
-        shadcn_parts::words(v, text, fn() -> shadcn_tokens::TextStep { sc().text }, ink, wrap=false)
-        content(v)
+        match content {
+          Some(make) => make(v)
+          None => {
+            shadcn_parts::words(v, text, fn() -> shadcn_tokens::TextStep { sc().text }, ink, wrap=false)
+            ()
+          }
+        }
         // The check of a chosen one, `absolute right-2 size-4`.
         v.show(chosen, fn(mark : view::View) -> Unit {
           mark
@@ -645,13 +853,14 @@ pub fn combobox_empty_node(parent : view::View, content : (view::View) -> Unit, 
 /// The chips of a combobox of several (`ComboboxChips`): a bordered box as an input's (`min-h-8 rounded-lg border
 /// px-2.5 py-1`, `px-1` once it holds a chip) wrapping what `content` makes (the value's chips, the chips' input), 4
 /// apart; the ring's edge and ring while its input has the keys.
-pub fn combobox_chips_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> Unit {
+pub fn combobox_chips_node(parent : view::View, content : (view::View) -> Unit, cls? : Array[tw::Style], loc~ : String = "") -> Unit {
   let info = combo_ctx.untracked(parent)
   if info.pass != Live {
     return
   }
   guard selector_of(parent) is Some(s) else { return }
   let node = parent.box(loc=loc, fn(c : view::View) -> Unit {
+    let said = shadcn_parts::take_cls(c, "ComboboxChips", cls, combobox_box_takes)
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(c) }
     let sc = fn() -> shadcn_tokens::ComboboxScale { t().scale.overlays.combobox }
     let border = fn() -> Double { t().scale.border }
@@ -676,6 +885,31 @@ pub fn combobox_chips_node(parent : view::View, content : (view::View) -> Unit, 
       let p = t().palette
       (border(), if (info.invalid)() { p.destructive } else if focused() { p.ring } else { p.input })
     })
+    match said {
+      Some(st) => {
+        match st.width {
+          Some(tw::Len::Share(sh)) => {
+            parent.width_share(sh)
+            c.fills_across(true)
+            ()
+          }
+          Some(tw::Len::Pt(w)) => {
+            c.fills_across(false).width(Some(w))
+            ()
+          }
+          None => ()
+        }
+        match st.max_width {
+          Some(mw) => {
+            parent.max_width(Some(mw))
+            c.max_width(Some(mw))
+            ()
+          }
+          None => ()
+        }
+      }
+      None => ()
+    }
     shadcn_parts::focus_ring(c, focused, invalid=info.invalid)
     content(c)
   })
@@ -834,6 +1068,7 @@ pub fn Combobox(
   into label~ : view::Live[String] = .Is(""),
   label_by? : () -> String,
   multiple~ : Bool = false,
+  auto_highlight~ : Bool = false,
   value? : Array[String],
   value_by? : () -> Array[String],
   default_value~ : Array[String] = [],
@@ -853,6 +1088,7 @@ pub fn Combobox(
     kids(children),
     label=shadcn_parts::live_getter(label, label_by),
     multiple=multiple,
+    auto_highlight=auto_highlight,
     value_by?=shadcn_parts::opt_getter(value, value_by),
     default_value=default_value,
     on_value_change=on_value_change,
@@ -878,9 +1114,9 @@ pub fn ComboboxInput(
   parent
 }
 
-/// `<ComboboxTrigger />`
-pub fn ComboboxTrigger(parent : view::View, loc~ : String = "") -> view::View {
-  combobox_trigger_node(parent, loc=loc)
+/// `<ComboboxTrigger />` (or `<ComboboxTrigger as_child><Button … /></ComboboxTrigger>` for popup comboboxes)
+pub fn ComboboxTrigger(parent : view::View, as_child~ : Bool = false, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  combobox_trigger_node(parent, as_child=as_child, content?=children, loc=loc)
   parent
 }
 
@@ -891,8 +1127,8 @@ pub fn ComboboxClear(parent : view::View, loc~ : String = "") -> view::View {
 }
 
 /// `<ComboboxContent>…</ComboboxContent>`
-pub fn ComboboxContent(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  combobox_content_node(parent, kids(children), loc=loc)
+pub fn ComboboxContent(parent : view::View, align_offset~ : Double = 0.0, cls? : Array[tw::Style], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  combobox_content_node(parent, kids(children), align_offset=align_offset, cls?=cls, loc=loc)
   parent
 }
 
@@ -919,7 +1155,7 @@ pub fn ComboboxItem(
     let w = words()
     if w != "" { w } else { value }
   }
-  combobox_item_node(parent, value, said, content=kids(children), disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
+  combobox_item_node(parent, value, said, content?=children, disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
   parent
 }
 
@@ -957,8 +1193,8 @@ pub fn ComboboxEmpty(parent : view::View, into text~ : view::Live[String] = .Is(
 }
 
 /// `<ComboboxChips><ComboboxValue /><ComboboxChipsInput /></ComboboxChips>`
-pub fn ComboboxChips(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  combobox_chips_node(parent, kids(children), loc=loc)
+pub fn ComboboxChips(parent : view::View, cls? : Array[tw::Style], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  combobox_chips_node(parent, kids(children), cls?=cls, loc=loc)
   parent
 }
 
