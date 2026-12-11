@@ -1,5 +1,5 @@
 // The navigation components' parity cases (Tabs, ...): see scripts/shadcn_cases.mjs for what a case says. Their Invar
-// twins are in packages/shadcn_shots/src/parity_navigation.pion.
+// twins are in packages/shadcn_twins/src/parity_navigation.pion.
 
 const LIST = '[data-slot=tabs-list]';
 const TABS = '[data-slot=tabs]';

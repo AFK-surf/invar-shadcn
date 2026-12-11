@@ -9,175 +9,20 @@
 //   SHADCN_REF_DIR=<dir>       the reference (scripts/capture_ref.mjs's output), for its pictures (`ref_image`);
 //                              default $HOME/.cache/invar-shadcn-ref
 
-import "codec"
-import "collections"
-import "utf16"
 import "film"
 import "hostapi"
 import "shadcn"
+import "shadcn_examples"
+import "shadcn_twins"
 import "shadcn_tokens"
 import "signals"
 import "ui"
-import "shadcn_examples"
 import "view"
 
-/// The scale every picture is drawn at.
-pub let shot_scale : Double = 3.0
-
-/// One case: its component and id (the reference's file names), the cell it is centred in, what it draws, and how it
-/// is brought into its state (`script` driven to its end, then `at` ms more).
-struct ParityCase {
-  slug : String
-  id : String
-  w : Double
-  h : Double
-  body : (view::View) -> Unit
-  script : String
-  at : Double
-  place : Option[(Double, Double)]
-  centred : Bool
-}
-
-/// A case: its body's top left goes where the reference's control is in its cell (the case's `controlAt` in the
-/// reference's metrics.json: the reference's cell is snapped to device pixels round its control, so centring would
-/// be up to half a device pixel off), or at `place`, or, `centred` (a body that is not the control measured: a
-/// dialog's trigger, a content drawn on its own), in the middle.
-fn case_of(slug : String, id : String, w : Double, h : Double, body : (view::View) -> Unit, script~ : String = "", at~ : Double = 600.0, place? : (Double, Double), centred~ : Bool = false) -> ParityCase {
-  ParityCase::{ slug, id, w, h, body, script, at, place, centred }
-}
-
-/// A documentation example's case (`docs-<name>`): the example's function on the stage its page's preview shows it on
-/// (`shadcn_examples::stage`), the cell the stage itself (the docs' preview is 640 points wide inside a 1-point frame).
-fn docs_case(slug : String, name : String) -> ParityCase {
-  let make = match shadcn_examples::example_make(name) {
-    Some(f) => f
-    None => panic("no example is marked \{name}")
-  }
-  let w = 638.0
-  let h = shadcn_examples::stage_of(name).height
-  case_of(slug, "docs-" + name, w, h, fn(p : view::View) -> Unit {
-    p.width(Some(w))
-    shadcn_examples::stage(p, name, make)
-  }, place=(0.0, 0.0))
-}
-
-/// The reference's metrics of each component in each theme ("<slug>/<theme>"), read once.
-let ref_metrics : Array[(String, codec::Json)] = []
-
-fn json_field(j : codec::Json, key : String) -> Option[codec::Json] {
-  match j {
-    Object(m) => collections::ordered_map_get_mapkey(m, key)
-    _ => None
-  }
-}
-
-fn read_json(path : String) -> codec::Json {
-  match film::read_file_bytes(path) {
-    Some(b) =>
-    match codec::parse_json(utf16::decode_utf8_lossy(collections::bytes_slice(b, 0, b.length()), ignore_bom=true)) {
-      Ok(j) => j
-      Err(_) => codec::Json::Null
-    }
-    None => codec::Json::Null
-  }
-}
-
-fn json_number(j : Option[codec::Json]) -> Option[Double] {
-  match j {
-    Some(Number(d, _)) => Some(d)
-    _ => None
-  }
-}
-
-/// The reference's metrics of case `id` of `slug` in `theme`, as its metrics.json says them (read once a component and
-/// theme).
-fn ref_case(slug : String, theme : String, id : String) -> Option[codec::Json] {
-  let key = "\{slug}/\{theme}"
-  let mut doc = codec::Json::Null
-  let mut found = false
-  for kd in ref_metrics {
-    if kd.0 == key {
-      doc = kd.1
-      found = true
-    }
-  }
-  if !found {
-    doc = read_json("\{ref_dir.v}/\{key}/metrics.json")
-    ref_metrics.push((key, doc))
-  }
-  match json_field(doc, "cases") {
-    Some(cases) => json_field(cases, id)
-    None => None
-  }
-}
-
-/// The words of the `n`th piece of text (from 0, in reading order) of a case's metrics (`parts` of kind `text`), or
-/// `fallback` where it has no such piece.
-fn case_words(c : Option[codec::Json], n : Int, fallback : String) -> String {
-  let parts = match c {
-    Some(j) => json_field(j, "parts")
-    None => None
-  }
-  let mut k = 0
-  match parts {
-    Some(Array(ps)) => {
-      for p in ps {
-        match (json_field(p, "kind"), json_field(p, "text")) {
-          (Some(String("text")), Some(String(w))) => {
-            if k == n {
-              return w
-            }
-            k = k + 1
-          }
-          _ => ()
-        }
-      }
-    }
-    _ => ()
-  }
-  fallback
-}
-
-/// The words a twin shows where the reference's are not to be written into the source (an address, a name, a real
-/// domain): the `n`th piece of text of case `id` of `slug` as the reference has it (in reading order, from 0), or
-/// `fallback` (an `example.com` one) where there is no reference.
-pub fn ref_words(slug : String, id : String, n : Int, fallback : String) -> String {
-  case_words(ref_case(slug, "light", id), n, fallback)
-}
-
-/// Where the reference has the control of case `id` in its cell, where its metrics say (case_place).
-fn ref_place(slug : String, theme : String, id : String) -> Option[(Double, Double)] {
-  case_place(ref_case(slug, theme, id))
-}
-
-/// Where a case's metrics put its twin (ref_place). Chrome draws a box at its layout position rounded to a whole CSS
-/// pixel (`cell.controlAt`), and words across where they are laid out (`cell.laidAt`'s x) but down on a whole pixel
-/// as the box is: a twin with words goes across where its words are and down where its box is drawn; one without
-/// (a bar, a rule, an icon alone) where its box is drawn. On whole device pixels.
-fn case_place(c : Option[codec::Json]) -> Option[(Double, Double)] {
-  guard c is Some(c) else { return None }
-  guard json_field(c, "cell") is Some(cell) else { return None }
-  guard json_field(cell, "controlAt") is Some(drawn) else { return None }
-  let worded = case_words(Some(c), 0, "") != ""
-  let across = match (worded, json_field(cell, "laidAt")) {
-    (true, Some(l)) => json_number(json_field(l, "x"))
-    _ => json_number(json_field(drawn, "x"))
-  }
-  match (across, json_number(json_field(drawn, "y"))) {
-    (Some(x), Some(y)) => Some(((x * shot_scale).round() / shot_scale, (y * shot_scale).round() / shot_scale))
-    _ => None
-  }
-}
-
-/// Every case, category by category (parity_<category>.pion).
-fn cases() -> Array[ParityCase] {
-  let all : Array[ParityCase] = []
-  for group in [actions_cases(), forms_cases(), surfaces_cases(), overlays_cases(), navigation_cases(), data_cases(), chat_cases()] {
-    for c in group {
-      all.push(c)
-    }
-  }
-  all
+/// The twins read files and say what goes wrong through the host here.
+fn use_the_host() -> Unit {
+  shadcn_twins::read_file.v = fn(p : String) -> Option[Bytes] { film::read_file_bytes(p) }
+  shadcn_twins::log.v = fn(s : String) -> Unit { film::say(s) }
 }
 
 /// The cell's room, the case centred in it (or put at `place`).
@@ -199,33 +44,6 @@ fn Cell(parent : view::View, w~ : Double, h~ : Double, place~ : Option[(Double, 
   })
 }
 
-/// The case being drawn (its component, theme and id), for `ref_image`.
-let drawing : signals::Ref[(String, String, String)] = signals::ref_new(("", "", ""))
-
-/// Where the reference is (SHADCN_REF_DIR, else $HOME/.cache/invar-shadcn-ref): read as the run starts, outside any
-/// tree (a tree being drawn reads an environment of its own).
-let ref_dir : signals::Ref[String] = signals::ref_new("")
-
-/// The reference's own copy of the `n`th picture (`<img>`, from 0) of the case being drawn, as the browser drew it
-/// (scripts/capture_ref.mjs's `img/<case>-<n>.png`; its box and styles in that case's `images` in metrics.json), given
-/// to the tree as a picture: what a twin shows with `View::image`, so both draw the same pixels. "" where the
-/// reference holds none.
-pub fn ref_image(n : Int) -> String {
-  let (slug, theme, id) = drawing.v
-  let path = "\{ref_dir.v}/\{slug}/\{theme}/img/\{id}-\{n}.png"
-  match film::read_file_bytes(path) {
-    Some(png) => {
-      let key = "mem:shadcn-ref:\{slug}/\{theme}/\{id}-\{n}"
-      ui::add_image(key, png)
-      key
-    }
-    None => {
-      film::say("shadcn_shots parity: no reference picture at \{path}")
-      ""
-    }
-  }
-}
-
 /// Where the reference's typeface is (SHADCN_FONT_DIR, else the reference's `fonts`), read as the run starts.
 let font_dir : signals::Ref[String] = signals::ref_new("")
 
@@ -243,14 +61,16 @@ pub fn use_reference_face() -> Bool {
 /// Where the reference and its typeface are, read from the environment as the run starts (a tree being drawn reads an
 /// environment of its own).
 pub fn set_reference_dirs() -> Unit {
+  use_the_host()
   let given = ui::env("SHADCN_REF_DIR")
-  ref_dir.v = if given != "" { given } else { ui::env("HOME") + "/.cache/invar-shadcn-ref" }
+  shadcn_twins::ref_dir.v = if given != "" { given } else { ui::env("HOME") + "/.cache/invar-shadcn-ref" }
   let fonts = ui::env("SHADCN_FONT_DIR")
   font_dir.v = if fonts != "" { fonts } else { "packages/shadcn_showcase/fonts" }
 }
 
 /// Draws every parity cell into `<dir>/<slug>/<theme>/<id>.png`; the number of cells that failed.
 pub fn parity_main(dir : String) -> Int {
+  use_the_host()
   let only = ui::env("SHADCN_SHOTS_ONLY")
   set_reference_dirs()
   // The reference's face or nothing: a cell drawn in another face measures that face, not the component.
@@ -266,19 +86,19 @@ pub fn parity_main(dir : String) -> Int {
   for dark in [false, true] {
     let theme = if dark { "dark" } else { "light" }
     let tokens = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
-    for c in cases() {
+    for c in shadcn_twins::cases() {
       if only != "" && only != c.slug && only != "\{c.slug}/\{c.id}" {
         continue
       }
       let path = "\{dir}/\{c.slug}/\{theme}/\{c.id}.png"
-      drawing.v = (c.slug, theme, c.id)
+      shadcn_twins::drawing.v = (c.slug, theme, c.id)
       let body = c.body
       let cell_tokens = if c.id.starts_with("docs-") { shadcn_examples::docs_tokens(dark) } else { tokens }
       let w = c.w
       let h = c.h
       let place = match c.place {
         Some(p) => Some(p)
-        None => if c.centred { None } else { ref_place(c.slug, theme, c.id) }
+        None => if c.centred { None } else { shadcn_twins::ref_place(c.slug, theme, c.id) }
       }
       let tree = fn(root : view::View) -> Unit {
         ui::set_web_lines(web)
@@ -290,7 +110,7 @@ pub fn parity_main(dir : String) -> Int {
           <Cell w={w} h={h} place={place} body={body} />
         </shadcn::ShadcnProvider>
       }
-      let ok = film::picture(tree, path=path, w=w, h=h, scale=shot_scale, dark=dark, script=c.script, at=c.at, theme=fn() -> ui::Theme {
+      let ok = film::picture(tree, path=path, w=w, h=h, scale=shadcn_twins::shot_scale, dark=dark, script=c.script, at=c.at, theme=fn() -> ui::Theme {
         cell_tokens.ui_theme()
       })
       if !ok || face_lost.v {

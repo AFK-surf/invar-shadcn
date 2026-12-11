@@ -1,5 +1,5 @@
 // The overlays' parity cases (Dialog): see scripts/shadcn_cases.mjs for what a case says. Their Invar twins are in
-// packages/shadcn_shots/src/parity_overlays.pion.
+// packages/shadcn_twins/src/parity_overlays.pion.
 
 const dialogCases = [
   {

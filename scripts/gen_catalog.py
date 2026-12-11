@@ -31,7 +31,7 @@ CATALOG = os.path.join(ROOT, "catalog.json")
 LLMS = os.path.join(ROOT, "llms.txt")
 SHOWCASE_SRC = os.path.join(ROOT, "packages", "shadcn_showcase", "src")
 SHOWCASE = os.path.join(SHOWCASE_SRC, "catalog_gen.pion")
-SHOTS_SRC = os.path.join(ROOT, "packages", "shadcn_shots", "src")
+SHOTS_SRC = os.path.join(ROOT, "packages", "shadcn_twins", "src")
 # The documentation's examples, written once: a file a category (packages/shadcn_examples/src/<category>.pion).
 EXAMPLES_SRC = os.path.join(ROOT, "packages", "shadcn_examples", "src")
 # The examples by name, each its function and its source, made from their marks: what the pages and the parity twins

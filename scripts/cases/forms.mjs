@@ -1,6 +1,6 @@
 // The forms' parity cases (Input, Select, Label, Textarea, Checkbox, Switch, RadioGroup, Slider, Field, InputGroup,
 // InputOTP, NativeSelect): see scripts/shadcn_cases.mjs for what a case says. Their Invar twins are in
-// packages/shadcn_shots/src/parity_forms.pion.
+// packages/shadcn_twins/src/parity_forms.pion.
 
 // Sets an input's value as typing would, without a caret in the picture (React reads the native setter).
 const SET_VALUE = (v) => `(() => { const e = document.activeElement; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(e, ${JSON.stringify(v)}); e.dispatchEvent(new Event('input', { bubbles: true })); e.blur(); })()`;

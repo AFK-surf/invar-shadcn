@@ -1,6 +1,6 @@
 // The surfaces' parity cases (Card, Alert, Badge, Avatar, Separator, Skeleton, Spinner, Kbd, Empty, Item, AspectRatio,
 // Progress): see scripts/shadcn_cases.mjs for what a case says. Their Invar twins are in
-// packages/shadcn_shots/src/parity_surfaces.pion.
+// packages/shadcn_twins/src/parity_surfaces.pion.
 
 const CARD_CELL = [432, 300];
 const cardCases = [

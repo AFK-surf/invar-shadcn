@@ -1,5 +1,5 @@
 // The actions' parity cases (Button, Toggle, ToggleGroup, ButtonGroup): see scripts/shadcn_cases.mjs for what a case says. Their Invar twins are in
-// packages/shadcn_shots/src/parity_actions.pion.
+// packages/shadcn_twins/src/parity_actions.pion.
 
 const VARIANTS = ['default', 'secondary', 'outline', 'ghost', 'destructive', 'link'];
 const SIZES = ['xs', 'sm', 'default', 'lg'];

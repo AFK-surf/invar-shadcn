@@ -30,6 +30,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          # Every commit, so a pull request's own are looked over (scripts/check_hygiene.py --commits).
+          fetch-depth: 0
 
       # Split restore + save: on a hit nothing of Pion is checked out or built.
       - name: Restore Pion toolchain
@@ -91,64 +93,21 @@ jobs:
             pion-cas-linux-x86_64-${{ env.PION_SHA }}-
 
       - name: Format, check, test, generated-file and hygiene gates
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           export PIONC="$HOME/.cache/pion-toolchain/pionc"
           export PION_QBE="$HOME/.cache/pion-toolchain/qbe"
           export PION_RT_LIB="$HOME/.cache/pion-toolchain/libpionrt.a"
           export PION_CACHE_DIR="$HOME/.cache/pion/cas"
-          python3 scripts/gen_tokens.py --check
-          python3 packages/lucide/scripts/gen_lucide.py --check
-          python3 scripts/gen_facade.py --check
-          python3 scripts/gen_catalog.py --check
-          python3 scripts/gen_catalog.py --self-test
-          python3 scripts/check_hygiene.py
-          # Read-only checks side by side; capture output first so a failing exit is never masked.
-          (
-            set -euo pipefail
-            OUT="$("$PIONC" fmt --check --json)"
-            printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
-          ) &
-          P_FMT=$!
-          (
-            set -euo pipefail
-            OUT="$("$PIONC" check --json)"
-            printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
-          ) &
-          P_CHK=$!
-          # The packages that link the native host live outside the workspace (the offscreen evidence, the showcase app):
-          # check them here (the evidence's tests run on macOS, where the host links).
-          (
-            set -euo pipefail
-            for P in packages/shadcn_shots packages/shadcn_showcase_app; do
-              OUT="$("$PIONC" check --json "$P")"
-              printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
-              OUT="$("$PIONC" fmt --check --json "$P")"
-              printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
-            done
-            # the showcase in a browser: wasm32 only
-            OUT="$("$PIONC" check --target wasm32 --json packages/shadcn_showcase_web)"
-            printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
-            OUT="$("$PIONC" fmt --check --json packages/shadcn_showcase_web)"
-            printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
-          ) &
-          P_SHOTS=$!
-          # The tests run beside the checks (they share nothing but the content-addressed cache): the checks no
-          # longer hold up the longest step.
-          (
-            set -euo pipefail
-            OUT="$("$PIONC" test --json)"
-            printf '%s' "$OUT" | grep -o '"ok":[a-z]*,"total":[0-9]*,"passed":[0-9]*,"failed":[0-9]*' || printf '%s\n' "$OUT" | tail -c 2000
-            printf '%s' "$OUT" | grep -q '"ok":true'
-            printf '%s' "$OUT" | grep -q '"failed":0'
-          ) &
-          P_TEST=$!
-          RC=0
-          wait "$P_FMT" || RC=1
-          wait "$P_CHK" || RC=1
-          wait "$P_SHOTS" || RC=1
-          wait "$P_TEST" || RC=1
-          [ "$RC" -eq 0 ]
+          # The one list of gates (scripts/gates.sh), as anyone runs it before pushing; on a pull request its commits
+          # are looked over too (no tool or machine names, every author and co-author a person).
+          if [ "$EVENT" = pull_request ]; then
+            bash scripts/gates.sh --commits origin/main
+          else
+            bash scripts/gates.sh
+          fi
 
       - name: Save Pion CAS and git dependencies (main only)
         if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
@@ -245,56 +204,8 @@ jobs:
           export PION_QBE="$HOME/.cache/pion-toolchain/qbe"
           export PION_RT_LIB="$HOME/.cache/pion-toolchain/libpionrt.a"
           export PION_CACHE_DIR="$HOME/.cache/pion/cas"
-          python3 scripts/gen_tokens.py --check
-          python3 packages/lucide/scripts/gen_lucide.py --check
-          python3 scripts/gen_facade.py --check
-          python3 scripts/gen_catalog.py --check
-          python3 scripts/gen_catalog.py --self-test
-          python3 scripts/check_hygiene.py
-          # Read-only checks side by side; capture output first so a failing exit is never masked.
-          (
-            set -euo pipefail
-            OUT="$("$PIONC" fmt --check --json)"
-            printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
-          ) &
-          P_FMT=$!
-          (
-            set -euo pipefail
-            OUT="$("$PIONC" check --json)"
-            printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
-          ) &
-          P_CHK=$!
-          # The packages that link the native host live outside the workspace (the offscreen evidence, the showcase app):
-          # check them here, and test the evidence.
-          (
-            set -euo pipefail
-            for P in packages/shadcn_shots packages/shadcn_showcase_app; do
-              OUT="$("$PIONC" check --json "$P")"
-              printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
-              OUT="$("$PIONC" fmt --check --json "$P")"
-              printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT"; exit 1; }
-              [ "$P" = packages/shadcn_shots ] || continue
-              OUT="$("$PIONC" test --json "$P")"
-              printf '%s' "$OUT" | grep -q '"failed":0' && printf '%s' "$OUT" | grep -q '"ok":true' || { printf '%s\n' "$OUT" | tail -c 2000; exit 1; }
-            done
-          ) &
-          P_SHOTS=$!
-          # The tests run beside the checks (they share nothing but the content-addressed cache): the checks no
-          # longer hold up the longest step.
-          (
-            set -euo pipefail
-            OUT="$("$PIONC" test --json)"
-            printf '%s' "$OUT" | grep -o '"ok":[a-z]*,"total":[0-9]*,"passed":[0-9]*,"failed":[0-9]*' || printf '%s\n' "$OUT" | tail -c 2000
-            printf '%s' "$OUT" | grep -q '"ok":true'
-            printf '%s' "$OUT" | grep -q '"failed":0'
-          ) &
-          P_TEST=$!
-          RC=0
-          wait "$P_FMT" || RC=1
-          wait "$P_CHK" || RC=1
-          wait "$P_SHOTS" || RC=1
-          wait "$P_TEST" || RC=1
-          [ "$RC" -eq 0 ]
+          # The one list of gates (scripts/gates.sh); here the packages outside the workspace are tested too.
+          bash scripts/gates.sh
 
       - name: Save Pion CAS and git dependencies (main only)
         if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
