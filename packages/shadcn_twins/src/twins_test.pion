@@ -1,0 +1,118 @@
+// The twins built as the pictures are, on every OS: what a twin draws is checked here, before any picture is taken.
+// A twin that leaves out what its case shows (a Button's words beside its icon) fails here.
+
+import "shadcn"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+/// A twin built as `packages/shadcn_shots` builds it, light, in a cell of its size.
+fn built(c : ParityCase) -> ui::Tester {
+  let body = c.body
+  ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <ui::Box ref_view={fn(cell : view::View) {
+        // (as the pictures' cell holds it: its size, the body in its middle, never stretched across it)
+        cell.width(Some(c.w)).height(Some(c.h)).shrink(0.0).center()
+        body(cell)
+      }} />
+    </shadcn::ShadcnProvider>
+  }, w=c.w, h=c.h)
+}
+
+/// The words drawn inside `rect` (x, y, w, h), left to right.
+fn words_in(t : ui::Tester, rect : (Double, Double, Double, Double)) -> Array[view::Drawn] {
+  let (x, y, w, h) = rect
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.words != "" && d.x >= x - 0.5 && d.y >= y - 0.5 && d.x + d.w <= x + w + 0.5 && d.y + d.h <= y + h + 0.5 {
+      out.push(d)
+    }
+  }
+  out
+}
+
+/// The icons (shapes) drawn inside `rect`.
+fn icons_in(t : ui::Tester, rect : (Double, Double, Double, Double)) -> Array[view::Drawn] {
+  let (x, y, w, h) = rect
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if !d.shapes.is_empty() && d.x >= x - 0.5 && d.y >= y - 0.5 && d.x + d.w <= x + w + 0.5 && d.y + d.h <= y + h + 0.5 {
+      out.push(d)
+    }
+  }
+  out
+}
+
+fn find_case(slug : String, id : String) -> ParityCase {
+  for c in cases() {
+    if c.slug == slug && c.id == id {
+      return c
+    }
+  }
+  abort("no case \{slug}/\{id}")
+}
+
+test "the_button_twins_with_an_icon_draw_their_words_on_the_icons_side" {
+  // `<Button>Default <ArrowRightIcon data-icon="inline-end" /></Button>`, `<Button><CircleArrowLeft
+  // data-icon="inline-start" />Default</Button>`: the words drawn, the icon after them or before.
+  let each = [
+    ("default-icon-end", "Default", true),
+    ("outline-icon-end", "Outline", true),
+    ("secondary-icon-end", "Secondary", true),
+    ("outline-sm-icon-end", "Outline", true),
+    ("default-icon-start", "Default", false),
+    ("outline-icon-start", "Outline", false),
+  ]
+  for e in each {
+    let (id, words, icon_after) = e
+    let t = built(find_case("button", id))
+    t.frame()
+    let mut button : Option[ui::SemNode] = None
+    for s in t.semantics() {
+      if s.role == view::Role::Button && !s.hidden {
+        button = Some(s)
+      }
+    }
+    match button {
+      Some(b) => {
+        let ws = words_in(t, b.rect)
+        let ics = icons_in(t, b.rect)
+        if ws.length() != 1 || ws[0].words != words || ics.length() != 1 {
+          abort("button/\{id}: its words \"\{words}\" and one icon, not \{ws.length()} words, \{ics.length()} icons\n\{t.semantics_dump()}")
+        }
+        let after = ics[0].x >= ws[0].x + ws[0].w
+        if after != icon_after {
+          abort("button/\{id}: its icon \{if icon_after { "after" } else { "before" }} its words")
+        }
+      }
+      None => abort("button/\{id}: no button")
+    }
+    t.dispose()
+  }
+}
+
+test "every_twin_builds_and_draws" {
+  let mut n = 0
+  for c in cases() {
+    let t = built(c)
+    t.frame()
+    // What the twin's body draws, the provider's page and the cell itself set aside: words, a shape, an edge, a
+    // picture, or a ground smaller than the cell.
+    let mut inked = 0
+    for d in t.drawn() {
+      let whole = d.x == 0.0 && d.y == 0.0 && d.w >= c.w && d.h >= c.h
+      if d.words != "" || !d.shapes.is_empty() || d.edge.0 > 0.0 || d.image is Some(_) || (d.ground != 0L && !whole) {
+        inked = inked + 1
+      }
+    }
+    if inked == 0 {
+      abort("\{c.slug}/\{c.id}: its body draws nothing")
+    }
+    n = n + 1
+    t.dispose()
+  }
+  if n < 300 {
+    abort("only \{n} twins")
+  }
+}

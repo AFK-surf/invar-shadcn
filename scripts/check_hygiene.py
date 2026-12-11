@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Public-repository hygiene gate: no machine-local paths, personal addresses or secrets in tracked files; and in Pion
-sources none of what the repository's rules forbid that a line shows (`|> ignore`: AGENTS.md section 3).
+"""Public-repository hygiene gate: no machine-local paths, personal addresses or secrets in tracked files, and in Pion
+sources none of what the repository's rules forbid that a line shows (`|> ignore`: AGENTS.md section 3); on a pull
+request, none in its commits either, each by a person; and no row said twice in docs/invar-gaps.md.
 
 Sample data may use the reserved example domains (RFC 2606: example.com, example.org, example.net).
 
-  python3 scripts/check_hygiene.py
+  python3 scripts/check_hygiene.py                        # the tracked files, the gaps' rows
+  python3 scripts/check_hygiene.py --commits origin/main  # and every commit after it (not merges): what CI runs on a PR
+  python3 scripts/check_hygiene.py --self-test            # the commit rules on cases that must pass and must fail
 """
 import re
 import subprocess
@@ -28,13 +31,146 @@ PION_PATTERNS = [
 ]
 
 SKIP_SUFFIXES = (".png", ".jpg", ".gif", ".lock")
+
+# The files the repository's root holds; anything else there (a work note, a ledger, a bundle, a log) is a change's own
+# scratch, never the repository's. Directories are free.
+ROOT_FILES = {".gitignore", "AGENTS.md", "LICENSE", "README.md", "THIRD_PARTY_NOTICES.md", "catalog.json", "llms.txt", "pion.lock", "pion.toml"}
 # Icon path data (numbers that read as an address, `10.702.5`): looked over for all but that.
 PATH_DATA = ("packages/lucide/upstream/icons.json", "packages/lucide/src/icons_gen.pion")
 
 
+# The people who author this repository's commits, by their GitHub noreply address (`<id>+<login>@users.noreply.github
+# .com`, the id from `gh api users/<login>`). A commit's author, and anyone a `Co-authored-by` trailer names, is one of
+# them: never guessed from a name (a bot can be called anything). A merge by rebase keeps them (AGENTS.md section 3).
+# A new person is added here, in the pull request of their first commit.
+PEOPLE = {
+    "26162189+zuozijian@users.noreply.github.com",
+}
+CO_AUTHOR = re.compile(r"^co-authored-by:\s*(.*?)\s*<([^>]*)>\s*$", re.I | re.M)
+
+
+def person_fault(name, email, what):
+    """What is wrong with `name <email>` as a commit's person, or None."""
+    if email.strip().lower() not in PEOPLE:
+        return f"{what} {name} <{email}> is none of the repository's people (PEOPLE in scripts/check_hygiene.py)"
+    for rx, kind in PATTERNS:
+        if rx.search(name):
+            return f"{what} {name} <{email}>: the name is {kind}"
+    return None
+
+
+def commit_faults(name, email, message):
+    """What is wrong with one commit: its author, its message (title, body, trailers) against the same words as the
+    files, and every `Co-authored-by`."""
+    bad = []
+    f = person_fault(name, email, "author")
+    if f:
+        bad.append(f)
+    for n, line in enumerate(message.splitlines(), 1):
+        co = CO_AUTHOR.match(line)
+        if co:
+            f = person_fault(co.group(1), co.group(2), "Co-authored-by")
+            if f:
+                bad.append(f"message line {n}: {f}")
+        for rx, what in PATTERNS:
+            if rx.search(line):
+                bad.append(f"message line {n}: {what}")
+    return bad
+
+
+def commits_since(base):
+    """[(sha, author name, author email, message)] of the commits after `base`, merges left out (a pull request's
+    test merge is GitHub's)."""
+    out = subprocess.run(["git", "log", "--no-merges", "-z", "--format=%H%x1f%an%x1f%ae%x1f%B", f"{base}..HEAD"],
+                         capture_output=True, text=True, check=True).stdout
+    rows = []
+    for rec in out.split("\0"):
+        if rec.strip():
+            sha, name, email, msg = rec.lstrip("\n").split("\x1f", 3)
+            rows.append((sha, name, email, msg))
+    return rows
+
+
+SELF_CASES = [
+    # (name, email, message, faults expected)
+    ("zuozijian", "26162189+zuozijian@users.noreply.github.com", "Badge said as_child keeps its rest look\n\nWhy.", 0),
+    ("zuozijian", "26162189+zuozijian@users.noreply.github.com",
+     "A title\n\nCo-authored-by: zuozijian <26162189+zuozijian@users.noreply.github.com>", 0),
+    ("CommaBot", "github-bot@example.com", "A title", 1),
+    ("dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com", "A title", 1),
+    # (a name is no evidence either way: a noreply address that is no listed person fails, whatever it is called)
+    ("Talbot", "123+talbot@users.noreply.github.com", "A title", 1),
+    ("Helper", "123+helper@users.noreply.github.com", "A title", 1),
+    ("Opus", "26162189+zuozijian@users.noreply.github.com", "A title", 1),
+    ("zuozijian", "26162189+zuozijian@users.noreply.github.com",
+     "A title\n\nCo-authored-by: Helper <123+helper@users.noreply.github.com>", 1),
+    ("zuozijian", "26162189+zuozijian@users.noreply.github.com",
+     "A title\n\nCo-Authored-By: Some Model <noreply@example.com>", 1),
+    ("zuozijian", "26162189+zuozijian@users.noreply.github.com",
+     "A title\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>", 3),
+    ("zuozijian", "26162189+zuozijian@users.noreply.github.com", "Measured on pvg-office-1", 1),
+]
+
+
+def self_test():
+    wrong = []
+    for name, email, msg, want in SELF_CASES:
+        got = commit_faults(name, email, msg)
+        if len(got) != want:
+            wrong.append(f"{name} <{email}> {msg!r}: {len(got)} faults, not {want}: {got}")
+    rows = gap_rows("| a | b |\n| --- | --- |\n| one | x |\n| two | y |\n| one | z |\n")
+    if duplicate_rows(rows) != ["one"]:
+        wrong.append(f"duplicate gap rows: {duplicate_rows(rows)}")
+    if wrong:
+        print("\n".join(wrong), file=sys.stderr)
+        return 1
+    print(f"hygiene self-test ok: {len(SELF_CASES)} commit cases, the gaps' rows")
+    return 0
+
+
+GAPS = "docs/invar-gaps.md"
+
+
+def gap_rows(text):
+    """The first cell of each row of the gaps' table (its header and rule left out)."""
+    cells = []
+    for line in text.splitlines():
+        if line.startswith("| ") and not line.startswith("| ---"):
+            cells.append(line[2:].split(" | ", 1)[0].strip())
+    return cells[1:]
+
+
+def duplicate_rows(rows):
+    """The rows said twice: the same first cell, or the same words once code, links and punctuation are set aside."""
+    seen, dup = {}, []
+    for r in rows:
+        key = re.sub(r"[^a-z0-9]+", " ", re.sub(r"`[^`]*`|\([^)]*\)", "", r.lower())).strip()
+        if key in seen:
+            dup.append(r)
+        seen[key] = r
+    return dup
+
+
 def main():
+    if "--self-test" in sys.argv:
+        return self_test()
     files = subprocess.run(["git", "ls-files"], capture_output=True, text=True, check=True).stdout.split()
     bad = []
+    for path in files:
+        if "/" not in path and path not in ROOT_FILES:
+            bad.append(f"{path}: a file the root does not hold (a work note? keep it out of the repository, or add it to ROOT_FILES with why)")
+    if "--commits" in sys.argv:
+        base = sys.argv[sys.argv.index("--commits") + 1]
+        rows = commits_since(base)
+        for sha, name, email, msg in rows:
+            for f in commit_faults(name, email, msg):
+                bad.append(f"commit {sha[:9]}: {f}")
+        print(f"commits after {base}: {len(rows)}")
+    try:
+        for r in duplicate_rows(gap_rows(open(GAPS, encoding="utf-8").read())):
+            bad.append(f"{GAPS}: a row said twice: {r[:80]}")
+    except FileNotFoundError:
+        pass
     for path in files:
         if path.endswith(SKIP_SUFFIXES) or path == "scripts/check_hygiene.py":
             continue

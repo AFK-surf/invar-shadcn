@@ -114,12 +114,14 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
 - **One category, its own files.** Components are grouped as actions, forms, surfaces, overlays, navigation and data
   (packages `shadcn_<category>`). A new component touches only its category's files: its package, its scale in
   `shadcn_tokens/src/scale_<category>.pion` (a struct and a field of `<Category>Scale`), its parity cases in
-  `scripts/cases/<category>.mjs` and their twins in `packages/shadcn_shots/src/parity_<category>.pion`, its section of
+  `scripts/cases/<category>.mjs` and their twins in `packages/shadcn_twins/src/parity_<category>.pion`, its section of
   its wave's `docs/parity/<wave>.md`; then it regenerates (`python3 scripts/gen_facade.py`: the facade and the README's
   table). A category's first component adds its package to the workspace's members, to `gen_facade.py`'s list, and to the
-  `[dependencies]` of `packages/shadcn/pion.toml` and `packages/shadcn_shots/pion.toml` (`gen_facade.py` stops with
+  `[dependencies]` of `packages/shadcn/pion.toml` and `packages/shadcn_twins/pion.toml` (`gen_facade.py` stops with
   what the facade's `pion.toml` lacks).
-- **Corners are shadcn's.** The concentric-corner rule belongs to Apple-style UIs; it does not apply here.
+- **Corners are shadcn's.** The concentric-corner rule belongs to Apple-style UIs; it does not apply here. A radius
+  is shadcn's value and its curve is Invar's smooth one (`paint/src/smooth.pion`), not CSS's circular arc: decided, a
+  difference kept on purpose and never listed as a gap (a circular arc would be a framework switch, upstream).
 - **Room and focus.** Visuals keep shadcn's sizes; a press reaches a small control from round it (Invar's press reach).
   Keyboard focus draws the ring (`shadcn_parts::focus_ring`, `focus-visible` only: never on a pointer press, always on
   a text input that has the keys).
@@ -141,20 +143,24 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   (`t.frame(ms=16.0)`) and asserts no single-frame jump, and that each way has frames part of the way (a fade read
   with `shadcn_parts::group_alpha_over`: a node's own `alpha` does not show a group's). A test given as evidence says
   whether it fails with the behaviour it pins taken out; take it out and run it once.
-- `pionc fmt --check`, `pionc check`, `pionc test` on the workspace; iterate on one package
-  (`pionc test --package <pkg>`) and run the whole workspace once before pushing.
-- Generated files are current: `python3 scripts/gen_tokens.py --check`, `packages/lucide/scripts/gen_lucide.py --check`,
-  `gen_facade.py --check`; `python3 scripts/check_hygiene.py`.
+- Iterate on one package (`pionc test --package <pkg>`); before pushing run `scripts/gates.sh` once: it is every gate
+  CI runs and CI runs nothing else (the generators' `--check`; the hygiene gate over the files and over the branch's
+  commits after `origin/main`; the org's CI policy linter over `.github/workflows`; the self-tests of the hygiene gate
+  and the parity report; `fmt --check`, `check` and `test` of the workspace, the twins' tests among them; and the check
+  and format of every package outside it, at any depth: `packages/shadcn_shots` and the showcase apps, which the
+  workspace's own `check` never sees). A gate is added to that script, never to a workflow alone.
 - **Pixel parity with the live reference.** Every difference from ui.shadcn.com is one kept on purpose, never one
   missed.
   1. Add the cases to `scripts/cases/<category>.mjs` (each control in each state), and the component to its wave in
-     that file's `export const WAVES = {"<wave>": ["<slug>", ...]};` (JSON; a category's own wave is named after it,
+     that file's `export const WAVES = {"<wave>": ["<slug>", ...]};` (read as a module, as the cases are; a category's own wave is named after it,
      `surfaces`, with its doc `docs/parity/surfaces.md`). Take the reference once: `node scripts/capture_ref.mjs --slug
      <slug>` (local Chrome over the DevTools protocol, no npm packages; never `playwright install` on a shared
      machine). A state the page cannot reach is set by script and marked `forced`. Every `<img>` in a case's element is
      kept as the browser drew it, alone, in `<slug>/<theme>/img/<case>-<n>.png` (its source, box and styles in
-     `metrics.json`'s `images`); the twin shows that file (`ref_image(n)` in `packages/shadcn_shots`).
-  2. Add the twin of every case to `packages/shadcn_shots/src/parity_<category>.pion` (same words, icon, variant, size, state)
+     `metrics.json`'s `images`); the twin shows that file (`ref_image(n)` in `packages/shadcn_twins`).
+  2. Add the twin of every case to `packages/shadcn_twins/src/parity_<category>.pion` (same words, icon, variant, size, state;
+     the twins are a workspace package with no host, built and checked on every OS by its tests: what a twin must draw
+     is asserted there, before any picture)
      and draw them: `SHADCN_SHOTS_OUT=<dir> $PIONC run packages/shadcn_shots` (Geist and Geist Mono from
      `packages/shadcn_showcase/fonts`, the files the site carries, or `SHADCN_FONT_DIR`: without them nothing is drawn and
      the run fails). A twin's top left goes where the reference's
@@ -169,7 +175,17 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
      weight, icon size and stroke, gap, shadow, disabled look, focus ring) with a unit test pinning the value.
   5. Write `docs/parity/<wave>.md`: method, metrics, what was fixed, and every difference kept with its measured size
      and why. Never commit `shots/` pictures (regenerated from the commands; `.gitignore` keeps them out).
-- One set of parity tools: give the shared scripts a case or a flag, never add a wave's own script.
+- One set of parity tools: give the shared scripts a case or a flag, never add a wave's own script. The report never
+  passes on less than the wave (the cases `scripts/cases` defines, each theme), and an `INK` / `INK COLOUR` alarm
+  fails it unless the wave's doc keeps it, its line in backticks beside the kept difference
+  (`` `INK COLOUR light empty/basic` ``).
+- Pictures compared as evidence ("unchanged", "the same as `main`") are compared by `scripts/parity_report.py` or
+  `scripts/pixel_compare.py` (every channel), never by a script of one's own; a run that draws them prints the commit
+  of the tree it drew, and the comparison's report starts with both sides' commits. "The same" counts only beside a
+  control that shows the comparison can tell: one cell changed on purpose (a pixel of it) and reported as the one
+  difference.
+- "No worse than its base" is shown by one probe run on both commits: `python3 scripts/probe_compare.py --base
+  origin/main --head HEAD --probe <test file printing PROBE lines> --package <pkg>` (a table, a row a measure).
 
 ## 3. Repository rules
 
@@ -178,10 +194,18 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
 - Reference and Invar pictures are both drawn on macOS, so the words are rasterised by the same system (the reference
   in a local Chrome, Invar with Apple Metal).
 - Public MIT repository: no machine names, private paths, internal product names, tool or model names or personal
-  data in code, comments, commits or PRs (`python3 scripts/check_hygiene.py` catches the mechanical cases).
+  data in code, comments, commits or PRs (`python3 scripts/check_hygiene.py` catches the mechanical cases; on a pull
+  request CI also runs it over the branch's commits: their messages, trailers included, and every author and
+  `Co-authored-by` one of the repository's people, by the GitHub noreply address listed in `PEOPLE` there: a name
+  is never taken as evidence of who wrote a commit; an outside contributor's commits have their author rewritten by
+  a maintainer before they merge, or the contributor is added to `PEOPLE` in that pull request).
+- Pull requests merge by rebase, so the branch's commits land as they are, with their authors: squash the branch to
+  one commit before it merges, its title the commit's title, its message with no tool or model trailer.
 - `AFK-surf/invar` is pinned to one revision in `pion.toml` (`[workspace.dependencies]`) and
   `packages/shadcn_shots/pion.toml`; bump both together and keep `PION_SHA` in CI on the Pion revision that invar
-  revision's own CI uses.
+  revision's own CI uses. The pull request that bumps it also clears what the new revision brings: each row of
+  `docs/invar-gaps.md` and each test pinning a gap (`known_gap_*`, "waits for upstream") it fixes is turned round or
+  taken out, with the upstream commit that fixed it (`check_hygiene.py` holds the gaps' rows to one each).
 - CI: one job per OS, `timeout-minutes: 3`, aiming at 60 s; never split jobs or shard to dodge the limit. Only `main`
   saves caches (pull requests restore them) and `main` runs are never cancelled; the `ci-policy` job runs the org's
   pinned CI policy linter over `.github/workflows` on every push.
@@ -190,7 +214,9 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   `packages/lucide/upstream/icons.json`, taken from the `lucide-react` tarball its sha512 holds),
   `packages/shadcn/src/shadcn.pion` and README.md's table of components (`scripts/gen_facade.py`). Edit the inputs,
   never the outputs.
-- One complete feature a pull request, its tests with it; run every local gate before pushing.
+- One complete feature a pull request, its tests with it; run every local gate before pushing (`scripts/gates.sh`).
+- The root holds the repository's own files only (`check_hygiene.py`'s `ROOT_FILES`): a change's notes, ledgers,
+  bundles and logs stay out of it.
 
 ## 4. The documentation site and its examples
 
@@ -214,7 +240,7 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   it beside the page's own preview, both taking it by its name from the one registry `gen_catalog.py` makes of the marks
   (`shadcn_examples::example_make` / `example_source`, `examples_gen.pion`): a page or a twin naming an example's
   function is refused, so what is shown, its Code and its twin cannot part. Dependencies
-  go one way: `shadcn_showcase` and `shadcn_shots` depend on `shadcn_examples`, which depends on the `shadcn` facade
+  go one way: `shadcn_showcase`, `shadcn_twins` and `shadcn_shots` depend on `shadcn_examples`, which depends on the `shadcn` facade
   and `view` / `ui` only; no component package depends on any of them.
 - **The documentation page is the main reference.** A component's `docs` in `scripts/cases/<category>.mjs` names every
   example of its page in the page's order (`order`, as its `.mdx` lists them) and those not drawn here (`skip`);

@@ -1,5 +1,5 @@
 // The chat components' parity cases (Message, Bubble, Marker, Trace, Attachment, Code Block): see
-// scripts/shadcn_cases.mjs for what a case says. Their Invar twins are in packages/shadcn_shots/src/parity_chat.pion.
+// scripts/shadcn_cases.mjs for what a case says. Their Invar twins are in packages/shadcn_twins/src/parity_chat.pion.
 //
 // The reference is each component's registry example (`/preview/radix/<slug>-example`, the Nova style this library
 // draws), not its documentation page: the documentation pages of these components show their examples in the Rhea

@@ -7,7 +7,7 @@
 //
 // The cases live by category in scripts/cases/<category>.mjs (actions, forms, surfaces, overlays, navigation, data, chat);
 // a component adds its cases to its category's file only. Every case id has a twin cell in
-// packages/shadcn_shots/src/parity_<category>.pion drawn with the same words, icon, variant, size and state.
+// packages/shadcn_twins/src/parity_<category>.pion drawn with the same words, icon, variant, size and state.
 
 /// The page query (`preset=none`: no preset code, so the parameters below are read as they are): the Radix components in the Nova style on the neutral theme, set in Geist, Lucide icons.
 export const QUERY = 'preset=none&style=nova&theme=neutral&baseColor=neutral&chartColor=neutral&font=geist&fontHeading=inherit&iconLibrary=lucide&radius=default&menuAccent=subtle&menuColor=default';

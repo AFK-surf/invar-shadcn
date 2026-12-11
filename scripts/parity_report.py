@@ -16,12 +16,24 @@ case's metrics and the reference's measured geometry beside it. Pictures are 3x.
 
 Draw the cells first:  SHADCN_SHOTS_OUT=<dir> $PIONC run packages/shadcn_shots
 Take the reference:    node scripts/capture_ref.mjs --slug <slug>   (once; it is cached)
+
+It never succeeds on less than the wave: the cases it expects are those scripts/cases/<category>.mjs defines (read with
+node), in each theme asked; one the reference does not hold, one it failed, and one the candidate did not draw are
+MISSING, and so is a component of the wave with no case. An `INK` / `INK COLOUR` alarm fails the run unless the
+wave's doc (docs/parity/<wave>.md) keeps it: its line written in backticks there, `INK COLOUR light empty/basic`,
+beside the row of its kept difference; a kept alarm that no longer goes off is STALE and fails too, so the list stays
+true. Exit 0 only with every case compared and every alarm kept.
+
+  python3 scripts/parity_report.py --self-test   # the four ways it must fail, and one it must pass, on made-up cells
 """
 import argparse
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pixel_compare as pc  # noqa: E402
@@ -165,25 +177,85 @@ def strips(src, out_dir):
     return made
 
 
-def waves():
-    """Each wave's components, as the categories declare them: `export const WAVES = {...}` (JSON) in
-    scripts/cases/<category>.mjs, a wave's components in the order the files and lists give them."""
+# Each category file's WAVES, as Node reads the module (however it is written): a file that exports none is an error.
+WAVES_JS = (
+    "(async () => { const out = []; for (const u of process.argv.slice(1)) { const m = await import(u); "
+    "if (!m.WAVES || typeof m.WAVES !== 'object') { console.error(u + ': no export WAVES'); process.exit(2); } "
+    "out.push(m.WAVES); } process.stdout.write(JSON.stringify(out)); })()"
+)
+
+
+def waves(cases=None):
+    """Each wave's components, as the categories declare them (`export const WAVES = {...}` in
+    scripts/cases/<category>.mjs, imported as a module), a wave's components in the order the files and lists give
+    them. A category file Node cannot read, or one with no WAVES, stops the report."""
+    cases = cases or os.path.join(os.path.dirname(os.path.abspath(__file__)), "cases")
+    urls = ["file://" + os.path.join(cases, n) for n in sorted(os.listdir(cases)) if n.endswith(".mjs")]
+    run = subprocess.run(["node", "-e", WAVES_JS] + urls, capture_output=True, text=True)
+    if run.returncode != 0:
+        raise SystemExit(f"cannot read the waves with node: {run.stderr.strip()}")
     out = {}
-    cases = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cases")
-    for name in sorted(os.listdir(cases)):
-        if not name.endswith(".mjs"):
-            continue
-        with open(os.path.join(cases, name), encoding="utf-8") as f:
-            m = re.search(r"^export const WAVES = (\{.*?\});$", f.read(), re.S | re.M)
-        if not m:
-            continue
-        for wave, slugs in json.loads(m.group(1)).items():
+    for decl in json.loads(run.stdout):
+        for wave, slugs in decl.items():
             out.setdefault(wave, [])
             out[wave] += [s for s in slugs if s not in out[wave]]
     return out
 
 
-def main(argv=None):
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# The case ids each component defines, as capture_ref.mjs reads them.
+CASE_IDS_JS = (
+    "import(process.argv[1]).then((m) => { const o = {}; "
+    "for (const [k, v] of Object.entries(m.CASES)) o[k] = (v.cases || []).map((c) => c.id); "
+    "process.stdout.write(JSON.stringify(o)); })"
+)
+
+
+def defined_cases():
+    """{slug: [case id]} as scripts/cases/<category>.mjs define them."""
+    url = "file://" + os.path.join(HERE, "shadcn_cases.mjs")
+    out = subprocess.run(["node", "-e", CASE_IDS_JS, url], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise SystemExit(f"cannot read the cases with node: {out.stderr.strip()}")
+    return json.loads(out.stdout)
+
+
+ALARM = re.compile(r"`(INK(?: COLOUR)?) (light|dark) ([a-z0-9-]+/[a-z0-9-]+)`")
+
+
+def kept_alarms(doc):
+    """The alarms the wave's doc keeps: {(kind, theme, slug/case)}."""
+    if not os.path.exists(doc):
+        return set()
+    return set(ALARM.findall(open(doc, encoding="utf-8").read()))
+
+
+def incomplete(a, slugs, want):
+    """What the wave lacks to be compared whole: a component with no case defined, a theme the reference was not taken
+    in, a case it does not hold or failed, a cell not drawn."""
+    out = [] if slugs else [f"wave {a.wave}: no component"]
+    for slug in slugs:
+        if not want.get(slug):
+            out.append(f"{slug}: no case defined in scripts/cases")
+    for theme in a.themes.split(","):
+        for slug in slugs:
+            mpath = os.path.join(a.ref, slug, theme, "metrics.json")
+            if not os.path.exists(mpath):
+                out.append(f"{slug} {theme}: no reference")
+                continue
+            with open(mpath) as f:
+                meta = json.load(f)
+            for cid in want.get(slug, []):
+                rc = meta.get("cases", {}).get(cid)
+                if rc is None or rc.get("error") or not os.path.exists(os.path.join(a.ref, slug, theme, f"{cid}.png")):
+                    out.append(f"{slug}/{cid} {theme}: no reference picture")
+                elif not os.path.exists(os.path.join(a.cand, slug, theme, f"{cid}.png")):
+                    out.append(f"{slug}/{cid} {theme}: no Invar cell")
+    return out
+
+
+def main(argv=None, expected=None, doc=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     known = waves()
     ap.add_argument("--wave", default="w0", choices=sorted(known))
@@ -196,14 +268,24 @@ def main(argv=None):
     ap.add_argument("--overview", action="store_true",
                     help="write the overview sheets only (<wave>-overview-<slug>-<theme>.png: reference above, Invar below)")
     ap.add_argument("--strips", help="shadcn_shots' motion frames (SHADCN_STRIPS) to set in rows, one picture a way")
+    ap.add_argument("--self-test", action="store_true", help="the ways it must fail and one it must pass")
     a = ap.parse_args(argv)
+    if a.self_test:
+        return self_test()
     if a.strips:
         os.makedirs(a.out, exist_ok=True)
         for path in strips(a.strips, a.out):
             print(path)
         return 0
-    slugs = a.slugs.split(",") if a.slugs else known[a.wave]
+    slugs = a.slugs.split(",") if a.slugs else known.get(a.wave, [])
     if a.overview:
+        # Evidence pictures only of a whole wave: the same check as the report's first.
+        gaps = incomplete(a, slugs, expected if expected is not None else defined_cases())
+        if gaps:
+            for m in gaps:
+                print("MISSING", m)
+            print(f"no overview drawn: {len(gaps)} missing")
+            return 1
         os.makedirs(a.out, exist_ok=True)
         for theme in a.themes.split(","):
             for slug in slugs:
@@ -212,6 +294,12 @@ def main(argv=None):
     os.makedirs(os.path.join(a.out, a.wave), exist_ok=True)
     summary = {"wave": a.wave, "cases": []}
     missing = []
+    want = expected if expected is not None else defined_cases()
+    if not slugs:
+        missing.append(f"wave {a.wave}: no component")
+    for slug in slugs:
+        if not want.get(slug):
+            missing.append(f"{slug}: no case defined in scripts/cases")
     for theme in a.themes.split(","):
         sheet_rows = []
         for slug in slugs:
@@ -223,7 +311,11 @@ def main(argv=None):
             with open(mpath) as f:
                 meta = json.load(f)
             rows = []
-            for cid, rc in meta["cases"].items():
+            for cid in want.get(slug, []):
+                rc = meta.get("cases", {}).get(cid)
+                if rc is None:
+                    missing.append(f"{slug}/{cid} {theme}: not in the reference (run capture_ref.mjs --slug {slug} --force)")
+                    continue
                 rp = os.path.join(ref_dir, f"{cid}.png")
                 cp = os.path.join(a.cand, slug, theme, f"{cid}.png")
                 if rc.get("error") or not os.path.exists(rp):
@@ -292,16 +384,149 @@ def main(argv=None):
         gi = r.get("glyph_ink") or {}
         print(f"{r['theme']:<5} {r['slug'] + '/' + r['case']:<40} rmse {r['rmse']:6.2f}  max {r['max_delta']:3d}  t2 {c[0]:6.2f}%  t16 {c[1]:6.2f}%  outside-glyphs t16 {og.get('t16', 0):6.3f}% ({og.get('pixels', 0)} px) {og.get('bbox')}  ink {gi.get('min', '-')}..{gi.get('max', '-')} colour {gi.get('colour', '-')}")
     # Words or an icon drawn with far less ink than the reference's (missing, or another glyph): the changes outside
-    # the word and icon boxes cannot show it.
+    # the word and icon boxes cannot show it. Each fails the run unless the wave's doc keeps it.
+    kept = kept_alarms(doc or os.path.join(os.path.dirname(HERE), "docs", "parity", f"{a.wave}.md"))
+    fired = set()
+    unkept = []
     for r in summary["cases"]:
         gi = r.get("glyph_ink")
+        at = f"{r['slug']}/{r['case']}"
+        said = []
         if gi and gi["min"] < INK_LOW:
-            print(f"INK {r['theme']} {r['slug']}/{r['case']}: a word or icon box holds {gi['min']:.2f} of the reference's ink")
+            said.append(("INK", f"a word or icon box holds {gi['min']:.2f} of the reference's ink"))
         if gi and gi.get("colour") is not None and gi["colour"] > INK_COLOUR:
-            print(f"INK COLOUR {r['theme']} {r['slug']}/{r['case']}: a word or icon box's ink is {gi['colour']:.0f} of 255 off the reference's in its mean colour")
+            said.append(("INK COLOUR", f"a word or icon box's ink is {gi['colour']:.0f} of 255 off the reference's in its mean colour"))
+        for kind, why in said:
+            key = (kind, r["theme"], at)
+            fired.add(key)
+            print(f"{kind} {r['theme']} {at}: {why}" + ("  (kept)" if key in kept else ""))
+            if key not in kept:
+                unkept.append(f"{kind} {r['theme']} {at}")
+    compared = {(r["theme"], f"{r['slug']}/{r['case']}") for r in summary["cases"]}
+    # Kept for a case of this run's components and themes that did not go off: compared and quiet, or no such case
+    # (taken out of scripts/cases, or renamed) — either way the doc no longer says what is true.
+    themes = set(a.themes.split(","))
+    defined = {(t, f"{sl}/{c}") for sl in slugs for c in want.get(sl, []) for t in themes}
+    # A whole wave's run also checks every kept alarm's component is one of the wave's (a component taken out or
+    # renamed leaves its alarms behind); a run of some components (--slugs) looks at those alone.
+    whole = not a.slugs
+    stale = sorted(f"{k} {t} {c}" + ("" if (t, c) in defined else " (no such case)" if c.split("/")[0] in slugs else " (no such component in the wave)")
+                   for k, t, c in kept
+                   if t in themes and (k, t, c) not in fired
+                   and (c.split("/")[0] in slugs or whole)
+                   and ((t, c) in compared or (t, c) not in defined))
     for m in missing:
         print("MISSING", m)
-    return 1 if missing else 0
+    for u in unkept:
+        print(f"UNKEPT {u}: fix it, or keep it in the wave's doc (`{u}` beside its kept difference)")
+    for st in stale:
+        print(f"STALE {st}: kept in the wave's doc, no longer goes off: take it out")
+    print(f"{len(summary['cases'])} cases compared, {len(missing)} missing, {len(unkept)} alarms not kept, {len(stale)} stale")
+    return 1 if missing or unkept or stale or not summary["cases"] else 0
+
+
+def self_test():
+    """Made-up cells in a scratch directory: a run with everything there and an alarm kept passes; an empty capture,
+    a theme not taken, a cell not drawn and an alarm not kept each fail."""
+    global waves
+    root = tempfile.mkdtemp(prefix="parity-self-")
+    try:
+        ref, cand = os.path.join(root, "ref"), os.path.join(root, "cand")
+        doc = os.path.join(root, "w.md")
+
+        def cell(path, ink):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            img = pc.Img(60, 30, fill=(255, 255, 255))
+            if ink:
+                img.fill_rect(15, 9, 30, 12, (20, 20, 20))
+            img.save(path)
+
+        def capture(themes, cases, ink_cand=True, drawn=True):
+            shutil.rmtree(ref, ignore_errors=True)
+            shutil.rmtree(cand, ignore_errors=True)
+            for th in themes:
+                meta = {"cases": {}}
+                for cid in cases:
+                    meta["cases"][cid] = {"cell": {"controlAt": {"x": 0, "y": 0}}, "box": {"w": 20, "h": 10},
+                                          "parts": [{"kind": "text", "box": {"x": 5, "y": 3, "w": 10, "h": 4}}]}
+                    cell(os.path.join(ref, "x", th, f"{cid}.png"), True)
+                    if drawn:
+                        cell(os.path.join(cand, "x", th, f"{cid}.png"), ink_cand)
+                os.makedirs(os.path.join(ref, "x", th), exist_ok=True)
+                with open(os.path.join(ref, "x", th, "metrics.json"), "w") as f:
+                    json.dump(meta, f)
+
+        known = sorted(waves())
+        wave = known[0]
+        args = ["--wave", wave, "--slugs", "x", "--ref", ref, "--cand", cand, "--out", os.path.join(root, "out")]
+        want = {"x": ["a", "b"]}
+        results = []
+
+        def run(name, expect_fail, keep=""):
+            with open(doc, "w") as f:
+                f.write(keep)
+            import contextlib
+            import io
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = main(args, expected=want, doc=doc)
+            ok = (rc != 0) == expect_fail
+            results.append(f"{'ok  ' if ok else 'WRONG'} {name}: exit {rc}")
+            return ok
+
+        capture(["light", "dark"], ["a", "b"])
+        good = run("every case there, no alarm", False)
+        capture(["light", "dark"], [])
+        r1 = run("an empty capture", True)
+        capture(["light"], ["a", "b"])
+        r2 = run("a theme not taken", True)
+        capture(["light", "dark"], ["a", "b"], drawn=False)
+        r3 = run("a cell not drawn", True)
+        capture(["light", "dark"], ["a", "b"], ink_cand=False)
+        r4 = run("an ink alarm not kept", True)
+        keep = "".join(f"`INK {t} x/{c}`" for t in ("light", "dark") for c in ("a", "b"))
+        r5 = run("the same alarms kept", False, keep=keep)
+        capture(["light", "dark"], ["a", "b"])
+        r6 = run("a kept alarm that no longer goes off", True, keep=keep)
+        capture(["light", "dark"], ["a", "b"], drawn=False)
+        args.append("--overview")
+        r11 = run("an overview of a wave with a cell not drawn", True)
+        args.pop()
+        # A whole wave's run (no --slugs) with an alarm kept for a component the wave no longer has.
+        capture(["light", "dark"], ["a", "b"])
+        saved = list(args)
+        i = args.index("--slugs")
+        del args[i:i + 2]
+        real = waves
+        waves = lambda cases=None: {wave: ["x"]}
+        try:
+            r12 = run("an alarm kept for a component no longer in the wave", True, keep="`INK light removed/button`")
+        finally:
+            waves = real
+            args[:] = saved
+        capture(["light", "dark"], ["a", "b"], ink_cand=False)
+        r8 = run("an alarm kept for a case no longer defined", True, keep=keep + "`INK light x/gone`")
+        want = {"x": []}
+        r7 = run("a component with no case defined", True)
+        # The waves however a category writes them; a category with none stops the report.
+        wd = os.path.join(root, "cases")
+        os.makedirs(wd)
+        with open(os.path.join(wd, "a.mjs"), "w") as f:
+            f.write("const x = ['p'];\nexport const WAVES={\n  q: [...x, 'r'],\n};\n")
+        w = waves(wd)
+        results.append(f"{'ok  ' if w == {'q': ['p', 'r']} else 'WRONG'} waves written another way: {w}")
+        r9 = w == {"q": ["p", "r"]}
+        with open(os.path.join(wd, "b.mjs"), "w") as f:
+            f.write("export const CASES = {};\n")
+        try:
+            waves(wd)
+            r10 = False
+        except SystemExit:
+            r10 = True
+        results.append(f"{'ok  ' if r10 else 'WRONG'} a category with no WAVES stops it")
+        print("\n".join(results))
+        return 0 if all([good, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12]) else 1
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 if __name__ == "__main__":
