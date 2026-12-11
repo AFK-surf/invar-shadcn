@@ -111,6 +111,7 @@ def render():
     imports = {"view"}
     parts = []
     exports = []
+    named = []
     for pkg in PACKAGES:
         src_dir = os.path.join(ROOT, "packages", pkg, "src")
         if not os.path.isdir(src_dir):
@@ -143,6 +144,10 @@ def render():
                     # Every package a parameter's type or default names (`ui::`, `signals::`, `headless::`, ...).
                     for dep in re.findall(r"(?<![:\w])([a-z_][a-z0-9_]*)::", ty + " " + (dflt or "")):
                         imports.add(dep)
+                    # A type of another of the library's packages it names goes out too, marked there (`// @facade`):
+                    # an app imports `shadcn` alone, so a type it must name to give the prop is the facade's.
+                    for tp, tn in re.findall(r"\b(shadcn_\w+)::([A-Z]\w*)", ty):
+                        named.append((tp, tn, f"{pkg}::{name}.{pn}"))
                     s1 = f"{'into ' if into else ''}{pn}{mark} : {ty}"
                     if dflt is not None:
                         s1 += f" = {dflt}"
@@ -151,6 +156,10 @@ def render():
                 parts.append(f"/// See `{pkg}::{name}`.")
                 parts.append(f"pub fn {name}(\n  " + ",\n  ".join(sig) + ",\n) -> view::View {")
                 parts.append(f"  {pkg}::{name}(\n    " + ",\n    ".join(args) + ",\n  )\n}\n")
+    unsaid = sorted({(tp, tn, at) for tp, tn, at in named if (tp, tn) not in exports})
+    if unsaid:
+        raise SystemExit("the facade's tags name types it does not give: " + "; ".join(
+            f"{tp}::{tn} (in {at}): mark it `// @facade` in packages/{tp}" for tp, tn, at in unsaid))
     deps = facade_deps()
     missing = sorted(i for i in imports if i not in deps)
     if missing:
