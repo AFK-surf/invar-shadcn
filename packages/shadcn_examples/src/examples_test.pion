@@ -699,3 +699,82 @@ test "card examples fit within 300pt container and CardDemo labels focus their i
   )
   t_narrow.dispose()
 }
+
+test "accordion examples: multiple, disabled, borders, card, and narrow container responsiveness" {
+  // Multiple allows two items open simultaneously.
+  let t_mult = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      AccordionMultiple(p)
+      ()
+    })
+    ()
+  }, w=600.0, h=500.0)
+  t_mult.draw()
+  debug_assert(t_mult.get(view::Role::Button, label="Notification Settings").expanded == Some(true), "notifications default open")
+  t_mult.click(view::Role::Button, label="Billing & Subscription")
+  t_mult.frame(ms=300.0)
+  debug_assert(
+    t_mult.get(view::Role::Button, label="Notification Settings").expanded == Some(true)
+    && t_mult.get(view::Role::Button, label="Billing & Subscription").expanded == Some(true),
+    "accordion-multiple keeps both items open",
+  )
+  t_mult.dispose()
+
+  // Disabled item refuses click while enabled items still open; all-closed accordion still spans 384pt on stage.
+  let t_dis = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      stage(p, "accordion-disabled", AccordionDisabled)
+      ()
+    })
+    ()
+  }, w=638.0, h=300.0)
+  t_dis.draw()
+  let (dx, _, dw, _) = t_dis.get(view::Role::Button, label="Can I access my account history?").rect
+  debug_assert((dw - 384.0).abs() < 1.5 && (dx - 127.0).abs() < 1.5, "accordion-disabled spans centered 384pt on 638pt stage: x=\{dx} w=\{dw}")
+  t_dis.click(view::Role::Button, label="Premium feature information")
+  t_dis.frame(ms=300.0)
+  debug_assert(t_dis.get(view::Role::Button, label="Premium feature information").expanded == Some(false), "disabled item stays closed")
+  t_dis.click(view::Role::Button, label="Can I access my account history?")
+  t_dis.frame(ms=300.0)
+  debug_assert(t_dis.get(view::Role::Button, label="Can I access my account history?").expanded == Some(true), "enabled item opens")
+  t_dis.dispose()
+
+  // Standalone AccordionDisabled (`w-full`, no stage max-w-sm cap) fills a 600pt column.
+  let t_wide = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+      p.box(fn(col : view::View) -> Unit {
+        col.width(600.0)
+        AccordionDisabled(col)
+        ()
+      })
+      ()
+    })
+    ()
+  }, w=600.0, h=400.0)
+  t_wide.draw()
+  let (_, _, ww, _) = t_wide.get(view::Role::Button, label="Can I access my account history?").rect
+  debug_assert((ww - 600.0).abs() < 1.5, "standalone accordion-disabled fills 600pt column: w=\{ww}")
+  t_wide.dispose()
+
+  // Borders and Card fit inside a 300pt narrow container without overflowing.
+  for pair in [("accordion-borders", AccordionBorders), ("accordion-card", AccordionCard)] {
+    let (name, make) = pair
+    let tn = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        p.box(fn(col : view::View) -> Unit {
+          col.width(300.0)
+          make(col)
+          ()
+        })
+        ()
+      })
+      ()
+    }, w=300.0, h=600.0)
+    tn.draw()
+    for btn in tn.all(view::Role::Button) {
+      let (bx, _, bw, _) = btn.rect
+      debug_assert(bx + bw <= 300.5, "\{name} trigger overflows 300pt container: right=\{bx + bw}")
+    }
+    tn.dispose()
+  }
+}

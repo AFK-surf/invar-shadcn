@@ -133,7 +133,14 @@ const sidebarCases = [
 
 export const CASES = {
   tabs: { example: 'tabs-example', cases: tabsCases, docs: { order: ['tabs-demo', 'tabs-line'], skip: [] } },
-  accordion: { example: 'accordion-example', cases: accordionCases, docs: { order: ['accordion-demo', 'accordion-multiple'], skip: [] } },
+  accordion: {
+    example: 'accordion-example',
+    cases: accordionCases,
+    docs: {
+      order: ['accordion-demo', 'accordion-basic', 'accordion-multiple', 'accordion-disabled', 'accordion-borders', 'accordion-card', 'accordion-rtl'],
+      skip: ['accordion-rtl'],
+    },
+  },
   collapsible: { example: 'collapsible-example', cases: collapsibleCases, docs: { order: ['collapsible-demo'], skip: [] } },
   breadcrumb: { example: 'breadcrumb-example', cases: breadcrumbCases, docs: { order: ['breadcrumb-demo', 'breadcrumb-ellipsis'], skip: [] } },
   pagination: { example: 'pagination-example', cases: paginationCases, docs: { order: ['pagination-demo'], skip: [] } },

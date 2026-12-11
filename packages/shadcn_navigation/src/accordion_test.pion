@@ -219,3 +219,88 @@ test "accordion_single_not_collapsible_keeps_its_open_item" {
   debug_assert(t.get(view::Role::Button, label="First").expanded == Some(false) && t.get(view::Role::Button, label="Second").expanded == Some(true), "one at a time")
   t.dispose()
 }
+
+test "accordion: cls sets border, radius, max_width, and item horizontal padding without insetting hairlines" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={500.0}>
+        <Accordion type_={.Single} collapsible default_value={["a"]} cls={[tw::max_w_sm, tw::rounded_lg, tw::border_1, tw::border_border]}>
+          <AccordionItem value="a" cls={[tw::px(4.0)]}>
+            <AccordionTrigger label="First" />
+            <AccordionContent text="First words." />
+          </AccordionItem>
+          <AccordionItem value="b" cls={[tw::px(4.0)]}>
+            <AccordionTrigger label="Second" />
+            <AccordionContent text="Second words." />
+          </AccordionItem>
+        </Accordion>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=500.0, h=400.0)
+  shadcn_parts::run_ms(t, 100.0)
+  let (bx, _, bw, _) = t.get(view::Role::Button, label="First").rect
+  // Accordion max-w-sm (384) with 1pt border + 16pt item px-4 => trigger starts at 17pt, width 350pt.
+  debug_assert((bx - 17.0).abs() < 1.5 && (bw - 350.0).abs() < 1.5, "bordered accordion trigger rect: x=\{bx} w=\{bw}")
+  t.dispose()
+
+  // Border colour alone (without border_1 / border_w) adds no border width or inset padding.
+  let t_color_only = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={400.0}>
+        <Accordion type_={.Single} collapsible cls={[tw::border(0xFF0000FFL)]}>
+          <AccordionItem value="a">
+            <AccordionTrigger label="ColorOnly" />
+            <AccordionContent text="Words." />
+          </AccordionItem>
+        </Accordion>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=200.0)
+  shadcn_parts::run_ms(t_color_only, 100.0)
+  let (cx, _, cw, _) = t_color_only.get(view::Role::Button, label="ColorOnly").rect
+  debug_assert(cx.abs() < 0.5 && (cw - 400.0).abs() < 0.5, "border colour alone must keep 0 border/pad: x=\{cx} w=\{cw}")
+  t_color_only.dispose()
+
+  // Dark-only border colour override leaves light mode with zero border and zero padding.
+  let t_dark_only = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={400.0}>
+        <Accordion type_={.Single} collapsible cls={[tw::dark([tw::border(0xFF0000FFL)])]}>
+          <AccordionItem value="a">
+            <AccordionTrigger label="OnlyDarkBorder" />
+            <AccordionContent text="Words." />
+          </AccordionItem>
+        </Accordion>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=200.0)
+  shadcn_parts::run_ms(t_dark_only, 100.0)
+  let (lx, _, lw, _) = t_dark_only.get(view::Role::Button, label="OnlyDarkBorder").rect
+  debug_assert(lx.abs() < 0.5 && (lw - 400.0).abs() < 0.5, "dark-only border in light mode must have 0 border/pad: x=\{lx} w=\{lw}")
+  t_dark_only.dispose()
+
+  // Explicit border_1 + border(red) draws a 1pt red border and insets content to x=1, w=398.
+  let t_red_border = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={400.0}>
+        <Accordion type_={.Single} collapsible cls={[tw::border_1, tw::border(0xFF0000FFL)]}>
+          <AccordionItem value="a">
+            <AccordionTrigger label="RedBorder" />
+            <AccordionContent text="Words." />
+          </AccordionItem>
+        </Accordion>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=200.0)
+  shadcn_parts::run_ms(t_red_border, 100.0)
+  let (rx, _, rw, _) = t_red_border.get(view::Role::Button, label="RedBorder").rect
+  debug_assert((rx - 1.0).abs() < 0.5 && (rw - 398.0).abs() < 0.5, "border_1 + border(red) must inset to x=1 w=398: x=\{rx} w=\{rw}")
+  let mut saw_red_edge = false
+  for d in t_red_border.drawn() {
+    if d.edge == (1.0, 0xFF0000FFL) {
+      saw_red_edge = true
+    }
+  }
+  debug_assert(saw_red_edge, "border_1 + border(red) must draw a 1pt 0xFF0000FF border")
+  t_red_border.dispose()
+}

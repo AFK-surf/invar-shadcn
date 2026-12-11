@@ -32,6 +32,7 @@ pub enum Corner {
 pub enum ThemeColor {
   MutedForeground
   Muted
+  Border
 }
 
 /// A colour a word gives: a palette value (`0xRRGGBBAA`), or a theme colour by name.
@@ -69,6 +70,7 @@ pub enum Field {
   Margin
   Radius
   Ground
+  EdgeWidth
   Edge
   Ink
   TextSize
@@ -104,6 +106,7 @@ pub struct Style {
   pub margin_bottom : Option[Double]
   pub radius : Option[Corner]
   pub ground : Option[Paint]
+  pub edge_width : Option[Double]
   pub edge : Option[Paint]
   pub ink : Option[Paint]
   pub text : Option[TextStep]
@@ -143,6 +146,7 @@ pub let none : Style = {
   margin_bottom: None,
   radius: None,
   ground: None,
+  edge_width: None,
   edge: None,
   ink: None,
   text: None,
@@ -187,6 +191,7 @@ pub fn Style::then(self : Style, b : Style) -> Style {
     margin_bottom: over(self.margin_bottom, b.margin_bottom),
     radius: over(self.radius, b.radius),
     ground: over(self.ground, b.ground),
+    edge_width: over(self.edge_width, b.edge_width),
     edge: over(self.edge, b.edge),
     ink: over(self.ink, b.ink),
     text: over(self.text, b.text),
@@ -249,6 +254,9 @@ pub fn Style::fields(self : Style) -> Array[Field] {
   }
   if self.ground is Some(_) {
     out.push(Ground)
+  }
+  if self.edge_width is Some(_) {
+    out.push(EdgeWidth)
   }
   if self.edge is Some(_) {
     out.push(Edge)
@@ -416,8 +424,14 @@ pub fn size(steps : Double) -> Style {
   { ..none, width: Some(Len::Pt(n(steps))), height: Some(Len::Pt(n(steps))) }
 }
 
+/// `max-w-sm`: 384 points.
+pub let max_w_sm : Style = { ..none, max_width: Some(container_sm) }
+
 /// `max-w-md` (alert-colors').
 pub let max_w_md : Style = { ..none, max_width: Some(container_md) }
+
+/// `max-w-lg`: 512 points (`accordion-demo`'s).
+pub let max_w_lg : Style = { ..none, max_width: Some(container_lg) }
 
 /// `flex-1`: grows into what is left, shrinks, from no size of its own (skeleton-table's).
 pub let flex_1 : Style = { ..none, grow: Some(1.0), shrink: Some(1.0), basis: Some(0.0) }
@@ -503,6 +517,9 @@ pub fn mb(steps : Double) -> Style {
 /// `rounded-sm`: 4 points (`typography-inline-code`'s `rounded`).
 pub let rounded_sm : Style = { ..none, radius: Some(Corner::Radius(radius_sm)) }
 
+/// `rounded-lg`: 8 points (`accordion-borders`'s `rounded-lg`).
+pub let rounded_lg : Style = { ..none, radius: Some(Corner::Radius(radius_lg)) }
+
 /// `rounded-full` (button-rounded's, skeleton-avatar's).
 pub let rounded_full : Style = { ..none, radius: Some(Full) }
 
@@ -514,10 +531,21 @@ pub fn bg(c : Int64) -> Style {
 /// `bg-muted`: the theme's muted background (`typography-inline-code`'s).
 pub let bg_muted : Style = { ..none, ground: Some(Theme(Muted)) }
 
-/// `border-<colour>` of the palette: the edge's colour (alert-colors' `border-amber-200`).
+/// `border-<w>`: border width in points (`border`: 1 point via `border_1`). Does not set border colour.
+pub fn border_w(w : Double) -> Style {
+  { ..none, edge_width: Some(w) }
+}
+
+/// `border`: 1-point border width (`accordion-borders`'s `border`).
+pub let border_1 : Style = { ..none, edge_width: Some(1.0) }
+
+/// `border-<colour>` of the palette: the edge's colour only (alert-colors' `border-amber-200`).
 pub fn border(c : Int64) -> Style {
   { ..none, edge: Some(Rgba(c)) }
 }
+
+/// `border-border`: the theme's border colour only (does not set border width).
+pub let border_border : Style = { ..none, edge: Some(Theme(Border)) }
 
 /// `text-<colour>` of the palette: the words' colour, and what they hold (alert-colors' `text-amber-900`).
 pub fn text(c : Int64) -> Style {

@@ -11,6 +11,7 @@ import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
 import "text"
+import "tw"
 import "ui"
 import "view"
 
@@ -53,6 +54,10 @@ fn same_item(a : ItemInfo, b : ItemInfo) -> Bool {
 
 let item_ctx : ui::Context[ItemInfo] = ui::Context::new(no_item, same=same_item)
 
+let accordion_takes : Array[tw::Field] = [tw::Field::Width, tw::Field::MaxWidth, tw::Field::Radius, tw::Field::EdgeWidth, tw::Field::Edge]
+
+let accordion_item_takes : Array[tw::Field] = [tw::Field::Padding]
+
 /// An accordion in `parent`, its items made by `content`: the item of a value open while `is_open` says so,
 /// `on_toggle` told the value of an item its header turns; `kind` one at a time (`collapsible`: the open one's header
 /// closes it) or each its own; `disabled`: no header takes a press, a key or the focus.
@@ -64,6 +69,7 @@ pub fn accordion_node(
   kind~ : AccordionType = Single,
   collapsible~ : Bool = false,
   disabled~ : () -> Bool = fn() -> Bool { false },
+  cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
   headless::accordion(
@@ -71,9 +77,46 @@ pub fn accordion_node(
     is_open,
     on_toggle,
     fn(v : view::View, a : headless::Accordion[String]) -> Unit {
+      let said = shadcn_parts::take_cls(v, "Accordion", cls, accordion_takes)
       accordion_ctx.provide_is(v, AccordionInfo::{ acc: Some(a), items: shadcn_parts::Registry::new() })
       // `flex w-full flex-col`.
       v.fills_across(true).shrink(0.0)
+      match said {
+        Some(st) => {
+          match st.width {
+            Some(tw::Len::Pt(w)) => {
+              v.fills_across(false).width(Some(w))
+              ()
+            }
+            Some(tw::Len::Share(s)) => {
+              v.fills_across(false).width_share(s)
+              ()
+            }
+            None => ()
+          }
+          if st.max_width is Some(m) {
+            if st.width is None {
+              v.fills_across(false).width_share(1.0)
+            }
+            v.max_width(Some(m))
+            ()
+          }
+          if st.radius is Some(_) {
+            v.radius(st.radius_over(0.0)).clips(true)
+            ()
+          }
+          match st.edge_width {
+            Some(bw) if bw > 0.0 => {
+              let ink = shadcn_parts::colour_over(v, said, shadcn_parts::edge_of, fn() -> Int64 { shadcn_tokens::palette(v).border })
+              v.edge(fn() -> (Double, Int64) { (bw, ink()) })
+              v.padding((bw, bw, bw, bw))
+              ()
+            }
+            _ => ()
+          }
+        }
+        None => ()
+      }
       content(v)
     },
     kind=match kind {
@@ -92,10 +135,12 @@ pub fn accordion_item_node(
   value : String,
   content : (view::View) -> Unit,
   disabled~ : () -> Bool = fn() -> Bool { false },
+  cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
   let info = accordion_ctx.untracked(parent)
   parent.box(loc=loc, fn(it : view::View) -> Unit {
+    let said = shadcn_parts::take_cls(it, "AccordionItem", cls, accordion_item_takes)
     item_ctx.provide_is(it, ItemInfo::{ value, disabled })
     it.shrink(0.0).fills_across(true)
     // (kept while it lives: the first of those standing now draws no hairline over it, whichever was made first)
@@ -105,7 +150,17 @@ pub fn accordion_item_node(
       shadcn_parts::hairline(l, fn() -> Int64 { t().palette.border }, fn() -> Double { t().scale.border })
       ()
     }, at_once=true)
-    content(it)
+    match said {
+      Some(st) => {
+        // Keep the hairline full-width (`border-b`) while `px-*` pads the item's trigger and content.
+        it.box(fn(body : view::View) -> Unit {
+          body.shrink(0.0).fills_across(true).padding(st.padding_over((0.0, 0.0, 0.0, 0.0)))
+          content(body)
+        })
+        ()
+      }
+      None => content(it)
+    }
   })
 }
 
@@ -269,6 +324,7 @@ pub fn Accordion(
   on_value_change~ : (Array[String]) -> Unit = fn(_v : Array[String]) -> Unit { () },
   into disabled~ : view::Live[Bool] = .Is(false),
   disabled_by? : () -> Bool,
+  cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
@@ -308,6 +364,7 @@ pub fn Accordion(
     kind=type_,
     collapsible=collapsible,
     disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    cls?=cls,
     loc=loc,
   )
 }
@@ -318,10 +375,11 @@ pub fn AccordionItem(
   value~ : String,
   into disabled~ : view::Live[Bool] = .Is(false),
   disabled_by? : () -> Bool,
+  cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  accordion_item_node(parent, value, children_or_none(children), disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
+  accordion_item_node(parent, value, children_or_none(children), disabled=shadcn_parts::live_getter(disabled, disabled_by), cls?=cls, loc=loc)
 }
 
 /// `<AccordionTrigger label="Is it accessible?" />` or `<AccordionTrigger label="…">…</AccordionTrigger>`.
