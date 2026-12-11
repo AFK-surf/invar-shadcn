@@ -109,6 +109,12 @@ jobs:
             bash scripts/gates.sh
           fi
 
+      - name: Prune Pion CAS before saving
+        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
+        run: |
+          rm -rf "$HOME/.cache/pion/cas/bin"
+          PION_CACHE_DIR="$HOME/.cache/pion/cas" "$HOME/.cache/pion-toolchain/pionc" cache prune --git-max-mb 256 || true
+
       - name: Save Pion CAS and git dependencies (main only)
         if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -207,6 +213,12 @@ jobs:
           # The one list of gates (scripts/gates.sh); here the packages outside the workspace are tested too.
           bash scripts/gates.sh
 
+      - name: Prune Pion CAS before saving
+        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
+        run: |
+          rm -rf "$HOME/.cache/pion/cas/bin"
+          PION_CACHE_DIR="$HOME/.cache/pion/cas" "$HOME/.cache/pion-toolchain/pionc" cache prune --git-max-mb 256 || true
+
       - name: Save Pion CAS and git dependencies (main only)
         if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -221,6 +233,47 @@ jobs:
           echo "Job macos duration: ${ELAPSED}s"
           if [ "$ELAPSED" -gt 60 ]; then
             echo "::warning title=CI duration > 60s::macos took ${ELAPSED}s (target <= 60s, hard timeout 180s)"
+          fi
+
+  prune-caches:
+    needs: [linux, macos]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Record job start
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Keep two CAS snapshots per platform and the current toolchains
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          caches="repos/$GITHUB_REPOSITORY/actions/caches"
+          # Collect all pages before deleting so entries cannot shift between pages.
+          ids=$(gh api --paginate "$caches?per_page=100" | jq -sr --arg sha "$PION_SHA" '
+            [.[].actions_caches[]] |
+            def stale(prefix):
+              map(select(.key | startswith(prefix))) | sort_by(.created_at, .id) | reverse | .[2:][].id;
+            stale("pion-cas-linux-x86_64-"),
+            stale("pion-cas-darwin-arm64-"),
+            (.[] | select(.key | startswith("pion-toolchain-") and (endswith("-" + $sha) | not)) | .id)
+          ')
+          for id in $ids; do
+            if ! error=$(gh api -X DELETE "$caches/$id" 2>&1); then
+              [[ "$error" == *"(HTTP 404)"* ]] || { echo "$error" >&2; exit 1; }
+            fi
+          done
+
+      - name: Check 60s duration target
+        if: always()
+        run: |
+          ELAPSED=$(( $(date +%s) - JOB_START_EPOCH ))
+          echo "Job prune-caches duration: ${ELAPSED}s"
+          if [ "$ELAPSED" -gt 60 ]; then
+            echo "::warning title=CI duration > 60s::prune-caches took ${ELAPSED}s (target <= 60s, hard timeout 120s)"
           fi
 
   # Org-wide static CI policy gate (pinned linter, 3-minute ceiling, no pull-request cache saves).
