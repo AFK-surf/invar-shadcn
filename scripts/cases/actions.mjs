@@ -111,9 +111,21 @@ export const CASES = {
     },
     cases: buttonCases,
   },
-  toggle: { example: 'toggle-example', cases: toggleCases },
-  'toggle-group': { example: 'toggle-group-example', cases: toggleGroupCases },
-  'button-group': { example: 'button-group-example', cases: buttonGroupCases },
+  toggle: {
+    example: 'toggle-example',
+    docs: { order: ['toggle-demo', 'toggle-outline'], skip: [] },
+    cases: toggleCases,
+  },
+  'toggle-group': {
+    example: 'toggle-group-example',
+    docs: { order: ['toggle-group-demo', 'toggle-group-outline'], skip: [] },
+    cases: toggleGroupCases,
+  },
+  'button-group': {
+    example: 'button-group-example',
+    docs: { order: ['button-group-demo', 'button-group-orientation'], skip: [] },
+    cases: buttonGroupCases,
+  },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its

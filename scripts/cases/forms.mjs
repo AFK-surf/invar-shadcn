@@ -212,18 +212,18 @@ const questionnaireCases = [
 ];
 
 export const CASES = {
-  input: { example: 'input-example', cases: inputCases },
-  select: { example: 'select-example', cases: selectCases },
-  label: { example: 'label-example', cases: labelCases },
-  textarea: { example: 'textarea-example', cases: textareaCases },
-  checkbox: { example: 'checkbox-example', cases: checkboxCases },
-  switch: { example: 'switch-example', cases: switchCases },
-  'radio-group': { example: 'radio-group-example', cases: radioCases },
-  slider: { example: 'slider-example', cases: sliderCases },
-  field: { example: 'field-example', cases: fieldCases },
-  'input-group': { example: 'input-group-example', cases: inputGroupCases },
-  'input-otp': { example: 'input-otp-example', cases: otpCases },
-  'native-select': { example: 'native-select-example', cases: nativeCases },
+  input: { example: 'input-example', docs: { order: ['input-demo', 'input-disabled'], skip: [] }, cases: inputCases },
+  select: { example: 'select-example', docs: { order: ['select-demo'], skip: [] }, cases: selectCases },
+  label: { example: 'label-example', docs: { order: ['label-demo'], skip: [] }, cases: labelCases },
+  textarea: { example: 'textarea-example', docs: { order: ['textarea-demo', 'textarea-disabled'], skip: [] }, cases: textareaCases },
+  checkbox: { example: 'checkbox-example', docs: { order: ['checkbox-demo'], skip: [] }, cases: checkboxCases },
+  switch: { example: 'switch-example', docs: { order: ['switch-demo'], skip: [] }, cases: switchCases },
+  'radio-group': { example: 'radio-group-example', docs: { order: ['radio-group-demo'], skip: [] }, cases: radioCases },
+  slider: { example: 'slider-example', docs: { order: ['slider-demo'], skip: [] }, cases: sliderCases },
+  field: { example: 'field-example', docs: { order: ['field-demo'], skip: [] }, cases: fieldCases },
+  'input-group': { example: 'input-group-example', docs: { order: ['input-group-demo'], skip: [] }, cases: inputGroupCases },
+  'input-otp': { example: 'input-otp-example', docs: { order: ['input-otp-demo'], skip: [] }, cases: otpCases },
+  'native-select': { example: 'native-select-example', docs: { order: ['native-select-demo'], skip: [] }, cases: nativeCases },
   questionnaire: { example: 'questionnaire-example', cases: questionnaireCases },
 };
 

@@ -546,3 +546,48 @@ test "showcase: the overlays' pages, each section listed, each example live with
   }
   t.dispose()
 }
+
+test "showcase: the actions and forms pages, each section listed, each example live with its code, light and dark" {
+  let state = ShowcaseState::new()
+  let t = sc_tree(state)
+  let pages : Array[DocPage] = []
+  for p in pages_actions() {
+    pages.push(p)
+  }
+  for p in pages_forms() {
+    pages.push(p)
+  }
+  sc_assert(pages.length() == 16, "4 actions + 12 forms pages: \{pages.length()}")
+  for p in pages {
+    state.route.set(p.slug)
+    t.draw()
+    sc_assert(state.route.get() == p.slug, "\{p.slug}: its page")
+    let toc = t.get(view::Role::Navigation, label="On This Page")
+    for b in p.body {
+      match b {
+        Heading(h) => sc_assert(t.query(view::Role::Button, label=h, within=toc) is Some(_), "\{p.slug}: \{h} in On This Page")
+        Example(ex) => {
+          sc_assert(t.query(view::Role::Group, label="Preview: " + ex.name) is Some(_), "\{p.slug}: \{ex.name} shown")
+          sc_assert(shadcn_examples::example_source(ex.name).contains("pub fn "), "\{p.slug}: \{ex.name}'s code")
+        }
+        _ => ()
+      }
+    }
+    if p.slug == "label" {
+      let prev = t.get(view::Role::Group, label="Preview: label-demo")
+      let cb0 = t.get(view::Role::Checkbox, label="Accept terms and conditions", within=prev)
+      sc_assert(cb0.check == Some(view::Check::Off), "label-demo checkbox starts unchecked")
+      t.click(view::Role::Text, label="Accept terms and conditions", within=prev)
+      t.draw()
+      let cb1 = t.get(view::Role::Checkbox, label="Accept terms and conditions", within=prev)
+      sc_assert(cb1.check == Some(view::Check::On), "clicking shadcn::Label text toggles associated checkbox")
+      sc_assert(shadcn_examples::example_source("label-demo").contains("shadcn::Label"), "label-demo uses shadcn::Label")
+    }
+    shadcn_parts::assert_craft(t, "\{p.slug} light")
+    state.dark.set(true)
+    t.draw()
+    shadcn_parts::assert_craft(t, "\{p.slug} dark")
+    state.dark.set(false)
+  }
+  t.dispose()
+}
