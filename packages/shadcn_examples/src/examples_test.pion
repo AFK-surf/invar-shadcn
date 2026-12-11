@@ -278,3 +278,98 @@ test "overlays_open_menus_draw_item_captions_with_shortcuts" {
   }
   t2.dispose()
 }
+
+test "typography examples preserve heading roles, first paragraph margin, table header weight, and leading precedence" {
+  let t1 = ui::Tester::tree(fn(r : view::View) -> Unit {
+    <ui::Col in={r}>
+      <shadcn::Span cls={[tw::text_sm, tw::leading(7.0), tw::leading_none]} text="short" />
+      <shadcn::Span cls={[tw::text_sm, tw::leading_none, tw::leading(7.0)]} text="tall" />
+    </ui::Col>
+    ()
+  })
+  let mut a = 0.0
+  let mut b = 0.0
+  for d in t1.drawn() {
+    if d.words == "short" {
+      a = d.words_look.line
+    }
+    if d.words == "tall" {
+      b = d.words_look.line
+    }
+  }
+  debug_assert(a == 14.0 && b == 28.0, "leading order: \{a}/\{b}")
+  t1.dispose()
+
+  let t2 = ui::Tester::tree(fn(r : view::View) -> Unit {
+    <ui::Col in={r}>
+      <TypographyH1 />
+      <TypographyH2 />
+      <TypographyH3 />
+      <TypographyH4 />
+    </ui::Col>
+    ()
+  })
+  debug_assert(t2.all(view::Role::Heading).length() == 4, "4 typography headings")
+  t2.dispose()
+
+  let t3 = ui::Tester::tree(fn(r : view::View) -> Unit {
+    TypographyTable(r)
+    ()
+  })
+  let mut th_weight = 0
+  for d in t3.drawn() {
+    if d.words == "King's Treasury" {
+      th_weight = d.words_look.weight
+    }
+  }
+  debug_assert(th_weight == 700, "table header weight 700, got \{th_weight}")
+  t3.dispose()
+
+  let t4 = ui::Tester::tree(fn(r : view::View) -> Unit {
+    TypographyP(r)
+    ()
+  })
+  let mut py = -1.0
+  for d in t4.drawn() {
+    if d.words.contains("king, seeing") {
+      py = d.y
+    }
+  }
+  debug_assert(py == 0.0, "first paragraph top y == 0.0, got \{py}")
+  t4.dispose()
+
+  let t5 = ui::Tester::tree(fn(r : view::View) -> Unit {
+    TypographyList(r)
+    ()
+  })
+  debug_assert(t5.all(view::Role::List).length() == 1 && t5.all(view::Role::ListItem).length() == 3, "typography list semantics: 1 List + 3 ListItem")
+  t5.dispose()
+
+  let t6 = ui::Tester::tree(fn(r : view::View) -> Unit {
+    <ui::Col in={r} width={240.0}>
+      <TypographyH1 />
+    </ui::Col>
+    ()
+  })
+  let mut h1_centered = false
+  for d in t6.drawn() {
+    if d.words.contains("Taxing Laughter") {
+      h1_centered = d.words_center
+    }
+  }
+  debug_assert(h1_centered, "TypographyH1 must have words_center=true")
+  t6.dispose()
+
+  let t7 = ui::Tester::tree(fn(r : view::View) -> Unit {
+    TypographyBlockquote(r)
+    ()
+  })
+  let mut bq_y = -1.0
+  for d in t7.drawn() {
+    if d.words.contains("After all") {
+      bq_y = d.y
+    }
+  }
+  debug_assert(bq_y == 24.0, "TypographyBlockquote top y == 24.0 (mt-6), got \{bq_y}")
+  t7.dispose()
+}

@@ -302,19 +302,45 @@ function docsUrl(slug) {
 // A docs case: the stage of the documentation page's preview of example `name` (`[data-slot=preview]`, the example as
 // the page shows it, without its frame or its code), taken whole at its own size: the twin draws the same example
 // function in a stage of that size (packages/shadcn_examples' `stage`).
-async function runDocsCase(page, slug, theme, name, order) {
-  await page.goto(docsUrl(slug));
+async function runDocsCase(page, slug, theme, name, docs) {
+  const order = docs.order;
+  const isView = Boolean(docs.viewBase);
+  const url = isView ? `${docs.viewBase}/${name}` : (docs.url || docsUrl(slug));
+  const sel = isView ? 'div.bg-background' : (docs.selector || '[data-slot=component-preview]');
+  await page.goto(url);
   await page.eval('document.fonts.ready.then(() => true)');
-  await page.eval(`new Promise((r) => { const t0 = performance.now(); const tick = () => document.querySelector('[data-slot=component-preview]') || performance.now() - t0 > 10000 ? r(true) : requestAnimationFrame(tick); tick(); })`);
+  await page.eval(`new Promise((r) => { const t0 = performance.now(); const tick = () => document.querySelector(${JSON.stringify(sel)}) || performance.now() - t0 > 10000 ? r(true) : requestAnimationFrame(tick); tick(); })`);
   await sleep(900);
   const dark = await page.eval('document.documentElement.classList.contains("dark")');
   if (dark !== (theme === 'dark')) throw new Error(`${slug} docs ${theme}: the page is not ${theme}`);
   await page.eval(HELPERS);
-  await page.eval(DOCS_HELPERS);
-  const n = order.indexOf(name);
-  const count = await page.eval('window.__docsPreviews().length');
-  if (n < 0 || count !== order.length) throw new Error(`docs-${name}: the page has ${count} previews, the order ${order.length} (${docsUrl(slug)})`);
-  const target = `window.__docsPreviews()[${n}].querySelector('[data-slot=preview]')`;
+  let target;
+  if (isView) {
+    // Match shadcn_examples::stage / docs_case (638 x 288, 40 pt padding, centered) on standalone /view/new-york-v4/<name> pages.
+    await page.eval(`(() => {
+      const el = document.querySelector('div.bg-background');
+      if (!el) throw new Error('missing div.bg-background');
+      el.style.width = '638px';
+      el.style.height = '288px';
+      el.style.padding = '40px';
+      el.style.display = 'flex';
+      el.style.flexDirection = 'column';
+      el.style.alignItems = 'center';
+      el.style.justifyContent = 'center';
+      el.style.boxSizing = 'border-box';
+      return true;
+    })()`);
+    await sleep(120);
+    target = `document.querySelector('div.bg-background')`;
+  } else {
+    await page.eval(DOCS_HELPERS);
+    const n = order.indexOf(name);
+    const count = await page.eval(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
+    if (n < 0 || count !== order.length) throw new Error(`docs-${name}: the page has ${count} previews, the order ${order.length} (${url})`);
+    target = docs.selector
+      ? `document.querySelectorAll(${JSON.stringify(sel)})[${n}]`
+      : `window.__docsPreviews()[${n}].querySelector('[data-slot=preview]')`;
+  }
   await page.eval(`(() => { ${target}.scrollIntoView({ block: 'center' }); return true; })()`);
   await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
   await sleep(400);
@@ -367,18 +393,19 @@ async function captureTheme(slug, theme, outDir, opts) {
     if (timezone) await page.send('Emulation.setTimezoneOverride', { timezoneId: timezone });
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source: initScript(theme, clock) });
     await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
-    const info = await load(page, spec.example, theme);
-    const out = { slug, theme, url: pageUrl(spec.example), page: info, ...(clock ? { clock, timezone } : {}), capturedAt: new Date().toISOString(), cases: opts.only ? { ...previous } : {} };
+    const info = spec.example ? await load(page, spec.example, theme) : { style: 'docs', dark: theme === 'dark' };
     const docs = spec.docs || { order: [], skip: [] };
+    const dUrl = docs.viewBase || docs.url || docsUrl(slug);
+    const out = { slug, theme, url: spec.example ? pageUrl(spec.example) : dUrl, page: info, ...(clock ? { clock, timezone } : {}), capturedAt: new Date().toISOString(), cases: opts.only ? { ...previous } : {} };
     for (const name of docs.order.filter((x) => !docs.skip.includes(x))) {
       const id = `docs-${name}`;
       if (opts.only && id !== opts.only) continue;
       try {
-        const { png, metrics, images } = await runDocsCase(page, slug, theme, name, docs.order);
+        const { png, metrics, images } = await runDocsCase(page, slug, theme, name, docs);
         writeFileSync(join(outDir, `${id}.png`), png);
         if (images.length) mkdirSync(join(outDir, 'img'), { recursive: true });
         images.forEach((img, n) => writeFileSync(join(outDir, 'img', `${id}-${n}.png`), img));
-        out.cases[id] = { note: `the documentation page's preview of ${name}`, forced: null, docs: name, url: docsUrl(slug), ...metrics };
+        out.cases[id] = { note: `the documentation page's preview of ${name}`, forced: null, docs: name, url: docs.viewBase ? `${docs.viewBase}/${name}` : dUrl, ...metrics };
         process.stderr.write(`  ${slug}/${theme}/${id}: ${metrics.cell.w}x${metrics.cell.h}\n`);
       } catch (e) {
         out.cases[id] = { error: String(e.message || e) };

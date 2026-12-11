@@ -24,12 +24,31 @@ SRC = os.path.join(PKG, "upstream", "theme.css")
 OUT = os.path.join(PKG, "src", "theme_gen.pion")
 TAILWIND = "v4.3.0"
 
-# (Pion name, CSS variable, kind): `length` in points (16 a rem), `number`, `ratio` (`a / b`), `colour`.
+# (Pion name, CSS variable, kind): `length` in points (16 a rem), `em`, `number`, `ratio` (`a / b`), `colour`.
 THEME = [
     ("spacing", "spacing", "length"),
     ("text_xs_size", "text-xs", "length"),
     ("text_xs_line", "text-xs--line-height", "calc"),
+    ("text_sm_size", "text-sm", "length"),
+    ("text_sm_line", "text-sm--line-height", "calc"),
+    ("text_base_size", "text-base", "length"),
+    ("text_base_line", "text-base--line-height", "calc"),
+    ("text_lg_size", "text-lg", "length"),
+    ("text_lg_line", "text-lg--line-height", "calc"),
+    ("text_xl_size", "text-xl", "length"),
+    ("text_xl_line", "text-xl--line-height", "calc"),
+    ("text_2xl_size", "text-2xl", "length"),
+    ("text_2xl_line", "text-2xl--line-height", "calc"),
+    ("text_3xl_size", "text-3xl", "length"),
+    ("text_3xl_line", "text-3xl--line-height", "calc"),
+    ("text_4xl_size", "text-4xl", "length"),
+    ("text_4xl_line", "text-4xl--line-height", "calc"),
     ("weight_medium", "font-weight-medium", "int"),
+    ("weight_semibold", "font-weight-semibold", "int"),
+    ("weight_bold", "font-weight-bold", "int"),
+    ("weight_extrabold", "font-weight-extrabold", "int"),
+    ("tracking_tight_em", "tracking-tight", "em"),
+    ("radius_sm", "radius-sm", "length"),
     ("container_md", "container-md", "length"),
     ("ratio_video", "aspect-video", "ratio"),
     ("amber_50", "color-amber-50", "colour"),
@@ -50,6 +69,11 @@ def value(kind, raw, name):
         if not m:
             raise SystemExit(f"--{name}: not a length: {raw}")
         return f"{float(m.group(1)) * (16.0 if m.group(2) == 'rem' else 1.0)!r}", "Double"
+    if kind == "em":
+        m = re.fullmatch(r"(-?[0-9.]+)em", raw)
+        if not m:
+            raise SystemExit(f"--{name}: not an em length: {raw}")
+        return f"{float(m.group(1))!r}", "Double"
     if kind == "calc":
         # `calc(1 / 0.75)`: a line height as a share of its size
         m = re.fullmatch(r"calc\(([0-9.]+) / ([0-9.]+)\)", raw)

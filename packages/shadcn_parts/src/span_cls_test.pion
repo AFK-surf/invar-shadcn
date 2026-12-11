@@ -103,11 +103,38 @@ test "nested_dark_in_cls_is_a_fault" {
 
 test "a_field_a_span_does_not_read_is_a_fault" {
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
-    Span(root, text=.Is("Round"), cls=[tw::rounded_full, tw::bg(tw::amber_50)])
+    Span(root, text=.Is("Round"), cls=[tw::aspect_video, tw::border(tw::amber_200)])
     ()
   })
   t.frame()
   let f = take_trigger_faults()
-  debug_assert(f.length() == 2 && f[0].contains("Span takes no radius") && f[1].contains("background colour"), "two faults: \{f.join("; ")}")
+  debug_assert(f.length() == 2 && f[0].contains("Span takes no aspect ratio") && f[1].contains("border colour"), "two faults: \{f.join("; ")}")
+  t.dispose()
+}
+
+test "a_spans_cls_supports_typography_surface_and_runs" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={16.0} gap={8.0}>
+        <Span cls={[tw::bg_muted, tw::rounded_sm, tw::px(1.2), tw::py(0.8), tw::font_mono, tw::text_sm, tw::font_semibold]} text="@radix-ui/react-alert-dialog" />
+        <Span cls={[tw::italic, tw::leading(7.0)]} text="Quoted words" />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  })
+  t.frame()
+  let code_w = words_node(t, "@radix-ui/react-alert-dialog")
+  debug_assert(code_w is Some(_), "inline code words drawn")
+  match code_w {
+    Some(d) => debug_assert(d.runs.length() > 0 && d.runs[0].mono && d.ground != 0L, "inline code is mono with muted ground")
+    None => ()
+  }
+  let q_w = words_node(t, "Quoted words")
+  debug_assert(q_w is Some(_), "italic words drawn")
+  match q_w {
+    Some(d) => debug_assert(d.runs.length() > 0 && d.runs[0].italic, "blockquote words are italic")
+    None => ()
+  }
+  assert_craft(t, "span typography cls")
   t.dispose()
 }

@@ -83,6 +83,10 @@ def validate(items):
         if status not in ("done", "planned"):
             errors.append(f"{slug}: status must be done or planned, not {status!r}")
         if status == "done":
+            if e.get("docs_only"):
+                if slug not in pages_written():
+                    errors.append(f"{slug}: a done docs_only entry must have a written showcase page")
+                continue
             pkg, tag = e.get("package"), e.get("tag")
             if not pkg or not tag:
                 errors.append(f"{slug}: a done component names its package and tag")
@@ -123,7 +127,7 @@ def render_catalog(items):
 def render_llms(items):
     done = [e for e in items if e["status"] == "done"]
     planned = [e for e in items if e["status"] == "planned"]
-    written = [e["name"] for e in items if e["slug"] in pages_written()]
+    written = [e["name"] for e in items if e["slug"] in pages_written() and not e.get("deprecated")]
     written_words = (
         "Pages written with live examples and their code: " + ", ".join(written)
         if written
@@ -162,8 +166,13 @@ def render_llms(items):
         "",
     ]
     for e in done:
-        parts = f" Parts: {', '.join('`<' + p + '>`' for p in e['parts'])}." if e.get("parts") else ""
-        out.append(f"- `<{e['tag']}>` ({e['package']}): {e['name']}.{parts} Reference: {e['reference']}")
+        if e.get("deprecated"):
+            out.append(f"- {e['name']} (`{e['slug']}`): Deprecated; use `<Toaster>` (`sonner`) instead. Reference: {e['reference']}")
+        elif e.get("tag"):
+            parts = f" Parts: {', '.join('`<' + p + '>`' for p in e['parts'])}." if e.get("parts") else ""
+            out.append(f"- `<{e['tag']}>` ({e['package']}): {e['name']}.{parts} Reference: {e['reference']}")
+        else:
+            out.append(f"- {e['name']} (`{e['slug']}`): {e['description']} Reference: {e['reference']}")
     out += ["", "## Planned", ""]
     for cat in CATEGORIES:
         rows = [e for e in planned if e["category"] == cat]
@@ -726,6 +735,10 @@ def self_test():
     expect("an entry upstream does not list", upstream_problems(items + [form, {"slug": "extra", "name": "X", "status": "planned"}], upstream))
     expect("an entry that leads elsewhere not saying so", upstream_problems(items + [dict(form, lands="")], upstream))
     expect("an entry upstream's lists leave out, listed", upstream_problems(items + [dict(form, listed=True)], upstream))
+    expect(
+        "a normal done component with empty package and tag is refused",
+        validate([{"slug": "button", "name": "Button", "category": "actions", "package": "", "tag": "", "reference": "https://x", "status": "done", "description": "x"}]),
+    )
     if failed:
         print("\n".join("catalog self-test: " + f for f in failed), file=sys.stderr)
         return 1

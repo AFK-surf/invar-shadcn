@@ -48,3 +48,19 @@ test "the_theme_values_are_tailwinds" {
   // `--color-amber-50: oklch(98.7% 0.022 95.277)`, as Chrome draws it.
   debug_assert(amber_50 == 0xFFFBEBFFL, "amber-50: \{amber_50}")
 }
+
+test "typography_words_and_margins_merge_cleanly" {
+  let h1 = merged([text_4xl, font_extrabold, tracking_tight, text_balance])
+  debug_assert(h1.text == Some({ size: 36.0, line: 40.0 }) && h1.weight == Some(800), "h1 size and weight")
+  debug_assert(h1.tracking == Some(-0.025) && h1.balance == Some(true), "h1 tracking and balance")
+  let p = merged([leading(7.0), mt(6.0)])
+  debug_assert(p.line_of(16.0, 24.0) == 28.0 && p.margin_top == Some(24.0), "leading-7 and mt-6")
+  // Later leading word always wins regardless of Factor vs Pt.
+  debug_assert(merged([text_sm, leading(7.0), leading_none]).line_of(14.0, 20.0) == 14.0, "leading_none after leading(7)")
+  debug_assert(merged([text_sm, leading_none, leading(7.0)]).line_of(14.0, 20.0) == 28.0, "leading(7) after leading_none")
+  let code = merged([bg_muted, rounded_sm, font_mono, text_sm, font_semibold])
+  debug_assert(code.ground == Some(Paint::Theme(ThemeColor::Muted)) && code.follows_theme(), "bg-muted follows theme")
+  debug_assert(code.radius == Some(Corner::Radius(4.0)) && code.mono == Some(true) && code.weight == Some(600), "inline code")
+  let q = merged([italic, my(6.0), ml(6.0)])
+  debug_assert(q.italic == Some(true) && q.margin_top == Some(24.0) && q.margin_bottom == Some(24.0) && q.margin_left == Some(24.0), "italic and margins")
+}
