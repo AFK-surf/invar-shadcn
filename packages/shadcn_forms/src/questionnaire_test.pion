@@ -1,0 +1,1093 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn q_has_text(t : ui::Tester, s : String) -> Bool {
+  shadcn_parts::words_node(t, s) is Some(_)
+}
+
+fn q_has_role(t : ui::Tester, role : view::Role, label : String) -> Bool {
+  for n in t.all(role) {
+    if n.label == label {
+      return true
+    }
+  }
+  false
+}
+
+fn q_has_any_role(t : ui::Tester, role : view::Role) -> Bool {
+  t.all(role).length() > 0
+}
+
+fn q_full_tree(
+  root : view::View,
+  dark : Bool,
+  shortcuts : QuestionnaireShortcuts,
+  field2 : ui::Field,
+  statuses : Array[String],
+  submitted : Array[Array[QuestionnaireAnswer]],
+  root_disabled : signals::Signal[Bool],
+) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} width={560.0}>
+      <Questionnaire
+        shortcuts={shortcuts}
+        disabled_by=>{ root_disabled.get() }
+        on_submit={fn(ans : Array[QuestionnaireAnswer]) -> Unit { submitted.push(ans) }}
+      >
+        <QuestionnaireProgress />
+        <QuestionnaireItem
+          name="direction"
+          required
+          on_status_change={fn(st : QuestionnaireItemStatus) -> Unit {
+            let s = match st {
+              Unanswered => "unanswered"
+              Answered => "answered"
+              Skipped => "skipped"
+            }
+            statuses.push("direction:" + s)
+          }}
+        >
+          <QuestionnaireTitle text="What would you like to do?" />
+          <QuestionnaireDescription text="Pick the direction that best matches your next step." />
+          <QuestionnaireChoices>
+            <QuestionnaireChoice value="delegation" label="Keep the architecture and focus on delegation">
+              <QuestionnaireChoiceDescription text="Delegate tasks to sub-agents automatically." />
+            </QuestionnaireChoice>
+            <QuestionnaireChoice value="simplify" label="Simplify the setup">
+              <QuestionnaireChoiceDescription text="Use one workspace with a single default flow." />
+            </QuestionnaireChoice>
+          </QuestionnaireChoices>
+          <QuestionnaireError />
+        </QuestionnaireItem>
+        <QuestionnaireItem
+          name="areas"
+          multiple
+          required
+          on_status_change={fn(st : QuestionnaireItemStatus) -> Unit {
+            let s = match st {
+              Unanswered => "unanswered"
+              Answered => "answered"
+              Skipped => "skipped"
+            }
+            statuses.push("areas:" + s)
+          }}
+        >
+          <QuestionnaireTitle text="Which areas should we inspect first?" />
+          <QuestionnaireDescription text="Choose all that apply." />
+          <QuestionnaireChoices>
+            <QuestionnaireChoice value="auth" label="Authentication" />
+            <QuestionnaireChoice value="billing" label="Billing" />
+            <QuestionnaireChoice value="api" label="API routes" />
+          </QuestionnaireChoices>
+          <QuestionnaireInput field={field2} label="Other area" placeholder="Add another area..." />
+          <QuestionnaireError />
+        </QuestionnaireItem>
+        <QuestionnaireItem
+          name="notes"
+          on_status_change={fn(st : QuestionnaireItemStatus) -> Unit {
+            let s = match st {
+              Unanswered => "unanswered"
+              Answered => "answered"
+              Skipped => "skipped"
+            }
+            statuses.push("notes:" + s)
+          }}
+        >
+          <QuestionnaireTitle text="Anything else to note?" />
+          <QuestionnaireChoices>
+            <QuestionnaireChoice value="fast" label="Prioritize speed" />
+            <QuestionnaireChoice value="safe" label="Prioritize safety" />
+          </QuestionnaireChoices>
+          <QuestionnaireError />
+        </QuestionnaireItem>
+        <QuestionnaireActions>
+          <QuestionnairePrevious />
+          <QuestionnaireSkip />
+          <QuestionnaireNext />
+          <QuestionnaireSubmit />
+        </QuestionnaireActions>
+      </Questionnaire>
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+test "questionnaire_single_multi_submit_and_craft" {
+  for dark in [false, true] {
+    let field2 = ui::Field::new()
+    let statuses : Array[String] = []
+    let submitted : Array[Array[QuestionnaireAnswer]] = []
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      q_full_tree(root, dark, QuestionnaireShortcuts::Off, field2, statuses, submitted, off)
+    })
+    shadcn_parts::run_ms(t, 200.0)
+    shadcn_parts::assert_craft(t, "questionnaire step 1 initial")
+
+    // Progress shows "Question 1 of 3"; choice label and description both drawn; Previous and Skip hidden on required step 1.
+    debug_assert(q_has_text(t, "Question 1 of 3"), "step 1 progress text")
+    debug_assert(q_has_text(t, "Keep the architecture and focus on delegation"), "choice label drawn alongside description")
+    debug_assert(q_has_text(t, "Delegate tasks to sub-agents automatically."), "choice description drawn")
+    debug_assert(!q_has_role(t, view::Role::Button, "Previous"), "no Previous on step 1")
+    debug_assert(!q_has_role(t, view::Role::Button, "Skip"), "no Skip on required step 1")
+    debug_assert(q_has_role(t, view::Role::Button, "Next"), "Next shown on step 1")
+    debug_assert(!q_has_role(t, view::Role::Button, "Submit"), "no Submit on step 1")
+
+    // Pressing Next without answering shows required error alert and stays on step 1.
+    t.click(view::Role::Button, label="Next")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(q_has_role(t, view::Role::Alert, "Choose an answer to continue."), "required error shown")
+    debug_assert(q_has_text(t, "Question 1 of 3"), "still on step 1 after error")
+    shadcn_parts::assert_craft(t, "questionnaire step 1 error")
+
+    // Select first choice, then switch to second choice (radio exclusivity).
+    t.click(view::Role::Radio, label="Keep the architecture and focus on delegation")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(!q_has_any_role(t, view::Role::Alert), "error clears once answered")
+    t.click(view::Role::Radio, label="Simplify the setup")
+    shadcn_parts::run_ms(t, 200.0)
+    shadcn_parts::assert_craft(t, "questionnaire step 1 selected")
+
+    // Advance to step 2.
+    t.click(view::Role::Button, label="Next")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(q_has_text(t, "Question 2 of 3"), "advanced to step 2")
+    debug_assert(q_has_role(t, view::Role::Button, "Previous"), "Previous shown on step 2")
+    shadcn_parts::assert_craft(t, "questionnaire step 2 initial")
+
+    // Step 2: multiple choice checkboxes + freeform input coexist.
+    t.click(view::Role::Checkbox, label="Authentication")
+    t.click(view::Role::Checkbox, label="API routes")
+    field2.set("Observability")
+    shadcn_parts::run_ms(t, 200.0)
+    shadcn_parts::assert_craft(t, "questionnaire step 2 answered")
+
+    // Go back to step 1 and forward to step 2 again to verify state preservation.
+    t.click(view::Role::Button, label="Previous")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(q_has_text(t, "Question 1 of 3"), "back to step 1")
+    t.click(view::Role::Button, label="Next")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(q_has_text(t, "Question 2 of 3"), "forward to step 2 again")
+
+    // Advance to step 3 (optional).
+    t.click(view::Role::Button, label="Next")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(q_has_text(t, "Question 3 of 3"), "advanced to step 3")
+    debug_assert(q_has_role(t, view::Role::Button, "Skip"), "Skip shown on optional step 3")
+    debug_assert(q_has_role(t, view::Role::Button, "Submit"), "Submit shown on last step")
+    debug_assert(!q_has_role(t, view::Role::Button, "Next"), "Next hidden on last step")
+    shadcn_parts::assert_craft(t, "questionnaire step 3 optional")
+
+    // Pressing Submit without answering optional step shows optional error.
+    t.click(view::Role::Button, label="Submit")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(q_has_role(t, view::Role::Alert, "Choose an answer or skip this question."), "optional error shown")
+    debug_assert(submitted.length() == 0, "not submitted yet")
+
+    // Skip on the last step marks it skipped and submits.
+    t.click(view::Role::Button, label="Skip")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(submitted.length() == 1, "skip on last step submits")
+    let ans = submitted[0]
+    debug_assert(ans.length() == 3, "3 answers submitted")
+    debug_assert(ans[0].name == "direction" && ans[0].values.length() == 1 && ans[0].values[0] == "simplify" && ans[0].status == QuestionnaireItemStatus::Answered, "step 1 answer")
+    debug_assert(ans[1].name == "areas" && ans[1].values.length() == 2 && ans[1].input == "Observability" && ans[1].status == QuestionnaireItemStatus::Answered, "step 2 answer")
+    debug_assert(ans[2].name == "notes" && ans[2].values.length() == 0 && ans[2].status == QuestionnaireItemStatus::Skipped, "step 3 skipped")
+  }
+}
+
+test "questionnaire_single_choice_freeform_mutually_exclusive" {
+  let field = ui::Field::new()
+  let submitted : Array[Array[QuestionnaireAnswer]] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={520.0}>
+        <Questionnaire on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { submitted.push(a) }}>
+          <QuestionnaireItem name="role" required>
+            <QuestionnaireTitle text="What is your role?" />
+            <QuestionnaireChoices>
+              <QuestionnaireChoice value="eng" label="Engineering" />
+              <QuestionnaireChoice value="des" label="Design" />
+            </QuestionnaireChoices>
+            <QuestionnaireInput field={field} label="Other" placeholder="Type your role" />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::run_ms(t, 200.0)
+  // Pick a radio choice first.
+  t.click(view::Role::Radio, label="Engineering")
+  shadcn_parts::run_ms(t, 100.0)
+  // Now type in the freeform input: radio choice must clear.
+  field.focus()
+  t.type_text("Product")
+  shadcn_parts::run_ms(t, 100.0)
+  t.click(view::Role::Button, label="Submit")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(submitted.length() == 1, "submitted freeform")
+  debug_assert(submitted[0][0].values.length() == 0 && submitted[0][0].input == "Product", "typing cleared radio choice")
+  // Now click a radio choice: freeform input must clear.
+  t.click(view::Role::Radio, label="Design")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(field.text() == "", "clicking radio cleared freeform field")
+  t.click(view::Role::Button, label="Submit")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(submitted.length() == 2, "submitted radio")
+  debug_assert(submitted[1][0].values.length() == 1 && submitted[1][0].values[0] == "des" && submitted[1][0].input == "", "radio replaced freeform")
+}
+
+test "questionnaire_shortcuts_letters_numbers_and_input_guard" {
+  // Letters mode + input guard
+  let field = ui::Field::new()
+  let submitted : Array[Array[QuestionnaireAnswer]] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={520.0}>
+        <Questionnaire shortcuts={.Letters} on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { submitted.push(a) }}>
+          <QuestionnaireItem name="q1" required>
+            <QuestionnaireTitle text="Pick one" />
+            <QuestionnaireChoices>
+              <QuestionnaireChoice value="first" label="First option" />
+              <QuestionnaireChoice value="second" label="Second option" />
+            </QuestionnaireChoices>
+            <QuestionnaireInput field={field} label="Custom" placeholder="Type here" />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::run_ms(t, 200.0)
+  // Shortcut badges "A" and "B" are rendered in monospace.
+  let badge_a = shadcn_parts::words_node(t, "A")
+  debug_assert(badge_a is Some(_), "letter shortcut badge A rendered")
+  match badge_a {
+    Some(d) => debug_assert(d.runs.length() > 0 && d.runs[0].mono, "shortcut badge uses font-mono")
+    None => ()
+  }
+  // Focus choice via Tab and press 'b' (host key code) -> selects "second".
+  t.tab()
+  shadcn_parts::run_ms(t, 50.0)
+  t.key(ui::key_of_char('b'))
+  shadcn_parts::run_ms(t, 50.0)
+  // Cmd+Enter submits.
+  t.key(ui::key_code_enter, mods=ui::mod_cmd)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(submitted.length() == 1 && submitted[0][0].values.length() == 1 && submitted[0][0].values[0] == "second", "letter B selected second and Cmd+Enter submitted")
+
+  // Focus the input and type "a": must NOT select "first" via shortcut.
+  field.focus()
+  t.type_text("a")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(field.text() == "a", "typing 'a' in input wrote to field")
+
+  // Numbers mode
+  let submitted_num : Array[Array[QuestionnaireAnswer]] = []
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={520.0}>
+        <Questionnaire shortcuts={.Numbers} on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { submitted_num.push(a) }}>
+          <QuestionnaireItem name="n1" required>
+            <QuestionnaireTitle text="Numbered" />
+            <QuestionnaireChoices>
+              <QuestionnaireChoice value="one" label="One" />
+              <QuestionnaireChoice value="two" label="Two" />
+            </QuestionnaireChoices>
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::run_ms(t2, 200.0)
+  debug_assert(q_has_text(t2, "1") && q_has_text(t2, "2"), "number shortcut badges 1 and 2 rendered")
+  t2.tab()
+  t2.key(ui::key_of_char('2'))
+  t2.key(ui::key_code_enter, mods=ui::mod_ctrl)
+  shadcn_parts::run_ms(t2, 100.0)
+  debug_assert(submitted_num.length() == 1 && submitted_num[0][0].values[0] == "two", "number 2 selected two and Ctrl+Enter submitted")
+}
+
+test "questionnaire_disabled_root_item_and_choice" {
+  let off = signals::signal(false)
+  let submitted : Array[Array[QuestionnaireAnswer]] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={520.0}>
+        <Questionnaire disabled_by=>{ off.get() } shortcuts={.Letters} on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { submitted.push(a) }}>
+          <QuestionnaireProgress />
+          <QuestionnaireItem name="a" required>
+            <QuestionnaireTitle text="Step A" />
+            <QuestionnaireChoices>
+              <QuestionnaireChoice value="dis" label="Locked option" disabled />
+              <QuestionnaireChoice value="ok" label="Open option" />
+            </QuestionnaireChoices>
+          </QuestionnaireItem>
+          <QuestionnaireItem name="skipped_disabled" disabled>
+            <QuestionnaireTitle text="Disabled Step" />
+            <QuestionnaireChoices>
+              <QuestionnaireChoice value="x" label="X" />
+            </QuestionnaireChoices>
+          </QuestionnaireItem>
+          <QuestionnaireItem name="b" required>
+            <QuestionnaireTitle text="Step B" />
+            <QuestionnaireChoices>
+              <QuestionnaireChoice value="done" label="Finish" />
+            </QuestionnaireChoices>
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnairePrevious />
+            <QuestionnaireNext />
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::run_ms(t, 200.0)
+  // Disabled item is excluded from enabled total: "Question 1 of 2"
+  debug_assert(q_has_text(t, "Question 1 of 2"), "disabled item excluded from progress total")
+  // Clicking disabled choice does not select it.
+  let dis = shadcn_parts::need(t, "Locked option", role=view::Role::Radio)
+  t.press_at(dis.x + dis.w / 2.0, dis.y + dis.h / 2.0)
+  shadcn_parts::run_ms(t, 50.0)
+  t.click(view::Role::Button, label="Next")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(q_has_text(t, "Question 1 of 2"), "disabled choice did not satisfy required step")
+
+  // Disable the entire questionnaire: clicking Open option or Next must do nothing.
+  off.set(true)
+  shadcn_parts::run_ms(t, 50.0)
+  let ok = shadcn_parts::need(t, "Open option", role=view::Role::Radio)
+  t.press_at(ok.x + ok.w / 2.0, ok.y + ok.h / 2.0)
+  shadcn_parts::run_ms(t, 50.0)
+  let next_d = shadcn_parts::need(t, "Next", role=view::Role::Button)
+  t.press_at(next_d.x + next_d.w / 2.0, next_d.y + next_d.h / 2.0)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(q_has_text(t, "Question 1 of 2"), "root disabled blocks choice and Next")
+
+  // Re-enable, pick Open option, advance straight to Step B (skipping disabled middle step), and submit.
+  off.set(false)
+  shadcn_parts::run_ms(t, 50.0)
+  t.click(view::Role::Radio, label="Open option")
+  t.click(view::Role::Button, label="Next")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(q_has_text(t, "Question 2 of 2") && q_has_text(t, "Step B"), "jumped over disabled item to Step B")
+  t.click(view::Role::Radio, label="Finish")
+  t.click(view::Role::Button, label="Submit")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(submitted.length() == 1 && submitted[0].length() == 2, "submitted only the 2 enabled items")
+}
+
+test "questionnaire_controlled_and_conditional_show" {
+  let cur = signals::signal("first")
+  let extra = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={520.0}>
+        <Questionnaire item_by=>{ cur.get() } on_item_change={fn(v : String) -> Unit { cur.set(v) }}>
+          <QuestionnaireProgress />
+          <QuestionnaireItem name="first" required>
+            <QuestionnaireTitle text="First" />
+            <QuestionnaireChoices>
+              <QuestionnaireChoice value="yes" label="Yes" />
+            </QuestionnaireChoices>
+          </QuestionnaireItem>
+          <ui::Show when={fn() -> Bool { extra.get() }}>
+            <QuestionnaireItem name="middle">
+              <QuestionnaireTitle text="Middle" />
+              <QuestionnaireChoices>
+                <QuestionnaireChoice value="m" label="M" />
+              </QuestionnaireChoices>
+            </QuestionnaireItem>
+          </ui::Show>
+          <QuestionnaireItem name="last">
+            <QuestionnaireTitle text="Last" />
+            <QuestionnaireChoices>
+              <QuestionnaireChoice value="l" label="L" />
+            </QuestionnaireChoices>
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnairePrevious />
+            <QuestionnaireSkip />
+            <QuestionnaireNext />
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(q_has_text(t, "Question 1 of 2"), "initially 2 items")
+  extra.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(q_has_text(t, "Question 1 of 3"), "conditional Show item registered -> 3 items")
+  t.click(view::Role::Radio, label="Yes")
+  t.click(view::Role::Button, label="Next")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(cur.get() == "middle" && q_has_text(t, "Question 2 of 3"), "controlled item moved to middle")
+}
+
+test "questionnaire_parity_measures_and_invalid_focus_ring" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={560.0}>
+        <Questionnaire default_item="step1" shortcuts={.Letters}>
+          <QuestionnaireProgress />
+          <QuestionnaireItem name="step1" required>
+            <QuestionnaireTitle text="Pick one" />
+            <QuestionnaireDescription text="Pick an answer." />
+            <QuestionnaireChoices>
+              <QuestionnaireChoice value="a" label="Option A">
+                <QuestionnaireChoiceDescription text="Description A" />
+              </QuestionnaireChoice>
+              <QuestionnaireChoice value="b" label="Option B" />
+            </QuestionnaireChoices>
+            <QuestionnaireError />
+          </QuestionnaireItem>
+          <QuestionnaireItem name="step2">
+            <QuestionnaireTitle text="Second" />
+            <QuestionnaireChoices>
+              <QuestionnaireChoice value="c" label="Option C" />
+            </QuestionnaireChoices>
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnaireNext label="Next" />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::run_ms(t, 200.0)
+  // Choice with description includes 1pt border in padding -> ~62.5pt; choice without description -> 44pt.
+  let da = shadcn_parts::need(t, "Option A", role=view::Role::Radio)
+  let db = shadcn_parts::need(t, "Option B", role=view::Role::Radio)
+  debug_assert(da.h >= 62.0 && da.h <= 63.0, "choice with description height 62.5pt, got " + da.h.to_string())
+  debug_assert(db.h >= 43.5 && db.h <= 45.0, "choice without description height 44pt, got " + db.h.to_string())
+  // Pointer click on Next shows validation alert separated by item_gap + error_mt (24pt) and moves focus
+  // without forcing focus-visible ring (so destructive border stays visible).
+  t.click(view::Role::Button, label="Next")
+  shadcn_parts::run_ms(t, 100.0)
+  let alert_d = shadcn_parts::need(t, "Choose an answer to continue.", role=view::Role::Alert)
+  let db2 = shadcn_parts::need(t, "Option B", role=view::Role::Radio)
+  let gap = alert_d.y - (db2.y + db2.h)
+  debug_assert(gap >= 23.0 && gap <= 25.5, "error top gap should be item_gap+error_mt=24pt, got " + gap.to_string())
+  let da2 = shadcn_parts::need(t, "Option A", role=view::Role::Radio)
+  debug_assert(shadcn_parts::ring_on(t, da2) is None, "pointer validation must not force focus-visible ring")
+  // Keyboard navigation still shows focus-visible ring.
+  t.key(ui::key_code_down)
+  shadcn_parts::run_ms(t, 50.0)
+  let db3 = shadcn_parts::need(t, "Option B", role=view::Role::Radio)
+  debug_assert(shadcn_parts::ring_on(t, db3) is Some(_), "keyboard ArrowDown must show focus-visible ring")
+  shadcn_parts::assert_craft(t, "questionnaire/parity-measures")
+}
+
+test "questionnaire_controlled_checked_and_refused" {
+  let result_on : Array[Array[QuestionnaireAnswer]] = []
+  let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { result_on.push(a) }}>
+          <QuestionnaireItem name="q" required>
+            <QuestionnaireChoice value="one" label="One" checked={true} />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnairePrevious />
+            <QuestionnaireNext />
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t1.frame()
+  t1.click(view::Role::Button, label="Submit")
+  debug_assert(result_on.length() == 1 && result_on[0][0].values == ["one"], "controlled checked=true must submit once")
+  t1.dispose()
+
+  let result_off : Array[Array[QuestionnaireAnswer]] = []
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { result_off.push(a) }}>
+          <QuestionnaireItem name="q" required>
+            <QuestionnaireChoice value="one" label="One" checked={false} />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnairePrevious />
+            <QuestionnaireNext />
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t2.frame()
+  t2.click(view::Role::Radio, label="One")
+  t2.click(view::Role::Button, label="Submit")
+  debug_assert(result_off.length() == 0, "controlled checked=false refused must not submit")
+  t2.dispose()
+}
+
+test "questionnaire_unmounted_and_disabled_choices_excluded" {
+  let result_rm : Array[Array[QuestionnaireAnswer]] = []
+  let on_rm = signals::signal(true)
+  let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { result_rm.push(a) }}>
+          <QuestionnaireItem name="q" required>
+            <ui::Show when={fn() -> Bool { on_rm.get() }}>
+              <QuestionnaireChoice value="one" label="One" />
+            </ui::Show>
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnairePrevious />
+            <QuestionnaireNext />
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t1.frame()
+  t1.click(view::Role::Radio, label="One")
+  on_rm.set(false)
+  t1.frame()
+  t1.click(view::Role::Button, label="Submit")
+  debug_assert(result_rm.length() == 0, "unmounted choice must not submit stale answer")
+  t1.dispose()
+
+  let result_dis : Array[Array[QuestionnaireAnswer]] = []
+  let on_dis = signals::signal(true)
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { result_dis.push(a) }}>
+          <QuestionnaireItem name="q" required>
+            <QuestionnaireChoice value="one" label="One" disabled_by=>{ !on_dis.get() } />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnairePrevious />
+            <QuestionnaireNext />
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t2.frame()
+  t2.click(view::Role::Radio, label="One")
+  on_dis.set(false)
+  t2.frame()
+  t2.click(view::Role::Button, label="Submit")
+  debug_assert(result_dis.length() == 0, "disabled choice must not submit stale answer")
+  t2.dispose()
+}
+
+test "questionnaire_switch_multiple_to_single" {
+  let result : Array[Array[QuestionnaireAnswer]] = []
+  let multi = signals::signal(true)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { result.push(a) }}>
+          <QuestionnaireItem name="q" multiple_by=>{ multi.get() }>
+            <QuestionnaireChoice value="one" label="One" />
+            <QuestionnaireChoice value="two" label="Two" />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnairePrevious />
+            <QuestionnaireNext />
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t.frame()
+  t.click(view::Role::Checkbox, label="One")
+  t.click(view::Role::Checkbox, label="Two")
+  multi.set(false)
+  t.frame()
+  t.click(view::Role::Button, label="Submit")
+  debug_assert(
+    q_has_role(t, view::Role::Radio, "One") && result.length() == 1 && result[0][0].values == ["one"],
+    "switching multiple to false must switch role to Radio and clamp to first value",
+  )
+  t.dispose()
+}
+
+test "questionnaire_host_keycodes_and_f8_guard" {
+  let result_l : Array[Array[QuestionnaireAnswer]] = []
+  let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire shortcuts={.Letters} on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { result_l.push(a) }}>
+          <QuestionnaireItem name="q" required>
+            <QuestionnaireChoice value="one" label="One" />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnairePrevious />
+            <QuestionnaireNext />
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t1.frame()
+  t1.tab()
+  t1.key(ui::key_of_char('a'))
+  t1.click(view::Role::Button, label="Submit")
+  debug_assert(result_l.length() == 1 && result_l[0][0].values == ["one"], "host key_of_char('a') must select first choice")
+  t1.dispose()
+
+  let result_n : Array[Array[QuestionnaireAnswer]] = []
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire shortcuts={.Numbers} on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { result_n.push(a) }}>
+          <QuestionnaireItem name="q" required>
+            <QuestionnaireChoice value="one" label="One" />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnairePrevious />
+            <QuestionnaireNext />
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t2.frame()
+  t2.tab()
+  t2.key(ui::key_code_f8)
+  t2.click(view::Role::Button, label="Submit")
+  debug_assert(result_n.length() == 0, "F8 (code 49) must not trigger number shortcut 1")
+  t2.tab()
+  t2.key(ui::key_of_char('1'))
+  t2.click(view::Role::Button, label="Submit")
+  debug_assert(result_n.length() == 1 && result_n[0][0].values == ["one"], "host key_of_char('1') must select first choice")
+  t2.dispose()
+}
+
+test "questionnaire_plain_input_guards_shortcuts_and_arrows" {
+  let result : Array[Array[QuestionnaireAnswer]] = []
+  let field = ui::Field::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire shortcuts={.Letters} on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { result.push(a) }}>
+          <QuestionnaireItem name="q" required>
+            <QuestionnaireChoice value="one" label="One" />
+            <Input field={field} label="Comment" />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnairePrevious />
+            <QuestionnaireNext />
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t.frame()
+  field.focus()
+  t.frame()
+  t.key(ui::key_of_char('a'))
+  t.key(ui::key_code_down)
+  t.frame()
+  t.click(view::Role::Button, label="Submit")
+  debug_assert(result.length() == 0, "shortcut and ArrowDown inside plain Input must not select choice")
+  t.dispose()
+}
+
+test "questionnaire_submit_jumps_back_and_focuses_invalid_item" {
+  let result : Array[Array[QuestionnaireAnswer]] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire default_item="last" on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { result.push(a) }}>
+          <QuestionnaireItem name="q" required>
+            <QuestionnaireChoice value="one" label="One" />
+          </QuestionnaireItem>
+          <QuestionnaireItem name="last">
+            <QuestionnaireChoice value="x" label="X" default_checked />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnairePrevious />
+            <QuestionnaireNext />
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t.frame()
+  t.click(view::Role::Button, label="Submit")
+  t.frame()
+  let name = match t.focused() {
+    Some(f) => f.label
+    None => "<none>"
+  }
+  debug_assert(name == "One", "after jumping to invalid step focus must land on One, got " + name)
+  t.dispose()
+}
+
+test "questionnaire_custom_progress_updates_on_step_change" {
+  let result : Array[Array[QuestionnaireAnswer]] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { result.push(a) }}>
+          <QuestionnaireProgress
+            children={fn(p : view::View, i : Int, n : Int) -> Unit {
+              shadcn_parts::Span(p, text="page \{i}/\{n}")
+              ()
+            }}
+          />
+          <QuestionnaireItem name="q" required>
+            <QuestionnaireChoice value="one" label="One" default_checked />
+          </QuestionnaireItem>
+          <QuestionnaireItem name="last">
+            <QuestionnaireChoice value="one" label="One" />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnairePrevious />
+            <QuestionnaireNext />
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t.frame()
+  debug_assert(q_has_text(t, "page 1/2"), "initial custom progress text")
+  t.click(view::Role::Button, label="Next")
+  t.frame()
+  debug_assert(q_has_text(t, "page 2/2"), "custom progress text must update to page 2/2")
+  t.dispose()
+}
+
+test "questionnaire_item_exposes_named_group" {
+  let result : Array[Array[QuestionnaireAnswer]] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { result.push(a) }}>
+          <QuestionnaireItem name="q" required>
+            <QuestionnaireTitle text="Preferred route?" />
+            <QuestionnaireChoice value="one" label="One" />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnairePrevious />
+            <QuestionnaireNext />
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t.frame()
+  debug_assert(q_has_role(t, view::Role::Group, "Preferred route?"), "active question item must expose named Group")
+  t.dispose()
+}
+
+test "questionnaire_controlled_choice_coordinates_sibling_answers_and_skip" {
+  // 1. Controlled choice becoming true clears sibling uncontrolled radio in single-choice mode.
+  let res1 : Array[Array[QuestionnaireAnswer]] = []
+  let st1 = signals::signal(false)
+  let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { res1.push(a) }}>
+          <QuestionnaireItem name="q" required>
+            <QuestionnaireChoice value="one" label="One" />
+            <QuestionnaireChoice value="two" label="Two" checked_by=>{ st1.get() } on_checked_change={fn(on : Bool) -> Unit { st1.set(on) }} />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnaireSkip />
+            <QuestionnairePrevious />
+            <QuestionnaireNext />
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t1.frame()
+  t1.click(view::Role::Radio, label="One")
+  t1.click(view::Role::Radio, label="Two")
+  t1.frame()
+  t1.click(view::Role::Button, label="Submit")
+  debug_assert(res1.length() == 1 && res1[0][0].values == ["two"], "controlled radio becoming true must clear uncontrolled sibling")
+  t1.dispose()
+
+  // 2. Controlled choice becoming true clears freeform QuestionnaireInput in single-choice mode.
+  let res2 : Array[Array[QuestionnaireAnswer]] = []
+  let st2 = signals::signal(false)
+  let field2 = ui::Field::new()
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { res2.push(a) }}>
+          <QuestionnaireItem name="q" required>
+            <QuestionnaireInput field={field2} label="Other" />
+            <QuestionnaireChoice value="two" label="Two" checked_by=>{ st2.get() } on_checked_change={fn(on : Bool) -> Unit { st2.set(on) }} />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnaireSkip />
+            <QuestionnairePrevious />
+            <QuestionnaireNext />
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t2.frame()
+  field2.set("custom")
+  t2.frame()
+  t2.click(view::Role::Radio, label="Two")
+  t2.frame()
+  t2.click(view::Role::Button, label="Submit")
+  debug_assert(res2.length() == 1 && res2[0][0].values == ["two"] && res2[0][0].input == "", "controlled radio becoming true must clear freeform input")
+  t2.dispose()
+
+  // 3. Controlled choice becoming true externally after Skip clears skipped status.
+  let res3 : Array[Array[QuestionnaireAnswer]] = []
+  let st3 = signals::signal(false)
+  let t3 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { res3.push(a) }}>
+          <QuestionnaireItem name="q">
+            <QuestionnaireChoice value="two" label="Two" checked_by=>{ st3.get() } on_checked_change={fn(on : Bool) -> Unit { st3.set(on) }} />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnaireSkip />
+            <QuestionnairePrevious />
+            <QuestionnaireNext />
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t3.frame()
+  t3.click(view::Role::Button, label="Skip")
+  st3.set(true)
+  t3.frame()
+  t3.click(view::Role::Button, label="Submit")
+  debug_assert(res3.length() >= 1 && res3[res3.length() - 1][0].values == ["two"], "external controlled true after skip must unskip and submit")
+  t3.dispose()
+
+  // 4. Programmatic field.set on a disabled QuestionnaireInput must not clear an active radio choice.
+  let res4 : Array[Array[QuestionnaireAnswer]] = []
+  let field4 = ui::Field::new()
+  let t4 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { res4.push(a) }}>
+          <QuestionnaireItem name="q" required>
+            <QuestionnaireChoice value="one" label="One" />
+            <QuestionnaireInput field={field4} disabled label="Other" />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnaireSkip />
+            <QuestionnairePrevious />
+            <QuestionnaireNext />
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t4.frame()
+  t4.click(view::Role::Radio, label="One")
+  field4.set("draft")
+  t4.frame()
+  t4.click(view::Role::Button, label="Submit")
+  debug_assert(res4.length() == 1 && res4[0][0].values == ["one"] && res4[0][0].input == "", "disabled input text change must not clear active radio")
+  t4.dispose()
+
+  // 5. Mounting a controlled checked=true choice via ui::Show clears previously selected uncontrolled sibling.
+  let res5 : Array[Array[QuestionnaireAnswer]] = []
+  let show5 = signals::signal(false)
+  let t5 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { res5.push(a) }}>
+          <QuestionnaireItem name="q" required>
+            <QuestionnaireChoice value="one" label="One" />
+            <ui::Show when={fn() -> Bool { show5.get() }}>
+              <QuestionnaireChoice value="two" label="Two" checked={true} />
+            </ui::Show>
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t5.frame()
+  t5.click(view::Role::Radio, label="One")
+  show5.set(true)
+  t5.frame()
+  t5.click(view::Role::Button, label="Submit")
+  debug_assert(res5.length() == 1 && res5[0][0].values == ["two"], "mounted controlled checked=true must clear uncontrolled sibling")
+  t5.dispose()
+
+  // 6. Re-enabling a QuestionnaireInput that received text while disabled clears active radio choice.
+  let res6 : Array[Array[QuestionnaireAnswer]] = []
+  let dis6 = signals::signal(true)
+  let field6 = ui::Field::new()
+  let t6 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { res6.push(a) }}>
+          <QuestionnaireItem name="q" required>
+            <QuestionnaireChoice value="one" label="One" />
+            <QuestionnaireInput field={field6} disabled_by=>{ dis6.get() } label="Other" />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t6.frame()
+  t6.click(view::Role::Radio, label="One")
+  field6.set("draft")
+  t6.frame()
+  dis6.set(false)
+  t6.frame()
+  t6.click(view::Role::Button, label="Submit")
+  debug_assert(res6.length() == 1 && res6[0][0].values.length() == 0 && res6[0][0].input == "draft", "re-enabled filled input must clear active radio")
+  t6.dispose()
+
+  // 7. Typing into QuestionnaireInput after selecting a controlled radio notifies on_checked_change(false) and submits only input.
+  let res7 : Array[Array[QuestionnaireAnswer]] = []
+  let st7 = signals::signal(false)
+  let field7 = ui::Field::new()
+  let t7 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { res7.push(a) }}>
+          <QuestionnaireItem name="q" required>
+            <QuestionnaireInput field={field7} label="Other" />
+            <QuestionnaireChoice value="two" label="Two" checked_by=>{ st7.get() } on_checked_change={fn(on : Bool) -> Unit { st7.set(on) }} />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t7.frame()
+  t7.click(view::Role::Radio, label="Two")
+  t7.frame()
+  field7.focus()
+  t7.type_text("custom")
+  t7.frame()
+  t7.click(view::Role::Button, label="Submit")
+  debug_assert(!st7.get() && res7.length() == 1 && res7[0][0].values.length() == 0 && res7[0][0].input == "custom", "typing after controlled radio must uncheck it and submit only input")
+  t7.dispose()
+
+  // 8. Even if a controlled radio refuses on_checked_change(false), single-choice never submits both values and input.
+  let res8 : Array[Array[QuestionnaireAnswer]] = []
+  let field8 = ui::Field::new()
+  let t8 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { res8.push(a) }}>
+          <QuestionnaireItem name="q" required>
+            <QuestionnaireInput field={field8} label="Other" />
+            <QuestionnaireChoice value="two" label="Two" checked={true} />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t8.frame()
+  field8.focus()
+  t8.type_text("custom")
+  t8.frame()
+  t8.click(view::Role::Button, label="Submit")
+  debug_assert(res8.length() == 1 && !(res8[0][0].values.length() > 0 && res8[0][0].input != ""), "refused controlled uncheck must not submit both values and input")
+  t8.dispose()
+
+  // 9. Re-selecting a controlled radio that refused unchecking restores its precedence and clears the input.
+  let res9 : Array[Array[QuestionnaireAnswer]] = []
+  let st9 = signals::signal(false)
+  let field9 = ui::Field::new()
+  let t9 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={520.0}>
+        <Questionnaire on_submit={fn(a : Array[QuestionnaireAnswer]) -> Unit { res9.push(a) }}>
+          <QuestionnaireItem name="q" required>
+            <QuestionnaireInput field={field9} label="Other" />
+            <QuestionnaireChoice
+              value="two"
+              label="Two"
+              checked_by={fn() -> Bool { st9.get() }}
+              on_checked_change={fn(on : Bool) -> Unit { if on { st9.set(true) } }}
+            />
+          </QuestionnaireItem>
+          <QuestionnaireActions>
+            <QuestionnaireSubmit />
+          </QuestionnaireActions>
+        </Questionnaire>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=600.0, h=480.0)
+  t9.frame()
+  t9.click(view::Role::Radio, label="Two")
+  t9.frame()
+  field9.focus()
+  t9.type_text("custom")
+  t9.frame()
+  t9.click(view::Role::Radio, label="Two")
+  t9.frame()
+  t9.click(view::Role::Button, label="Submit")
+  debug_assert(res9.length() == 1 && res9[0][0].values == ["two"] && res9[0][0].input == "", "re-selecting controlled radio must revoke input precedence and clear input")
+  t9.dispose()
+}
