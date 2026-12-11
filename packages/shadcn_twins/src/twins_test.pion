@@ -4,6 +4,7 @@
 import "shadcn"
 import "shadcn_tokens"
 import "ui"
+import "utf16"
 import "view"
 
 /// A twin built as `packages/shadcn_shots` builds it, light, in a cell of its size.
@@ -114,5 +115,75 @@ test "every_twin_builds_and_draws" {
   }
   if n < 300 {
     abort("only \{n} twins")
+  }
+}
+
+/// A case placed by the reference's metrics (no `place`, not `centred`).
+fn a_case_placed_by_the_reference() -> ParityCase {
+  for c in cases() {
+    if c.place is None && !c.centred {
+      return c
+    }
+  }
+  abort("no case is placed by the reference")
+}
+
+test "a_twin_placed_by_the_reference_with_no_reference_is_an_error_not_the_middle" {
+  // An empty reference directory once had every such twin drawn in its cell's middle, a device pixel off, with nothing
+  // said: the drawing must fail instead.
+  let c = a_case_placed_by_the_reference()
+  let was = ref_dir.v
+  ref_dir.v = "/no-reference-here"
+  let got = place_of(c, "light")
+  ref_dir.v = was
+  match got {
+    Err(e) => if !e.contains("no reference metrics at /no-reference-here/\{c.slug}/light/metrics.json") {
+      abort("\{c.slug}/\{c.id}: \{e}")
+    }
+    Ok(_) => abort("\{c.slug}/\{c.id} placed with no reference")
+  }
+}
+
+test "a_twin_placed_by_the_reference_goes_where_its_metrics_put_its_control" {
+  let c = a_case_placed_by_the_reference()
+  let was_dir = ref_dir.v
+  let was_read = read_file.v
+  ref_dir.v = "/a-reference"
+  let metrics = "{\"cases\":{\"\{c.id}\":{\"cell\":{\"controlAt\":{\"x\":12.5,\"y\":20.25}}}}}"
+  read_file.v = fn(p : String) -> Option[Bytes] {
+    if p == "/a-reference/\{c.slug}/dark/metrics.json" { Some(utf16::encode_utf8(metrics)) } else { None }
+  }
+  let got = place_of(c, "dark")
+  ref_dir.v = was_dir
+  read_file.v = was_read
+  match got {
+    // (on whole device pixels at 3x: 12.5 -> 37.5 -> 38 / 3, 20.25 -> 60.75 -> 61 / 3)
+    Ok(Some((x, y))) => {
+      if x != 38.0 / 3.0 || y != 61.0 / 3.0 {
+        abort("\{c.slug}/\{c.id} placed at \{x}, \{y}")
+      }
+    }
+    _ => abort("\{c.slug}/\{c.id} not placed by its metrics")
+  }
+}
+
+test "a_twin_with_its_own_place_or_centred_needs_no_reference" {
+  let was = ref_dir.v
+  ref_dir.v = "/no-reference-here"
+  let mut placed = 0
+  for c in cases() {
+    if c.place is Some(_) || c.centred {
+      placed = placed + 1
+      match place_of(c, "light") {
+        Ok(p) => if p != c.place {
+          abort("\{c.slug}/\{c.id} not at its own place")
+        }
+        Err(e) => abort(e)
+      }
+    }
+  }
+  ref_dir.v = was
+  if placed == 0 {
+    abort("no case has its own place")
   }
 }

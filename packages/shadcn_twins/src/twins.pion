@@ -88,7 +88,7 @@ fn json_number(j : Option[codec::Json]) -> Option[Double] {
 /// The reference's metrics of case `id` of `slug` in `theme`, as its metrics.json says them (read once a component and
 /// theme).
 fn ref_case(slug : String, theme : String, id : String) -> Option[codec::Json] {
-  let key = "\{slug}/\{theme}"
+  let key = "\{ref_dir.v}/\{slug}/\{theme}"
   let mut doc = codec::Json::Null
   let mut found = false
   for kd in ref_metrics {
@@ -98,7 +98,7 @@ fn ref_case(slug : String, theme : String, id : String) -> Option[codec::Json] {
     }
   }
   if !found {
-    doc = read_json("\{ref_dir.v}/\{key}/metrics.json")
+    doc = read_json("\{key}/metrics.json")
     ref_metrics.push((key, doc))
   }
   match json_field(doc, "cases") {
@@ -162,6 +162,23 @@ fn case_place(c : Option[codec::Json]) -> Option[(Double, Double)] {
   match (across, json_number(json_field(drawn, "y"))) {
     (Some(x), Some(y)) => Some(((x * shot_scale).round() / shot_scale, (y * shot_scale).round() / shot_scale))
     _ => None
+  }
+}
+
+/// Where case `c`'s twin goes in its cell in `theme`: its `place`, nowhere said where `centred` (the middle), else where
+/// the reference's metrics put its control (ref_place). A case that needs the reference's metrics and finds none is an
+/// error, never the middle: a twin put there is a device pixel or so off, every cell of it a wrong picture.
+pub fn place_of(c : ParityCase, theme : String) -> Result[Option[(Double, Double)], String] {
+  match c.place {
+    Some(p) => return Ok(Some(p))
+    None => ()
+  }
+  if c.centred {
+    return Ok(None)
+  }
+  match ref_place(c.slug, theme, c.id) {
+    Some(p) => Ok(Some(p))
+    None => Err("no reference metrics at \{ref_dir.v}/\{c.slug}/\{theme}/metrics.json for case \{c.id} (SHADCN_REF_DIR)")
   }
 }
 

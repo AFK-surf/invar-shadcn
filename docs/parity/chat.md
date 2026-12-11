@@ -31,14 +31,14 @@ Message Scroller has no cell: its example is a live AI chat; its behaviour is he
 
 | Component | Cells | Median RMSE | Cells with any change outside words and icons | Largest such change |
 | --- | ---: | ---: | ---: | --- |
-| message | 4 | 8.1 | 0 | none |
+| message | 4 | 5.3 | 0 | none |
 | bubble | 22 | 12.1 | 2 | `button-focus` dark 1 365 px |
-| marker | 20 | 4.8 | 4 | `separator` light 1 382 px |
-| trace | 16 | 4.8 | 4 | `read-focus` dark 5 118 px |
+| marker | 20 | 4.3 | 4 | `separator` light 1 382 px |
+| trace | 16 | 4.7 | 4 | `read-focus` dark 5 118 px |
 | attachment | 12 | 11.1 | 12 | `idle` light 1 116 px |
 | code-block | 12 | 15.3 | 12 | `small` dark 9 916 px |
 
-Median RMSE over the 86 cells: 9.2.
+Median RMSE over the 86 cells: 7.7.
 
 ## Fixed during the wave
 
@@ -50,6 +50,11 @@ Median RMSE over the 86 cells: 9.2.
 - The twins' code was set in the system's monospaced face: the parity tools now fetch Geist Mono with Geist (the files
   Google Fonts serves, as the documentation site sets its code) and give it to the code's face. The code blocks' median
   RMSE went from 33.9 to 15.3, and a small block's lines, 20.5 points apart in the other face, are 19.5 apart as Chrome's.
+- Message and Marker twins stand where the reference's metrics put the control; an earlier drawing had been made with
+  no reference beside it, its twins put where a case without metrics goes, a device pixel off: drawn again with the
+  reference, Message's median RMSE is 5.3 (was 8.1) and Marker's 4.3 (was 4.8).
+- Trace `read-hover` and `collapsible-hover`, dark: the reference had been taken with the line's words still muted, the
+  hover's colour not yet there (its metrics said the foreground); taken again, they are the foreground, as the twins.
 - The trace's collapsible content opens and closes as an accordion's (`animate-accordion-down` / `-up`): the
   navigation category's Collapsible content takes `opens`, the Accordion's own height motion (`opening_room`), so the
   closing has its frames too, with nothing written twice.
@@ -68,10 +73,10 @@ Median RMSE over the 86 cells: 9.2.
 | Message Scroller's button, to its end | Not among the cases: it goes there at once where shadcn's scrolls smoothly | A list gliding to its end follows nothing from there (docs/invar-gaps.md); at once it does. The test that the newest is followed after the button pins that behaviour, not the gap: with the button gliding it passes too. |
 | Syntax colours | Not among the cases | Code Block's highlighting waits for one shared tokenizer in Invar (docs/invar-gaps.md). |
 | Words set `leading-tight` / `leading-relaxed` | Attachment, Bubble: the lines' glyphs up to 2 device pixels nearer the middle of their lines than Chrome's | Lines shorter or taller than the face's own: the line setting's seat of the glyphs. |
-| The light sweeping across a running title (`shimmer`) | Trace `running`: drawn still | Waits for Invar's sweep (docs/invar-gaps.md); a case pins it. |
+| The light sweeping across a running title (`shimmer`) | Trace `running`: drawn still; the reference caught mid-sweep, part of its words lit (`INK COLOUR dark trace/running`: 76 of 255 off the reference's mean ink) | Waits for Invar's sweep (docs/invar-gaps.md); a case pins it. |
 | Message Scroller's anchor on send | Not among the cases | Waits for Invar's `ListPlace::follow_from` to wait for its key (docs/invar-gaps.md). |
 | Where a twin stands | Bubble `button-focus`: the box 1 device pixel lower than Chrome's (its top at 39.5 points, a fraction Chrome rounds up) | A fraction of a point (docs/invar-gaps.md). |
-| A line that is a link, with the keys' focus | Trace `read-focus`: Chrome draws no ring round the link in its picture, though in the page the link has the focus and matches `:focus-visible` (read there); the twin draws the stylesheet's `*:has-[>[data-slot=trace-line]]:focus-visible:ring-3 ring-ring/50` | Drawn as the stylesheet says; the reference's picture is kept as taken, its cell's difference that ring. |
+| A line that is a link, with the keys' focus | Trace `read-focus`: Chrome draws no ring round the link in its picture, though in the page the link has the focus and matches `:focus-visible` (read there); the twin draws the stylesheet's `*:has-[>[data-slot=trace-line]]:focus-visible:ring-3 ring-ring/50` (`INK COLOUR light trace/read-focus`, `INK COLOUR dark trace/read-focus`: the ring in the twin's words' box, 25 and 27 of 255 off) | Drawn as the stylesheet says; the reference's picture is kept as taken, its cell's difference that ring. |
 | An underline's place | Marker `link`, `link-hover`: the underline 1 to 2 device pixels higher than Chrome's `underline-offset-3` | Invar draws a run's underline where the face says (docs/invar-gaps.md). |
 | An attachment's trigger, under the card's parts | Not seen in a cell: made first in the card (so drawn under its actions, which stay pressable over it), it is the first of the card's controls the keys reach, where Chrome's (`z-10`, written last) comes after the actions | No stacking among siblings in Invar (docs/invar-gaps.md): drawn under them, it comes before them in the tree. |
 | A trigger said `as_child` round an attachment's trigger | Not among the cases: the card one gap (8 points) wider than Chrome's | The trigger's own box among the card's parts (docs/invar-gaps.md, the shared layer's). |
@@ -81,10 +86,10 @@ Median RMSE over the 86 cells: 9.2.
 
 | Case | Theme | RMSE | Changed > 16 | Outside words and icons (px > 16, 3x) |
 | --- | --- | ---: | ---: | ---: |
-| `message/end` | dark | 7.8 | 0.59 % | 0 |
-| `message/end` | light | 8.3 | 0.60 % | 0 |
-| `message/start-muted` | dark | 8.0 | 0.80 % | 0 |
-| `message/start-muted` | light | 8.7 | 0.53 % | 0 |
+| `message/end` | dark | 7.1 | 0.50 % | 0 |
+| `message/end` | light | 7.6 | 0.51 % | 0 |
+| `message/start-muted` | dark | 3.3 | 0.26 % | 0 |
+| `message/start-muted` | light | 3.6 | 0.16 % | 0 |
 | `bubble/align-end` | dark | 8.3 | 0.73 % | 0 |
 | `bubble/align-end` | light | 8.9 | 0.74 % | 0 |
 | `bubble/button-focus` | dark | 6.3 | 1.25 % | 1365 |
@@ -107,8 +112,8 @@ Median RMSE over the 86 cells: 9.2.
 | `bubble/secondary` | light | 17.7 | 2.05 % | 0 |
 | `bubble/tinted-end` | dark | 11.7 | 1.82 % | 0 |
 | `bubble/tinted-end` | light | 12.6 | 1.67 % | 0 |
-| `marker/border` | dark | 10.1 | 1.59 % | 0 |
-| `marker/border` | light | 9.4 | 1.56 % | 0 |
+| `marker/border` | dark | 3.9 | 0.65 % | 0 |
+| `marker/border` | light | 3.6 | 0.62 % | 0 |
 | `marker/button` | dark | 3.4 | 0.36 % | 0 |
 | `marker/button` | light | 3.2 | 0.33 % | 0 |
 | `marker/default` | dark | 4.1 | 0.42 % | 0 |
@@ -129,7 +134,7 @@ Median RMSE over the 86 cells: 9.2.
 | `marker/spinner` | light | 5.0 | 0.58 % | 0 |
 | `trace/collapsible` | dark | 3.0 | 0.43 % | 0 |
 | `trace/collapsible` | light | 2.8 | 0.39 % | 0 |
-| `trace/collapsible-hover` | dark | 7.1 | 1.70 % | 0 |
+| `trace/collapsible-hover` | dark | 4.8 | 0.52 % | 0 |
 | `trace/collapsible-hover` | light | 4.9 | 0.52 % | 0 |
 | `trace/collapsible-open` | dark | 3.0 | 0.73 % | 3828 |
 | `trace/collapsible-open` | light | 2.3 | 0.43 % | 1945 |
@@ -137,7 +142,7 @@ Median RMSE over the 86 cells: 9.2.
 | `trace/read` | light | 4.3 | 0.63 % | 0 |
 | `trace/read-focus` | dark | 13.1 | 6.17 % | 5118 |
 | `trace/read-focus` | light | 11.7 | 6.09 % | 5110 |
-| `trace/read-hover` | dark | 14.0 | 2.83 % | 0 |
+| `trace/read-hover` | dark | 7.3 | 0.83 % | 0 |
 | `trace/read-hover` | light | 7.4 | 0.83 % | 0 |
 | `trace/running` | dark | 6.1 | 1.06 % | 0 |
 | `trace/running` | light | 7.2 | 1.08 % | 0 |

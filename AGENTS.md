@@ -173,7 +173,7 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
      and draw them: `SHADCN_SHOTS_OUT=<dir> $PIONC run packages/shadcn_shots` (Geist and Geist Mono from
      `packages/shadcn_showcase/fonts`, the files the site carries, or `SHADCN_FONT_DIR`: without them nothing is drawn and
      the run fails). A twin's top left goes where the reference's
-     control is in its cell: across where its words are (`laidAt`'s x) and down where its box is drawn (`controlAt`'s y), or where its box is drawn when it has no words (`case_place`); a body that is not the control measured says `centred=true` or `place`.
+     control is in its cell: across where its words are (`laidAt`'s x) and down where its box is drawn (`controlAt`'s y), or where its box is drawn when it has no words (`case_place`); a body that is not the control measured says `centred=true` or `place`. A case placed so whose reference's metrics are not there is not drawn and fails the run (`place_of`): a twin put elsewhere would be a picture a device pixel off, said by nothing.
   3. Compare: `python3 scripts/parity_report.py --wave <wave> --cand <dir>`; it writes `shots/parity/` sheets
      (reference | Invar | heat map) and per-case metrics (an `INK` line where a word or icon box holds far less ink
      than the reference's, something not drawn; an `INK COLOUR` line where its ink's mean colour is off, words drawn
