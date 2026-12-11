@@ -1,6 +1,7 @@
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -306,4 +307,99 @@ test "the_active_slots_ring_is_over_an_invalid_slot_after_it" {
   }
   debug_assert(active >= 0 && bad >= 0 && active > bad, "the active slot's look drawn after the invalid one's: \{active} \{bad}")
   t.dispose()
+}
+
+test "input_otp_slot_and_separator_cls_applies_size_text_margin_and_rejects_unsupported" {
+  // Positive: InputOTPSlot takes Width, Height, TextSize; InputOTPSeparator takes Margin; default stays 32x32.
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={16.0} gap={16.0}>
+        <InputOTP max_length={2} default_value="42" label="Sized OTP">
+          <InputOTPGroup>
+            <InputOTPSlot index={0} cls={[tw::h(12.0), tw::w(11.0), tw::text_xl]} />
+          </InputOTPGroup>
+          <InputOTPSeparator cls={[tw::mx(2.0)]} />
+          <InputOTPGroup>
+            <InputOTPSlot index={1} />
+          </InputOTPGroup>
+        </InputOTP>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=480.0, h=200.0)
+  t.frame()
+  let mut big_group_ok = false
+  let mut def_group_ok = false
+  let mut big_text_ok = false
+  let mut def_text_ok = false
+  let mut g0_right = 0.0
+  let mut g1_left = 0.0
+  for d in t.drawn() {
+    if (d.w - 44.0).abs() < 1.0 && (d.h - 48.0).abs() < 1.0 && d.edge.0 > 0.0 {
+      big_group_ok = true
+      g0_right = d.x + d.w
+    }
+    if (d.w - 32.0).abs() < 1.0 && (d.h - 32.0).abs() < 1.0 && d.edge.0 > 0.0 {
+      def_group_ok = true
+      g1_left = d.x
+    }
+    if d.words == "4" && (d.words_look.size - 20.0).abs() < 0.5 {
+      big_text_ok = true
+    }
+    if d.words == "2" && (d.words_look.size - 14.0).abs() < 0.5 {
+      def_text_ok = true
+    }
+  }
+  debug_assert(big_group_ok, "InputOTPSlot cls w-11 h-12 should size slot to 44x48")
+  debug_assert(def_group_ok, "default InputOTPSlot without cls should remain 32x32")
+  debug_assert(big_text_ok, "InputOTPSlot cls text_xl should render 20pt glyph")
+  debug_assert(def_text_ok, "default InputOTPSlot without cls should render 14pt glyph")
+  // Separator (16pt) + mx(2) (8pt left + 8pt right) + root gap (8pt * 2) = 48pt between groups.
+  let sep_gap = g1_left - g0_right
+  debug_assert((sep_gap - 48.0).abs() < 1.5, "InputOTPSeparator cls mx(2) should widen group gap to ~48pt, got \{sep_gap}")
+  shadcn_parts::assert_craft(t, "input otp slot and separator cls")
+  t.dispose()
+
+  // Negative: unsupported cls fields are reported by craft_faults.
+  let t_bad = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <InputOTP max_length={1} label="Bad cls">
+        <InputOTPGroup>
+          <InputOTPSlot index={0} cls={[tw::italic]} />
+        </InputOTPGroup>
+        <InputOTPSeparator cls={[tw::italic]} />
+      </InputOTP>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=320.0, h=120.0)
+  t_bad.frame()
+  let faults = shadcn_parts::take_trigger_faults()
+  debug_assert(faults.length() >= 2, "unsupported cls on InputOTPSlot and InputOTPSeparator should report >=2 faults, got \{faults.length()}")
+  t_bad.dispose()
+
+  // Share width: w_pct(0.5) inside a 200pt container resolves slot and active focus ring to 100pt.
+  let t_pct = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col width={200.0}>
+        <InputOTP max_length={2} default_value="4" label="Share OTP">
+          <InputOTPGroup>
+            <InputOTPSlot index={0} cls={[tw::w_pct(0.5)]} />
+            <InputOTPSlot index={1} cls={[tw::w_pct(0.5)]} />
+          </InputOTPGroup>
+        </InputOTP>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=200.0, h=120.0)
+  t_pct.tab()
+  t_pct.frame()
+  let mut slot_w_ok = false
+  let mut ring_w_ok = false
+  for d in t_pct.drawn() {
+    if d.h == 32.0 && (d.w - 100.0).abs() < 2.0 && d.corners is Some(_) {
+      slot_w_ok = true
+      if d.edge.0 > 0.0 {
+        ring_w_ok = true
+      }
+    }
+  }
+  debug_assert(slot_w_ok && ring_w_ok, "InputOTPSlot cls w_pct(0.5) in 200pt container should size slot and active border to ~100pt:\n\{shadcn_parts::dump(t_pct)}")
+  t_pct.dispose()
 }

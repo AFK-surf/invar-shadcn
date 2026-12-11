@@ -14,8 +14,13 @@ import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
+
+let otp_slot_takes : Array[tw::Field] = [tw::Field::Width, tw::Field::Height, tw::Field::TextSize]
+
+let otp_separator_takes : Array[tw::Field] = [tw::Field::Margin]
 
 /// What an input accepts (input-otp's `pattern`): digits (`REGEXP_ONLY_DIGITS`, the default) or letters and digits
 /// (`REGEXP_ONLY_DIGITS_AND_CHARS`).
@@ -27,7 +32,7 @@ pub enum InputOTPPattern {
 
 /// What a group's slots read of the group they are in: its slots (index, invalid) while they live.
 struct OtpGroupInfo {
-  slots : shadcn_parts::Registry[(Int, () -> Bool)]
+  slots : shadcn_parts::Registry[(Int, () -> Bool, Bool)]
   // Each slot's look (its own edge and the keys' ring), drawn by the group in a layer over all its slots, beside the
   // slot's top (`top`): what `data-[active=true]:z-10` raises over the slots after it.
   looks : shadcn_parts::Registry[OtpLook]
@@ -38,6 +43,7 @@ struct OtpGroupInfo {
 struct OtpLook {
   index : Int
   top : view::View
+  height : () -> Option[Double]
   look : (view::View) -> Unit
   active : () -> Bool
 }
@@ -149,7 +155,8 @@ pub fn input_otp_node(
     v
     .row(true)
     .lines_up(Some(view::Along::Middle))
-    .shrink(0.0)
+    .shrink(1.0)
+    .min_width(Some(0.0))
     // (`flex`: as wide as what holds it, its slots at its start)
     .fills_across(true)
     .gap(fn() -> Double { s().gap })
@@ -223,11 +230,14 @@ pub fn input_otp_group_node(parent : view::View, content : (view::View) -> Unit,
     let info = OtpGroupInfo::{ slots: shadcn_parts::Registry::new(), looks: shadcn_parts::Registry::new() }
     otp_group_ctx.provide_is(g, Some(info))
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(g) }
-    let bad = fn() -> Bool { info.slots.any(fn(e : (Int, () -> Bool)) -> Bool { (e.1)() }) }
+    let bad = fn() -> Bool { info.slots.any(fn(e : (Int, () -> Bool, Bool)) -> Bool { (e.1)() }) }
+    let shares = fn() -> Bool { info.slots.any(fn(e : (Int, () -> Bool, Bool)) -> Bool { e.2 }) }
     g
     .row(true)
     .lines_up(Some(view::Along::Middle))
-    .shrink(0.0)
+    .grow(fn() -> Double { if shares() { 1.0 } else { 0.0 } })
+    .shrink(1.0)
+    .min_width(Some(0.0))
     .radius(fn() -> Double { t().r(t().scale.forms.otp.radius) })
     // The slots' ground and outer edges, drawn once round the group: a browser paints a slot's `dark:bg-input/30` under
     // its border, so an edge reads the same over the ground wherever it is.
@@ -278,7 +288,7 @@ pub fn input_otp_group_node(parent : view::View, content : (view::View) -> Unit,
           guard found is Some(l) else { return }
           row
           .points(false)
-          .height(fn() -> Option[Double] { Some(t().scale.forms.otp.slot) })
+          .height(l.height)
           .beside(l.top.id(), side=view::Side::Bottom, along=view::Along::Start, offset=0.0, padding=0.0, width=view::BesideWidth::Anchor, flip=false)
           row.box(l.look)
         },
@@ -289,7 +299,7 @@ pub fn input_otp_group_node(parent : view::View, content : (view::View) -> Unit,
 }
 
 /// The slot for the `index`th character: `invalid` its edge destructive.
-pub fn input_otp_slot_node(parent : view::View, index : Int, invalid~ : () -> Bool = fn() -> Bool { false }, loc~ : String = "") -> view::View {
+pub fn input_otp_slot_node(parent : view::View, index : Int, invalid~ : () -> Bool = fn() -> Bool { false }, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
   guard otp_ctx.untracked(parent) is Some(o) else { return parent }
   let group = otp_group_ctx.untracked(parent)
   let first = fn() -> Bool {
@@ -305,19 +315,55 @@ pub fn input_otp_slot_node(parent : view::View, index : Int, invalid~ : () -> Bo
     }
   }
   o.slot_node(parent, index, fn(v : view::View, slot : () -> headless_core::OtpSlot) -> Unit {
+    let said = shadcn_parts::take_cls(v, "InputOTPSlot", cls, otp_slot_takes)
+    let is_share = match said {
+      Some(st) => st.width is Some(tw::Len::Share(_))
+      None => false
+    }
     match group {
-      Some(g) => g.slots.add(v, (index, invalid))
+      Some(g) => g.slots.add(v, (index, invalid, is_share))
       None => ()
     }
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
     let s = fn() -> shadcn_tokens::OtpScale { t().scale.forms.otp }
     let active = fn() -> Bool { slot().is_active }
     let border = fn() -> Double { t().scale.border }
+    let slot_h = fn() -> Option[Double] {
+      match said {
+        Some(st) =>
+        match st.height {
+          Some(tw::Len::Pt(h)) => Some(h)
+          _ => Some(s().slot)
+        }
+        None => Some(s().slot)
+      }
+    }
     v
     .center()
-    .shrink(0.0)
-    .width(fn() -> Option[Double] { Some(s().slot) })
-    .height(fn() -> Option[Double] { Some(s().slot) })
+    .shrink(1.0)
+    .min_width(Some(0.0))
+    .height(slot_h)
+    match said {
+      Some(st) =>
+      match st.width {
+        Some(tw::Len::Pt(w)) => {
+          v.width(Some(w))
+          ()
+        }
+        Some(tw::Len::Share(sh)) => {
+          v.width_share(sh)
+          ()
+        }
+        _ => {
+          v.width(fn() -> Option[Double] { Some(s().slot) })
+          ()
+        }
+      }
+      None => {
+        v.width(fn() -> Option[Double] { Some(s().slot) })
+        ()
+      }
+    }
     // Its right edge (`border-r`) where a slot follows, over the group's ground.
     v.show(fn() -> Bool { !last() }, fn(line : view::View) -> Unit {
       line
@@ -372,14 +418,24 @@ pub fn input_otp_slot_node(parent : view::View, index : Int, invalid~ : () -> Bo
         let top = v.box(fn(top : view::View) -> Unit {
           top.over(true, edges=(Some(0.0), Some(0.0), Some(0.0), None)).height(Some(0.0)).points(false)
         })
-        g.looks.add(v, OtpLook::{ index, top, look, active })
+        g.looks.add(v, OtpLook::{ index, top, height: slot_h, look, active })
       }
       None => {
         v.box(look)
         ()
       }
     }
-    shadcn_parts::words(v, fn() -> String { slot().char }, fn() -> shadcn_tokens::TextStep { s().text }, fn() -> Int64 {
+    let text_step = fn() -> shadcn_tokens::TextStep {
+      match said {
+        Some(st) =>
+        match st.text {
+          Some(ts) => shadcn_tokens::TextStep::{ size: ts.size, line: ts.line }
+          None => s().text
+        }
+        None => s().text
+      }
+    }
+    shadcn_parts::words(v, fn() -> String { slot().char }, text_step, fn() -> Int64 {
       shadcn_tokens::palette(v).foreground
     }, wrap=false)
     // The fake caret, blinking (`animate-caret-blink`: shown but from 20 % to 50 % of each second).
@@ -407,10 +463,15 @@ pub fn input_otp_slot_node(parent : view::View, index : Int, invalid~ : () -> Bo
 }
 
 /// What stands between groups: a minus sign, `size-4`, in the ink round it.
-pub fn input_otp_separator_node(parent : view::View, loc~ : String = "") -> view::View {
+pub fn input_otp_separator_node(parent : view::View, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(sep : view::View) -> Unit {
+    let said = shadcn_parts::take_cls(sep, "InputOTPSeparator", cls, otp_separator_takes)
     let s = fn() -> shadcn_tokens::OtpScale { shadcn_tokens::scale(sep).forms.otp }
     sep.center().shrink(0.0).points(false).says(fn() -> Option[view::Said] { Some(view::said(view::Role::Separator)) })
+    match said {
+      Some(st) => st.apply_box(sep)
+      None => ()
+    }
     lucide::Minus(sep, size=signals::untracked(s).icon, color_by=fn() -> Int64 { shadcn_tokens::palette(sep).foreground })
   })
 }
@@ -462,11 +523,11 @@ pub fn InputOTPGroup(parent : view::View, children? : (view::View) -> Unit, loc~
 }
 
 /// `<InputOTPSlot index={0} invalid />`
-pub fn InputOTPSlot(parent : view::View, index~ : Int, into invalid~ : view::Live[Bool] = .Is(false), invalid_by? : () -> Bool, loc~ : String = "") -> view::View {
-  input_otp_slot_node(parent, index, invalid=shadcn_parts::live_getter(invalid, invalid_by), loc=loc)
+pub fn InputOTPSlot(parent : view::View, index~ : Int, into invalid~ : view::Live[Bool] = .Is(false), invalid_by? : () -> Bool, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
+  input_otp_slot_node(parent, index, invalid=shadcn_parts::live_getter(invalid, invalid_by), cls?=cls, loc=loc)
 }
 
 /// `<InputOTPSeparator />`
-pub fn InputOTPSeparator(parent : view::View, loc~ : String = "") -> view::View {
-  input_otp_separator_node(parent, loc=loc)
+pub fn InputOTPSeparator(parent : view::View, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
+  input_otp_separator_node(parent, cls?=cls, loc=loc)
 }
