@@ -3,6 +3,7 @@ import "shadcn_actions"
 import "signals"
 import "shadcn_parts"
 import "shadcn_tokens"
+import "tw"
 import "ui"
 import "view"
 
@@ -192,4 +193,46 @@ test "a_card_action_hidden_and_shown_again_goes_and_comes_back_in_its_place" {
   debug_assert((again.x + again.w - (24.0 + 384.0 - sp)).abs() < 0.01, "at the right")
   debug_assert(shadcn_parts::words_node(t, "Meeting Notes").unwrap_or(again).w == title_w, "the title as wide as it was")
   t.dispose()
+}
+
+test "card cls Width supports Pt override and Share without forcing margin_auto" {
+  let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={400.0}>
+        <Card width={220.0} cls={[tw::w_px(96.0)]}>
+          <CardContent text="Narrow" />
+        </Card>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=200.0)
+  t1.draw()
+  let mut card_w = 0.0
+  for d in t1.drawn() {
+    if d.ring.0 > 0.0 {
+      card_w = d.w
+    }
+  }
+  debug_assert((card_w - 96.0).abs() < 0.5, "Card width=220 cls=[tw::w_px(96.0)] should be 96pt, got \{card_w}")
+  t1.dispose()
+
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <ui::Col width={400.0}>
+        <Card max_width={200.0} cls={[tw::w_full]}>
+          <CardContent text="Left" />
+        </Card>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=200.0)
+  t2.draw()
+  let mut card_x = -1.0
+  let mut card_w2 = 0.0
+  for d in t2.drawn() {
+    if d.ring.0 > 0.0 {
+      card_x = d.x
+      card_w2 = d.w
+    }
+  }
+  debug_assert(card_x.abs() < 0.5 && (card_w2 - 200.0).abs() < 0.5, "Card cls=[tw::w_full] max_width=200 must stay left-aligned without margin_auto: x=\{card_x} w=\{card_w2}")
+  t2.dispose()
 }

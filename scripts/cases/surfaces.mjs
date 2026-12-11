@@ -170,7 +170,14 @@ const progressCases = [
 ];
 
 export const CASES = {
-  card: { example: 'card-example', cases: cardCases },
+  card: {
+    example: 'card-example',
+    docs: {
+      order: ['card-demo', 'card-small', 'card-spacing', 'card-edge-to-edge', 'card-image', 'card-rtl'],
+      skip: ['card-spacing', 'card-edge-to-edge', 'card-rtl'],
+    },
+    cases: cardCases,
+  },
   alert: {
     example: 'alert-example',
     // the documentation page's examples (alert.mdx), those drawn here in packages/shadcn_examples/src/surfaces.pion

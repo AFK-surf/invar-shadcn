@@ -47,6 +47,22 @@ fn Cell(parent : view::View, w~ : Double, h~ : Double, place~ : Option[(Double, 
 /// Where the reference's typeface is (SHADCN_FONT_DIR, else the reference's `fonts`), read as the run starts.
 let font_dir : signals::Ref[String] = signals::ref_new("")
 
+/// Where the showcase examples' static assets live (SHADCN_ASSET_DIR, else packages/shadcn_showcase/assets).
+let asset_dir : signals::Ref[String] = signals::ref_new("")
+
+/// Map relative `assets/...` image paths used by docs examples onto `dir`.
+fn use_assets(dir : String) -> Unit {
+  let h = hostapi::host()
+  let prev = h.image_load
+  h.image_load = fn(src : String, max_px : Int) -> Int {
+    if src.starts_with("assets/") {
+      prev("\{dir}/\{src.view(7, src.length()).to_string()}", max_px)
+    } else {
+      prev(src, max_px)
+    }
+  }
+}
+
 /// The reference's typefaces set as the words' face (Geist) and the code's (Geist Mono, `font-mono`), where their files
 /// are at hand.
 pub fn use_reference_face() -> Bool {
@@ -66,6 +82,8 @@ pub fn set_reference_dirs() -> Unit {
   shadcn_twins::ref_dir.v = if given != "" { given } else { ui::env("HOME") + "/.cache/invar-shadcn-ref" }
   let fonts = ui::env("SHADCN_FONT_DIR")
   font_dir.v = if fonts != "" { fonts } else { "packages/shadcn_showcase/fonts" }
+  let assets = ui::env("SHADCN_ASSET_DIR")
+  asset_dir.v = if assets != "" { assets } else { "packages/shadcn_showcase/assets" }
 }
 
 /// Draws every parity cell into `<dir>/<slug>/<theme>/<id>.png`; the number of cells that failed.
@@ -110,6 +128,7 @@ pub fn parity_main(dir : String) -> Int {
         if !use_reference_face() {
           face_lost.v = true
         }
+        use_assets(asset_dir.v)
         // (a documentation page's preview is drawn in the documentation site's own theme, as the page draws it)
         <shadcn::ShadcnProvider in={root} tokens={cell_tokens} ground>
           <Cell w={w} h={h} place={place} body={body} />

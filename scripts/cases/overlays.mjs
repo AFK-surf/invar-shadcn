@@ -317,7 +317,14 @@ export const CASES = {
     docs: { order: ['command-demo'], skip: [] },
     cases: commandCases,
   },
-  sonner: { example: 'sonner-example', cases: sonnerCases },
+  sonner: {
+    example: 'sonner-example',
+    docs: {
+      order: ['sonner-demo', 'sonner-types', 'sonner-description', 'sonner-position'],
+      skip: ['sonner-position'],
+    },
+    cases: sonnerCases,
+  },
   combobox: {
     example: 'combobox-example',
     docs: { order: ['combobox-demo'], skip: [] },

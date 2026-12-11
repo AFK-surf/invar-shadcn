@@ -49,9 +49,10 @@ test "showcase: the overview lists every component; each opens its page, a plann
   t.draw()
   t.click(view::Role::Button, label="Sonner", within=t.get(view::Role::Region, label="All Components"))
   t.draw()
-  sc_assert(state.route.get() == "sonner" && t.query(view::Role::Button, label="Open Sonner on ui.shadcn.com") is Some(_), "a page still to come")
-  let planned = sc_words(t, "Sonner is not built in Invar shadcn yet. Until it is, its documentation is the original's.")
-  sc_assert(planned.0, "a planned component's page says it is not built: " + planned.1)
+  sc_assert(state.route.get() == "sonner" && t.query(view::Role::Group, label="Preview: sonner-demo") is Some(_), "Sonner opens its live docs page")
+  // synthetic planned entry: says not built yet
+  let planned_entry = entry("future-widget", "Future Widget", "data", "shadcn_data", "FutureWidget", "https://ui.shadcn.com/docs/components/radix/future-widget", "Future.", "", true, false)
+  sc_assert(pending_words(planned_entry) == "Future Widget is not built in Invar shadcn yet. Until it is, its documentation is the original's.", "planned pending words: " + pending_words(planned_entry))
   // built, if its page were still to come: said to be in the library, never "not built"
   match entry_of("calendar") {
     Some(e) => sc_assert(pending_words(e) == "Calendar is in the library: <shadcn::Calendar>, in the shadcn_data package (an app imports \"shadcn\" alone). Its page here is still being written; until it is, its documentation is the original's.", "built pending words: " + pending_words(e))
@@ -244,12 +245,10 @@ test "showcase: every entry opens a page of its own, an unknown route says there
   for s in t.semantics() {
     sc_assert(!s.label.starts_with("Previous: ") && !s.label.starts_with("Next: "), "Form: no neighbour \{s.label}")
   }
-  // A pending page with no sections shows no table of contents; the way to the original is a button as wide as its words
-  state.route.set("sonner")
+  // A page with no sections (Toast deprecation notice) shows no table of contents
+  state.route.set("toast")
   t.draw()
   sc_assert(shadcn_parts::words_node(t, "On This Page") is None, "no table of contents on a page with no sections")
-  let (_, _, ow, _) = t.get(view::Role::Button, label="Open Sonner on ui.shadcn.com").rect
-  sc_assert(ow < 320.0, "the button fits its words: \{ow}")
   // as upstream's lists, the sidebar and the overview leave Form out (it has no page of its own there)
   state.route.set("")
   t.draw()
@@ -460,10 +459,7 @@ test "showcase: Copy Page's tables keep their columns, a page still to come says
   }
   sc_assert(rows >= 3 && md.contains("\\|"), "the API table, its unions escaped:\n" + md)
   let sn = page_markdown("Sonner", "x", "sonner")
-  match entry_of("sonner") {
-    Some(e) => sc_assert(sn.contains(pending_words(e)) && sn.contains("[Open Sonner on ui.shadcn.com](" + e.reference + ")"), "a page still to come:\n" + sn)
-    None => sc_assert(false, "sonner listed")
-  }
+  sc_assert(sn.contains("pub fn SonnerDemo("), "Sonner's Markdown carries its live example:\n" + sn)
   let form = page_markdown("Form", "x", "form")
   sc_assert(form.contains("pub fn FormRhfDemo("), "Form's Markdown carries its live example:\n" + form)
   match entry_of("form") {
@@ -727,6 +723,20 @@ test "showcase: toast deprecation page jumps to sonner and typography renders al
   t.click(view::Role::Button, label="Use Sonner")
   t.draw()
   sc_assert(state.route.get() == "sonner", "Use Sonner button navigates to sonner: " + state.route.get())
+  for ex in ["sonner-demo", "sonner-types", "sonner-description"] {
+    sc_assert(t.query(view::Role::Group, label="Preview: " + ex) is Some(_), "Sonner example " + ex)
+  }
+  t.click(view::Role::Button, label="Show Toast", within=t.get(view::Role::Group, label="Preview: sonner-demo"))
+  t.frame(ms=16.0)
+  t.draw()
+  sc_assert(shadcn_parts::words_node(t, "Event has been created") is Some(_), "Sonner demo triggers live toast")
+
+  state.route.set("card")
+  t.draw()
+  sc_assert(t.query(view::Role::Heading, label="Card") is Some(_), "Card page title")
+  for ex in ["card-demo", "card-small", "card-image"] {
+    sc_assert(t.query(view::Role::Group, label="Preview: " + ex) is Some(_), "Card example " + ex)
+  }
 
   state.route.set("typography")
   t.draw()
