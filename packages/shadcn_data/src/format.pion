@@ -10,11 +10,13 @@ import "ui"
 /// - `Ppp`: date-fns `"PPP"`, e.g. `"June 12th, 2026"`.
 /// - `P`: date-fns `"P"`, e.g. `"06/12/2026"`.
 /// - `Long`: `"June 01, 2025"` (`toLocaleDateString("en-US", { day: "2-digit", month: "long", year: "numeric" })`).
+/// - `Short`: date-fns `"LLL dd, y"`, e.g. `"Jan 20, 2026"`.
 #derive(Eq)
 pub enum DateFormat {
   Ppp
   P
   Long
+  Short
 }
 
 // @facade
@@ -74,6 +76,7 @@ pub fn format_date(date : headless_core::CalDate, fmt~ : DateFormat = DateFormat
     Ppp => "\{headless_core::month_name_en(date.month)} \{ordinal_en(date.day)}, \{date.year}"
     P => "\{pad2(date.month)}/\{pad2(date.day)}/\{date.year}"
     Long => "\{headless_core::month_name_en(date.month)} \{pad2(date.day)}, \{date.year}"
+    Short => "\{month_short_en(date.month)} \{pad2(date.day)}, \{date.year}"
   }
 }
 
@@ -108,4 +111,210 @@ pub fn weekday_short_en(weekday : Int) -> String {
     6 => "Sa"
     _ => ""
   }
+}
+
+fn is_leap_year(y : Int) -> Bool {
+  (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+fn days_in_month_greg(y : Int, m : Int) -> Int {
+  match m {
+    1 | 3 | 5 | 7 | 8 | 10 | 12 => 31
+    4 | 6 | 9 | 11 => 30
+    2 => if is_leap_year(y) { 29 } else { 28 }
+    _ => 30
+  }
+}
+
+// @facade
+/// Add `days` (positive or negative) to `date` in the proleptic Gregorian calendar, handling month/year rollovers.
+pub fn add_days(date : headless_core::CalDate, days : Int) -> headless_core::CalDate {
+  let mut y = date.year
+  let mut m = date.month
+  let mut d = date.day + days
+  while d > days_in_month_greg(y, m) {
+    d = d - days_in_month_greg(y, m)
+    m = m + 1
+    if m > 12 {
+      m = 1
+      y = y + 1
+    }
+  }
+  while d < 1 {
+    m = m - 1
+    if m < 1 {
+      m = 12
+      y = y - 1
+    }
+    d = d + days_in_month_greg(y, m)
+  }
+  headless_core::CalDate::new(y, m, d)
+}
+
+fn parse_uint_digits(s : String) -> Option[Int] {
+  if s.length() == 0 {
+    return None
+  }
+  let mut acc = 0
+  let mut i = 0
+  while i < s.length() {
+    let ch = s.view(i, i + 1).to_string()
+    let d = match ch {
+      "0" => 0
+      "1" => 1
+      "2" => 2
+      "3" => 3
+      "4" => 4
+      "5" => 5
+      "6" => 6
+      "7" => 7
+      "8" => 8
+      "9" => 9
+      _ => return None
+    }
+    acc = acc * 10 + d
+    i = i + 1
+  }
+  Some(acc)
+}
+
+fn month_from_name(name : String) -> Option[Int] {
+  match name {
+    "January" | "january" | "JANUARY" | "Jan" | "jan" | "JAN" => Some(1)
+    "February" | "february" | "FEBRUARY" | "Feb" | "feb" | "FEB" => Some(2)
+    "March" | "march" | "MARCH" | "Mar" | "mar" | "MAR" => Some(3)
+    "April" | "april" | "APRIL" | "Apr" | "apr" | "APR" => Some(4)
+    "May" | "may" | "MAY" => Some(5)
+    "June" | "june" | "JUNE" | "Jun" | "jun" | "JUN" => Some(6)
+    "July" | "july" | "JULY" | "Jul" | "jul" | "JUL" => Some(7)
+    "August" | "august" | "AUGUST" | "Aug" | "aug" | "AUG" => Some(8)
+    "September" | "september" | "SEPTEMBER" | "Sep" | "sep" | "SEP" | "Sept" | "sept" => Some(9)
+    "October" | "october" | "OCTOBER" | "Oct" | "oct" | "OCT" => Some(10)
+    "November" | "november" | "NOVEMBER" | "Nov" | "nov" | "NOV" => Some(11)
+    "December" | "december" | "DECEMBER" | "Dec" | "dec" | "DEC" => Some(12)
+    _ => None
+  }
+}
+
+fn strip_ordinal(s : String) -> String {
+  let n = s.length()
+  if n >= 3 {
+    let tail = s.view(n - 2, n).to_string()
+    if tail == "st" || tail == "nd" || tail == "rd" || tail == "th" || tail == "ST" || tail == "ND" || tail == "RD" || tail == "TH" {
+      return s.view(0, n - 2).to_string()
+    }
+  }
+  s
+}
+
+fn valid_ymd(y : Int, m : Int, d : Int) -> Option[headless_core::CalDate] {
+  if y < 1 || y > 9999 || m < 1 || m > 12 || d < 1 {
+    return None
+  }
+  let cand = headless_core::CalDate::new(y, m, d)
+  if cand.year == y && cand.month == m && cand.day == d { Some(cand) } else { None }
+}
+
+// @facade
+/// Parse an en-US or ISO date string (`"February 28, 2026"`, `"Feb 28, 2026"`, `"06/01/2025"`, `"2026-02-28"`).
+pub fn parse_date(raw : String) -> Option[headless_core::CalDate] {
+  let s = raw.trim()
+  if s.length() == 0 {
+    return None
+  }
+  // YYYY-MM-DD
+  let dash = s.split("-")
+  if dash.length() == 3 {
+    match (parse_uint_digits(dash[0]), parse_uint_digits(dash[1]), parse_uint_digits(dash[2])) {
+      (Some(y), Some(m), Some(d)) => return valid_ymd(y, m, d)
+      _ => ()
+    }
+  }
+  // MM/DD/YYYY
+  let slash = s.split("/")
+  if slash.length() == 3 {
+    match (parse_uint_digits(slash[0]), parse_uint_digits(slash[1]), parse_uint_digits(slash[2])) {
+      (Some(m), Some(d), Some(y)) => return valid_ymd(y, m, d)
+      _ => ()
+    }
+  }
+  // "Month DD, YYYY" / "Mon Dth, YYYY"
+  let parts = s.replace(",", " ").split(" ")
+  let toks : Array[String] = []
+  for p in parts {
+    let t = p.trim()
+    if t.length() > 0 {
+      toks.push(t)
+    }
+  }
+  if toks.length() == 3 {
+    match (month_from_name(toks[0]), parse_uint_digits(strip_ordinal(toks[1])), parse_uint_digits(toks[2])) {
+      (Some(m), Some(d), Some(y)) => return valid_ymd(y, m, d)
+      _ => ()
+    }
+  }
+  None
+}
+
+// @facade
+/// True when `s` is a valid 24-hour `HH:MM:SS` time (`00..23:00..59:00..59`).
+pub fn is_valid_time_hms(s : String) -> Bool {
+  if s.length() != 8 {
+    return false
+  }
+  let parts = s.split(":")
+  if parts.length() != 3 {
+    return false
+  }
+  if parts[0].length() != 2 || parts[1].length() != 2 || parts[2].length() != 2 {
+    return false
+  }
+  match (parse_uint_digits(parts[0]), parse_uint_digits(parts[1]), parse_uint_digits(parts[2])) {
+    (Some(h), Some(m), Some(sec)) => h >= 0 && h <= 23 && m >= 0 && m <= 59 && sec >= 0 && sec <= 59
+    _ => false
+  }
+}
+
+// @facade
+/// True when `s` is either empty or a strict positional prefix of `HH:MM:SS` (`00..23:00..59:00..59`),
+/// rejecting strings like `"::30"` that cannot be completed into a valid 24-hour time.
+pub fn is_time_hms_prefix(s : String) -> Bool {
+  let n = s.length()
+  if n == 0 {
+    return true
+  }
+  if n > 8 {
+    return false
+  }
+  let mut c0 = 0
+  let mut i = 0
+  while i < n {
+    let ch = s.code_unit_at(i)
+    if i == 2 || i == 5 {
+      if ch != 58 {
+        return false
+      }
+    } else {
+      if ch < 48 || ch > 57 {
+        return false
+      }
+      let d = ch - 48
+      if i == 0 {
+        if d > 2 {
+          return false
+        }
+        c0 = d
+      } else if i == 1 {
+        if c0 == 2 && d > 3 {
+          return false
+        }
+      } else if i == 3 || i == 6 {
+        if d > 5 {
+          return false
+        }
+      }
+    }
+    i = i + 1
+  }
+  true
 }

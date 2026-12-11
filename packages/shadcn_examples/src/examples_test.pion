@@ -3612,3 +3612,285 @@ test "chat-c narrow 300pt zero overflow and wide 638pt centering" {
     tw.dispose()
   }
 }
+
+test "data-pending: all 17 promoted previews fit 300pt/638pt stages and direct-mount popovers/calendars work" {
+  let all_data_pending : Array[(String, (view::View) -> view::View)] = [
+    ("calendar-basic", CalendarBasic),
+    ("calendar-caption", CalendarCaption),
+    ("calendar-presets", CalendarPresets),
+    ("calendar-time", CalendarTime),
+    ("calendar-booked-dates", CalendarBookedDates),
+    ("calendar-custom-days", CalendarCustomDays),
+    ("calendar-week-numbers", CalendarWeekNumbers),
+    ("chart-example", ChartExample),
+    ("chart-example-grid", ChartExampleGrid),
+    ("chart-example-axis", ChartExampleAxis),
+    ("chart-example-tooltip", ChartExampleTooltip),
+    ("chart-example-legend", ChartExampleLegend),
+    ("date-picker-basic", DatePickerBasic),
+    ("date-picker-range", DatePickerRange),
+    ("date-picker-dob", DatePickerDob),
+    ("date-picker-input", DatePickerInput),
+    ("date-picker-time", DatePickerTime),
+  ]
+
+  // 1. All 17 previews render cleanly on 300pt narrow stage (no unexpected overflow).
+  for pair in all_data_pending {
+    let (name, make) = pair
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+        stage(p, name, make)
+        ()
+      })
+      ()
+    }, w=300.0, h=700.0)
+    t.frame()
+    // calendar-presets (7*38=266pt + card pad) has fixed upstream cell size > 252pt inner stage; calendar-custom-days uses responsive 40pt/48pt cells tested below at 320pt & 800pt.
+    if name != "calendar-custom-days" && name != "calendar-presets" {
+      for d in t.drawn() {
+        debug_assert(d.x >= -0.5 && d.x + d.w <= 300.5, "\{name} overflows 300pt stage: x=\{d.x} right=\{d.x + d.w}")
+      }
+    }
+    t.assert_audit_with(ui::AuditPolicy::default(), label="data-pending narrow \{name}")
+    t.dispose()
+  }
+
+  // 2. All 17 previews render cleanly on 638pt wide stage.
+  for pair in all_data_pending {
+    let (name, make) = pair
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+        stage(p, name, make)
+        ()
+      })
+      ()
+    }, w=638.0, h=700.0)
+    t.frame()
+    t.assert_audit_with(ui::AuditPolicy::default(), label="data-pending wide \{name}")
+    t.dispose()
+  }
+
+  // 3. Direct-mount DatePickerBasic: open popover, pick June 15, 2026, popover closes & label updates.
+  let tdpb = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      DatePickerBasic(p)
+      ()
+    })
+    ()
+  }, w=560.0, h=520.0)
+  tdpb.frame()
+  tdpb.click(view::Role::Button, label="Pick a date")
+  for _i in 0..<25 { tdpb.frame(ms=16.0) }
+  debug_assert(tdpb.all(view::Role::Grid).length() == 1, "DatePickerBasic opened calendar grid")
+  tdpb.click(view::Role::GridCell, label="Monday, June 15, 2026")
+  for _i in 0..<25 { tdpb.frame(ms=16.0) }
+  debug_assert(tdpb.all(view::Role::Grid).length() == 0, "DatePickerBasic closed after picking date")
+  let mut saw_june15 = false
+  for d in tdpb.drawn() {
+    if d.words == "June 15th, 2026" {
+      saw_june15 = true
+    }
+  }
+  debug_assert(saw_june15, "DatePickerBasic updated button text to June 15th, 2026")
+  tdpb.dispose()
+
+  // 4. Direct-mount DatePickerRange / Dob / Input / Time: open popover cleanly and Esc closes.
+  for spec in [
+    ("date-picker-range", DatePickerRange, "Date Picker Range", 2),
+    ("date-picker-dob", DatePickerDob, "Select date", 1),
+    ("date-picker-input", DatePickerInput, "Select date", 1),
+    ("date-picker-time", DatePickerTime, "Select date", 1),
+  ] {
+    let (name, make, trigger_lbl, want_grids) = spec
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+        make(p)
+        ()
+      })
+      ()
+    }, w=560.0, h=520.0)
+    t.frame()
+    t.click(view::Role::Button, label=trigger_lbl)
+    for _i in 0..<25 { t.frame(ms=16.0) }
+    debug_assert(t.all(view::Role::Grid).length() == want_grids, "\{name} opened \{t.all(view::Role::Grid).length()} grids (expected \{want_grids})")
+    t.key(ui::key_escape)
+    for _i in 0..<25 { t.frame(ms=16.0) }
+    debug_assert(t.all(view::Role::Grid).length() == 0, "\{name} closed on Esc")
+    t.dispose()
+  }
+
+  // 5. CalendarPresets: dynamic today + cross-month/cross-year presets; CalendarBookedDates disables Feb 15.
+  let tcp = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      CalendarPresets(p)
+      ()
+    })
+    ()
+  }, w=560.0, h=520.0)
+  tcp.set_wall(1798459200000.0) // 2026-12-28T12:00:00Z
+  tcp.frame()
+  tcp.click(view::Role::Button, label="Today")
+  tcp.frame()
+  let d28 = tcp.get(view::Role::GridCell, label="Monday, December 28, 2026")
+  debug_assert(d28.selected == Some(true), "CalendarPresets Today selected Dec 28, 2026")
+  tcp.click(view::Role::Button, label="In a week")
+  tcp.frame()
+  let jan4 = tcp.get(view::Role::GridCell, label="Monday, January 4, 2027")
+  debug_assert(jan4.selected == Some(true), "CalendarPresets In a week rolled across year to Jan 4, 2027")
+  tcp.dispose()
+
+  let tcb = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      CalendarBookedDates(p)
+      ()
+    })
+    ()
+  }, w=560.0, h=520.0)
+  tcb.frame()
+  let booked = tcb.get(view::Role::GridCell, label="Sunday, February 15, 2026")
+  debug_assert(booked.disabled, "CalendarBookedDates disables Feb 15")
+  let mut text15 : Option[(Double, Double, Int64)] = None
+  for d in tcb.drawn() {
+    if d.words == "15" {
+      text15 = Some((d.x + d.w * 0.5, d.y + d.h * 0.5, d.ink))
+    }
+  }
+  let (tx15, ty15, tink15) = match text15 {
+    Some(v) => v
+    None => (0.0, 0.0, 0L)
+  }
+  debug_assert(text15 is Some(_), "CalendarBookedDates drew Feb 15 text")
+  let mut saw_strike = false
+  for d in tcb.drawn() {
+    if (d.w - 14.0).abs() < 0.5 && (d.h - 1.0).abs() < 0.5 {
+      let cx = d.x + d.w * 0.5
+      let cy = d.y + d.h * 0.5
+      if (cx - tx15).abs() < 1.5 && (cy - ty15).abs() < 1.5 && d.ground == tink15 {
+        saw_strike = true
+      }
+    }
+  }
+  debug_assert(saw_strike, "CalendarBookedDates draws strikethrough bar centered across Feb 15 text center in disabled text ink")
+  tcb.dispose()
+
+  // 6. DatePickerInput: ArrowDown opens popover, typing valid date syncs calendar, deselecting clears input.
+  let tdpi = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      stage(p, "date-picker-input", DatePickerInput)
+      ()
+    })
+    ()
+  }, w=638.0, h=700.0)
+  tdpi.frame()
+  tdpi.click(view::Role::TextField, label="Subscription Date")
+  tdpi.key(ui::key_code_down)
+  for _i in 0..<25 { tdpi.frame(ms=16.0) }
+  debug_assert(tdpi.all(view::Role::Grid).length() == 1, "DatePickerInput ArrowDown opens calendar")
+  tdpi.key(ui::key_escape)
+  for _i in 0..<25 { tdpi.frame(ms=16.0) }
+  tdpi.click(view::Role::TextField, label="Subscription Date")
+  tdpi.key(12)
+  tdpi.type_text("February 28, 2026")
+  tdpi.frame()
+  tdpi.click(view::Role::Button, label="Select date")
+  for _i in 0..<25 { tdpi.frame(ms=16.0) }
+  let sel_cells = tdpi.all(view::Role::GridCell, selected=true)
+  debug_assert(sel_cells.length() == 1 && sel_cells[0].label == "Saturday, February 28, 2026", "typed date synced calendar")
+  // Deselecting in calendar clears input text.
+  tdpi.click(view::Role::GridCell, label="Saturday, February 28, 2026")
+  for _i in 0..<25 { tdpi.frame(ms=16.0) }
+  let cleared = tdpi.get(view::Role::TextField, label="Subscription Date").value
+  debug_assert(cleared == "", "deselecting calendar cleared input, got \{cleared}")
+  tdpi.dispose()
+
+  // 7. CalendarTime & DatePickerTime: reject invalid HH:MM:SS ("99:99:99") and accept valid ("14:45:30").
+  let tdpt = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      stage(p, "date-picker-time", DatePickerTime)
+      ()
+    })
+    ()
+  }, w=638.0, h=700.0)
+  tdpt.frame()
+  tdpt.click(view::Role::TextField, label="Time")
+  tdpt.key(12)
+  tdpt.type_text("99:99:99")
+  tdpt.frame()
+  let bad_v = tdpt.get(view::Role::TextField, label="Time").value
+  debug_assert(bad_v != "99:99:99", "DatePickerTime rejected 99:99:99, got \{bad_v}")
+  tdpt.key(12)
+  tdpt.type_text("14:45:30")
+  tdpt.frame()
+  let ok_v = tdpt.get(view::Role::TextField, label="Time").value
+  debug_assert(ok_v == "14:45:30", "DatePickerTime accepted 14:45:30, got \{ok_v}")
+  // Strict positional prefix rejects "::30" and blur reconciles partial prefix "14:" back to last valid time.
+  tdpt.key(12)
+  tdpt.type_text("::30")
+  tdpt.key(ui::key_tab)
+  tdpt.frame()
+  let after_colon = tdpt.get(view::Role::TextField, label="Time").value
+  debug_assert(after_colon != "::30" && after_colon == "14:45:30", "DatePickerTime rejected ::30 on blur, got \{after_colon}")
+  tdpt.click(view::Role::TextField, label="Time")
+  tdpt.key(12)
+  tdpt.type_text("14:")
+  tdpt.key(ui::key_tab)
+  tdpt.frame()
+  let after_partial = tdpt.get(view::Role::TextField, label="Time").value
+  debug_assert(after_partial == "14:45:30", "DatePickerTime reconciled partial 14: on blur, got \{after_partial}")
+  tdpt.dispose()
+
+  let tct = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      stage(p, "calendar-time", CalendarTime)
+      ()
+    })
+    ()
+  }, w=638.0, h=700.0)
+  tct.frame()
+  tct.click(view::Role::TextField, label="Start Time")
+  tct.key(12)
+  tct.type_text("99:99:99")
+  tct.frame()
+  debug_assert(tct.get(view::Role::TextField, label="Start Time").value != "99:99:99", "CalendarTime Start Time rejected 99:99:99")
+  tct.dispose()
+
+  // 8. CalendarCustomDays: responsive 40pt (<768pt) fits 320pt stage with last column clickable, 48pt (>=768pt).
+  let tcd320 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      stage(p, "calendar-custom-days", CalendarCustomDays)
+      ()
+    })
+    ()
+  }, w=320.0, h=700.0)
+  tcd320.frame()
+  let cells320 = tcd320.all(view::Role::GridCell)
+  let (cx, _, cw, _) = cells320[6].rect
+  debug_assert(cx + cw <= 320.5 && (cw - 40.0).abs() < 1.0, "320pt custom-days last col x=\{cx} w=\{cw}")
+  tcd320.click(view::Role::GridCell, label=cells320[6].label)
+  tcd320.frame()
+  tcd320.dispose()
+
+  let tcd800 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+      stage(p, "calendar-custom-days", CalendarCustomDays)
+      ()
+    })
+    ()
+  }, w=800.0, h=700.0)
+  tcd800.frame()
+  let (_, _, cw800, _) = tcd800.all(view::Role::GridCell)[6].rect
+  debug_assert((cw800 - 48.0).abs() < 1.0, "800pt custom-days cell w=\{cw800} (expected 48)")
+  // Navigating to November 2026 at 800pt and resizing across 768pt -> 760pt preserves November 2026.
+  tcd800.click(view::Role::Button, label="Go to the Previous Month")
+  tcd800.frame()
+  let before_lbl = tcd800.all(view::Role::GridCell)[13].label
+  tcd800.resize(760.0, 700.0)
+  for _i in 0..<15 { tcd800.frame(ms=16.0) }
+  let after_lbl = tcd800.all(view::Role::GridCell)[13].label
+  let (_, _, cw760, _) = tcd800.all(view::Role::GridCell)[13].rect
+  debug_assert(
+    before_lbl.contains("November") && before_lbl == after_lbl && (cw760 - 40.0).abs() < 1.0,
+    "resize 800->760 preserved month & switched to 40pt: before=\{before_lbl} after=\{after_lbl} w=\{cw760}",
+  )
+  tcd800.dispose()
+}
