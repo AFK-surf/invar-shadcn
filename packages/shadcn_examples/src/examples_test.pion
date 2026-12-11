@@ -373,3 +373,171 @@ test "typography examples preserve heading roles, first paragraph margin, table 
   debug_assert(bq_y == 24.0, "TypographyBlockquote top y == 24.0 (mt-6), got \{bq_y}")
   t7.dispose()
 }
+
+test "remaining_examples_interactive_and_accessible" {
+  // 1. CalendarDemo: clicking a day updates the formatted selection readout
+  let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <CalendarDemo />
+    </shadcn::ShadcnProvider>
+  }, w=480.0, h=480.0)
+  t1.click(view::Role::GridCell, label="Monday, June 15, 2026")
+  t1.frame()
+  let mut saw_june15 = false
+  for d in t1.drawn() {
+    if d.words == "Selected: June 15th, 2026" {
+      saw_june15 = true
+    }
+  }
+  debug_assert(saw_june15, "CalendarDemo updates readout on day click")
+  t1.dispose()
+
+  // 2. DatePickerDemo: starts unselected ("Pick a date"), opens popover, picks a day, closes and updates button
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <DatePickerDemo />
+    </shadcn::ShadcnProvider>
+  }, w=600.0, h=500.0)
+  t2.click(view::Role::Button, label="Pick a date")
+  for _i in 0..<20 {
+    t2.frame(ms=16.0)
+  }
+  t2.click(view::Role::GridCell, label="Monday, June 15, 2026")
+  for _i in 0..<20 {
+    t2.frame(ms=16.0)
+  }
+  debug_assert(t2.query(view::Role::Button, label="June 15th, 2026") is Some(_), "DatePickerDemo button updates after selection")
+  debug_assert(t2.query(view::Role::Grid, label="June 2026") is None, "DatePickerDemo closes popover after selection")
+  t2.dispose()
+
+  // 3. ChartDemo: renders bars, x-axis, legend, and tooltip
+  let t3 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <ChartDemo />
+    </shadcn::ShadcnProvider>
+  }, w=600.0, h=360.0)
+  t3.frame(ms=16.0)
+  let chart_words : Array[String] = []
+  for d in t3.drawn() {
+    if d.words != "" {
+      chart_words.push(d.words)
+    }
+  }
+  for w in ["Jan", "Feb", "Desktop", "Mobile", "February", "305", "200"] {
+    debug_assert(chart_words.contains(w), "ChartDemo missing \{w}: " + chart_words.join("|"))
+  }
+  t3.dispose()
+
+  // 4. QuestionnaireDemo: step 1 choice -> Next -> step 2 named TextField -> Submit
+  let t4 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <QuestionnaireDemo />
+    </shadcn::ShadcnProvider>
+  }, w=600.0, h=520.0)
+  t4.click(view::Role::Radio, label="Sub-agent delegation")
+  t4.frame()
+  t4.click(view::Role::Button, label="Next")
+  t4.frame()
+  debug_assert(t4.query(view::Role::TextField, label="Other update item") is Some(_), "QuestionnaireDemo step 2 input is named")
+  t4.click(view::Role::Checkbox, label="Progress")
+  t4.frame()
+  t4.click(view::Role::Button, label="Save answers")
+  t4.frame()
+  let mut saw_submitted = false
+  for d in t4.drawn() {
+    if d.words == "Status: Submitted" {
+      saw_submitted = true
+    }
+  }
+  debug_assert(saw_submitted, "QuestionnaireDemo updates status on submit")
+  t4.dispose()
+
+  // 5. FormRhfDemo: Unicode char counting (not UTF-8 bytes), visible submission readout, and Reset
+  let t6 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root}>
+      <FormRhfDemo />
+    </shadcn::ShadcnProvider>
+  }, w=520.0, h=680.0)
+  debug_assert(
+    t6.query(view::Role::TextField, label="Bug Title") is Some(_) &&
+    t6.query(view::Role::TextField, label="Description") is Some(_) &&
+    t6.query(view::Role::Button, label="Reset") is Some(_) &&
+    t6.query(view::Role::Button, label="Submit") is Some(_),
+    "FormRhfDemo controls are named",
+  )
+  // Typing 1 CJK char ("李", 3 UTF-8 bytes) into Description must show "1/100 characters"
+  t6.click(view::Role::TextField, label="Description")
+  t6.type_text("李")
+  t6.frame()
+  let mut saw_one_char = false
+  for d in t6.drawn() {
+    if d.words == "1/100 characters" {
+      saw_one_char = true
+    }
+  }
+  debug_assert(saw_one_char, "FormRhfDemo counts 1 CJK character as 1/100 characters")
+  // Typing 2 CJK chars ("登录", 6 UTF-8 bytes) into Bug Title must fail min-5 validation
+  t6.click(view::Role::TextField, label="Bug Title")
+  t6.type_text("登录")
+  t6.click(view::Role::Button, label="Submit")
+  t6.frame()
+  let mut saw_title_err = false
+  let mut saw_desc_err = false
+  let mut saw_sub_early = false
+  for d in t6.drawn() {
+    if d.words == "Bug title must be at least 5 characters." {
+      saw_title_err = true
+    }
+    if d.words == "Description must be at least 20 characters." {
+      saw_desc_err = true
+    }
+    if d.words.contains("Submitted:") {
+      saw_sub_early = true
+    }
+  }
+  debug_assert(saw_title_err && saw_desc_err && !saw_sub_early, "FormRhfDemo rejects 2 CJK chars (6 UTF-8 bytes) for min-5 title")
+  // Reset and submit valid title + description -> visible result shows both values
+  t6.click(view::Role::Button, label="Reset")
+  t6.frame()
+  t6.click(view::Role::TextField, label="Bug Title")
+  t6.type_text("Login button broken")
+  t6.click(view::Role::TextField, label="Description")
+  t6.type_text("Tapping login on mobile does nothing.")
+  t6.frame()
+  let mut saw_counter = false
+  for d in t6.drawn() {
+    if d.words == "37/100 characters" {
+      saw_counter = true
+    }
+  }
+  debug_assert(saw_counter, "FormRhfDemo updates description character counter")
+  t6.click(view::Role::Button, label="Submit")
+  t6.frame()
+  let mut has_err_after_valid = false
+  let mut saw_submitted_values = false
+  for d in t6.drawn() {
+    if d.words == "Bug title must be at least 5 characters." || d.words == "Description must be at least 20 characters." {
+      has_err_after_valid = true
+    }
+    if d.words.contains("Login button broken") && d.words.contains("Tapping login on mobile does nothing.") {
+      saw_submitted_values = true
+    }
+  }
+  debug_assert(!has_err_after_valid, "FormRhfDemo clears validation errors on valid submit")
+  debug_assert(saw_submitted_values, "FormRhfDemo renders submitted title and description visibly")
+  t6.click(view::Role::Button, label="Reset")
+  t6.frame()
+  let mut saw_submitted_after_reset = false
+  for d in t6.drawn() {
+    if d.words.contains("Submitted:") {
+      saw_submitted_after_reset = true
+    }
+  }
+  debug_assert(
+    t6.get(view::Role::TextField, label="Bug Title").value == "" &&
+    t6.get(view::Role::TextField, label="Description").value == "" &&
+    !saw_submitted_after_reset,
+    "FormRhfDemo Reset clears both fields and submitted readout",
+  )
+  t6.dispose()
+}

@@ -248,7 +248,7 @@ EXAMPLE_HEAD = re.compile(
 # The statements an example may make before its root tag: its state, as upstream's `useState` / `useEffect` come
 # before its `return` (a signal, a value derived from one, a timer on the tree's clock). Nothing else: a view is a tag.
 STATE_STATEMENT = re.compile(
-    r"^(let [a-z_][a-z0-9_]* = signals::(signal|computed)\(|ui::(after|after_active)\(parent, )"
+    r"^(let [a-z_][a-z0-9_]* = (signals::(signal|computed)|shadcn::FormState::new)\(|ui::(after|after_active)\(parent, )"
 )
 
 

@@ -87,8 +87,89 @@ const chartCases = [
 
 export const CASES = {
   carousel: { example: 'carousel-example', cases: carouselCases, docs: { order: ['carousel-demo', 'carousel-sizes'], skip: [] } },
-  calendar: { example: 'calendar-example', clock: CALENDAR_CLOCK, timezone: 'UTC', cases: calendarCases },
-  chart: { example: 'chart-example', cases: chartCases },
+  calendar: {
+    example: 'calendar-example',
+    clock: CALENDAR_CLOCK,
+    timezone: 'UTC',
+    docs: {
+      order: [
+        'calendar-demo',
+        'calendar-hijri',
+        'calendar-basic',
+        'calendar-range',
+        'calendar-caption',
+        'calendar-presets',
+        'calendar-time',
+        'calendar-booked-dates',
+        'calendar-custom-days',
+        'calendar-week-numbers',
+        'calendar-rtl',
+      ],
+      skip: [
+        'calendar-hijri',
+        'calendar-basic',
+        'calendar-caption',
+        'calendar-presets',
+        'calendar-time',
+        'calendar-booked-dates',
+        'calendar-custom-days',
+        'calendar-week-numbers',
+        'calendar-rtl',
+      ],
+    },
+    cases: calendarCases,
+  },
+  'date-picker': {
+    clock: CALENDAR_CLOCK,
+    timezone: 'UTC',
+    docs: {
+      order: [
+        'date-picker-demo',
+        'date-picker-basic',
+        'date-picker-range',
+        'date-picker-dob',
+        'date-picker-input',
+        'date-picker-time',
+        'date-picker-natural-language',
+        'date-picker-rtl',
+      ],
+      skip: [
+        'date-picker-basic',
+        'date-picker-range',
+        'date-picker-dob',
+        'date-picker-input',
+        'date-picker-time',
+        'date-picker-natural-language',
+        'date-picker-rtl',
+      ],
+    },
+    cases: [],
+  },
+  chart: {
+    example: 'chart-example',
+    docs: {
+      order: [
+        'chart-demo',
+        'chart-example',
+        'chart-example-grid',
+        'chart-example-axis',
+        'chart-example-tooltip',
+        'chart-example-legend',
+        'chart-tooltip',
+        'chart-rtl',
+      ],
+      skip: [
+        'chart-example',
+        'chart-example-grid',
+        'chart-example-axis',
+        'chart-example-tooltip',
+        'chart-example-legend',
+        'chart-tooltip',
+        'chart-rtl',
+      ],
+    },
+    cases: chartCases,
+  },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its

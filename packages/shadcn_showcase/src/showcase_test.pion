@@ -45,16 +45,16 @@ test "showcase: the overview lists every component; each opens its page, a plann
   let state = ShowcaseState::new()
   let t = sc_tree(state)
   sc_assert(t.query(view::Role::Heading, label="Components") is Some(_), "the overview's title")
-  t.click(view::Role::Button, label="Calendar", within=t.get(view::Role::Region, label="All Components"))
+  t.click(view::Role::Button, label="Data Table", within=t.get(view::Role::Region, label="All Components"))
   t.draw()
-  sc_assert(state.route.get() == "calendar" && t.query(view::Role::Button, label="Open Calendar on ui.shadcn.com") is Some(_), "a page still to come")
-  // built, its page still to come: said to be in the library, never "not built"
-  let built = sc_words(t, "Calendar is in the library: <shadcn::Calendar>, in the shadcn_data package (an app imports \"shadcn\" alone). Its page here is still being written; until it is, its documentation is the original's.")
-  sc_assert(built.0, "a built component's page says it is built: " + built.1)
-  state.route.set("chart")
-  t.draw()
-  let planned = sc_words(t, "Chart is not built in Invar shadcn yet. Until it is, its documentation is the original's.")
+  sc_assert(state.route.get() == "data-table" && t.query(view::Role::Button, label="Open Data Table on ui.shadcn.com") is Some(_), "a page still to come")
+  let planned = sc_words(t, "Data Table is not built in Invar shadcn yet. Until it is, its documentation is the original's.")
   sc_assert(planned.0, "a planned component's page says it is not built: " + planned.1)
+  // built, if its page were still to come: said to be in the library, never "not built"
+  match entry_of("calendar") {
+    Some(e) => sc_assert(pending_words(e) == "Calendar is in the library: <shadcn::Calendar>, in the shadcn_data package (an app imports \"shadcn\" alone). Its page here is still being written; until it is, its documentation is the original's.", "built pending words: " + pending_words(e))
+    None => sc_assert(false, "calendar in catalog")
+  }
   state.route.set("")
   t.draw()
   shadcn_parts::assert_craft(t, "overview light")
@@ -131,7 +131,7 @@ test "showcase: catalogue" {
     sc_assert(e.reference.contains("ui.shadcn.com/docs/components/radix/"), "\{e.slug}'s reference")
   }
   sc_assert(catalog_entries().length() == 68 && done > 0, "upstream's 68 entries, some done")
-  sc_assert(page_of("button") is Some(_) && page_of("accordion") is Some(_) && page_of("message") is Some(_) && page_of("carousel") is Some(_) && page_of("dialog") is Some(_) && page_of("input") is Some(_) && page_of("calendar") is None, "pages")
+  sc_assert(page_of("button") is Some(_) && page_of("accordion") is Some(_) && page_of("message") is Some(_) && page_of("carousel") is Some(_) && page_of("dialog") is Some(_) && page_of("input") is Some(_) && page_of("calendar") is Some(_) && page_of("data-table") is None, "pages")
 }
 
 test "showcase: the table of contents takes the page to a section and marks the one reached" {
@@ -235,19 +235,19 @@ test "showcase: every entry opens a page of its own, an unknown route says there
     sc_assert(t.query(view::Role::Heading, label="Components") is None || e.name == "Components", "\{e.slug}: not the overview")
     sc_assert(t.query(view::Role::Heading, label="Page not found") is None, "\{e.slug}: no page-not-found")
   }
-  // Form leads elsewhere upstream: its page says it is built and where its entry leads
+  // Form is unlisted in upstream's sidebar/overview (no neighbours), and now has its own interactive page
   state.route.set("form")
   t.draw()
-  let form = sc_words(t, "Form is in the library: <shadcn::Form>, in the shadcn_forms package (an app imports \"shadcn\" alone). Its page here is still being written; until it is, its documentation is the original's. On ui.shadcn.com its entry has no page of its own: it leads to https://ui.shadcn.com/docs/forms.")
-  sc_assert(form.0, "Form's page says where its entry leads: " + form.1)
-  // with no place in the lists, Form has no neighbours; a page with no sections shows no table of contents; the way to
-  // the original is a button as wide as its words
+  sc_assert(t.query(view::Role::Group, label="Preview: form-rhf-demo") is Some(_), "Form's interactive preview shown")
   for s in t.semantics() {
     sc_assert(!s.label.starts_with("Previous: ") && !s.label.starts_with("Next: "), "Form: no neighbour \{s.label}")
   }
+  // A pending page with no sections shows no table of contents; the way to the original is a button as wide as its words
+  state.route.set("data-table")
+  t.draw()
   sc_assert(shadcn_parts::words_node(t, "On This Page") is None, "no table of contents on a page with no sections")
-  let (_, _, ow, _) = t.get(view::Role::Button, label="Open Form on ui.shadcn.com").rect
-  sc_assert(ow < 300.0, "the button fits its words: \{ow}")
+  let (_, _, ow, _) = t.get(view::Role::Button, label="Open Data Table on ui.shadcn.com").rect
+  sc_assert(ow < 320.0, "the button fits its words: \{ow}")
   // as upstream's lists, the sidebar and the overview leave Form out (it has no page of its own there)
   state.route.set("")
   t.draw()
@@ -457,13 +457,17 @@ test "showcase: Copy Page's tables keep their columns, a page still to come says
     }
   }
   sc_assert(rows >= 3 && md.contains("\\|"), "the API table, its unions escaped:\n" + md)
-  let cal = page_markdown("Calendar", "x", "calendar")
-  match entry_of("calendar") {
-    Some(e) => sc_assert(cal.contains(pending_words(e)) && cal.contains("[Open Calendar on ui.shadcn.com](" + e.reference + ")"), "a page still to come:\n" + cal)
-    None => sc_assert(false, "calendar listed")
+  let dt = page_markdown("Data Table", "x", "data-table")
+  match entry_of("data-table") {
+    Some(e) => sc_assert(dt.contains(pending_words(e)) && dt.contains("[Open Data Table on ui.shadcn.com](" + e.reference + ")"), "a page still to come:\n" + dt)
+    None => sc_assert(false, "data-table listed")
   }
   let form = page_markdown("Form", "x", "form")
-  sc_assert(form.contains("(https://ui.shadcn.com/docs/forms)"), "Form's leads to where its entry leads:\n" + form)
+  sc_assert(form.contains("pub fn FormRhfDemo("), "Form's Markdown carries its live example:\n" + form)
+  match entry_of("form") {
+    Some(e) => sc_assert(pending_link(e) == "https://ui.shadcn.com/docs/forms", "Form's upstream link preserved")
+    None => sc_assert(false, "form listed in catalogue")
+  }
 }
 
 test "showcase: the surfaces' pages, each section listed, each example live with its code, light and dark" {
@@ -557,7 +561,7 @@ test "showcase: the actions and forms pages, each section listed, each example l
   for p in pages_forms() {
     pages.push(p)
   }
-  sc_assert(pages.length() == 16, "4 actions + 12 forms pages: \{pages.length()}")
+  sc_assert(pages.length() == 19, "5 actions + 14 forms pages: \{pages.length()}")
   for p in pages {
     state.route.set(p.slug)
     t.draw()
