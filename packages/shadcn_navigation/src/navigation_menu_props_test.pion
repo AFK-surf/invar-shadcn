@@ -1,0 +1,232 @@
+// NavigationMenu's props, each followed (`_by`) or given as a value, and what is passed on: one menu with every prop
+// a signal or a value of the test's.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn nm_sem(t : ui::Tester, label : String) -> Option[ui::SemNode] {
+  for s in t.semantics() {
+    if s.label == label {
+      return Some(s)
+    }
+  }
+  None
+}
+
+test "navigation_menu_props_followed_as_they_change" {
+  let name = signals::signal("Site")
+  let off = signals::signal(false)
+  let words = signals::signal("Start")
+  let trig_off = signals::signal(false)
+  let link_words = signals::signal("Docs")
+  let link_href = signals::signal("/docs")
+  let active = signals::signal(false)
+  let told : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Col pad={40.0}>
+        <NavigationMenu label_by=>{ name.get() } disabled_by=>{ off.get() } on_value_change={fn(v : String) -> Unit { told.v.push(v) }}>
+          <NavigationMenuList>
+            <NavigationMenuItem value="a">
+              <NavigationMenuTrigger label_by=>{ words.get() } disabled_by=>{ trig_off.get() } />
+              <NavigationMenuContent>
+                <NavigationMenuLink label="Inside" />
+              </NavigationMenuContent>
+            </NavigationMenuItem>
+            <NavigationMenuItem value="b">
+              <NavigationMenuLink label_by=>{ link_words.get() } href_by=>{ link_href.get() } active_by=>{ active.get() } />
+            </NavigationMenuItem>
+          </NavigationMenuList>
+        </NavigationMenu>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=500.0)
+  t.frame()
+  let tk = shadcn_tokens::ShadcnTokens::new(mode=.Light)
+  debug_assert(nm_sem(t, "Site") is Some(_), "the landmark called by label_by")
+  name.set("Docs site")
+  t.frame()
+  debug_assert(nm_sem(t, "Docs site") is Some(_), "followed")
+  debug_assert(shadcn_parts::words_node(t, "Start") is Some(_), "the trigger's words")
+  words.set("Begin")
+  t.frame()
+  debug_assert(shadcn_parts::words_node(t, "Begin") is Some(_), "followed")
+  link_words.set("Guide")
+  link_href.set("/guide")
+  active.set(true)
+  shadcn_parts::run_ms(t, 300.0)
+  let guide = t.get(view::Role::Link, label="Guide")
+  // (a link of the menu's reads out no `href`: `headless::navigation_menu`'s links take none, docs/invar-gaps.md)
+  debug_assert(guide.description.contains("current page"), "active followed: \{guide.description}")
+  debug_assert(shadcn_parts::need(t, "Guide", role=view::Role::Link).ground == shadcn_tokens::alpha(tk.palette.muted, 0.5), "data-active:bg-muted/50")
+  // the trigger disabled, then the menu
+  trig_off.set(true)
+  t.frame()
+  t.click(view::Role::Button, label="Begin")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(told.v.length() == 0, "a disabled trigger opens nothing")
+  trig_off.set(false)
+  off.set(true)
+  t.frame()
+  t.click(view::Role::Button, label="Begin")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(told.v.length() == 0, "a disabled menu opens nothing")
+  off.set(false)
+  t.frame()
+  t.click(view::Role::Button, label="Begin")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(told.v == ["a"] && shadcn_parts::words_node(t, "Inside") is Some(_), "uncontrolled: opened, on_value_change told: \{told.v.length()}")
+  t.dispose()
+}
+
+test "navigation_menu_props_given_as_values_and_children" {
+  let picked : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Col pad={40.0} gap={120.0}>
+        <NavigationMenu label="Primary" default_value="a" delay_duration={500.0} skip_delay_duration={0.0}>
+          <NavigationMenuList>
+            <NavigationMenuItem value="a">
+              <NavigationMenuTrigger>
+                <shadcn_parts::Span text="Spanned" />
+              </NavigationMenuTrigger>
+              <NavigationMenuContent>
+                <NavigationMenuLink label="Inside" href="/in" active on_select={fn() -> Unit { picked.v.push("in") }}>
+                  <shadcn_parts::Span text="Inside words" />
+                </NavigationMenuLink>
+              </NavigationMenuContent>
+            </NavigationMenuItem>
+            <NavigationMenuItem value="b">
+              <NavigationMenuTrigger label="Other" />
+              <NavigationMenuContent>
+                <NavigationMenuLink label="Second" />
+              </NavigationMenuContent>
+            </NavigationMenuItem>
+          </NavigationMenuList>
+        </NavigationMenu>
+        <ui::Row gap={40.0}>
+          <NavigationMenu disabled>
+            <NavigationMenuList>
+              <NavigationMenuItem>
+                <NavigationMenuTrigger label="Off" />
+                <NavigationMenuContent>
+                  <NavigationMenuLink label="Never" />
+                </NavigationMenuContent>
+              </NavigationMenuItem>
+            </NavigationMenuList>
+          </NavigationMenu>
+          <NavigationMenu>
+            <NavigationMenuList>
+              <NavigationMenuItem>
+                <NavigationMenuTrigger label="Trigger off" disabled />
+                <NavigationMenuContent>
+                  <NavigationMenuLink label="Never either" />
+                </NavigationMenuContent>
+              </NavigationMenuItem>
+            </NavigationMenuList>
+          </NavigationMenu>
+        </ui::Row>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=500.0)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(nm_sem(t, "Primary") is Some(_), "label given")
+  debug_assert(shadcn_parts::words_node(t, "Spanned") is Some(_), "the trigger's children")
+  debug_assert(shadcn_parts::words_node(t, "Inside words") is Some(_), "default_value: open as it is made; the link's children")
+  let inside = t.get(view::Role::Link, label="Inside")
+  debug_assert(inside.description.contains("current page"), "active given: \{inside.description}")
+  // the hover's own delay (500 ms), and no skip: closed, the next waits its whole delay again
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 100.0)
+  let o = shadcn_parts::need(t, "Other")
+  t.move_to(o.x + 4.0, o.y + 4.0)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(shadcn_parts::words_node(t, "Second") is None, "not open 300 ms in (delay_duration 500)")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(shadcn_parts::words_node(t, "Second") is Some(_), "open after its 500 ms")
+  // the disabled menu and trigger: nothing opens
+  let f = shadcn_parts::need(t, "Off")
+  t.move_to(f.x + 4.0, f.y + 4.0)
+  shadcn_parts::run_ms(t, 900.0)
+  debug_assert(shadcn_parts::words_node(t, "Never") is None, "disabled: the pointer resting opens nothing")
+  t.move_to(780.0, 480.0)
+  shadcn_parts::run_ms(t, 400.0)
+  t.click(view::Role::Button, label="Off")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(shadcn_parts::words_node(t, "Never") is None, "disabled: nothing opens")
+  let g = shadcn_parts::need(t, "Trigger off")
+  t.move_to(g.x + 4.0, g.y + 4.0)
+  shadcn_parts::run_ms(t, 900.0)
+  debug_assert(shadcn_parts::words_node(t, "Never either") is None, "disabled: the pointer resting opens nothing")
+  t.move_to(780.0, 480.0)
+  shadcn_parts::run_ms(t, 400.0)
+  t.click(view::Role::Button, label="Trigger off")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(shadcn_parts::words_node(t, "Never either") is None, "a disabled trigger: nothing opens")
+  t.dispose()
+}
+
+test "navigation_menu_skip_delay_opens_the_next_at_once_while_warm" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Col pad={40.0}>
+        <NavigationMenu skip_delay_duration={1000.0}>
+          <NavigationMenuList>
+            <NavigationMenuItem value="a">
+              <NavigationMenuTrigger label="One" />
+              <NavigationMenuContent>
+                <NavigationMenuLink label="First" />
+              </NavigationMenuContent>
+            </NavigationMenuItem>
+            <NavigationMenuItem value="b">
+              <NavigationMenuTrigger label="Two" />
+              <NavigationMenuContent>
+                <NavigationMenuLink label="Second" />
+              </NavigationMenuContent>
+            </NavigationMenuItem>
+          </NavigationMenuList>
+        </NavigationMenu>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=500.0)
+  t.frame()
+  let a = shadcn_parts::need(t, "One")
+  t.move_to(a.x + 4.0, a.y + 4.0)
+  shadcn_parts::run_ms(t, 400.0)
+  t.move_to(700.0, 450.0)
+  shadcn_parts::run_ms(t, 600.0)
+  debug_assert(shadcn_parts::words_node(t, "First") is None, "closed")
+  // 450 ms after it closed (past Radix's 300, within the 1000 given): the next at once
+  let b = shadcn_parts::need(t, "Two")
+  t.move_to(b.x + 4.0, b.y + 4.0)
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(shadcn_parts::words_node(t, "Second") is Some(_), "warm: at once")
+  t.dispose()
+}
+
+test "navigation_menu_link_outside_a_menu_reads_out_its_href" {
+  let href = signals::signal("/a")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion ground>
+      <ui::Col pad={40.0} gap={8.0}>
+        <NavigationMenuLink label="Alone" href_by=>{ href.get() } />
+        <NavigationMenuLink label="Given" href="/b" />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=200.0)
+  t.frame()
+  let said = fn(l : String) -> String {
+    match nm_sem(t, l) {
+      Some(s) => s.description
+      None => "<none>"
+    }
+  }
+  debug_assert(said("Alone") == "/a" && said("Given") == "/b", "href: \{said("Alone")} \{said("Given")}")
+  href.set("/c")
+  t.frame()
+  debug_assert(said("Alone") == "/c", "followed: \{said("Alone")}")
+  t.dispose()
+}

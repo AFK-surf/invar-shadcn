@@ -1,0 +1,814 @@
+// NavigationMenu: shadcn/ui's `<NavigationMenu>` and its parts (`NavigationMenuList`, `NavigationMenuItem`,
+// `NavigationMenuTrigger`, `NavigationMenuContent`, `NavigationMenuLink`, `NavigationMenuIndicator`,
+// `NavigationMenuViewport`). A site's links and triggers in a row, each trigger opening a content of links. Behaviour
+// is `headless::navigation_menu` (Radix's NavigationMenu: the hover's delays, the keys, the focus, Escape): which item
+// is open is a string (Radix's `value`, none: ""). With a viewport (the default), every content is drawn in one panel
+// under the menu, as big as the open one, zooming in and out as the menu opens and closes, a content coming in from
+// the side of the trigger it replaces; with none (`viewport={false}`), each content is a panel of its own under its
+// item.
+
+import "headless"
+import "lucide"
+import "motion"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// What a menu's parts read of the menu they are in.
+struct NmMenuInfo {
+  menu : Option[headless::NavigationMenu[String]]
+  /// The viewport's panel, every content made in it (none: each content a panel of its own).
+  viewport : signals::Ref[Option[view::View]]
+  /// Reactive node id of `viewport` so contents re-mount into a viewport registered after them.
+  viewport_id : signals::Signal[Option[view::NodeId]]
+  /// The triggers there now, each with its item's value (the indicator goes under the open one's).
+  triggers : shadcn_parts::Registry[(String, view::View)]
+  id : signals::Ref[Int]
+}
+
+fn nm_no_menu() -> NmMenuInfo {
+  NmMenuInfo::{
+    menu: None,
+    viewport: signals::ref_new(None),
+    viewport_id: signals::signal(None),
+    triggers: shadcn_parts::Registry::new(),
+    id: signals::ref_new(0),
+  }
+}
+
+fn nm_same_menu(a : NmMenuInfo, b : NmMenuInfo) -> Bool {
+  physical_equal(a.id, b.id)
+}
+
+let nm_menu_ctx : ui::Context[NmMenuInfo] = ui::Context::new(nm_no_menu, same=nm_same_menu)
+
+/// The item a part is in: its value, its node, and its open content's node id (for trigger `controls`).
+struct NmItemInfo {
+  value : String
+  node : Option[view::View]
+  panel : signals::Signal[Option[view::NodeId]]
+}
+
+fn nm_no_item() -> NmItemInfo {
+  NmItemInfo::{ value: "", node: None, panel: signals::signal(None) }
+}
+
+fn nm_same_item(a : NmItemInfo, b : NmItemInfo) -> Bool {
+  a.value == b.value
+}
+
+let nm_item_ctx : ui::Context[NmItemInfo] = ui::Context::new(nm_no_item, same=nm_same_item)
+
+/// The content a link is in (none: a link of the list).
+let nm_content_ctx : ui::Context[Option[headless::NavigationContent]] = ui::Context::new(fn() -> Option[headless::NavigationContent] { None }, same=fn(
+  a : Option[headless::NavigationContent],
+  b : Option[headless::NavigationContent],
+) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x, y)
+    (None, None) => true
+    _ => false
+  }
+})
+
+/// Items given no value: Radix's `useId`, one a menu item as it is made.
+let item_count : signals::Ref[Int] = signals::ref_new(0)
+
+fn nm_scale(v : view::View) -> shadcn_tokens::NavigationMenuScale {
+  shadcn_tokens::scale(v).navigation.navigation_menu
+}
+
+/// 0 -> 1 as `on` turns true, back as it turns false, over `ms` on `ease` (at once where `at_once` says so as it
+/// changes, and where motion is reduced unless `fades`: a fade is kept there).
+fn way(v : view::View, on : () -> Bool, ms : () -> Double, ease : (Double) -> Double, at_once? : () -> Bool, fades? : Bool) -> () -> Double {
+  let w = motion::NodeWay::new(if signals::untracked(on) { 1.0 } else { 0.0 })
+  v.reacts(on, at_start=false, fn(o : Bool) -> Unit {
+    let to = if o { 1.0 } else { 0.0 }
+    let still = shadcn_tokens::tokens_now(v).reduced_motion && !fades.unwrap_or(false)
+    let jump = match at_once {
+      Some(f) => f()
+      None => false
+    }
+    if still || jump {
+      w.put(to)
+    } else {
+      w.go(v, to, motion::tween_to(duration=ms(), ease~))
+    }
+  })
+  fn() -> Double { shadcn_parts::clamp01(w.shown(v)) }
+}
+
+fn way_spring(v : view::View, on : () -> Bool, ms : () -> Double) -> () -> Double {
+  let w = motion::NodeWay::new(if signals::untracked(on) { 1.0 } else { 0.0 })
+  v.reacts(on, at_start=false, fn(o : Bool) -> Unit {
+    let to = if o { 1.0 } else { 0.0 }
+    let dur = ms()
+    if shadcn_tokens::tokens_now(v).reduced_motion || dur <= 0.0 {
+      w.put(to)
+    } else {
+      // Critically damped spring (`ratio=1.0`): natural frequency ω = 4 / (ms / 1000).
+      let sec = dur / 1000.0
+      let omega = 4.0 / sec
+      w.go(v, to, motion::spring(ratio=1.0, stiffness=omega * omega, threshold=0.005), marks_turn=true)
+    }
+  })
+  fn() -> Double { shadcn_parts::clamp01(w.shown(v)) }
+}
+
+fn bezier(e : (Double, Double, Double, Double)) -> (Double) -> Double {
+  motion::cubic_bezier(e.0, e.1, e.2, e.3)
+}
+
+/// A panel on the popover's ground (`bg-popover text-popover-foreground rounded-lg shadow ring-1 ring-foreground/10`).
+fn nm_panel_look(p : view::View) -> Unit {
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(p) }
+  let s = fn() -> shadcn_tokens::NavigationMenuScale { nm_scale(p) }
+  p
+  .radius(fn() -> Double { t().r(s().viewport_radius) })
+  .ground(fn() -> Int64 { t().palette.popover })
+  .ink(fn() -> Int64 { t().palette.popover_foreground })
+  .ring(fn() -> (Double, Double, Int64) { (t().scale.border, 0.0, shadcn_tokens::alpha(t().palette.foreground, s().ring_alpha)) })
+  .shadow(fn() -> (Double, Double, Int64) {
+    let k = s().shadow[0]
+    (k.sigma, k.dy, k.ink)
+  })
+  .shadow_outside(true)
+  .clips(true)
+  shadcn_parts::provide_text_ink(p, fn() -> Int64 { t().palette.popover_foreground })
+}
+
+/// A navigation menu in `parent`, called `label`: the item whose content is open the one `value` says ("": none),
+/// `on_value_change` told the one to open ("": to close); its list made by `content`. `viewport`: every content drawn
+/// in one panel under the menu (else each under its item). `delay` and `skip_delay` the hover's (Radix's
+/// `delayDuration`, `skipDelayDuration`); `disabled`: no trigger opens anything, no link is followed.
+pub fn navigation_menu_node(
+  parent : view::View,
+  value : () -> String,
+  on_value_change : (String) -> Unit,
+  content : (view::View) -> Unit,
+  viewport~ : Bool = true,
+  orientation~ : headless::GroupAxis = headless::GroupAxis::Horizontal,
+  delay~ : Double = 200.0,
+  skip_delay~ : Double = 300.0,
+  label~ : () -> String = fn() -> String { "Main" },
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  loc~ : String = "",
+) -> view::View {
+  let open = fn() -> Option[String] {
+    let k = value()
+    if k == "" { None } else { Some(k) }
+  }
+  let holder : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let vp : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let vp_id : signals::Signal[Option[view::NodeId]] = signals::signal(None)
+  let set_open = fn(k : Option[String]) -> Unit {
+    let now = match k {
+      Some(s) => s
+      None => ""
+    }
+    // One open in another's place: the viewport makes its way from the size of the one to the other's (a kept
+    // difference: Radix's viewport takes the new size at once, the style giving it no transition).
+    match (vp.v, signals::untracked(open), k) {
+      (Some(p), Some(a), Some(b)) =>
+      if a != b {
+        let sc = shadcn_tokens::tokens_now(p).scale.navigation.navigation_menu
+        p.resizes(spec=(sc.viewport_resize_ms, bezier(sc.content_ease)))
+      }
+      _ => ()
+    }
+    // (told as a cause's: a content on its way out goes its way, `View::show`'s `leave`)
+    match holder.v {
+      // (the whole window's: the contents are drawn in a layer over it, the viewport's or their own)
+      Some(h) => view::transition(within=h.tree.root(), fn() -> Unit { on_value_change(now) })
+      None => on_value_change(now)
+    }
+  }
+  headless::navigation_menu(parent, label, open, set_open, fn(v : view::View, nm : headless::NavigationMenu[String]) -> Unit {
+    holder.v = Some(v)
+    // (Tab through an open content's links after its trigger: the keymap's, before any node's keys)
+    v.keymap(view::Keymap::new(headless::navigation_menu_keys))
+    // `relative flex max-w-max flex-1 items-center justify-center`.
+    // (`max-w-max`: as wide as its list where what holds it would stretch it, at its start)
+    v.row(true).shrink(0.0).lined_up(Some(view::Along::Start)).lines_up(Some(view::Along::Middle)).lies_along(view::Lies::Middle)
+    let triggers : shadcn_parts::Registry[(String, view::View)] = shadcn_parts::Registry::new()
+    if viewport {
+      nm_viewport_layer(v, v, fn() -> Bool { open() is Some(_) }, fn(p : view::View) -> Unit {
+        vp.v = Some(p)
+        vp_id.set(Some(p.id()))
+      })
+    }
+    nm_menu_ctx.provide_is(v, NmMenuInfo::{ menu: Some(nm), viewport: vp, viewport_id: vp_id, triggers, id: signals::ref_new(0) })
+    // Reset outer content and item contexts so a nested menu never registers its links or items on an ancestor menu.
+    nm_content_ctx.provide_is(v, None)
+    nm_item_ctx.provide_is(v, nm_no_item())
+    content(v)
+  }, orientation=orientation, open_delay_ms=delay, warmup_ms=skip_delay, disabled=disabled, loc=loc)
+}
+
+/// The viewport: a panel under `anchor` (`absolute top-full left-0 mt-1.5`), made in `holder`, as big as the content
+/// open in it, zooming in from 90 % about its top's middle as the menu opens and out as it closes (`duration-100`, no
+/// fade), laid nowhere once closed. `made` given the panel the contents are made in.
+fn nm_viewport_layer(holder : view::View, anchor : view::View, any_open : () -> Bool, made : (view::View) -> Unit) -> Unit {
+  // (in the menu, as Radix's is: what the focus goes to in it is in the menu, `headless::navigation_menu`'s rule; drawn
+  // under what comes after the menu where that is over it: no stacking among siblings, docs/invar-gaps.md)
+  holder.box(fn(place : view::View) -> Unit {
+    let now = signals::untracked(fn() -> shadcn_tokens::NavigationMenuScale { nm_scale(place) })
+    place.beside(anchor.id(), side=view::Side::Bottom, along=view::Along::Start, offset=now.viewport_gap, padding=0.0)
+    place.box(fn(p : view::View) -> Unit {
+      let s = fn() -> shadcn_tokens::NavigationMenuScale { nm_scale(p) }
+      // (critically damped spring over `viewport_ms` with `marks_turn=true` so opening, closing, and reversing
+      // mid-close are C1 velocity-preserving)
+      let shown = way_spring(p, any_open, fn() -> Double { s().viewport_ms })
+      nm_panel_look(p)
+      p
+      .points(fn() -> Bool { any_open() })
+      .laid_nowhere(fn() -> Bool { !any_open() && shown() <= 0.0 })
+      .scale(fn() -> Double {
+        let z = s().viewport_zoom
+        // (reduced motion: `way` there at once, so at full size)
+        z + (1.0 - z) * shown()
+      }, about=view::Pivot::At(0.5, 0.0))
+      made(p)
+    })
+  })
+}
+
+/// The menu's list in `parent` (`flex items-center justify-center gap-0`), its items made by `content`.
+pub fn navigation_menu_list_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let info = nm_menu_ctx.untracked(parent)
+  let look = fn(l : view::View) -> Unit {
+    l.row(true).shrink(0.0).lines_up(Some(view::Along::Middle)).lies_along(view::Lies::Middle).gap(0.0)
+    l.says(fn() -> Option[view::Said] { Some(view::said(view::Role::List)) })
+    content(l)
+  }
+  match info.menu {
+    Some(nm) => nm.list(parent, look, loc=loc)
+    None => parent.box(loc=loc, look)
+  }
+}
+
+/// An item of the list in `parent` (`relative`): a trigger and its content, or a link; `value` its own (none: one of
+/// its own, made once).
+pub fn navigation_menu_item_node(parent : view::View, content : (view::View) -> Unit, value~ : String = "", loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(it : view::View) -> Unit {
+    let key = if value != "" {
+      value
+    } else {
+      item_count.v = item_count.v + 1
+      "radix-item-\{item_count.v}"
+    }
+    nm_item_ctx.provide_is(it, NmItemInfo::{ value: key, node: Some(it), panel: signals::signal(None) })
+    it.shrink(0.0)
+    it.says(fn() -> Option[view::Said] { Some(view::said(view::Role::ListItem)) })
+    content(it)
+  })
+}
+
+/// How a trigger or a link drawn as one looks: hovered, the focus on it, shown or not, open, disabled.
+struct NmTriggerLook {
+  hovered : () -> Bool
+  focused : () -> Bool
+  focus_shown : () -> Bool
+  open : () -> Bool
+  active : () -> Bool
+  disabled : () -> Bool
+}
+
+/// `navigationMenuTriggerStyle()` (`h-9 px-2.5 py-1.5 rounded-lg text-sm font-medium`): `hover:bg-muted focus:bg-muted`,
+/// `data-open:bg-muted/50` (`bg-muted` hovered or focused), a link's `data-active:bg-muted/50`, `transition-all`, the
+/// focus's ring (`focus-visible:ring-3 outline-1`), `disabled:opacity-50`. On a link (`as_link`), `.cn-navigation-menu-link`'s
+/// `p-2` comes after `.cn-navigation-menu-trigger`'s `px-2.5 py-1.5` in the style sheet and sets the padding.
+fn nm_trigger_look(v : view::View, st : NmTriggerLook, as_link~ : Bool = false) -> Unit {
+  let s = fn() -> shadcn_tokens::NavigationMenuScale { nm_scale(v) }
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+  let ground = shadcn_parts::eases_colour(v, fn() -> Int64 {
+    let tk = t()
+    if (st.hovered() && !st.disabled()) || st.focused() {
+      tk.palette.muted
+    } else if st.open() {
+      shadcn_tokens::alpha(tk.palette.muted, s().open_ground_alpha)
+    } else if st.active() {
+      shadcn_tokens::alpha(tk.palette.muted, s().active_ground_alpha)
+    } else {
+      0L
+    }
+  }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
+  v
+  .row(true)
+  .shrink(0.0)
+  .lines_up(Some(view::Along::Middle))
+  .lies_along(view::Lies::Middle)
+  .height(fn() -> Option[Double] { Some(s().trigger_h) })
+  .padding(fn() -> (Double, Double, Double, Double) {
+    let sc = s()
+    if as_link {
+      let p = sc.link_pad
+      (p, p, p, p)
+    } else {
+      (sc.trigger_pad_x, sc.trigger_pad_y, sc.trigger_pad_x, sc.trigger_pad_y)
+    }
+  })
+  .radius(fn() -> Double { t().r(s().trigger_radius) })
+  .ground(ground)
+  .group_alpha(fn() -> Double { if st.disabled() { t().scale.disabled_alpha } else { 1.0 } })
+  shadcn_parts::focus_ring(v, st.focus_shown)
+  // `outline-1` (`outline-ring/50`): a point of the ring's colour just outside it, under the ring's own.
+  v.show(st.focus_shown, fn(o : view::View) -> Unit {
+    let b = shadcn_tokens::tokens_now(o).scale.border
+    o
+    .over(true)
+    .points(false)
+    .margin(fn() -> (Double, Double, Double, Double) { (-b, -b, -b, -b) })
+    .radius(fn() -> Double { t().r(s().trigger_radius) + b })
+    .edge(fn() -> (Double, Int64) { (b, shadcn_tokens::alpha(t().palette.ring, t().scale.ring_alpha)) })
+  }, at_once=true)
+  shadcn_parts::provide_text_ink(v, fn() -> Int64 { t().palette.foreground })
+  shadcn_parts::provide_text_style(v, fn() -> shadcn_tokens::TextStep { s().text }, shadcn_tokens::tokens_now(v).scale.weight_medium)
+  lucide::provide_size(v, fn() -> Double { s().icon })
+}
+
+/// The words of a part (its `label`, in the type and colour it gives): unless `content` makes what it holds.
+fn nm_words_or(v : view::View, label : () -> String, content : Option[(view::View) -> Unit]) -> Unit {
+  match content {
+    Some(make) => make(v)
+    None => {
+      shadcn_parts::Span(v, text_by=label)
+    }
+  }
+}
+
+/// The trigger of the item in `parent`, called `label` (its words, or what `content` makes), its chevron after them:
+/// it opens and closes the item's content, read out expanded while it is open. `disabled`: it alone opens nothing.
+pub fn navigation_menu_trigger_node(
+  parent : view::View,
+  label : () -> String,
+  disabled~ : () -> Bool = fn() -> Bool { false },
+  content? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let info = nm_menu_ctx.untracked(parent)
+  let item = nm_item_ctx.untracked(parent)
+  let make = fn(v : view::View, st : NmTriggerLook) -> Unit {
+    nm_trigger_look(v, st)
+    nm_words_or(v, label, content)
+    chevron(v, st.open)
+  }
+  match info.menu {
+    Some(nm) => {
+      let v = nm.trigger(parent, item.value, label, fn(v : view::View, d : headless::Disclosure) -> Unit {
+        info.triggers.add(v, (item.value, v))
+        make(v, NmTriggerLook::{
+          hovered: fn() -> Bool { d.hovered() },
+          focused: fn() -> Bool { v.focused() },
+          focus_shown: fn() -> Bool { d.focus_shown() },
+          open: fn() -> Bool { d.open() },
+          active: fn() -> Bool { false },
+          disabled: fn() -> Bool { d.disabled() },
+        })
+      }, disabled=disabled, loc=loc)
+      let is_open = fn() -> Bool { nm.active() == Some(item.value) }
+      v.says(fn() -> Option[view::Said] {
+        let ctrl = if is_open() { item.panel.get() } else { None }
+        Some(view::said(view::Role::Button, label=label(), expanded=is_open(), controls?=ctrl))
+      })
+      v
+    }
+    None =>
+    parent.box(loc=loc, fn(v : view::View) -> Unit {
+      make(v, NmTriggerLook::{
+        hovered: fn() -> Bool { false },
+        focused: fn() -> Bool { false },
+        focus_shown: fn() -> Bool { false },
+        open: fn() -> Bool { false },
+        active: fn() -> Bool { false },
+        disabled,
+      })
+    })
+  }
+}
+
+/// The trigger's chevron: `size-3 ml-1 relative top-px`, turned half round while open (`rotate-180`, `duration-300`).
+fn chevron(v : view::View, open : () -> Bool) -> Unit {
+  v.box(fn(ic : view::View) -> Unit {
+    let s = fn() -> shadcn_tokens::NavigationMenuScale { nm_scale(ic) }
+    let half = way(ic, open, fn() -> Double { s().chevron_ms }, shadcn_tokens::ease_tailwind)
+    ic
+    .shrink(0.0)
+    .points(false)
+    .margin(fn() -> (Double, Double, Double, Double) { (s().chevron_gap, 0.0, 0.0, 0.0) })
+    .offset(fn() -> (Double, Double) { (0.0, s().chevron_drop) })
+    let size = signals::untracked(s).chevron
+    lucide::ChevronDown(ic, size~, color_by=shadcn_parts::text_ink(v)).turn(fn() -> Double { 3.141592653589793 * half() })
+    ()
+  })
+}
+
+/// The content of the item in `parent` (`p-1`), made by `content` while the item is open: in the menu's viewport, or
+/// (none) a panel of its own under the item. It comes in from the side of the trigger open before it and goes out to
+/// the other, fading (`data-motion`: 150 ms); opened or closed with none open before or after, it comes and goes with
+/// the viewport.
+pub fn navigation_menu_content_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let info = nm_menu_ctx.untracked(parent)
+  let item = nm_item_ctx.untracked(parent)
+  // (where it is said: what it is made by, its content drawn in the viewport or laid under the item from here)
+  parent.box(loc=loc, fn(mark : view::View) -> Unit {
+    mark.points(false)
+    match info.menu {
+      None => ()
+      Some(nm) => {
+        let any_open = fn() -> Bool { nm.active() is Some(_) }
+        let ms = shadcn_tokens::tokens_now(parent).scale.navigation.navigation_menu
+        let make_in = fn(host : view::View, own : Bool) -> Unit {
+          nm.content(host, item.value, fn(c : view::View, nc : headless::NavigationContent) -> Unit {
+            nm_content_ctx.provide_is(c, Some(nc))
+            c.says(fn() -> Option[view::Said] { Some(view::said(view::Role::Group)) })
+            item.panel.set(Some(c.id()))
+            c.owns(fn() -> Unit {
+              if item.panel.untracked() == Some(c.id()) {
+                item.panel.set(None)
+              }
+            })
+            nm_content_look(c, nc, any_open, own, item.node)
+          }, content, leave=if own { ms.own_ms } else { ms.content_ms })
+        }
+        // React to the menu's viewport (set by root when `viewport=true`, or by an explicit `<NavigationMenuViewport />`).
+        mark.pick(fn() -> Option[view::NodeId] { info.viewport_id.get() }, fn(slot : view::View, has_vp : Option[view::NodeId]) -> Unit {
+          match has_vp {
+            Some(_) =>
+            match info.viewport.v {
+              // (drawn in the viewport, the menu's one panel: let go with the slot that says it)
+              Some(p) =>
+              p.box(fn(host : view::View) -> Unit {
+                host.lives_with(slot)
+                // (in the panel's flow: the one open, or the last as the panel closes; one going as another comes is laid
+                // nowhere: nm_content_look)
+                make_in(host, false)
+              })
+              None => ()
+            }
+            // (in the item, as Radix's is, laid under it: what the focus goes to in it is in the menu)
+            None => make_in(slot, true)
+          }
+        })
+      }
+    }
+  })
+}
+
+fn nm_content_look(
+  c : view::View,
+  nc : headless::NavigationContent,
+  any_open : () -> Bool,
+  own : Bool,
+  item : Option[view::View],
+) -> Unit {
+  let s = fn() -> shadcn_tokens::NavigationMenuScale { nm_scale(c) }
+  let now = signals::untracked(s)
+  let reduced = fn() -> Bool { shadcn_tokens::tokens(c).reduced_motion }
+  // Which way it moves: from the side it comes in by, to the other as it goes (Radix's `data-motion`), none where no
+  // other was open before it or is after it.
+  let dir_in = signals::untracked(fn() -> Int { nc.direction() })
+  let slides = fn() -> Bool { if c.leaving() { any_open() && nc.direction() != 0 } else { dir_in != 0 } }
+  let ease = bezier(now.content_ease)
+  let ms = if own { now.own_ms } else { now.content_ms }
+  // (made already in: where it does not slide, it is there at once; where it does, from nothing)
+  let w = motion::NodeWay::new(if dir_in != 0 || own { 0.0 } else { 1.0 })
+  w.go(c, 1.0, motion::tween_to(duration=ms, ease~))
+  c.reacts(fn() -> Bool { c.leaving() }, at_start=false, fn(gone : Bool) -> Unit {
+    if gone && (slides() || own) {
+      w.go(c, 0.0, motion::tween_to(duration=ms, ease~))
+    } else if !gone {
+      w.go(c, 1.0, motion::tween_to(duration=ms, ease~))
+    }
+  })
+  let k = fn() -> Double { shadcn_parts::clamp01(w.shown(c)) }
+  // One opened in its place: it goes at once (Radix's slides to the far side as it fades, under the one coming in: two
+  // contents' words over each other, a kept difference).
+  c.laid_nowhere(fn() -> Bool { c.leaving() && any_open() })
+  c
+  .padding(fn() -> (Double, Double, Double, Double) {
+    let p = s().content_pad
+    (p, p, p, p)
+  })
+  .group_alpha(k)
+  .offset(fn() -> (Double, Double) {
+    if reduced() || !slides() {
+      (0.0, 0.0)
+    } else {
+      let d = nc.direction().to_double()
+      let from = if c.leaving() { -d } else { d }
+      (from * s().content_slide * (1.0 - k()), 0.0)
+    }
+  })
+  if own {
+    match item {
+      Some(it) => {
+        c.beside(it.id(), side=view::Side::Bottom, along=view::Along::Start, offset=now.viewport_gap, padding=0.0)
+        ()
+      }
+      None => ()
+    }
+    nm_panel_look(c)
+    c.scale(fn() -> Double {
+      let z = s().own_zoom
+      if reduced() { 1.0 } else { z + (1.0 - z) * k() }
+    }, about=view::Pivot::FromBeside)
+  }
+}
+
+/// A link in `parent` (in the list, or in a content), called `label` (its words, or what `content` makes), going to
+/// `href`, `on_select` run as it is followed (a content closed then): `active` while it is the page shown (read out
+/// so, `data-active:bg-muted/50`). `trigger_style`: drawn as a trigger is (`navigationMenuTriggerStyle()`).
+pub fn navigation_menu_link_node(
+  parent : view::View,
+  label : () -> String,
+  on_select : () -> Unit,
+  href~ : () -> String = fn() -> String { "" },
+  active~ : () -> Bool = fn() -> Bool { false },
+  trigger_style~ : Bool = false,
+  content? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let info = nm_menu_ctx.untracked(parent)
+  let in_content = nm_content_ctx.untracked(parent)
+  let look = fn(v : view::View, l : headless::Link) -> Unit {
+    if trigger_style {
+      nm_trigger_look(v, NmTriggerLook::{
+        hovered: fn() -> Bool { l.hovered() },
+        focused: fn() -> Bool { l.focused() },
+        focus_shown: fn() -> Bool { l.focus_shown() },
+        open: fn() -> Bool { false },
+        active,
+        disabled: fn() -> Bool { l.disabled() },
+      }, as_link=true)
+    } else {
+      nm_link_look(v, l, active, in_content is Some(_))
+    }
+    nm_words_or(v, label, content)
+  }
+  let menu_off = match info.menu {
+    Some(nm) => fn() -> Bool { nm.disabled() }
+    None => fn() -> Bool { false }
+  }
+  match in_content {
+    Some(nc) => nc.link(parent, label, fn(_v : view::View) -> Unit { on_select() }, look, current=active, disabled=menu_off, loc=loc)
+    None =>
+    match info.menu {
+      Some(nm) => nm.link(parent, label, fn(_v : view::View) -> Unit { on_select() }, look, current=active, disabled=menu_off, loc=loc)
+      None => headless::link(parent, label, fn(_v : view::View) -> Unit { on_select() }, look, href~, current=active, loc=loc)
+    }
+  }
+}
+
+/// A link (`flex items-center gap-2 rounded-lg p-2 text-sm`, `rounded-md` in a content): `hover:bg-muted
+/// focus:bg-muted`, `data-active:bg-muted/50`, the focus's ring, `size-4` icons.
+fn nm_link_look(v : view::View, l : headless::Link, active : () -> Bool, in_content : Bool) -> Unit {
+  let s = fn() -> shadcn_tokens::NavigationMenuScale { nm_scale(v) }
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+  let ground = shadcn_parts::eases_colour(v, fn() -> Int64 {
+    let tk = t()
+    if (l.hovered() && !l.disabled()) || l.focused() {
+      tk.palette.muted
+    } else if active() {
+      shadcn_tokens::alpha(tk.palette.muted, s().active_ground_alpha)
+    } else {
+      0L
+    }
+  }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
+  v
+  .row(true)
+  .shrink(0.0)
+  .lines_up(Some(view::Along::Middle))
+  .gap(fn() -> Double { s().link_gap })
+  .padding(fn() -> (Double, Double, Double, Double) {
+    let p = s().link_pad
+    (p, p, p, p)
+  })
+  .radius(fn() -> Double { t().r(if in_content { s().content_link_radius } else { s().link_radius }) })
+  .ground(ground)
+  .group_alpha(fn() -> Double { if l.disabled() { t().scale.disabled_alpha } else { 1.0 } })
+  // (in a content: `**:data-[slot=navigation-menu-link]:focus:ring-0 focus:outline-none`: no ring there)
+  if !in_content {
+    shadcn_parts::focus_ring(v, fn() -> Bool { l.focus_shown() })
+  }
+  shadcn_parts::provide_text_ink(v, fn() -> Int64 { if in_content { t().palette.popover_foreground } else { t().palette.foreground } })
+  shadcn_parts::provide_text_style(v, fn() -> shadcn_tokens::TextStep { s().text }, shadcn_tokens::tokens_now(v).scale.weight_normal)
+  lucide::provide_size(v, fn() -> Double { s().icon })
+}
+
+/// The indicator in `parent` (the list): under the open item's trigger, as wide as it, a small arrow of the border's
+/// ink pointing up at it (`h-1.5`, the arrow `size-2 rotate-45 top-[60%]`, cut at the foot), fading in as an item
+/// opens and out as it closes (`animate-in` / `animate-out`, 150 ms). Another item opened, the one under the trigger
+/// before fades out there as the one under the new trigger fades in (Radix's jumps across: a kept difference).
+pub fn navigation_menu_indicator_node(parent : view::View, loc~ : String = "") -> view::View {
+  let info = nm_menu_ctx.untracked(parent)
+  parent.box(loc=loc, fn(v : view::View) -> Unit {
+    let ms = signals::untracked(fn() -> shadcn_tokens::NavigationMenuScale { nm_scale(v) }).indicator_ms
+    // (the open trigger's node, as the tree has it now)
+    let under = fn() -> Option[view::NodeId] {
+      match info.menu {
+        Some(nm) =>
+        match nm.active() {
+          Some(k) => {
+            let mut at : Option[view::NodeId] = None
+            for e in info.triggers.in_order() {
+              if e.0 == k {
+                at = Some(e.1.id())
+              }
+            }
+            at
+          }
+          None => None
+        }
+        None => None
+      }
+    }
+    v.over(true).points(false)
+    v.pick(under, fn(slot : view::View, at : Option[view::NodeId]) -> Unit {
+      match at {
+        Some(id) => nm_indicator_at(slot, id, ms)
+        None => ()
+      }
+    }, leave=ms)
+  })
+}
+
+fn nm_indicator_at(v : view::View, anchor : view::NodeId, ms : Double) -> Unit {
+  let s = fn() -> shadcn_tokens::NavigationMenuScale { nm_scale(v) }
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
+  let shown = shadcn_parts::presence(v, ms)
+  v
+  .points(false)
+  .clips(true)
+  .height(fn() -> Option[Double] { Some(s().indicator_h) })
+  .group_alpha(shown)
+  .beside(anchor, side=view::Side::Bottom, along=view::Along::Middle, offset=0.0, padding=0.0, width=view::BesideWidth::Anchor)
+  // `flex items-end justify-center`: the arrow at its foot, in the middle, `relative top-[60%]` down from there.
+  .row(true)
+  .lies_along(view::Lies::Middle)
+  .lines_up(Some(view::Along::End))
+  v.box(fn(a : view::View) -> Unit {
+    a
+    .shrink(0.0)
+    .points(false)
+    .width(fn() -> Option[Double] { Some(s().arrow) })
+    .height(fn() -> Option[Double] { Some(s().arrow) })
+    .offset(fn() -> (Double, Double) {
+      let sc = s()
+      (0.0, sc.indicator_h * sc.arrow_top)
+    })
+    .turn(3.141592653589793 / 4.0)
+    .ground(fn() -> Int64 { t().palette.border })
+    .radius(fn() -> Double { t().r(s().arrow_radius) })
+    .shadow(fn() -> (Double, Double, Int64) {
+      let k = s().arrow_shadow[0]
+      (k.sigma, k.dy, k.ink)
+    })
+  })
+}
+
+fn nm_children(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {
+  match children {
+    Some(c) => c
+    None => fn(_v : view::View) -> Unit { () }
+  }
+}
+
+/// `<NavigationMenu>…</NavigationMenu>`; controlled: `value_by=>{ open.get() }` with `on_value_change={fn(v : String)
+/// -> Unit { open.set(v) }}` ("": none open); `viewport={false}`: each content a panel under its item.
+pub fn NavigationMenu(
+  parent : view::View,
+  value? : String,
+  value_by? : () -> String,
+  default_value~ : String = "",
+  on_value_change~ : (String) -> Unit = fn(_v : String) -> Unit { () },
+  viewport~ : Bool = true,
+  delay_duration~ : Double = 200.0,
+  skip_delay_duration~ : Double = 300.0,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let (now, change) = match shadcn_parts::opt_getter(value, value_by) {
+    Some(f) => (f, on_value_change)
+    None => {
+      let own = signals::signal(default_value)
+      (
+        fn() -> String { own.get() },
+        fn(v : String) -> Unit {
+          own.set(v)
+          on_value_change(v)
+        },
+      )
+    }
+  }
+  let name = shadcn_parts::live_getter(label, label_by)
+  navigation_menu_node(
+    parent,
+    now,
+    change,
+    nm_children(children),
+    viewport~,
+    delay=delay_duration,
+    skip_delay=skip_delay_duration,
+    label=fn() -> String {
+      let n = name()
+      if n == "" { "Main" } else { n }
+    },
+    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    loc~,
+  )
+}
+
+/// `<NavigationMenuList>…</NavigationMenuList>`
+pub fn NavigationMenuList(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  navigation_menu_list_node(parent, nm_children(children), loc~)
+}
+
+/// `<NavigationMenuItem>…</NavigationMenuItem>`; `value="docs"` names it (the menu's `value` while it is open).
+pub fn NavigationMenuItem(parent : view::View, value~ : String = "", children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  navigation_menu_item_node(parent, nm_children(children), value~, loc~)
+}
+
+/// `<NavigationMenuTrigger label="Getting started" />`, or its words as children.
+pub fn NavigationMenuTrigger(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  into disabled~ : view::Live[Bool] = .Is(false),
+  disabled_by? : () -> Bool,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  navigation_menu_trigger_node(parent, shadcn_parts::live_getter(label, label_by), disabled=shadcn_parts::live_getter(disabled, disabled_by), content?=children, loc~)
+}
+
+/// `<NavigationMenuContent>…</NavigationMenuContent>`
+pub fn NavigationMenuContent(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  navigation_menu_content_node(parent, nm_children(children), loc~)
+}
+
+/// `<NavigationMenuLink href="/docs" label="Documentation" trigger_style />` (`className={navigationMenuTriggerStyle()}`),
+/// or what it holds as children; `active` while it is the page shown.
+pub fn NavigationMenuLink(
+  parent : view::View,
+  into label~ : view::Live[String] = .Is(""),
+  label_by? : () -> String,
+  into href~ : view::Live[String] = .Is(""),
+  href_by? : () -> String,
+  into active~ : view::Live[Bool] = .Is(false),
+  active_by? : () -> Bool,
+  on_select~ : () -> Unit = fn() -> Unit { () },
+  trigger_style~ : Bool = false,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  navigation_menu_link_node(
+    parent,
+    shadcn_parts::live_getter(label, label_by),
+    on_select,
+    href=shadcn_parts::live_getter(href, href_by),
+    active=shadcn_parts::live_getter(active, active_by),
+    trigger_style~,
+    content?=children,
+    loc~,
+  )
+}
+
+/// `<NavigationMenuIndicator />` (in the list).
+pub fn NavigationMenuIndicator(parent : view::View, loc~ : String = "") -> view::View {
+  navigation_menu_indicator_node(parent, loc~)
+}
+
+/// `<NavigationMenuViewport />`: the menu's shared viewport panel. `<NavigationMenu>` makes one on its own when
+/// `viewport={true}` (the default); with `viewport={false}`, placing `<NavigationMenuViewport />` explicitly registers
+/// it as the menu's shared viewport under the menu root.
+pub fn NavigationMenuViewport(parent : view::View, loc~ : String = "") -> view::View {
+  let info = nm_menu_ctx.untracked(parent)
+  parent.box(loc=loc, fn(v : view::View) -> Unit {
+    v.points(false).shrink(0.0)
+    match (info.menu, info.viewport.v) {
+      (Some(nm), None) =>
+      nm_viewport_layer(v, nm.node(), fn() -> Bool { nm.active() is Some(_) }, fn(p : view::View) -> Unit {
+        info.viewport.v = Some(p)
+        info.viewport_id.set(Some(p.id()))
+        p.owns(fn() -> Unit {
+          match info.viewport.v {
+            Some(cur) =>
+            if cur.id() == p.id() {
+              info.viewport.v = None
+              info.viewport_id.set(None)
+            }
+            None => ()
+          }
+        })
+      })
+      _ => ()
+    }
+  })
+}

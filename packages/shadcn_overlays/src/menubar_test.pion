@@ -313,11 +313,10 @@ test "menubar_arrows_pass_a_menu_hidden_in_a_show_and_find_it_again" {
   t.dispose()
 }
 
-/// A submenu closed by ← and opened again by → once its way out is over: the keys go to its first item and Enter
-/// chooses it. Opened again on its way out (16 ms on), known gap (`docs/invar-gaps.md`): `headless::Submenu` gives the
-/// keys to the first item of the menu it makes, not of one taken back, so they stay on the trigger and Enter chooses
-/// nothing; pinned as it is, turned round with the upstream fix.
-test "a_menubar_submenu_opened_again_by_the_keys_puts_them_on_its_first_item_known_gap_on_its_way_out" {
+/// A submenu closed by ← and opened again by →, on its way out (16 ms on) or once it is over: the keys go to its first
+/// item and Enter chooses it (on its way out, the framework's since invar `a6dadcc`: a submenu opened by the keys on
+/// its way out gives its first item the keys).
+test "a_menubar_submenu_opened_again_by_the_keys_puts_them_on_its_first_item" {
   for quick in [true, false] {
     let chosen : signals::Ref[Array[String]] = signals::ref_new([])
     let t = ui::Tester::tree(fn(root : view::View) -> Unit { app_bar(root, false, chosen, signals::signal(false)) }, w=1024.0, h=768.0)
@@ -340,11 +339,7 @@ test "a_menubar_submenu_opened_again_by_the_keys_puts_them_on_its_first_item_kno
     shadcn_parts::run_ms(t, 220.0)
     t.key(ui::key_enter)
     shadcn_parts::run_ms(t, 220.0)
-    if quick {
-      debug_assert(chosen.v.length() == 0, "known gap: taken back, the keys left on its trigger, Enter chose nothing: \{chosen.v.length()}")
-    } else {
-      debug_assert(first != "Share" && chosen.v.length() == 1, "→ again: on its first item \{first}, Enter chose it: \{chosen.v.length()}")
-    }
+    debug_assert(first != "Share" && chosen.v.length() == 1, "quick \{quick}: → again on its first item \{first}, Enter chose it: \{chosen.v.length()}")
     t.dispose()
   }
 }

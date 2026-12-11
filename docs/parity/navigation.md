@@ -1,4 +1,4 @@
-# Navigation parity: Tabs, Accordion, Collapsible, Breadcrumb, Pagination, ScrollArea, Resizable, Table
+# Navigation parity: Tabs, Accordion, Collapsible, Breadcrumb, Pagination, ScrollArea, Resizable, Table, NavigationMenu
 
 Every case below is the same control in the same state drawn twice: by ui.shadcn.com in Chrome and by Invar's native
 renderer, both at 3x, both set in Geist, compared pixel for pixel. Every difference left is listed with its measured
@@ -20,7 +20,7 @@ round Tabs' contents) is the page's, not the components': the twins restate it w
 example's e-mail addresses are at a real company's domain, which this repository's sources keep out
 (`scripts/check_hygiene.py`); the twin reads those words from the reference's `metrics.json` (`ref_words`).
 
-80 cells: Tabs 28, Accordion 12, Collapsible 4, Breadcrumb 6, Pagination 8, ScrollArea 6, Resizable 8, Table 8, each
+98 cells: Tabs 28, Accordion 12, Collapsible 4, Breadcrumb 6, Pagination 8, ScrollArea 6, Resizable 8, Table 8, NavigationMenu 18, each
 light and dark. States the page reaches by itself (hover, keyboard focus after a Tab, a click) are reached so; two are
 set by script and marked `forced` in `scripts/cases/navigation.mjs`: `accordion/disabled` (the `disabled` attribute on
 the second header: the example has no disabled item) and `scroll-area/vertical-scrolled` (scrolled 200 points).
@@ -37,6 +37,7 @@ the second header: the example has no disabled item) and `scroll-area/vertical-s
 | ScrollArea | 6 | 5.0 | 6 | `vertical-hover` light  795 px | 1.00 |
 | Resizable | 8 | 3.4 | 8 | `focus` dark  2 634 px | 1.00 |
 | Table | 8 | 6.3 | 0 | none | 0.98 |
+| NavigationMenu | 18 | 7.6 | 10 | `open-icon` light  1 337 px | 0.97 |
 
 No word or icon box is called out (`INK`, `INK COLOUR`): every one holds at least 0.80 of the reference's ink.
 The drawn extent of every cell (the box round everything that is not the ground) is within one device pixel of the
@@ -86,6 +87,13 @@ Parts measured on their own (device pixels, 3x; `x, y, w, h` of the part's own p
   laid out. A disabled Collapsible disables its trigger's leaf; `CollapsibleTrigger label=` is a Button. A
   horizontal `ScrollBar` makes its area scroll across; a table wider than its room scrolls across. BreadcrumbLink draws
   the focus ring.
+- **NavigationMenu.** A `NavigationMenuLink` with `trigger_style` takes `p-2` (8 pt) because `.cn-navigation-menu-link`
+  follows `.cn-navigation-menu-trigger` (`px-2.5 py-1.5`) in `style-nova.css`; fixing it from 10 pt to 8 pt removed the
+  4 pt horizontal shift on `Documentation` and every following trigger and panel (`no-viewport` RMSE 42.7 → 7.7 light,
+  41.8 → 7.6 dark; `open-list` outside-glyphs 6 826 → 583 px light; pinned in
+  `navigation_menu_a_link_drawn_as_a_trigger_and_a_contents_links`). The trigger's chevron rotation was moved from its
+  wrapper box onto `lucide::ChevronDown` itself so open triggers draw rotated 180° (pinned on the icon node's `shapes`
+  in `navigation_menu_trigger_looks_hover_open_focus_disabled_and_its_chevron_turns_half_round`).
 
 ## Differences kept
 
@@ -99,6 +107,7 @@ Parts measured on their own (device pixels, 3x; `x, y, w, h` of the part's own p
 | Edges at a fraction of a device pixel | Resizable's hairline at 112.11 pt (a quarter of the group less its point) is drawn over device columns 336-339, Chrome's over 336-338 (`horizontal`, `with-handle`, `focus`: its ring and grip with it, 2 634 changed pixels in `focus` dark); down a vertical group the same across (2 148 in `vertical` light). A tab trigger at 3.5 pt in its list: its ring and outline half a device pixel off Chrome's (1 673 in `tabs/line-focus` dark, 808 in `tabs/focus`) | Chrome paints a box's edges on whole device pixels; Invar draws them where layout puts them, anti-aliased (listed in `docs/invar-gaps.md`). The geometry is CSS's: the lengths and places above are Chrome's layout's. |
 | ScrollArea's thumb | 8 pt lower and 3.7 pt shorter than Chrome's (`Measured` above; 795 changed pixels in `vertical-hover` light) | Invar keeps a scroll bar clear of the round corners of what clips it (`View::corner_clear`, `view/src/scroll_bar.pion`), the example's `rounded-md` here; Chrome runs it from a point under the top. No way to turn that off: listed in `docs/invar-gaps.md`. |
 | Resizable keys | a drag moves the handle freely; the arrow keys step a twentieth of the group | `headless::split` steps its keys by its `step` and snaps a drag to it too: listed in `docs/invar-gaps.md`. |
+| NavigationMenu motion and panels | viewport zoom uses a critically damped spring (`duration=100ms, bounce=0.0`) instead of CSS `ease` so rapid reopen mid-close is C1 velocity-preserving; viewport resizes over 300 ms when switching triggers (Radix jumps in one frame); a leaving content is laid nowhere when another opens (Radix overlaps both); the indicator cross-fades between triggers (Radix jumps); open panels show 36–110 px at their smooth corners (`open-start`, `open-components`) and 44–1 337 px at fractional device-pixel edges (`open-list`, `open-simple`, `open-icon`) | Kept on purpose: Invar's frame-to-frame motion and overlap craft gates refuse single-frame size jumps and overlapping words; corners use Invar's smooth curve (decided repository-wide); fractional panel edges follow `beside` layout. The viewport lives inside the menu node for focus-containment, so later siblings can paint over it (sibling stacking gap in `docs/invar-gaps.md`). |
 
 ## Placed by hand
 
@@ -203,3 +212,21 @@ Chrome's source. Placed so, the rules and every row's words are where the refere
 | `table/hover` | light | 6.5 | 0.77 % | 0 | 0.99 | 1056x377 → 1056x377 |
 | `table/simple` | dark | 6.4 | 0.77 % | 0 | 0.99 | 1056x377 → 1056x377 |
 | `table/simple` | light | 6.6 | 0.77 % | 0 | 0.99 | 1056x377 → 1056x377 |
+| `navigation-menu/focus` | dark | 9.1 | 2.29 % | 0 | 1.00 | 1111x108 → 1094x126 |
+| `navigation-menu/focus` | light | 9.4 | 2.31 % | 0 | 1.00 | 1111x108 → 1094x126 |
+| `navigation-menu/link-hover` | dark | 8.6 | 1.29 % | 0 | 0.97 | 1111x108 → 1081x108 |
+| `navigation-menu/link-hover` | light | 9.0 | 1.23 % | 0 | 0.99 | 1111x108 → 1080x108 |
+| `navigation-menu/no-viewport` | dark | 7.6 | 0.88 % | 0 | 1.00 | 1146x108 → 1082x38 |
+| `navigation-menu/no-viewport` | light | 7.7 | 0.88 % | 0 | 1.00 | 1146x108 → 1082x38 |
+| `navigation-menu/open-components` | dark | 7.9 | 1.48 % | 36 | 0.97 | 1111x108 → 1830x843 |
+| `navigation-menu/open-components` | light | 8.2 | 1.48 % | 110 | 0.97 | 1111x108 → 1830x846 |
+| `navigation-menu/open-icon` | dark | 7.0 | 0.64 % | 656 | 0.98 | 1146x108 → 1454x477 |
+| `navigation-menu/open-icon` | light | 7.5 | 0.70 % | 1337 | 0.98 | 1146x108 → 1454x480 |
+| `navigation-menu/open-list` | dark | 6.1 | 0.94 % | 44 | 0.99 | 1146x108 → 1213x657 |
+| `navigation-menu/open-list` | light | 6.4 | 0.99 % | 583 | 0.99 | 1146x108 → 1213x660 |
+| `navigation-menu/open-simple` | dark | 5.7 | 0.67 % | 328 | 0.97 | 1146x108 → 1082x477 |
+| `navigation-menu/open-simple` | light | 6.1 | 0.71 % | 674 | 1.00 | 1146x108 → 1082x480 |
+| `navigation-menu/open-start` | dark | 7.2 | 1.21 % | 36 | 0.98 | 1111x108 → 1182x639 |
+| `navigation-menu/open-start` | light | 7.5 | 1.23 % | 110 | 0.98 | 1111x108 → 1182x642 |
+| `navigation-menu/viewport` | dark | 9.0 | 1.23 % | 0 | 0.99 | 1111x108 → 1054x38 |
+| `navigation-menu/viewport` | light | 9.1 | 1.23 % | 0 | 0.99 | 1111x108 → 1054x38 |

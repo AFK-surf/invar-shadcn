@@ -1,0 +1,715 @@
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// The menu under test: which item is open, what was followed.
+struct NavMenuUnder {
+  t : ui::Tester
+  open : signals::Signal[String]
+  followed : signals::Ref[Array[String]]
+}
+
+/// shadcn's example "With Viewport" (`viewport` true) or "Without Viewport": "Getting started" (three links, `w-96`),
+/// "Components" (four links in two columns, `w-[500px]`), "Documentation" (a link drawn as a trigger); an indicator
+/// under the list; `there` the "Components" item shown or not; `reduced` motion.
+fn nav_menu(dark~ : Bool = false, viewport~ : Bool = true, reduced~ : Bool = false, there? : signals::Signal[Bool], comp_off? : signals::Signal[Bool]) -> NavMenuUnder {
+  let open = signals::signal("")
+  let followed : signals::Ref[Array[String]] = signals::ref_new([])
+  let there = match there {
+    Some(s) => s
+    None => signals::signal(true)
+  }
+  let off = match comp_off {
+    Some(s) => s
+    None => signals::signal(false)
+  }
+  let go = fn(w : String) -> () -> Unit { fn() -> Unit { followed.v.push(w) } }
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} reduced_motion={reduced} ground>
+      <ui::Col pad={40.0}>
+        <NavigationMenu viewport={viewport} value_by=>{ open.get() } on_value_change={fn(v : String) -> Unit { open.set(v) }}>
+          <NavigationMenuList>
+            <NavigationMenuItem value="start">
+              <NavigationMenuTrigger label="Getting started" />
+              <NavigationMenuContent>
+                <ui::Col width={384.0}>
+                  <NavigationMenuLink label="Introduction" on_select={go("Introduction")} />
+                  <NavigationMenuLink label="Installation" on_select={go("Installation")} />
+                  <NavigationMenuLink label="Typography" on_select={go("Typography")} />
+                </ui::Col>
+              </NavigationMenuContent>
+            </NavigationMenuItem>
+            <ui::Show when=>{ there.get() }>
+              <NavigationMenuItem value="components">
+                <NavigationMenuTrigger label="Components" disabled_by=>{ off.get() } />
+                <NavigationMenuContent>
+                  <ui::Col width={500.0}>
+                    <NavigationMenuLink label="Alert Dialog" on_select={go("Alert Dialog")} />
+                    <NavigationMenuLink label="Hover Card" on_select={go("Hover Card")} />
+                  </ui::Col>
+                </NavigationMenuContent>
+              </NavigationMenuItem>
+            </ui::Show>
+            <NavigationMenuItem value="docs">
+              <NavigationMenuLink label="Documentation" trigger_style on_select={go("Documentation")} />
+            </NavigationMenuItem>
+            <NavigationMenuIndicator />
+          </NavigationMenuList>
+        </NavigationMenu>
+        <shadcn_actions::Button label="After" variant={.Outline} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t.frame()
+  NavMenuUnder::{ t, open, followed }
+}
+
+fn nm_focus(t : ui::Tester) -> String {
+  match t.focused() {
+    Some(s) => s.label
+    None => "<none>"
+  }
+}
+
+/// The viewport's panel (or a content's own): a 1 point ring round a 10 point radius on the popover's ground.
+fn nm_panel(t : ui::Tester, dark~ : Bool = false) -> Option[view::Drawn] {
+  let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+  for d in t.drawn() {
+    if d.ring.0 == 1.0 && d.ground == tk.palette.popover && d.shadow.0 > 0.0 {
+      return Some(d)
+    }
+  }
+  None
+}
+
+fn rest_on(t : ui::Tester, name : String) -> Unit {
+  let b = shadcn_parts::need(t, name)
+  t.move_to(b.x + b.w / 2.0, b.y + b.h / 2.0)
+}
+
+test "navigation_menu_opens_by_the_pointer_after_its_delay_switches_at_once_and_closes_after_leaving" {
+  let m = nav_menu()
+  let t = m.t
+  rest_on(t, "Getting started")
+  shadcn_parts::run_ms(t, 150.0)
+  debug_assert(m.open.get() == "", "not open 150 ms after the pointer came")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(m.open.get() == "start", "open 200 ms after: \{m.open.get()}")
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(t.drawn_by_name("Introduction", role=view::Role::Link) is Some(_), "its content's links drawn")
+  rest_on(t, "Components")
+  t.frame()
+  debug_assert(m.open.get() == "components", "the next at once while one is open")
+  t.move_to(900.0, 700.0)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(m.open.get() == "components", "still open 100 ms after leaving")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(m.open.get() == "", "closed 150 ms after leaving")
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(t.drawn_by_name("Alert Dialog", role=view::Role::Link) is None, "gone once closed")
+  t.dispose()
+}
+
+fn nm_open_by_keys(t : ui::Tester, name : String) -> Unit {
+  let mut n = 0
+  while nm_focus(t) != name && n < 8 {
+    t.tab()
+    n = n + 1
+  }
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 400.0)
+}
+
+fn nm_words(t : ui::Tester, w : String) -> view::Drawn {
+  match shadcn_parts::words_node(t, w) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no words \{w}")
+      t.drawn()[0]
+    }
+  }
+}
+
+fn nm_need_panel(t : ui::Tester, dark~ : Bool = false) -> view::Drawn {
+  match nm_panel(t, dark~) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no panel")
+      t.drawn()[0]
+    }
+  }
+}
+
+test "navigation_menu_keys_along_the_list_into_a_content_and_escape_back_to_its_trigger" {
+  let m = nav_menu()
+  let t = m.t
+  t.tab()
+  debug_assert(nm_focus(t) == "Getting started", "Tab: the first trigger: \{nm_focus(t)}")
+  t.key(ui::key_code_right)
+  debug_assert(nm_focus(t) == "Components", "→ along the list: \{nm_focus(t)}")
+  t.key(ui::key_code_end)
+  debug_assert(nm_focus(t) == "Documentation", "End: the last item, a link: \{nm_focus(t)}")
+  t.key(ui::key_code_home)
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(m.open.get() == "start", "Enter opens its content: \{m.open.get()}")
+  t.key(ui::key_code_down)
+  debug_assert(nm_focus(t) == "Introduction", "↓ into the content: \{nm_focus(t)}")
+  t.key(ui::key_code_down)
+  debug_assert(nm_focus(t) == "Installation", "↓ along its links: \{nm_focus(t)}")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(m.open.get() == "" && nm_focus(t) == "Getting started", "Escape closes it, the focus back on its trigger: \{m.open.get()} \{nm_focus(t)}")
+  // Tab goes through an open content after its trigger, then on to the next item
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 300.0)
+  t.tab()
+  debug_assert(nm_focus(t) == "Introduction", "Tab from the open trigger: its first link: \{nm_focus(t)}")
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(m.followed.v == ["Introduction"] && m.open.get() == "", "a link followed: its select, the content closed: \{m.followed.v.length()} \{m.open.get()}")
+  debug_assert(nm_focus(t) == "Getting started", "the focus back on its trigger: \{nm_focus(t)}")
+  t.dispose()
+}
+
+test "navigation_menu_viewport_under_the_menu_as_big_as_the_open_content_on_the_popover_ground" {
+  for dark in [false, true] {
+    let m = nav_menu(dark~)
+    let t = m.t
+    shadcn_parts::assert_craft(t, "closed dark=\{dark}")
+    debug_assert(nm_panel(t, dark~) is None, "no viewport drawn while closed")
+    nm_open_by_keys(t, "Getting started")
+    let g = shadcn_parts::need(t, "Getting started")
+    let p = nm_need_panel(t, dark~)
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    debug_assert(g.h == 36.0 && g.y == 40.0 && g.x == 40.0, "the trigger h-9, the menu at its start (max-w-max): \{g.x} \{g.h}")
+    debug_assert(p.x == 40.0 && p.y == g.y + g.h + 6.0, "the viewport under the menu's start, mt-1.5: \{p.x},\{p.y}")
+    debug_assert(p.w == 384.0 + 8.0 && p.h == 3.0 * 36.0 + 8.0, "as big as its content and its p-1: \{p.w}x\{p.h}")
+    debug_assert(p.radius == 10.0 && p.ring.2 == shadcn_tokens::alpha(tk.palette.foreground, 0.1) && p.shadow.1 == 1.0, "rounded-lg ring-1 ring-foreground/10 shadow")
+    let link = nm_words(t, "Introduction")
+    debug_assert(link.x == p.x + 4.0 + 8.0, "a link's words p-2 in from the content's p-1: \{link.x}")
+    shadcn_parts::assert_craft(t, "open dark=\{dark}")
+    // another opened: the viewport as big as it once its way is over
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 300.0)
+    nm_open_by_keys(t, "Components")
+    let q = nm_need_panel(t, dark~)
+    debug_assert(q.w == 500.0 + 8.0 && q.h == 2.0 * 36.0 + 8.0, "the other's size: \{q.w}x\{q.h}")
+    t.dispose()
+  }
+}
+
+test "navigation_menu_viewport_zooms_in_and_out_from_ninety_percent_frame_by_frame" {
+  let m = nav_menu()
+  let t = m.t
+  t.tab()
+  t.key(ui::key_code_enter)
+  let ws : Array[Double] = []
+  for _i in 0..<15 {
+    t.frame(ms=16.0)
+    match nm_panel(t) {
+      Some(p) => ws.push(p.w)
+      None => ()
+    }
+  }
+  debug_assert(ws.length() > 0 && ws[0] >= 0.9 * 392.0 - 0.5 && ws[0] < 392.0, "the first frame from 90 %: \{nm_list(ws)}")
+  let mut mid = false
+  for i in 1..<ws.length() {
+    debug_assert(ws[i] >= ws[i - 1] - 0.01, "growing all the way: \{nm_list(ws)}")
+    debug_assert(ws[i] - ws[i - 1] < 0.1 * 392.0, "no frame jumps: \{nm_list(ws)}")
+    if ws[i] > 0.9 * 392.0 + 1.0 && ws[i] < 391.0 {
+      mid = true
+    }
+  }
+  debug_assert(mid && ws[ws.length() - 1] == 392.0, "part of the way, then all: \{nm_list(ws)}")
+  t.key(ui::key_escape)
+  let out : Array[Double] = []
+  for _i in 0..<15 {
+    t.frame(ms=16.0)
+    match nm_panel(t) {
+      Some(p) => out.push(p.w)
+      None => out.push(0.0)
+    }
+  }
+  debug_assert(out[0] < 392.0 && out[0] > 0.9 * 392.0 - 0.5, "closing: zoomed out from the first frame: \{nm_list(out)}")
+  debug_assert(out[out.length() - 1] == 0.0, "gone after its 100 ms: \{nm_list(out)}")
+  t.dispose()
+}
+
+test "navigation_menu_a_content_in_anothers_place_comes_from_its_side_and_the_other_goes_to_the_far_one" {
+  let m = nav_menu()
+  let t = m.t
+  nm_open_by_keys(t, "Getting started")
+  let rest = nm_words(t, "Introduction").x
+  // the next item opened: the new content from the end (right), the old to the start (left)
+  t.key(ui::key_code_right)
+  t.key(ui::key_code_enter)
+  let xs : Array[Double] = []
+  let olds : Array[Double] = []
+  for _i in 0..<12 {
+    t.frame(ms=16.0)
+    let hp = nm_need_panel(t).h
+    debug_assert(hp <= 116.01 && hp >= 79.99, "the viewport between the two contents' heights, never both: \{hp}")
+    xs.push(nm_words(t, "Alert Dialog").x)
+    match shadcn_parts::words_node(t, "Introduction") {
+      Some(d) => olds.push(d.x)
+      None => ()
+    }
+  }
+  debug_assert(xs[0] > rest + 20.0, "in from the right: \{nm_list(xs)}")
+  debug_assert(xs[xs.length() - 1] == rest, "at rest where the other was: \{nm_list(xs)}")
+  debug_assert(olds.length() == 0, "the old one gone at once: \{nm_list(olds)}")
+  for i in 1..<xs.length() {
+    debug_assert(xs[i] <= xs[i - 1] + 0.01, "one way only: \{nm_list(xs)}")
+  }
+  // and back: the earlier from the start (left)
+  t.key(ui::key_code_left)
+  t.key(ui::key_code_enter)
+  t.frame(ms=16.0)
+  debug_assert(nm_words(t, "Introduction").x < rest, "back: in from the left: \{nm_words(t, "Introduction").x}")
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(nm_words(t, "Introduction").x == rest, "at rest")
+  t.dispose()
+}
+
+test "navigation_menu_reduced_motion_keeps_the_fade_and_drops_the_zoom_and_the_slide" {
+  let m = nav_menu(reduced=true)
+  let t = m.t
+  t.tab()
+  t.key(ui::key_code_enter)
+  t.frame(ms=16.0)
+  debug_assert(nm_need_panel(t).w == 392.0, "no zoom: \{nm_need_panel(t).w}")
+  shadcn_parts::run_ms(t, 400.0)
+  let rest = nm_words(t, "Introduction").x
+  t.key(ui::key_code_right)
+  t.key(ui::key_code_enter)
+  t.frame(ms=16.0)
+  let a = nm_words(t, "Alert Dialog")
+  debug_assert(a.x == rest, "no slide: \{a.x}")
+  let k = shadcn_parts::group_alpha_over(t, a)
+  debug_assert(k > 0.0 && k < 1.0, "the fade kept: \{k}")
+  t.dispose()
+}
+
+test "navigation_menu_trigger_looks_hover_open_focus_disabled_and_its_chevron_turns_half_round" {
+  let off = signals::signal(false)
+  let m = nav_menu(comp_off=off)
+  let t = m.t
+  let tk = shadcn_tokens::ShadcnTokens::new(mode=.Light)
+  let g = shadcn_parts::need(t, "Getting started")
+  debug_assert(g.ground == 0L && g.radius == 10.0, "at rest: no ground, rounded-lg")
+  rest_on(t, "Getting started")
+  shadcn_parts::run_ms(t, 180.0)
+  debug_assert(shadcn_parts::need(t, "Getting started").ground == tk.palette.muted, "hover:bg-muted")
+  shadcn_parts::run_ms(t, 400.0)
+  // open, the pointer gone (the caller's value): `data-open:bg-muted/50`
+  t.move_to(900.0, 300.0)
+  shadcn_parts::run_ms(t, 400.0)
+  m.open.set("start")
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(shadcn_parts::need(t, "Getting started").ground == shadcn_tokens::alpha(tk.palette.muted, 0.5), "data-open:bg-muted/50: \{shadcn_parts::need(t, "Getting started").ground}")
+  // the chevron itself (not its wrapper): half round while open, part of the way as it closes
+  let mut half_turned = false
+  for d in t.drawn() {
+    if (d.turn - 3.141592653589793).abs() < 1.0e-6 && d.shapes.length() > 0 {
+      half_turned = true
+    }
+  }
+  debug_assert(half_turned, "the chevron icon itself turned half round while open")
+  m.open.set("")
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  let mut turning = false
+  for d in t.drawn() {
+    if d.turn > 0.05 && d.turn < 3.1 && d.shapes.length() > 0 {
+      turning = true
+    }
+  }
+  debug_assert(turning, "the chevron turning back")
+  shadcn_parts::run_ms(t, 400.0)
+  for d in t.drawn() {
+    debug_assert(d.turn == 0.0 || (d.turn - 3.141592653589793 / 4.0).abs() < 1.0e-9, "turned back once closed")
+  }
+  // the keys' focus: the ring
+  t.tab()
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::ring_on(t, shadcn_parts::need(t, "Getting started")) is Some(_), "focus-visible:ring-3")
+  debug_assert(shadcn_parts::need(t, "Getting started").ground == tk.palette.muted, "focus:bg-muted")
+  // disabled: faded, opens nothing
+  off.set(true)
+  shadcn_parts::run_ms(t, 200.0)
+  rest_on(t, "Components")
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(m.open.get() == "", "a disabled trigger opens nothing")
+  debug_assert(shadcn_parts::group_alpha_over(t, nm_words(t, "Components")) == 0.5, "disabled:opacity-50")
+  t.dispose()
+}
+
+test "navigation_menu_a_link_drawn_as_a_trigger_and_a_contents_links" {
+  let m = nav_menu()
+  let t = m.t
+  let tk = shadcn_tokens::ShadcnTokens::new(mode=.Light)
+  let d = shadcn_parts::need(t, "Documentation", role=view::Role::Link)
+  debug_assert(d.h == 36.0 && d.radius == 10.0, "navigationMenuTriggerStyle: h-9 rounded-lg: \{d.h}")
+  debug_assert(nm_words(t, "Documentation").x == d.x + 8.0, "cn-navigation-menu-link p-2 over trigger px-2.5")
+  let g = shadcn_parts::need(t, "Getting started")
+  debug_assert(nm_words(t, "Getting started").x == g.x + 10.0, "trigger px-2.5")
+  t.move_to(d.x + d.w / 2.0, d.y + d.h / 2.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::need(t, "Documentation", role=view::Role::Link).ground == tk.palette.muted, "hover:bg-muted")
+  t.click(view::Role::Link, label="Documentation")
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(m.followed.v == ["Documentation"], "followed")
+  nm_open_by_keys(t, "Getting started")
+  t.key(ui::key_code_down)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(nm_focus(t) == "Introduction", "the keys in the content")
+  debug_assert(shadcn_parts::ring_on(t, shadcn_parts::need(t, "Introduction", role=view::Role::Link)) is None, "a content's link: focus:ring-0")
+  let l = shadcn_parts::need(t, "Installation", role=view::Role::Link)
+  debug_assert(l.h == 36.0 && l.radius == 8.0, "a content's link: p-2 rounded-md: \{l.h} \{l.radius}")
+  t.move_to(l.x + l.w / 2.0, l.y + l.h / 2.0)
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::need(t, "Installation", role=view::Role::Link).ground == tk.palette.muted, "hover:bg-muted")
+  t.dispose()
+}
+
+test "navigation_menu_without_a_viewport_each_content_a_panel_under_its_item" {
+  for dark in [false, true] {
+    let m = nav_menu(dark~, viewport=false)
+    let t = m.t
+    t.tab()
+    t.key(ui::key_code_right)
+    t.key(ui::key_code_enter)
+    t.frame(ms=16.0)
+    let first = nm_need_panel(t, dark~)
+    debug_assert(first.w < 508.0 && first.w >= 0.95 * 508.0 - 0.5, "zoom-in-95: \{first.w}")
+    let k = shadcn_parts::group_alpha_over(t, nm_words(t, "Alert Dialog"))
+    debug_assert(k > 0.0 && k < 1.0, "fade-in: \{k}")
+    shadcn_parts::run_ms(t, 400.0)
+    let c = shadcn_parts::need(t, "Components")
+    let p = nm_need_panel(t, dark~)
+    debug_assert(p.x == c.x && p.y == c.y + c.h + 6.0, "under its own item, mt-1.5: \{p.x},\{p.y} trigger \{c.x}")
+    debug_assert(p.w == 508.0, "as big as its content: \{p.w}")
+    shadcn_parts::assert_craft(t, "no viewport dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "navigation_menu_indicator_under_the_open_trigger_fading_in_and_out" {
+  let m = nav_menu()
+  let t = m.t
+  let arrow = fn() -> Option[view::Drawn] {
+    for d in t.drawn() {
+      if (d.turn - 3.141592653589793 / 4.0).abs() < 1.0e-9 {
+        return Some(d)
+      }
+    }
+    None
+  }
+  debug_assert(arrow() is None, "none while closed")
+  nm_open_by_keys(t, "Components")
+  let c = shadcn_parts::need(t, "Components")
+  match arrow() {
+    Some(a) => {
+      debug_assert((a.x + a.w / 2.0 - (c.x + c.w / 2.0)).abs() < 0.01, "under the open trigger's middle: \{a.x} \{c.x}")
+      debug_assert(a.y > c.y + c.h && a.y < c.y + c.h + 6.0, "in the 6 points under it: \{a.y}")
+    }
+    None => debug_assert(false, "drawn while open")
+  }
+  t.key(ui::key_escape)
+  t.frame(ms=16.0)
+  match arrow() {
+    Some(a) => {
+      let k = shadcn_parts::group_alpha_over(t, a)
+      debug_assert(k > 0.0 && k < 1.0, "fading out: \{k}")
+    }
+    None => debug_assert(false, "still there as it fades")
+  }
+  shadcn_parts::run_ms(t, 300.0)
+  debug_assert(arrow() is None, "gone")
+  t.dispose()
+}
+
+test "navigation_menu_an_item_hidden_and_shown_again_keeps_its_place" {
+  let there = signals::signal(true)
+  let m = nav_menu(there~)
+  let t = m.t
+  there.set(false)
+  shadcn_parts::run_ms(t, 100.0)
+  t.tab()
+  t.key(ui::key_code_right)
+  debug_assert(nm_focus(t) == "Documentation", "hidden: passed over: \{nm_focus(t)}")
+  there.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  t.key(ui::key_code_left)
+  debug_assert(nm_focus(t) == "Components", "shown again: between them: \{nm_focus(t)}")
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(m.open.get() == "components" && shadcn_parts::words_node(t, "Alert Dialog") is Some(_), "its content opens")
+  there.set(false)
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(shadcn_parts::words_node(t, "Alert Dialog") is None, "its content gone with it")
+  there.set(true)
+  shadcn_parts::run_ms(t, 100.0)
+  t.dispose()
+}
+
+test "navigation_menu_disabled_root_blocks_links_inside_open_content" {
+  let picks = signals::ref_new(0)
+  let off = signals::signal(false)
+  let t = ui::Tester::tree(fn(r : view::View) -> Unit {
+    <ui::Col in={r} pad={40.0}>
+      <NavigationMenu value="a" disabled_by=>{ off.get() }>
+        <NavigationMenuList>
+          <NavigationMenuItem value="a">
+            <NavigationMenuTrigger label="Open" />
+            <NavigationMenuContent>
+              <NavigationMenuLink label="Pay" on_select={fn() -> Unit { picks.v = picks.v + 1 }} />
+            </NavigationMenuContent>
+          </NavigationMenuItem>
+        </NavigationMenuList>
+      </NavigationMenu>
+    </ui::Col>
+  })
+  t.frame()
+  off.set(true)
+  t.frame()
+  t.click(view::Role::Link, label="Pay")
+  debug_assert(picks.v == 0, "disabled menu must block content link: \{picks.v}")
+  t.dispose()
+}
+
+test "navigation_menu_nested_menu_does_not_inherit_outer_content_context" {
+  let picks = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(r : view::View) -> Unit {
+    <ui::Col in={r} pad={40.0}>
+      <NavigationMenu default_value="a">
+        <NavigationMenuList>
+          <NavigationMenuItem value="a">
+            <NavigationMenuTrigger label="Outer" />
+            <NavigationMenuContent>
+              <NavigationMenu disabled>
+                <NavigationMenuList>
+                  <NavigationMenuItem>
+                    <NavigationMenuLink label="Inner" on_select={fn() -> Unit { picks.v = picks.v + 1 }} />
+                  </NavigationMenuItem>
+                </NavigationMenuList>
+              </NavigationMenu>
+            </NavigationMenuContent>
+          </NavigationMenuItem>
+        </NavigationMenuList>
+      </NavigationMenu>
+    </ui::Col>
+  })
+  t.frame()
+  t.click(view::Role::Link, label="Inner")
+  debug_assert(picks.v == 0, "disabled nested menu link must not fire: \{picks.v}")
+  t.dispose()
+}
+
+test "navigation_menu_explicit_viewport_is_the_shared_panel_under_root" {
+  let t = ui::Tester::tree(fn(r : view::View) -> Unit {
+    <ui::Col in={r} pad={40.0}>
+      <NavigationMenu viewport={false} default_value="b">
+        <NavigationMenuList>
+          <NavigationMenuItem value="a">
+            <NavigationMenuTrigger label="First" />
+          </NavigationMenuItem>
+          <NavigationMenuItem value="b">
+            <NavigationMenuTrigger label="Second" />
+            <NavigationMenuContent>
+              <NavigationMenuLink label="Visit" />
+            </NavigationMenuContent>
+          </NavigationMenuItem>
+        </NavigationMenuList>
+        <NavigationMenuViewport />
+      </NavigationMenu>
+    </ui::Col>
+  })
+  shadcn_parts::run_ms(t, 400.0)
+  let p = nm_need_panel(t)
+  let a = shadcn_parts::need(t, "First")
+  let b = shadcn_parts::need(t, "Second")
+  debug_assert((p.x - a.x).abs() < 1.0 && (p.x - b.x).abs() > 10.0, "explicit viewport under root: p.x=\{p.x} a.x=\{a.x} b.x=\{b.x}")
+  shadcn_parts::assert_craft(t, "explicit viewport")
+  t.dispose()
+}
+
+test "navigation_menu_list_and_item_roles_and_trigger_controls_panel" {
+  let root : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let open = signals::signal("a")
+  let t = ui::Tester::tree(fn(r : view::View) -> Unit {
+    root.v = Some(r)
+    <NavigationMenu in={r} value_by=>{ open.get() } on_value_change={fn(v : String) -> Unit { open.set(v) }}>
+      <NavigationMenuList>
+        <NavigationMenuItem value="a">
+          <NavigationMenuTrigger label="Open" />
+          <NavigationMenuContent>
+            <NavigationMenuLink label="Visit" />
+          </NavigationMenuContent>
+        </NavigationMenuItem>
+      </NavigationMenuList>
+    </NavigationMenu>
+  })
+  t.frame()
+  debug_assert(t.all(view::Role::List).length() == 1, "list role")
+  debug_assert(t.all(view::Role::ListItem).length() == 1, "list item role")
+  let trig = shadcn_parts::need(t, "Open")
+  debug_assert(t.get(view::Role::Button, label="Open").expanded == Some(true), "expanded while open")
+  let mut has_ctrl = false
+  match root.v {
+    Some(r) =>
+    match r.tree.said_of(trig.id) {
+      Some(s) =>
+      match s.controls {
+        Some(cid) => has_ctrl = r.tree.view_of(cid).is_some()
+        None => ()
+      }
+      None => ()
+    }
+    None => ()
+  }
+  debug_assert(has_ctrl, "trigger controls points to live content panel while open")
+  // Closing clears controls while the content is leaving and once gone.
+  open.set("")
+  t.frame(ms=16.0)
+  let mut cleared_leaving = false
+  match root.v {
+    Some(r) =>
+    match r.tree.said_of(trig.id) {
+      Some(s) => cleared_leaving = s.controls is None
+      None => ()
+    }
+    None => ()
+  }
+  debug_assert(cleared_leaving, "controls cleared on close")
+  shadcn_parts::run_ms(t, 400.0)
+  t.dispose()
+}
+
+fn nm_a11y_control(t : ui::Tester, name : String) -> String {
+  let rows = t.a11y_said().split("\n")
+  for row in rows {
+    let f = row.split("\u{1F}")
+    if f.length() > 9 && f[3] == "Button" && f[9] == name {
+      if f.length() < 17 || f[16] == "" {
+        return "<none>"
+      }
+      let target = f[16]
+      for line in rows {
+        let r = line.split("\u{1F}")
+        if r.length() > 2 && r[0] == target {
+          return target
+        }
+      }
+      return "<dangling>"
+    }
+  }
+  "<missing button>"
+}
+
+test "navigation_menu_host_controls_on_open_close_reopen" {
+  let t = nav_menu().t
+  t.set_a11y(true)
+  t.frame()
+  nm_open_by_keys(t, "Getting started")
+  let ctrl = nm_a11y_control(t, "Getting started")
+  debug_assert(!ctrl.contains("<"), "expanded trigger host controls: \{ctrl}")
+  t.key(ui::key_escape)
+  t.frame(ms=16.0)
+  debug_assert(nm_a11y_control(t, "Getting started") == "<none>", "closed controls cleared")
+  shadcn_parts::run_ms(t, 400.0)
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 250.0)
+  let again = nm_a11y_control(t, "Getting started")
+  debug_assert(!again.contains("<"), "reopened controls restored: \{again}")
+  t.dispose()
+}
+
+test "navigation_menu_escape_then_enter_into_same_viewport" {
+  for reduced in [false, true] {
+    for frames in 1..<9 {
+      let t = nav_menu(reduced~).t
+      nm_open_by_keys(t, "Getting started")
+      t.key(ui::key_escape)
+      for _i in 0..<frames {
+        t.frame(ms=16.0)
+      }
+      t.key(ui::key_code_enter)
+      shadcn_parts::run_ms(t, 250.0)
+      debug_assert(t.get(view::Role::Button, label="Getting started").expanded == Some(true), "open again reduced=\{reduced} frames=\{frames}")
+      debug_assert(nm_need_panel(t).w == 392.0, "settled width reduced=\{reduced} frames=\{frames}: \{nm_need_panel(t).w}")
+      t.dispose()
+    }
+  }
+}
+
+test "navigation_menu_zero_duration_viewport" {
+  let s = shadcn_tokens::ShadcnTokens::new().scale
+  let nm = { ..s.navigation.navigation_menu, viewport_ms: 0.0 }
+  let own = { ..s, navigation: { ..s.navigation, navigation_menu: nm } }
+  let t = ui::Tester::tree(fn(r : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={r} scale={own}>
+      <ui::Col pad={40.0}>
+        <NavigationMenu>
+          <NavigationMenuList>
+            <NavigationMenuItem value="a">
+              <NavigationMenuTrigger label="Open" />
+              <NavigationMenuContent>
+                <ui::Col width={384.0}>
+                  <NavigationMenuLink label="First" />
+                </ui::Col>
+              </NavigationMenuContent>
+            </NavigationMenuItem>
+          </NavigationMenuList>
+        </NavigationMenu>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  t.tab()
+  t.key(ui::key_code_enter)
+  t.frame(ms=16.0)
+  let first = nm_need_panel(t).w
+  shadcn_parts::run_ms(t, 400.0)
+  let full = nm_need_panel(t).w
+  debug_assert(first == full && full == 392.0, "viewport_ms=0 first=\{first}, stable=\{full}")
+  t.dispose()
+}
+
+// Known upstream gap (docs/invar-gaps.md): headless::navigation_menu enters and Tabs through registered
+// NavigationContent links alone, skipping ordinary focusable controls (e.g. Button) inside NavigationMenuContent.
+// Flip to assert `nm_focus(t) == "First"` once the upstream NavigationMenu fix lands.
+test "known_gap_navigation_menu_entry_skips_plain_button_before_link" {
+  let t = ui::Tester::tree(fn(r : view::View) -> Unit {
+    <ui::Col in={r} pad={40.0}>
+      <NavigationMenu>
+        <NavigationMenuList>
+          <NavigationMenuItem value="a">
+            <NavigationMenuTrigger label="Open" />
+            <NavigationMenuContent>
+              <shadcn_actions::Button label="First" />
+              <NavigationMenuLink label="Second" />
+            </NavigationMenuContent>
+          </NavigationMenuItem>
+        </NavigationMenuList>
+      </NavigationMenu>
+    </ui::Col>
+  })
+  t.frame()
+  nm_open_by_keys(t, "Open")
+  t.key(ui::key_code_down)
+  debug_assert(nm_focus(t) == "Second", "known gap: Down skips plain Button and lands on Second: \{nm_focus(t)}")
+  t.dispose()
+}
+
+fn nm_list(a : Array[Double]) -> String {
+  let parts : Array[String] = []
+  for x in a {
+    parts.push("\{x}")
+  }
+  parts.join(" ")
+}
