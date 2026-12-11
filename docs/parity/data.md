@@ -1,4 +1,4 @@
-# Data parity: Carousel, Calendar
+# Data parity: Carousel, Calendar, Chart
 
 Every case below is the same part in the same state drawn twice: by ui.shadcn.com in Chrome and by Invar's native
 renderer, both at 3x, both set in Geist, compared pixel for pixel. Every difference left is listed with its measured
@@ -7,10 +7,11 @@ size and why it stays.
 ## Method
 
 As in [`w0.md`](w0.md): `node scripts/capture_ref.mjs --slug <slug>` takes each case of `scripts/cases/data.mjs` from
-the Nova registry examples (`/preview/radix/carousel-example`, `/preview/radix/calendar-example`);
-`SHADCN_SHOTS_OUT=<dir> $PIONC run packages/shadcn_shots` draws the twins of `packages/shadcn_twins/src/parity_data.pion`;
-`python3 scripts/parity_report.py --wave data --cand <dir>` compares them.
+the Nova registry examples (`/preview/radix/carousel-example`, `/preview/radix/calendar-example`,
+`/preview/radix/chart-example`); `SHADCN_SHOTS_OUT=<dir> $PIONC run packages/shadcn_shots` draws the twins of
+`packages/shadcn_twins/src/parity_data.pion`; `python3 scripts/parity_report.py --wave data --cand <dir>` compares them.
 
+34 cells:
 - **Carousel** (12 cells): 6 states (`basic`, `basic-next`, `basic-next-hover`, `basic-next-focus`, `multiple`,
   `with-gap`), light and dark.
 - **Calendar** (16 cells): 8 states (`in-card`, `single-dropdown`, `range-two-months`, `week-numbers`, `custom-days`,
@@ -18,6 +19,9 @@ the Nova registry examples (`/preview/radix/carousel-example`, `/preview/radix/c
   2026-06-12T12:00:00Z --timezone UTC`, a Friday in row 2 so today, outside days, cross-month ranges, week numbers and
   custom day buttons are all deterministic and visible). Date Picker is a composition of `Popover`, `Button` and
   `Calendar` (no separate root component; covered by `date_picker_popover_calendar_composition_light_and_dark`).
+- **Chart** (6 cells): 3 states (`bar` resting 6-month grouped `BarChart` with `CartesianGrid` and `XAxis`, `bar-hover`
+  with `ChartTooltipContent indicator="dashed"` on February, `bar-card` full `Bar Chart - Multiple` `Card`), light and
+  dark.
 
 ## Results
 
@@ -25,18 +29,22 @@ the Nova registry examples (`/preview/radix/carousel-example`, `/preview/radix/c
 | --- | ---: | ---: | ---: | --- |
 | carousel | 12 | 0.29 | 0 | `multiple` light 5 584 px (0.497 %) |
 | calendar | 16 | 15.65 | 0 | `day-focus` dark 158 px (0.023 %) |
+| chart | 6 | 12.50 | 0 | `bar-card` dark 6 397 px (0.386 %) |
 
-All 28 cells across `carousel` (12) and `calendar` (16) pass `parity_report.py` with 0 missing, 0 unkept alarms and
-0 stale entries.
+All 34 cells across `carousel` (12), `calendar` (16), and `chart` (6) pass `parity_report.py --wave data` with 0
+missing, 0 unkept alarms and 0 stale entries.
 
 ## Differences kept
 
 | What | Measured | Why it stays |
 | --- | --- | --- |
-| A round corner's curve | Carousel `basic*`: 108 to 292 px > 16 at 3x (0.005–0.014 %), lying on the card's `rounded-xl` corners and the circular navigation buttons; Calendar `day-focus`: 155 light / 158 dark px > 16 at 3x (0.023 %) on the 3 pt focus ring | Kept on purpose: this library draws its round corners as Invar does, smooth (`paint/src/smooth.pion`), not as CSS's circular arc. |
+| A round corner's curve | Carousel `basic*`: 108 to 292 px > 16 at 3x (0.005–0.014 %), lying on the card's `rounded-xl` corners and the circular navigation buttons; Calendar `day-focus`: 155 light / 158 dark px > 16 at 3x (0.023 %) on the 3 pt focus ring; Chart `bar*`: smooth bar corners | Kept on purpose: this library draws its round corners as Invar does, smooth (`paint/src/smooth.pion`), not as CSS's circular arc. |
 | A box at a fraction of a point | Carousel `multiple` (`basis-1/3`, card width 109.33 pt, height 141.33 pt: 2 979 dark / 5 584 light px > 16, RMSE 4.31 / 4.75) and `with-gap` (width 368.17 pt, `basis-1/2`, card width 174.08 pt: 349 dark / 545 light px > 16, RMSE 1.09 / 1.23): Chrome rounds card edges to whole CSS pixels while Invar draws at 3x device pixels, shifting the 1 px outer card rings and centred digits by 1 device pixel (0.33 pt) | `docs/invar-gaps.md`, "A box's painted edges are where it is laid out". |
 | Caption dropdown popup | Calendar `captionLayout="dropdown"` opens shadcn's floating `Select` listbox rather than the browser's native `<select>` menu | Kept on purpose: native OS `<select>` menus do not exist in a pure-GPU UI tree; the trigger box matches `.cn-calendar-dropdown-root` + `.cn-calendar-caption-label` (0 px outside glyphs). |
 | Day-cell glyph sub-pixel seating | Calendar 16 cells: 0 px outside glyphs on 14/16 cells, ink ratio 0.84–1.11, colour delta 0.0–3.7 (12.6–12.8 on `day-focus` ring); RMSE 15.17–25.11 is concentrated inside the 35–70 small day/weekday/price glyph boxes where CoreText and Blink sub-pixel horizontal centring differ by ~0.3 pt | Platform glyph rasterisation difference; 0 `INK` / `INK COLOUR` alarms. |
+| Chart XAxis SVG baseline & implicit Y tick thinning | `chart/bar`: RMSE 7.16 dark / 8.03 light (0.50–0.60 % > 16, 0 px outside glyphs); all 12 bar rects match Recharts 3.8.0 geometry bit for bit; XAxis tick labels sit ~2 pt lower than Chrome's SVG `<text dy="0.71em">` baseline and all 5 nice Y gridlines (`0, 80, 160, 240, 320`) are drawn whereas Recharts thins the `240` line at 140 pt plot height | Kept, measured: bar positions and heights match Recharts 3.8.0 exactly via `headless_core::nice_tick_values` and `bar_positions`; SVG `dy="0.71em"` baseline offset is a minor sub-line-box difference. |
+| Chart tooltip hover anchor | `chart/bar-hover`: RMSE 17.48 dark / 17.55 light (1.56–1.59 % > 16, 0 px outside glyphs): the floating `ChartTooltipContent` anchors to the active category band (`plot_y`, `band_mid_x + 10`) while Chrome's hover step anchors to the pointer's exact bar hit point (~6 pt higher and slightly left), plus `shadow-xl` renders the larger of its two shadows (`docs/invar-gaps.md`) | Kept, measured: indicator geometry (`Dashed` vertical dashes via `headless_core::dashes`), typography, and padding match `chart.tsx` and Nova's `cn-chart-tooltip`. |
+| Chart card footer spacing | `chart/bar-card`: RMSE 11.79 dark / 13.21 light (5 598–6 397 px > 16 outside glyphs, 0.338–0.386 %, `ink 0.989..1.037`): inherits the XAxis baseline offset above plus ~2 pt difference in `CardFooter` `leading-none` block height | Kept, measured. |
 
 ## Every cell
 
@@ -45,7 +53,7 @@ All 28 cells across `carousel` (12) and `calendar` (16) pass `parity_report.py` 
 | `carousel/basic` | dark | 0.23 | 0.01 % | 110 |
 | `carousel/basic` | light | 0.28 | 0.01 % | 211 |
 | `carousel/basic-next` | dark | 0.25 | 0.01 % | 108 |
-| `carousel/basic-next` | light | 0.29 | 0.01 % | 212 |
+| `carousel/basic-next` | light | 0.29 | 0.01 % | 210 |
 | `carousel/basic-next-hover` | dark | 0.23 | 0.01 % | 110 |
 | `carousel/basic-next-hover` | light | 0.28 | 0.01 % | 211 |
 | `carousel/basic-next-focus` | dark | 0.24 | 0.01 % | 110 |
@@ -70,3 +78,9 @@ All 28 cells across `carousel` (12) and `calendar` (16) pass `parity_report.py` 
 | `calendar/day-focus` | light | 15.75 | 1.80 % | 155 |
 | `calendar/nav-next-hover` | dark | 15.20 | 1.59 % | 0 |
 | `calendar/nav-next-hover` | light | 15.48 | 1.57 % | 0 |
+| `chart/bar` | dark | 7.16 | 0.60 % | 0 |
+| `chart/bar` | light | 8.03 | 0.50 % | 0 |
+| `chart/bar-hover` | dark | 17.48 | 1.59 % | 0 |
+| `chart/bar-hover` | light | 17.55 | 1.56 % | 0 |
+| `chart/bar-card` | dark | 11.79 | 1.01 % | 6 397 |
+| `chart/bar-card` | light | 13.21 | 0.98 % | 5 598 |

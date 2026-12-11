@@ -1,0 +1,295 @@
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// The words drawn `w` (plain words or runs).
+fn said(t : ui::Tester, w : String) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    if d.words == w {
+      return Some(d)
+    }
+    if d.runs.length() > 0 {
+      let mut all = ""
+      for r in d.runs {
+        all = all + r.text
+      }
+      if all == w {
+        return Some(d)
+      }
+    }
+  }
+  None
+}
+
+fn need_words(t : ui::Tester, w : String) -> view::Drawn {
+  match said(t, w) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no words \{w}\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+fn pick(all : Array[view::Drawn], keep : (view::Drawn) -> Bool) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in all {
+    if keep(d) {
+      out.push(d)
+    }
+  }
+  out
+}
+
+fn grounded(t : ui::Tester, g : Int64) -> Array[view::Drawn] {
+  let out : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if d.ground == g {
+      out.push(d)
+    }
+  }
+  out
+}
+
+fn docs_config() -> Array[ChartSeries] {
+  [
+    chart_series("desktop", label="Desktop", color=.Own(0x2563EBFFL)),
+    chart_series("mobile", label="Mobile", color=.Own(0x60A5FAFFL)),
+  ]
+}
+
+test "locale_number is JavaScript's toLocaleString in English" {
+  // (each `String(v)` and `v.toLocaleString("en-US")` as Node 24 gives them)
+  let cases : Array[(Double, String)] = [
+    (0.0, "0"),
+    (186.0, "186"),
+    (12486.0, "12,486"),
+    (1286.5, "1,286.5"),
+    (0.1234, "0.123"),
+    (-0.0004, "-0"),
+    (0.0005, "0.001"),
+    (1.0005, "1.001"),
+    (-1234567.891, "-1,234,567.891"),
+    (1.0e21, "1,000,000,000,000,000,000,000"),
+    (2.5e-7, "0"),
+    (999.9995, "1,000"),
+    (-0.0, "-0"),
+    (0.0 / 0.0, "NaN"),
+    (1.0 / 0.0, "∞"),
+    (-1.0 / 0.0, "-∞"),
+    (1.0e15 + 0.5, "1,000,000,000,000,000.5"),
+  ]
+  for c in cases {
+    let (v, want) = c
+    debug_assert(locale_number(v) == want, "\{v}: \{locale_number(v)} vs \{want}")
+  }
+}
+
+test "a tooltip's label and names are read from the config as ChartTooltipContent reads them" {
+  let config = [
+    chart_series("views", label="Page Views"),
+    chart_series("desktop", label="Desktop", color=.Theme(2)),
+    chart_series("chrome", label="Chrome"),
+  ]
+  let one = [chart_item("desktop", value=186.0)]
+  // a label that is a series' key is that series' label; else itself
+  debug_assert(chart_tooltip_label(config, one, "desktop") == Some("Desktop"), "keyed label")
+  debug_assert(chart_tooltip_label(config, one, "January") == Some("January"), "plain label")
+  // hidden, or nothing read: none
+  debug_assert(chart_tooltip_label(config, one, "January", hide_label=true) is None, "hideLabel")
+  debug_assert(chart_tooltip_label(config, [], "January") is None, "no payload")
+  // `labelKey`: the config's label so keyed, none where it has none
+  debug_assert(chart_tooltip_label(config, one, "January", label_key="views") == Some("Page Views"), "labelKey")
+  debug_assert(chart_tooltip_label(config, one, "January", label_key="none") is None, "labelKey with no label")
+  // `labelFormatter`: given the label, its words shown even where they come to nothing without it
+  let f = fn(l : String) -> String { "<" + l + ">" }
+  debug_assert(chart_tooltip_label(config, one, "2024-04-01", formatter=f) == Some("<2024-04-01>"), "labelFormatter")
+  debug_assert(chart_tooltip_label(config, one, "", formatter=f) == Some("<>"), "labelFormatter on an empty label")
+  debug_assert(chart_tooltip_label(config, one, "") is None, "an empty label")
+  // names: `nameKey`'s label, else the item's series' label, else its key
+  debug_assert(chart_item_name(config, one[0]) == "Desktop", "series label")
+  debug_assert(chart_item_name(config, one[0], name_key="views") == "Page Views", "nameKey")
+  debug_assert(chart_item_name(config, chart_item("firefox"), name_key="none") == "firefox", "key as name")
+}
+
+test "chart tooltip content: a label over dot rows, light and dark" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0}>
+          <ChartTooltipContent
+            label="February"
+            payload={[chart_item("desktop", value=305.0), chart_item("mobile", value=200.0)]}
+            config={docs_config()}
+          />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    shadcn_parts::assert_craft(t, "chart tooltip dark=\{dark}")
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    let tips = grounded(t, p.background)
+    let tip = tips[tips.length() - 1]
+    debug_assert(tip.w >= 128.0, "min-w-32: \{tip.w}")
+    debug_assert(tip.radius == tk.r(tk.scale.data.chart.tooltip_radius) && tip.edge == (1.0, shadcn_tokens::alpha(p.border, 0.5)), "rounded-lg border-border/50: \{tip.radius} \{tip.edge.0}")
+    debug_assert(tip.shadow.0 > 0.0, "shadow-xl")
+    let label = need_words(t, "February")
+    debug_assert(label.ink == p.foreground && label.words_look.weight == 500 && label.words_look.size == 12.0, "font-medium text-xs")
+    debug_assert(label.x == tip.x + 10.0 && label.y == tip.y + 6.0, "px-2.5 py-1.5: \{label.x - tip.x}, \{label.y - tip.y}")
+    let dots = grounded(t, 0x2563EBFFL)
+    debug_assert(dots.length() == 1 && dots[0].w == 10.0 && dots[0].h == 10.0 && dots[0].radius == 2.0, "h-2.5 w-2.5 rounded-[2px]")
+    debug_assert(grounded(t, 0x60A5FAFFL).length() == 1, "each series in its colour")
+    let name = need_words(t, "Desktop")
+    debug_assert(name.ink == p.muted_foreground && name.x == dots[0].x + 10.0 + 8.0, "text-muted-foreground, gap-2: \{name.x - dots[0].x}")
+    let value = need_words(t, "305")
+    debug_assert(value.ink == p.foreground && value.words_look.weight == 500 && value.words_look.tabular == Some(true), "font-medium tabular-nums")
+    debug_assert((value.x + value.w - (tip.x + tip.w - 10.0)).abs() < 0.5, "justify-between: the value at the end")
+    debug_assert((need_words(t, "200").y - value.y - (12.0 + 6.0)).abs() < 0.5, "rows gap-1.5 of leading-none lines")
+    debug_assert(value.y == label.y + 16.0 + 6.0, "label then rows gap-1.5: \{value.y - label.y}")
+    t.dispose()
+  }
+}
+
+test "chart tooltip content: line and dashed indicators nest a lone item's label; hidden label and indicator" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={24.0}>
+        <ChartTooltipContent label="Page Views" payload={[chart_item("desktop", value=12486.0, color=.Theme(3))]} indicator={.Line} width={144.0} />
+        <ChartTooltipContent label="Browser" hide_label payload={[chart_item("chrome", value=1286.0, color=.Theme(3)), chart_item("firefox", value=1000.0, color=.Theme(4))]} indicator={.Dashed} width={128.0} />
+        <ChartTooltipContent label="Browser" hide_indicator payload={[chart_item("chrome", value=1286.0, color=.Theme(1))]} />
+        <ChartTooltipContent label="Empty" payload={[]} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::assert_craft(t, "chart tooltip indicators")
+  let tk = shadcn_tokens::ShadcnTokens::new()
+  let p = tk.palette
+  let tips = grounded(t, p.background)
+  // (the page's ground and three tooltips: none drawn for an empty reading)
+  debug_assert(said(t, "Empty") is None, "nothing for no payload")
+  let line_tip = need_words(t, "Page Views")
+  let line = grounded(t, p.chart_3)
+  debug_assert(line.length() == 1 && line[0].w == 4.0, "w-1")
+  let desktop = need_words(t, "desktop")
+  // nested: the label over the name, beside the bar, the bar as tall as both
+  debug_assert(line_tip.x == desktop.x && desktop.y - line_tip.y == 16.0 + 6.0, "the label nested over the name: \{desktop.y - line_tip.y}")
+  debug_assert(line[0].h == 16.0 + 6.0 + 12.0, "items-stretch: \{line[0].h}")
+  debug_assert(line_tip.x == line[0].x + 4.0 + 8.0, "gap-2")
+  let fixed = pick(tips, fn(d : view::Drawn) -> Bool { d.w == 144.0 })
+  debug_assert(fixed.length() == 1, "w-[9rem]")
+  debug_assert(pick(t.drawn(), fn(d : view::Drawn) -> Bool { d.words == "Browser" }).length() == 1, "hideLabel: only the third says its label")
+  let dashed = pick(t.drawn(), fn(d : view::Drawn) -> Bool { d.w == 1.5 && d.ground == 0L && d.h > 0.0 })
+  debug_assert(dashed.length() == 2, "w-0 border-[1.5px] border-dashed bg-transparent (got \{dashed.length()})")
+  let chromes = pick(t.drawn(), fn(d : view::Drawn) -> Bool { d.words == "chrome" })
+  debug_assert(chromes.length() == 2, "two chrome rows")
+  debug_assert(grounded(t, p.chart_1).length() == 0, "hideIndicator: no dot")
+  debug_assert(chromes[1].x == tips[tips.length() - 1].x + 10.0, "hideIndicator: the name at the start")
+  t.dispose()
+}
+
+test "chart tooltip content follows its reading" {
+  let reading = signals::signal([chart_item("desktop", value=186.0)])
+  let label = signals::signal("January")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0}>
+        <ChartTooltipContent label_by={fn() { label.get() }} payload_by={fn() { reading.get() }} config={docs_config()} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  debug_assert(said(t, "186") is Some(_) && said(t, "January") is Some(_), "first reading")
+  label.set("May")
+  reading.set([chart_item("desktop", value=209.0), chart_item("mobile", value=130.0)])
+  t.frame(ms=16.0)
+  debug_assert(said(t, "186") is None && said(t, "209") is Some(_) && said(t, "130") is Some(_) && said(t, "May") is Some(_), "the next\n\{shadcn_parts::dump(t)}")
+  reading.set([])
+  t.frame(ms=16.0)
+  debug_assert(said(t, "May") is None && said(t, "209") is None, "none read: nothing drawn")
+  t.dispose()
+}
+
+test "chart tooltip content: a series' icon in place of its indicator; nameKey and labelFormatter" {
+  let config = [
+    chart_series("views", label="Page Views"),
+    chart_series("desktop", label="Desktop", color=.Theme(2), icon=fn(v : view::View) -> view::View { lucide::Monitor(v) }),
+  ]
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} gap={24.0}>
+        <ChartTooltipContent label="2024-04-01" payload={[chart_item("desktop", value=222.0)]} config={config} width={150.0} name_key="views" label_formatter={fn(l : String) -> String { "Apr 1, 2024 (" + l + ")" }} />
+        <ChartTooltipContent label="x" payload={[chart_item("desktop", value=1.0)]} config={config} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  shadcn_parts::assert_craft(t, "chart tooltip icon")
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  debug_assert(said(t, "Apr 1, 2024 (2024-04-01)") is Some(_), "labelFormatter")
+  debug_assert(said(t, "Page Views") is Some(_), "nameKey names the row")
+  // the second tooltip: the series' icon, 10 across in muted ink, no dot
+  debug_assert(said(t, "Desktop") is Some(_), "its series' label")
+  let icons = pick(t.drawn(), fn(d : view::Drawn) -> Bool { d.shapes.length() > 0 || d.picture is Some(_) })
+  debug_assert(icons.length() >= 1, "an icon drawn\n\{shadcn_parts::dump(t)}")
+  debug_assert(grounded(t, p.chart_2).length() == 1, "the first, keyed by nameKey, has no icon: its dot")
+  t.dispose()
+}
+
+test "chart legend content: swatches and labels in a centred row" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} width={400.0} gap={24.0}>
+          <ChartLegendContent payload={[chart_item("desktop"), chart_item("mobile")]} config={docs_config()} />
+          <ChartLegendContent payload={[chart_item("desktop")]} config={docs_config()} vertical_align={.Top} />
+          <ChartLegendContent payload={[]} config={docs_config()} />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    shadcn_parts::assert_craft(t, "chart legend dark=\{dark}")
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    let blues = grounded(t, 0x2563EBFFL)
+    debug_assert(blues.length() == 2 && blues[0].w == 8.0 && blues[0].h == 8.0 && blues[0].radius == 2.0, "h-2 w-2 rounded-[2px]")
+    let desktop = pick(t.drawn(), fn(d : view::Drawn) -> Bool { d.words == "Desktop" })
+    let mobile = need_words(t, "Mobile")
+    debug_assert(desktop[0].x == blues[0].x + 8.0 + 6.0, "gap-1.5")
+    debug_assert(desktop[0].ink == p.foreground && desktop[0].words_look.size == 12.0, "text-xs in the words' colour")
+    let mobile_swatch = grounded(t, 0x60A5FAFFL)[0]
+    debug_assert(mobile_swatch.x == desktop[0].x + desktop[0].w + 16.0, "gap-4")
+    let mid = 24.0 + (400.0 - 48.0) / 2.0
+    let span = mobile.x + mobile.w - blues[0].x
+    debug_assert((blues[0].x + span / 2.0 - mid).abs() < 0.5, "justify-center: \{blues[0].x}")
+    debug_assert(desktop[0].y == 24.0 + 12.0, "pt-3: \{desktop[0].y}")
+    debug_assert(desktop[1].y == desktop[0].y + 16.0 + 24.0, "verticalAlign top: pb-3, nothing over it: \{desktop[1].y - desktop[0].y}")
+    t.dispose()
+  }
+}
+
+test "ChartContainer provides config to tooltip and legend and keeps 16:9 aspect-video ratio" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} width={368.0}>
+          <ChartContainer config={docs_config()} width={320.0}>
+            <ui::Col gap={8.0}>
+              <ChartTooltipContent label="March" payload={[chart_item("desktop", value=237.0)]} />
+              <ChartLegendContent payload={[chart_item("desktop"), chart_item("mobile")]} />
+            </ui::Col>
+          </ChartContainer>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    shadcn_parts::assert_craft(t, "chart container dark=\{dark}")
+    // Both tooltip and legend inherit labels and colours from ChartContainer's config without passing config again.
+    let _ = need_words(t, "March")
+    let desktops = pick(t.drawn(), fn(d : view::Drawn) -> Bool { d.words == "Desktop" })
+    debug_assert(desktops.length() == 2, "both tooltip and legend should resolve Desktop from ChartContainer config")
+    let _ = need_words(t, "Mobile")
+    debug_assert(grounded(t, 0x2563EBFFL).length() == 2, "desktop colour inherited by both tooltip dot and legend swatch")
+    // Container width 320 -> 16:9 aspect-video height 180.
+    let boxes = pick(t.drawn(), fn(d : view::Drawn) -> Bool { (d.w - 320.0).abs() < 0.5 && (d.h - 180.0).abs() < 0.5 })
+    debug_assert(boxes.length() >= 1, "expected 320x180 aspect-video container")
+    t.dispose()
+  }
+}

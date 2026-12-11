@@ -1,0 +1,450 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn sample_bar_data() -> Array[ChartDatum] {
+  [
+    chart_datum("January", [("desktop", 186.0), ("mobile", 80.0)], meta=[("month", "January")]),
+    chart_datum("February", [("desktop", 305.0), ("mobile", 200.0)], meta=[("month", "February")]),
+    chart_datum("March", [("desktop", 237.0), ("mobile", 120.0)], meta=[("month", "March")]),
+    chart_datum("April", [("desktop", 73.0), ("mobile", 190.0)], meta=[("month", "April")]),
+    chart_datum("May", [("desktop", 209.0), ("mobile", 130.0)], meta=[("month", "May")]),
+    chart_datum("June", [("desktop", 214.0), ("mobile", 140.0)], meta=[("month", "June")]),
+  ]
+}
+
+fn sample_bar_config() -> Array[ChartSeries] {
+  [
+    chart_series("desktop", label="Desktop", color=.Own(0x2563EBFFL)),
+    chart_series("mobile", label="Mobile", color=.Own(0x60A5FAFFL)),
+  ]
+}
+
+fn mount_bar_chart(
+  mode~ : shadcn_tokens::ShadcnMode = .Light,
+  reduced_motion~ : Bool = false,
+  body : (view::View) -> Unit,
+) -> ui::Tester {
+  let t = ui::Tester::tree(
+    fn(root : view::View) {
+      root.padding((24.0, 24.0, 24.0, 24.0))
+      shadcn_tokens::ShadcnProvider(root, mode=mode, reduced_motion=reduced_motion, ground=true, children=body)
+    },
+    w=640.0,
+    h=360.0,
+  )
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  t
+}
+
+test "bar_chart_geometry matches Recharts 3.8.0 exact ticks and bar rects at 568x200" {
+  let g = bar_chart_geometry(
+    568.0,
+    200.0,
+    sample_bar_data(),
+    ["desktop", "mobile"],
+    chart_margin(),
+    30.0,
+  )
+  debug_assert(g.y_ticks == [0.0, 80.0, 160.0, 240.0, 320.0], "y_ticks mismatch")
+  debug_assert(g.y_positions == [165.0, 125.0, 85.0, 45.0, 5.0], "y_positions mismatch")
+  debug_assert(g.bars.length() == 12, "expected 12 bars, got \{g.bars.length()}")
+  let b0 = g.bars[0]
+  debug_assert(
+    (b0.x - 14.3).abs() < 0.01 && (b0.y - 72.0).abs() < 0.01 && (b0.w - 35.0).abs() < 0.01 && (b0.h - 93.0).abs() < 0.01,
+    "Jan desktop bar mismatch: (\{b0.x}, \{b0.y}, \{b0.w}, \{b0.h})",
+  )
+  let b2 = g.bars[2]
+  debug_assert(
+    (b2.x - 107.3).abs() < 0.01 && (b2.y - 12.5).abs() < 0.01 && (b2.w - 35.0).abs() < 0.01 && (b2.h - 152.5).abs() < 0.01,
+    "Feb desktop bar mismatch: (\{b2.x}, \{b2.y}, \{b2.w}, \{b2.h})",
+  )
+}
+
+test "BarChart composed with CartesianGrid, XAxis, ChartTooltip and ChartLegend passes craft light and dark" {
+  for mode in [shadcn_tokens::ShadcnMode::Light, shadcn_tokens::ShadcnMode::Dark] {
+    let t = mount_bar_chart(mode=mode, fn(p : view::View) {
+      ChartContainer(
+        p,
+        config=sample_bar_config(),
+        width=568.0,
+        height=240.0,
+        children=fn(cv : view::View) {
+          BarChart(
+            cv,
+            data=sample_bar_data(),
+            accessibility_layer=true,
+            children=fn(bc : view::View) {
+              CartesianGrid(bc, vertical=false)
+              XAxis(
+                bc,
+                data_key="month",
+                tick_line=false,
+                axis_line=false,
+                tick_margin=10.0,
+                tick_formatter=fn(v : String) -> String { if v.length() > 3 { v.slice(0, 3) } else { v } },
+              )
+              ChartTooltip(bc, default_index=1)
+              ChartLegend(bc)
+              Bar(bc, data_key="desktop", radius=4.0)
+              Bar(bc, data_key="mobile", radius=4.0)
+            },
+          )
+        },
+      )
+    })
+    let _ = need_words(t, "Jan")
+    let _ = need_words(t, "Feb")
+    let _ = need_words(t, "Jun")
+    let _ = need_words(t, "Desktop")
+    let _ = need_words(t, "Mobile")
+    let _ = need_words(t, "February")
+    let _ = need_words(t, "305")
+    let _ = need_words(t, "200")
+    let tag = if mode == shadcn_tokens::ShadcnMode::Dark { "dark" } else { "light" }
+    shadcn_parts::assert_craft(t, "bar-chart-\{tag}")
+  }
+}
+
+test "BarChart pointer hover and keyboard accessibilityLayer drive ChartTooltip and Escape clears" {
+  let t = mount_bar_chart(fn(p : view::View) {
+    ChartContainer(
+      p,
+      config=sample_bar_config(),
+      width=568.0,
+      height=220.0,
+      children=fn(cv : view::View) {
+        BarChart(
+          cv,
+          data=sample_bar_data(),
+          accessibility_layer=true,
+          children=fn(bc : view::View) {
+            CartesianGrid(bc, vertical=false)
+            XAxis(bc, data_key="month", tick_line=false, axis_line=false, tick_margin=10.0)
+            ChartTooltip(bc)
+            Bar(bc, data_key="desktop", radius=4.0)
+            Bar(bc, data_key="mobile", radius=4.0)
+          },
+        )
+      },
+    )
+  })
+  // Initially no tooltip shown.
+  debug_assert(said(t, "186") is None, "tooltip should be hidden initially")
+  // Hover over first category band (January: x around 24 + 5 + 46 = 75, y around 100).
+  t.move_to(75.0, 100.0)
+  t.frame(ms=16.0)
+  let _ = need_words(t, "January")
+  let _ = need_words(t, "186")
+  let _ = need_words(t, "80")
+  // Move pointer outside chart -> tooltip hides.
+  t.move_to(2.0, 2.0)
+  t.frame(ms=16.0)
+  debug_assert(said(t, "186") is None, "tooltip should hide when pointer leaves")
+  // Keyboard accessibilityLayer: Tab focuses plot, ArrowRight selects a category, Escape clears it.
+  t.key(ui::key_tab)
+  t.key(4)
+  t.frame(ms=16.0)
+  let _ = need_words(t, "Desktop")
+  let _ = need_words(t, "Mobile")
+  t.key(ui::key_escape)
+  t.frame(ms=16.0)
+  debug_assert(said(t, "Desktop") is None, "Escape should clear keyboard tooltip")
+  shadcn_parts::assert_craft(t, "bar-chart-interactive")
+}
+
+test "BarChart entrance animation advances smoothly frame-by-frame and skips under reduced_motion" {
+  let g_half = bar_chart_geometry(568.0, 200.0, sample_bar_data(), ["desktop"], chart_margin(), 30.0, progress=0.5)
+  let g_full = bar_chart_geometry(568.0, 200.0, sample_bar_data(), ["desktop"], chart_margin(), 30.0, progress=1.0)
+  debug_assert(g_half.bars[0].h > 0.0 && g_half.bars[0].h < g_full.bars[0].h, "progress=0.5 should be strictly between 0 and full height")
+  let t = mount_bar_chart(reduced_motion=false, fn(p : view::View) {
+    ChartContainer(
+      p,
+      config=sample_bar_config(),
+      width=568.0,
+      height=200.0,
+      children=fn(cv : view::View) {
+        BarChart(
+          cv,
+          data=sample_bar_data(),
+          animate=true,
+          children=fn(bc : view::View) {
+            Bar(bc, data_key="desktop", radius=4.0)
+          },
+        )
+      },
+    )
+  })
+  // Advance past 400ms entrance duration to settle.
+  for _i = 0; _i < 30; _i = _i + 1 {
+    t.frame(ms=16.0)
+  }
+  shadcn_parts::assert_craft(t, "bar-chart-animated-settled")
+}
+
+test "BarChart dynamic Bar inside ui::Show updates legend and stays clean" {
+  let show_mobile = signals::signal(true)
+  let t = mount_bar_chart(fn(p : view::View) {
+    ChartContainer(
+      p,
+      config=sample_bar_config(),
+      width=568.0,
+      height=240.0,
+      children=fn(cv : view::View) {
+        BarChart(
+          cv,
+          data=sample_bar_data(),
+          children=fn(bc : view::View) {
+            ChartLegend(bc)
+            Bar(bc, data_key="desktop", radius=4.0)
+            ui::Show(bc, when=fn() { show_mobile.get() }, children=fn(v : view::View) {
+              Bar(v, data_key="mobile", radius=4.0)
+            })
+          },
+        )
+      },
+    )
+  })
+  let _ = need_words(t, "Mobile")
+  show_mobile.set(false)
+  t.frame(ms=16.0)
+  debug_assert(said(t, "Mobile") is None, "Mobile hidden after ui::Show false")
+  show_mobile.set(true)
+  t.frame(ms=16.0)
+  let _ = need_words(t, "Mobile")
+  shadcn_parts::assert_craft(t, "bar-chart-dynamic-show")
+}
+
+fn bar_heights_of(t : ui::Tester, ink : Int64) -> Array[Double] {
+  let hs : Array[Double] = []
+  for d in t.drawn() {
+    for s in d.shapes {
+      if s.fill == ink && s.outlines.length() > 0 {
+        let pts = s.outlines[0].0
+        let mut lo = 10000.0
+        let mut hi = -10000.0
+        for j in 0..<pts.length() {
+          if j % 2 == 1 {
+            if pts[j] < lo {
+              lo = pts[j]
+            }
+            if pts[j] > hi {
+              hi = pts[j]
+            }
+          }
+        }
+        hs.push(hi - lo)
+      }
+    }
+  }
+  hs
+}
+
+fn interactive_plot(default_index? : Int, access~ : Bool = true) -> ui::Tester {
+  mount_bar_chart(fn(p) {
+    ChartContainer(p, config=sample_bar_config(), width=568.0, height=220.0, children=fn(cv) {
+      BarChart(cv, data=sample_bar_data(), accessibility_layer=access, children=fn(bc) {
+        Bar(bc, data_key="desktop")
+        ChartTooltip(bc, default_index?=default_index)
+      })
+    })
+  })
+}
+
+test "BarChart mixed explicit and implicit bar_size follows Recharts first-series rule" {
+  let rows = sample_bar_data()
+  let auto_g = bar_chart_geometry(568.0, 200.0, rows, ["desktop", "mobile"], chart_margin(), 30.0)
+  // Auto first, fixed second -> Recharts falls into auto mode for the whole group
+  let auto_first = bar_chart_geometry(568.0, 200.0, rows, ["desktop", "mobile"], chart_margin(), 30.0, bar_sizes=[0.0, 18.0])
+  debug_assert(
+    auto_first.bars[0].w == auto_g.bars[0].w && auto_first.bars[1].w == auto_g.bars[1].w && auto_first.bars[0].x == auto_g.bars[0].x && auto_first.bars[1].x == auto_g.bars[1].x,
+    "auto-first mixed bar_sizes must match auto geometry: got \{auto_first.bars[0].w}/\{auto_first.bars[1].w}, want \{auto_g.bars[0].w}/\{auto_g.bars[1].w}",
+  )
+  // Fixed first, auto second -> Recharts fixed mode (first=18, second=0)
+  let fixed_first = bar_chart_geometry(568.0, 200.0, rows, ["desktop", "mobile"], chart_margin(), 30.0, bar_sizes=[18.0, 0.0])
+  debug_assert(
+    fixed_first.bars[0].w == 18.0 && fixed_first.bars[1].w == 0.0,
+    "fixed-first mixed bar_sizes must follow Recharts fixed mode: got \{fixed_first.bars[0].w}/\{fixed_first.bars[1].w}",
+  )
+  let show = signals::signal(false)
+  let t = mount_bar_chart(fn(p) {
+    ChartContainer(p, width=568.0, height=220.0, children=fn(cv) {
+      BarChart(cv, data=rows, children=fn(bc) {
+        Bar(bc, data_key="desktop", fill=.Own(0x112233FFL))
+        ui::Show(bc, when=fn() { show.get() }, children=fn(slot) {
+          Bar(slot, data_key="mobile", bar_size=18.0, fill=.Own(0x667788FFL))
+        })
+      })
+    })
+  })
+  debug_assert(bar_heights_of(t, 0x112233FFL).length() == 6, "initial desktop bars")
+  show.set(true)
+  t.frame()
+  let n = bar_heights_of(t, 0x112233FFL).length()
+  let m = bar_heights_of(t, 0x667788FFL).length()
+  debug_assert(n == 6 && m == 6, "adding sized Mobile must keep Desktop bars: Desktop=\{n}, Mobile=\{m}")
+  t.dispose()
+}
+
+test "BarChart animate enters from mount baseline and respects reduced motion" {
+  for reduced in [true, false] {
+    let t = mount_bar_chart(reduced_motion=reduced, fn(p) {
+      ChartContainer(p, width=568.0, height=220.0, children=fn(cv) {
+        BarChart(cv, data=sample_bar_data(), animate=true, children=fn(bc) {
+          Bar(bc, data_key="desktop", fill=.Own(0x112233FFL))
+        })
+      })
+    })
+    let init = bar_heights_of(t, 0x112233FFL)
+    for _i in 0..<5 {
+      t.frame(ms=16.0)
+    }
+    let mid = bar_heights_of(t, 0x112233FFL)
+    for _i in 0..<30 {
+      t.frame(ms=16.0)
+    }
+    let end = bar_heights_of(t, 0x112233FFL)
+    debug_assert(mid.length() == 6 && end.length() == 6, "bars present during and after animation")
+    if reduced {
+      debug_assert(init == mid && mid == end, "reduced motion must settle on first frame")
+    } else {
+      debug_assert(mid[0] > 0.0 && mid[0] < end[0], "animated mid height must be strictly between 0 and end: \{mid[0]}, \{end[0]}")
+    }
+    t.dispose()
+  }
+}
+
+test "BarChart keyboard entry, pointer handoff, Escape dismissal, and accessibility_layer=false opt-out" {
+  // 1. Focus entry reads first item
+  let t1 = interactive_plot()
+  t1.key(ui::key_tab)
+  t1.frame()
+  debug_assert(said(t1, "186") is Some(_), "Tab into plot should show first item")
+  t1.dispose()
+
+  // 2. Escape dismisses default tooltip
+  let t2 = interactive_plot(default_index=1)
+  let _ = need_words(t2, "305")
+  t2.key(ui::key_tab)
+  t2.key(ui::key_escape)
+  t2.frame()
+  debug_assert(said(t2, "305") is None, "Escape must dismiss default tooltip")
+  t2.dispose()
+
+  // 3. Pointer hover then ArrowRight advances from hovered index
+  let t3 = interactive_plot()
+  t3.key(ui::key_tab)
+  t3.move_to(170.0, 110.0)
+  t3.frame()
+  let _ = need_words(t3, "305")
+  t3.key(4)
+  t3.frame()
+  debug_assert(said(t3, "237") is Some(_), "ArrowRight after hovering February must advance to March")
+  t3.dispose()
+
+  // 4. Escape dismisses hovered tooltip
+  let t4 = interactive_plot()
+  t4.key(ui::key_tab)
+  t4.move_to(170.0, 110.0)
+  t4.frame()
+  let _ = need_words(t4, "305")
+  t4.key(ui::key_escape)
+  t4.frame()
+  debug_assert(said(t4, "305") is None, "Escape must dismiss hovered tooltip")
+  t4.dispose()
+
+  // 5. accessibility_layer=false opts out of focus and keyboard activation
+  let t5 = interactive_plot(access=false)
+  t5.key(ui::key_tab)
+  t5.frame()
+  debug_assert(!t5.focus_said().contains("Bar chart"), "accessibility_layer=false must not focus plot")
+  t5.key(4)
+  t5.frame()
+  debug_assert(said(t5, "186") is None, "accessibility_layer=false must not activate tooltip by keyboard")
+  t5.dispose()
+}
+
+test "BarChart XAxis thins formatted tick labels by formatted width without overlap" {
+  let t = mount_bar_chart(fn(p) {
+    ChartContainer(p, width=260.0, height=200.0, children=fn(cv) {
+      BarChart(cv, data=sample_bar_data(), children=fn(bc) {
+        XAxis(bc, tick_formatter=fn(v) { v + " long description" })
+        Bar(bc, data_key="desktop")
+      })
+    })
+  })
+  let mut right = -9999.0
+  let mut count = 0
+  for d in t.drawn() {
+    if d.words.contains("long description") {
+      debug_assert(d.x >= right, "overlapping formatted ticks: prev right=\{right}, next left=\{d.x}")
+      right = d.x + d.w
+      count = count + 1
+    }
+  }
+  debug_assert(count > 0, "at least one formatted tick must be drawn")
+  t.dispose()
+}
+
+test "ChartTooltipContent and ChartLegendContent update icon reactively on config_by change" {
+  let icons = signals::signal(false)
+  let t1 = mount_bar_chart(fn(p) {
+    ChartTooltipContent(p, label="January", payload=[chart_item("desktop", value=2.0)], config_by=fn() {
+      if icons.get() { [chart_series("desktop", label="Desktop", icon=fn(v) { shadcn_parts::Span(v, text="LIVE ICON") })] } else { sample_bar_config() }
+    })
+  })
+  icons.set(true)
+  t1.frame()
+  debug_assert(said(t1, "LIVE ICON") is Some(_), "tooltip config_by icon update must render")
+  t1.dispose()
+
+  let leg_icons = signals::signal(false)
+  let t2 = mount_bar_chart(fn(p) {
+    ChartLegendContent(p, payload=[chart_item("desktop")], config_by=fn() {
+      if leg_icons.get() { [chart_series("desktop", label="Desktop", icon=fn(v) { shadcn_parts::Span(v, text="LEG ICON") })] } else { sample_bar_config() }
+    })
+  })
+  leg_icons.set(true)
+  t2.frame()
+  debug_assert(said(t2, "LEG ICON") is Some(_), "legend config_by icon update must render")
+  t2.dispose()
+}
+
+test "BarChart plain hover without focus dismisses tooltip on Escape without moving focus" {
+  for access in [true, false] {
+    let t = interactive_plot(access=access)
+    let before_focus = t.focus_said()
+    t.move_to(170.0, 110.0)
+    t.frame()
+    let _ = need_words(t, "305")
+    t.key(ui::key_escape)
+    t.frame()
+    debug_assert(said(t, "305") is None, "plain hover Escape must dismiss tooltip (access=\{access})")
+    debug_assert(t.focus_said() == before_focus, "plain hover Escape must keep focus unchanged")
+    t.dispose()
+  }
+}
+
+test "BarChart XAxis tick_formatter runs O(N) without fan-out on 64 categories" {
+  let rows : Array[ChartDatum] = []
+  for i in 0..<64 {
+    rows.push(chart_datum("\{i}", [("desktop", 1.0)]))
+  }
+  let calls = signals::ref_new(0)
+  let t = mount_bar_chart(fn(p) {
+    ChartContainer(p, width=568.0, height=220.0, children=fn(cv) {
+      BarChart(cv, data=rows, children=fn(b) {
+        XAxis(b, tick_formatter=fn(s) {
+          calls.v = calls.v + 1
+          s
+        })
+        Bar(b, data_key="desktop")
+      })
+    })
+  })
+  debug_assert(calls.v <= 64 * 4, "64-category tick_formatter calls must stay O(N), got \{calls.v}")
+  t.dispose()
+}
