@@ -40,6 +40,65 @@ PION_PATTERNS = [
     (re.compile(r"\|>\s*ignore\b"), "`|> ignore` (write the call as a plain statement: AGENTS.md section 3)"),
 ]
 
+# View methods that can call Tree::measured_now synchronously.
+SYNC_METHODS = ("laid_size", "laid_window_now", "laid_place_now", "moved_end", "comes_end",
+                "grows_now", "rest_height_now", "words_cut_now", "shows_words_now")
+SYNC_LAYOUT = re.compile(r"\.\s*(" + "|".join(SYNC_METHODS) + r")\s*\(")
+
+
+def pion_code(text):
+    """Strip comments and literal text, keeping code in interpolations and the original line numbers."""
+    code = []
+    quote = None
+    depths = []  # One brace depth per open string interpolation.
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\" and i + 1 < len(text) and text[i + 1] != "\n":
+                i += 1
+                if quote == '"' and text[i] == "{":
+                    depths.append(1)
+                    quote = None
+            elif ch == quote:
+                quote = None
+            elif ch == "\n":
+                code.append(ch)
+        elif text.startswith("//", i):
+            i = text.find("\n", i)
+            if i < 0:
+                break
+            continue
+        elif ch in ('"', "'"):
+            quote = ch
+            code.append(" ")
+        else:
+            if depths and ch == "{":
+                depths[-1] += 1
+            elif depths and ch == "}":
+                depths[-1] -= 1
+                if not depths[-1]:
+                    depths.pop()
+                    quote = '"'
+            code.append(ch)
+        i += 1
+    return "".join(code)
+
+
+def layout_faults(path, text):
+    if not re.fullmatch(r"packages/[^/]+/src/.+\.pion", path) or path.endswith("_test.pion"):
+        return []
+    if not any(method in text for method in SYNC_METHODS):
+        return []
+    code = pion_code(text)
+    bad = []
+    for call in SYNC_LAYOUT.finditer(code):
+        line = code.count("\n", 0, call.start()) + 1
+        bad.append(f"{path}:{line}: .{call[1]}() can re-enter Tree::measured_now() "
+                   "while draining bindings_due. Use laid_size_told() instead.")
+    return bad
+
+
 SKIP_SUFFIXES = (".png", ".jpg", ".gif", ".lock")
 
 # The files the repository's root holds; anything else there (a work note, a ledger, a bundle, a log) is a change's own
@@ -196,6 +255,27 @@ def pin_faults(sources, parse=tomllib.loads if tomllib else pin_tables):
 
 def self_test():
     wrong = []
+    component = "packages/shadcn_parts/src/words.pion"
+    for method in ("laid_size", "laid_window_now", "laid_place_now", "moved_end", "comes_end",
+                   "grows_now", "rest_height_now", "words_cut_now", "shows_words_now"):
+        call = f"v.{method} ()"
+        if len(layout_faults(component, call)) != 1 or layout_faults(component.replace(".pion", "_test.pion"), call):
+            wrong.append(f"layout guard for {method}")
+    for sample, count in [
+        (r'foo("a \{x}", v.laid_size(), "b")', 1),
+        (r'foo("a \{x}", v.laid_size()) // "comment"', 1),
+        (r'foo("a \{v.laid_size()}")', 1),
+        (r'foo("\{if x { "b \{v.laid_size()}" } else { "" }} .laid_size()")', 1),
+        (r'foo("\{if x { "b \{x}" } else { "" }} .laid_size()")', 0),
+        (r'foo("a \"v.laid_size()\" \\{v.laid_size()}")', 0),
+        ('v.placed_now() + v.laid_size_told() // v.laid_size()\n".laid_size()"', 0),
+    ]:
+        if len(layout_faults(component, sample)) != count:
+            wrong.append(f"layout guard expected {count} calls in {sample!r}")
+    nested = "packages/ui/src/nested/view.pion"
+    faults = layout_faults(nested, '// comment\nv\n  .laid_size(\n  )')
+    if len(faults) != 1 or not faults[0].startswith(f"{nested}:3:"):
+        wrong.append(f"layout guard for nested paths and wrapped calls: {faults}")
     rev = "a" * 40
     git = 'git = "https://github.com/AFK-surf/invar.git"'
     manifest = f'[workspace.dependencies]\nui = {{ {git}, rev = "{rev}" }}'
@@ -228,7 +308,7 @@ def self_test():
     if wrong:
         print("\n".join(wrong), file=sys.stderr)
         return 1
-    print(f"hygiene self-test ok: {len(SELF_CASES)} commit cases, Invar revisions and the gaps' rows")
+    print(f"hygiene self-test ok: {len(SELF_CASES)} commit cases, layout reads, Invar revisions and the gaps' rows")
     return 0
 
 
@@ -283,6 +363,7 @@ def main():
             text = open(path, encoding="utf-8").read()
         except (UnicodeDecodeError, FileNotFoundError):
             continue
+        bad.extend(layout_faults(path, text))
         for n, line in enumerate(text.splitlines(), 1):
             for rx, what in PATTERNS:
                 if what == "a private IP" and path in PATH_DATA:
