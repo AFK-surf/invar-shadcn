@@ -11,6 +11,8 @@ The AI Elements and utility pages adapt `apps/v4/content/docs/ai-elements/radix`
 `apps/v4/examples/radix` and the scroll masks in `packages/shadcn/src/tailwind.css` at the same revision.
 The charts gallery adapts the datasets, examples and layout in `apps/v4/registry/new-york-v4/charts`,
 `apps/v4/app/(app)/charts` and `apps/v4/components/charts-nav.tsx` at `c666d3cf`.
+The Blocks gallery adapts `apps/v4/registry/bases/radix/blocks`, `apps/v4/app/(app)/blocks` and
+`apps/v4/components/blocks-nav.tsx` at `c666d3cf`.
 
 ```
 MIT License

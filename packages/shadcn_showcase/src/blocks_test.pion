@@ -1,0 +1,416 @@
+import "shadcn_parts"
+import "ui"
+import "view"
+
+fn blocks_tree(state : ShowcaseState, w : Double) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) { showcase_page(root, state) },
+    w=w, h=1360.0, begun=fn() { ui::set_web_lines(true) })
+}
+
+test "Blocks registry matches the six categories and the featured order" {
+  let sizes = [5, 1, 16, 5, 5, 3]
+  let featured = ["dashboard-01", "sidebar-07", "sidebar-03", "login-03", "login-04"]
+  let seen : Array[String] = []
+  for i, e in blocks_categories() {
+    let items = blocks_for(e.slug)
+    sc_assert(items.length() == sizes[i], e.slug + " count")
+    for j, b in items {
+      if i == 0 { sc_assert(b.name == featured[j], "featured order") } else {
+        sc_assert(!seen.contains(b.route()), b.name + " unique route")
+        seen.push(b.route())
+      }
+    }
+  }
+  sc_assert(seen.length() == 30 && blocks_entries().length() == 36, "all routes")
+}
+
+test "Blocks all categories and standalone pages stay mounted across both themes" {
+  for e in blocks_entries() {
+    let state = ShowcaseState::new(route=e.slug)
+    let t = blocks_tree(state, 1440.0)
+    let items = blocks_for(e.slug)
+    for phase in 0..<3 {
+      if phase != 0 { state.toggle_theme() }
+      t.frame()
+      let dark = phase == 1
+      sc_assert(state.dark.get() == dark && !sc_words(t, "Page not found").0, e.slug + " page")
+      let name = if items.is_empty() { e.name } else { items[0].name }
+      let r = t.get(view::Role::Group, label=name + " viewport").rect
+      let palette = site_tokens(dark).palette
+      let mut themed = false
+      for d in t.drawn() {
+        if (d.x - r.0).abs() < 1.0 && (d.y - r.1).abs() < 1.0 && (d.w - r.2).abs() < 1.0 &&
+        (d.ground == palette.background || d.ground == palette.muted) { themed = true }
+      }
+      sc_assert(themed, e.slug + " live stage background")
+      if items.is_empty() {
+        sc_assert(t.query(view::Role::Button, label="Back to Blocks") is Some(_), e.name + " standalone")
+      } else {
+        sc_assert(t.query(view::Role::Group, label=name) is Some(_), name + " viewer")
+      }
+      shadcn_parts::assert_craft(t, e.slug)
+    }
+    t.dispose()
+  }
+}
+
+test "Blocks history restores all narrow routes without pushing" {
+  let state = ShowcaseState::new(route="blocks")
+  let t = blocks_tree(state, 390.0)
+  for e in blocks_entries() {
+    t.post("history", "{\"location\":\"/?page=" + e.slug + "\"}")
+    t.frame()
+    sc_assert(state.route.get() == e.slug && state.shown.has(e.slug), "restore " + e.slug)
+    let past = sc_past_right(t, 390.0)
+    sc_assert(past.is_empty(), e.slug + " overflow " + past.join(", "))
+    shadcn_parts::assert_craft(t, e.slug + " narrow")
+  }
+  sc_assert(t.app_told("invar.page.history_push").is_empty(), "no replay push")
+  t.dispose()
+}
+
+test "Blocks viewer width, navigation and back" {
+  for category in ["dashboard", "sidebar", "login", "signup", "preview"] {
+    let state = ShowcaseState::new(route="blocks/" + category)
+    let t = blocks_tree(state, 1440.0)
+    let b = blocks_for(state.route.get())[0]
+    for spec in [("Tablet", 768.0), ("Mobile", 390.0), ("Desktop", 1334.0)] {
+      let group = t.get(view::Role::Group, label=b.name)
+      t.click(view::Role::Button, label=spec.0, within=group)
+      shadcn_parts::run_ms(t, 260.0)
+      let panel = t.get(view::Role::Group, label=b.name + " viewport")
+      let r = panel.rect
+      sc_assert((r.2 - spec.1).abs() < 0.5, b.name + " " + spec.0 + " width " + r.2.to_string())
+      for role in [view::Role::Button, view::Role::TextField, view::Role::Slider] {
+        for s in t.all(role, within=panel) {
+          if s.rect.2 > 0.0 {
+            sc_assert(s.rect.0 >= r.0 - 0.5 && s.rect.0 + s.rect.2 <= r.0 + r.2 + 0.5, b.name + " " + spec.0 + " " + s.label)
+          }
+        }
+      }
+      shadcn_parts::assert_craft(t, b.name + " " + spec.0)
+    }
+    t.click(view::Role::Button, label="Open " + b.name)
+    t.frame()
+    sc_assert(state.route.get() == b.route() && t.get(view::Role::Group, label=b.name + " viewport").rect.2 == 1440.0, b.name + " full width")
+    t.click(view::Role::Button, label="Back to Blocks")
+    t.frame()
+    sc_assert(state.route.get() == "blocks/" + category, b.name + " back")
+    t.dispose()
+  }
+}
+
+test "Blocks alias, header, docs link, category reset, history and command search" {
+  let state = ShowcaseState::new()
+  let t = sc_tree(state)
+  t.click(view::Role::Button, label="Blocks", within=t.get(view::Role::Navigation, label="Docs"))
+  t.frame()
+  let push = "invar.page.history_push"
+  sc_assert(state.route.get() == "blocks/featured" && t.app_told(push).length() == 1, "docs opens Featured")
+  t.click(view::Role::Button, label="Blocks", within=t.get(view::Role::Navigation, label="Main"))
+  t.frame()
+  t.post("history", "{\"location\":\"/?page=blocks\"}")
+  t.frame()
+  t.click(view::Role::Button, label="Featured")
+  t.frame()
+  sc_assert(state.shown.has("blocks/featured") && t.app_told(push).length() == 1, "alias never pushes again")
+  let title = "Building Blocks for the Web"
+  let top = t.get(view::Role::Heading, label=title).rect.1
+  t.wheel(480.0, 300.0, 120.0)
+  shadcn_parts::run_ms(t, 360.0)
+  sc_assert(t.get(view::Role::Heading, label=title).rect.1 < top - 20.0, "scrolled")
+  t.click(view::Role::Button, label="Signup")
+  t.frame()
+  sc_assert(state.route.get() == "blocks/signup" && t.get(view::Role::Heading, label=title).rect.1 == top, "new category scrolled to top")
+  t.key(ui::key_of_char('k'), mods=ui::mod_cmd)
+  shadcn_parts::run_ms(t, 240.0)
+  for e in blocks_entries() { sc_assert(t.query(view::Role::Option, label=e.name) is Some(_), e.name + " searchable") }
+  t.type_text("sidebar-07")
+  t.frame()
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 240.0)
+  sc_assert(state.route.get() == "blocks/sidebar-07" && !state.search_open.get(), "search navigated to sidebar-07")
+  shadcn_parts::assert_craft(t, "sidebar from search")
+  t.dispose()
+}
+
+test "Blocks mobile drawer marks each category, including the alias" {
+  let state = ShowcaseState::new(route="blocks")
+  let t = ui::Tester::tree(fn(root : view::View) { showcase_page(root, state) }, w=390.0, h=844.0,
+    begun=fn() { ui::set_web_lines(true) })
+  for i, e in blocks_categories() {
+    t.click(view::Role::Button, label="Menu")
+    shadcn_parts::run_ms(t, 550.0)
+    let nav = t.get(view::Role::Group, label="Blocks", within=t.get(view::Role::Navigation, label="Components"))
+    let rect = t.get(view::Role::Button, label=e.name, within=nav).rect
+    let mut marked = false
+    for d in t.drawn() {
+      if d.ground == site_tokens(false).palette.accent && (d.x - rect.0).abs() < 1.0 && (d.y - rect.1).abs() < 1.0 { marked = true }
+    }
+    sc_assert(marked && state.shown.has(e.slug), e.slug + " highlighted")
+    let next = blocks_categories()[(i + 1) % 6]
+    t.click(view::Role::Button, label=next.name, within=nav)
+    shadcn_parts::run_ms(t, 550.0)
+    sc_assert(!state.menu_open.get() && state.route.get() == next.slug, "drawer opened " + next.name)
+    let past = sc_past_right(t, 390.0)
+    sc_assert(past.is_empty(), next.slug + " drawer overflow " + past.join(", "))
+    shadcn_parts::assert_craft(t, next.slug + " mobile")
+  }
+  t.dispose()
+}
+
+test "Blocks dashboard range, filter and pagination" {
+  let t = blocks_tree(ShowcaseState::new(route="blocks/dashboard-01"), 1440.0)
+  for days in ["Last 7 days", "Last 30 days", "Last 3 months"] {
+    t.click(view::Role::Button, label=days)
+    t.frame()
+    sc_assert(sc_words(t, "Total for the " + lower(days)).0, days)
+  }
+  t.click(view::Role::Button, label="Next")
+  t.frame()
+  sc_assert(sc_words(t, "Page 2 of 4").0 && sc_words(t, "Capabilities").0, "next document page")
+  t.click(view::Role::TextField, label="Filter documents")
+  t.type_text("cover")
+  t.frame()
+  sc_assert(sc_words(t, "Cover page").0 && !sc_words(t, "Capabilities").0 && sc_words(t, "Page 1 of 1").0, "filter resets pagination")
+  shadcn_parts::assert_craft(t, "filtered dashboard")
+  t.dispose()
+}
+
+test "Blocks login and signup validate and submit local fields" {
+  for create in [false, true] {
+    let t = blocks_tree(ShowcaseState::new(route=if create { "blocks/signup-01" } else { "blocks/login-01" }), 1440.0)
+    let email = t.get(view::Role::TextField, label="Email").rect
+    sc_assert((email.0 + email.2 * 0.5 - 720.0).abs() < 1.0, "centered form")
+    let submit = if create { "Create Account" } else { "Login" }
+    t.click(view::Role::Button, label=submit)
+    t.frame()
+    sc_assert(sc_words(t, if create { "Enter your full name." } else { "Enter a valid email address." }).0, "required")
+    if create { t.click(view::Role::TextField, label="Full Name"); t.type_text("Lin") }
+    t.click(view::Role::TextField, label="Email")
+    t.type_text("lin@example.com")
+    t.click(view::Role::TextField, label="Password")
+    t.type_text("demo-only")
+    if create { t.click(view::Role::TextField, label="Confirm Password"); t.type_text("demo-only") }
+    t.click(view::Role::Button, label=submit)
+    t.frame()
+    sc_assert(sc_words(t, if create { "Account created in this demo." } else { "Signed in to this demo." }).0, "local submit")
+    shadcn_parts::assert_craft(t, submit)
+    t.dispose()
+  }
+}
+
+test "Blocks sidebar icon collapse and mail selection" {
+  let state = ShowcaseState::new(route="blocks/sidebar-07")
+  let t = sc_tree(state)
+  let trigger = "Toggle navigation"
+  let x = t.get(view::Role::Button, label=trigger).rect.0
+  for closing in [true, false] {
+    t.click(view::Role::Button, label=trigger)
+    let mut between = false
+    let mut prev = t.get(view::Role::Button, label=trigger).rect.0
+    for _ in 0..<16 {
+      t.frame(ms=16.0)
+      let now = t.get(view::Role::Button, label=trigger).rect.0
+      if now < x - 10.0 && now > 80.0 { between = true }
+      sc_assert((now - prev).abs() < 40.0, "no sidebar jump")
+      prev = now
+    }
+    sc_assert(between && (if closing { prev > 40.0 && prev < 80.0 } else { prev == x }), "sidebar icon mode")
+    shadcn_parts::assert_craft(t, "icon mode")
+  }
+  state.go("blocks/sidebar-09")
+  t.frame()
+  t.click(view::Role::Button, label="Meeting tomorrow")
+  t.frame()
+  sc_assert(sc_words(t, "From Alex").0, "second message opened")
+  t.click(view::Role::Button, label="Project update")
+  t.frame()
+  sc_assert(sc_words(t, "From Lin").0, "first message opened again")
+  shadcn_parts::assert_craft(t, "inbox")
+  t.dispose()
+}
+
+test "Blocks scrolling reaches every viewer and the Featured footer" {
+  let state = ShowcaseState::new(route="blocks")
+  let t = sc_tree(state)
+  sc_assert(t.query(view::Role::Button, label="Browse more blocks") is None, "footer stays below all five blocks")
+  for route in ["blocks/featured", "blocks/sidebar"] {
+    let seen : Array[String] = []
+    let items = blocks_for(route)
+    for _ in 0..<(items.length() * 2 + 2) {
+      for b in items {
+        if !seen.contains(b.name) && t.query(view::Role::Group, label=b.name + " viewport") is Some(_) {
+          seen.push(b.name)
+        }
+      }
+      t.wheel(24.0, 500.0, 580.0)
+      shadcn_parts::run_ms(t, 220.0)
+    }
+    sc_assert(seen.length() == items.length(), route + " visited " + seen.join(", "))
+    if route == "blocks/featured" {
+      t.click(view::Role::Button, label="Browse more blocks")
+      t.frame()
+      sc_assert(state.route.get() == "blocks/sidebar", "footer goes to Sidebar")
+    }
+  }
+  t.dispose()
+}
+
+test "Blocks nested project actions" {
+  let state = ShowcaseState::new(route="blocks/sidebar-08")
+  let t = blocks_tree(state, 1440.0)
+  t.click(view::Role::Button, label="More for Travel")
+  shadcn_parts::run_ms(t, 260.0)
+  t.click(view::Role::MenuItem, label="Project settings")
+  shadcn_parts::run_ms(t, 260.0)
+  sc_assert(sc_words(t, "Travel settings").0, "project action")
+  t.dispose()
+}
+
+test "Blocks nested popover" {
+  let t = blocks_tree(ShowcaseState::new(route="blocks/sidebar-10"), 1440.0)
+  t.click(view::Role::Button, label="Page actions")
+  shadcn_parts::run_ms(t, 260.0)
+  t.click(view::Role::Button, label="Page history")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 260.0)
+  sc_assert(sc_words(t, "Page history").0, "popover action")
+  t.dispose()
+}
+
+test "Blocks nested dialog" {
+  let t = blocks_tree(ShowcaseState::new(route="blocks/sidebar-13"), 1440.0)
+  t.click(view::Role::Button, label="Open Settings")
+  shadcn_parts::run_ms(t, 400.0)
+  t.click(view::Role::Button, label="Appearance")
+  t.frame()
+  sc_assert(sc_words(t, "High contrast").0, "appearance settings")
+  shadcn_parts::assert_craft(t, "settings dialog")
+  t.dispose()
+}
+
+fn block_words(t : ui::Tester, label : String) -> view::Drawn {
+  guard shadcn_parts::words_node(t, label) is Some(v) else { panic("Missing " + label) }
+  v
+}
+
+test "Blocks paired sidebar panels fill the entire tall stage" {
+  let t = blocks_tree(ShowcaseState::new(route="blocks/sidebar-15"), 1440.0)
+  let r = t.get(view::Role::Group, label="sidebar-15 viewport").rect
+  for x in [0.0, 1152.0] {
+    let mut full = false
+    for d in t.drawn() {
+      if d.ground == site_tokens(false).palette.sidebar && d.x == x && d.w == 288.0 && d.y == r.1 && d.h == r.3 { full = true }
+    }
+    sc_assert(full, "full height sidebar at " + x.to_string())
+  }
+  t.dispose()
+}
+
+test "Blocks site header spans the sidebar and the document without clipping" {
+  let t = blocks_tree(ShowcaseState::new(route="blocks/sidebar-16"), 1440.0)
+  let r = t.get(view::Role::Group, label="sidebar-16 viewport").rect
+  let search = t.get(view::Role::TextField, label="Site search").rect
+  let trigger = t.get(view::Role::Button, label="Toggle navigation").rect
+  let middle = r.1 + 28.0
+  sc_assert(trigger.0 < 24.0 && (trigger.1 + trigger.3 * 0.5 - middle).abs() < 1.0, "trigger in site header")
+  sc_assert((search.1 + search.3 * 0.5 - middle).abs() < 1.0, "search in site header")
+  let crumb = block_words(t, "Workspace")
+  sc_assert((crumb.y + crumb.h * 0.5 - middle).abs() < 1.0, "breadcrumb in site header")
+  let foot = t.get(view::Role::Button, label="Lin").rect
+  sc_assert((r.1 + r.3 - foot.1 - foot.3 - 8.0).abs() < 1.0, "bottom of sidebar visible")
+  t.click(view::Role::Button, label="Toggle navigation")
+  shadcn_parts::run_ms(t, 260.0)
+  sc_assert(block_words(t, "Recent activity").x < 64.0, "offcanvas instead of icon rail")
+  shadcn_parts::assert_craft(t, "collapsed site sidebar")
+  t.dispose()
+}
+
+test "Blocks Platform and Projects labels align and folders share one menu" {
+  let t = blocks_tree(ShowcaseState::new(route="blocks/sidebar-07"), 1440.0)
+  sc_assert(block_words(t, "Platform").x == block_words(t, "Projects").x, "group label alignment")
+  let model = t.get(view::Role::Button, label="Models").rect
+  let docs = t.get(view::Role::Button, label="Documentation").rect
+  sc_assert(docs.1 - model.1 - model.3 <= 4.0, "no group padding between folders")
+  t.dispose()
+}
+
+test "Blocks password recovery stays on the label row above the field" {
+  for name in ["login-01", "login-02", "login-03", "login-04"] {
+    let t = blocks_tree(ShowcaseState::new(route="blocks/" + name), 1440.0)
+    let label = block_words(t, "Password")
+    let link = block_words(t, "Forgot your password?")
+    let field = t.get(view::Role::TextField, label="Password").rect
+    sc_assert((label.y + label.h * 0.5 - link.y - link.h * 0.5).abs() < 1.0, name + " password baseline")
+    sc_assert(label.x + label.w < link.x && link.y + link.h <= field.1, "recovery above input")
+    t.click(view::Role::Link, label="Forgot your password?")
+    t.frame()
+    sc_assert(sc_words(t, "Password reset is unavailable in this demo.").0, "local recovery")
+    t.click(view::Role::Link, label="Sign up")
+    t.frame()
+    sc_assert(t.query(view::Role::Link, label="Sign in") is Some(_), "inline signup link")
+    t.dispose()
+  }
+}
+
+test "Blocks invite and feedback are actionable before typing" {
+  let t = blocks_tree(ShowcaseState::new(route="blocks/preview-01"), 1440.0)
+  for item in [("Send invitation", "Enter a valid email address."), ("Send feedback", "Enter your feedback.")] {
+    sc_assert(!t.get(view::Role::Button, label=item.0).disabled, item.0 + " enabled")
+    t.click(view::Role::Button, label=item.0)
+    t.frame()
+    sc_assert(sc_words(t, item.1).0, "empty field feedback")
+  }
+  t.click(view::Role::TextField, label="Email")
+  t.type_text("lin@example.com")
+  t.click(view::Role::Button, label="Send invitation")
+  t.frame()
+  sc_assert(sc_words(t, "Saved in this preview").0, "valid invite")
+  shadcn_parts::assert_craft(t, "preview validation")
+  t.dispose()
+}
+
+test "Blocks finance cards and four conversations have distinct content" {
+  let state = ShowcaseState::new(route="blocks/preview-02")
+  let t = blocks_tree(state, 1440.0)
+  sc_assert(sc_words(t, "Payout threshold").0 && !sc_words(t, "Invite team").0, "finance preview")
+  sc_assert(sc_words(t, "Rent").0 && sc_words(t, "$121.70").0, "payments and spending summary")
+  state.go("blocks/preview-03")
+  t.frame()
+  for name in ["Simple chat", "Group chat", "Reasoning", "Files"] {
+    sc_assert(sc_words(t, name).0, name + " conversation")
+  }
+  sc_assert(!sc_words(t, "Preferences").0 && t.all(view::Role::TextField).length() == 4, "four composers")
+  t.click(view::Role::TextField, label="Simple chat message")
+  t.type_text("Thanks!")
+  t.click(view::Role::Button, label="Send to Simple chat")
+  shadcn_parts::run_ms(t, 360.0)
+  sc_assert(sc_words(t, "Thanks!").0, "message sent")
+  shadcn_parts::assert_craft(t, "conversation with a new message")
+  t.dispose()
+}
+
+test "Blocks file changes and collapsed mail folders" {
+  let state = ShowcaseState::new(route="blocks/sidebar-11")
+  let t = blocks_tree(state, 1440.0)
+  sc_assert(sc_words(t, "M").0 && sc_words(t, "U").0, "change badges")
+  state.go("blocks/sidebar-09")
+  t.frame()
+  t.click(view::Role::Button, label="Toggle Sidebar")
+  shadcn_parts::run_ms(t, 260.0)
+  let x = t.get(view::Role::Button, label="Toggle Sidebar").rect.0
+  sc_assert(x > 48.0 && x < 80.0 && t.get(view::Role::Button, label="Inbox").rect.0 >= 0.0, "mail icon rail")
+  shadcn_parts::assert_craft(t, "collapsed inbox")
+  t.dispose()
+}
+
+test "Blocks search labels categories separately from individual previews" {
+  let t = sc_tree(ShowcaseState::new())
+  t.key(ui::key_of_char('k'), mods=ui::mod_cmd)
+  shadcn_parts::run_ms(t, 240.0)
+  t.type_text("preview")
+  t.frame()
+  sc_assert(sc_words(t, "Block Categories").0 && sc_words(t, "Blocks").0, "two search headings")
+  t.dispose()
+}

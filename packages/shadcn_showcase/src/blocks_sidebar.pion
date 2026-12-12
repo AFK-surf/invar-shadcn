@@ -1,0 +1,407 @@
+import "lucide"
+import "shadcn"
+import "signals"
+import "ui"
+import "view"
+
+fn block_icon(p : view::View, name : String) -> Unit {
+  match name {
+    "Dashboard" => lucide::LayoutDashboard(p)
+    "Lifecycle" => lucide::List(p)
+    "Analytics" => lucide::ChartBar(p)
+    "Projects" => lucide::Folder(p)
+    "Team" => lucide::Users(p)
+    "Settings" => lucide::Settings2(p)
+    "Get Help" => lucide::CircleHelp(p)
+    "Search" => lucide::Search(p)
+    "Reports" => lucide::FileChartColumn(p)
+    "Data Library" => lucide::Database(p)
+    "Playground" => lucide::SquareTerminal(p)
+    "Models" => lucide::Bot(p)
+    "Documentation" => lucide::BookOpen(p)
+    "Inbox" => lucide::Inbox(p)
+    "Drafts" => lucide::File(p)
+    "Sent" => lucide::Send(p)
+    "Trash" => lucide::Trash2(p)
+    _ => lucide::FileText(p)
+  }
+  ()
+}
+
+fn block_menu(parent : view::View, heading : String, names : Array[String], selected : signals::Signal[String], actions~ : Bool = false, changes~ : Bool = false) -> Unit {
+  let active = parent.selected(fn() { Some(selected.get()) })
+  shadcn::SidebarGroup(parent, children=fn(g : view::View) -> Unit {
+    if heading != "" { shadcn::SidebarGroupLabel(g, text=heading) }
+    shadcn::SidebarMenu(g, children=fn(menu : view::View) -> Unit {
+      for name in names {
+        shadcn::SidebarMenuItem(menu, children=fn(item : view::View) -> Unit {
+          shadcn::SidebarMenuButton(item, label=name, tooltip=name, is_active_by=fn() { active(name) },
+            on_press=fn() { selected.set(name) }, children=fn(b : view::View) -> Unit {
+              block_icon(b, name)
+              shadcn::Span(b, text=name)
+          })
+          if changes { shadcn::SidebarMenuBadge(item, text=if name == "button.tsx" { "M" } else { "U" }) }
+          if actions {
+            <shadcn::DropdownMenu in={item}>
+              <shadcn::DropdownMenuTrigger as_child>
+                <shadcn::SidebarMenuAction label={"More for " + name}><lucide::Ellipsis /></shadcn::SidebarMenuAction>
+              </shadcn::DropdownMenuTrigger>
+              <shadcn::DropdownMenuContent align={.Start}>
+                <shadcn::DropdownMenuItem text="View project" on_select=>{ selected.set(name) } />
+                <shadcn::DropdownMenuItem text="Project settings" on_select=>{ selected.set(name + " settings") } />
+              </shadcn::DropdownMenuContent>
+            </shadcn::DropdownMenu>
+            ()
+          }
+        })
+      }
+    })
+  })
+}
+
+fn block_user(parent : view::View, selected : signals::Signal[String]) -> Unit {
+  <shadcn::SidebarFooter in={parent}>
+    <shadcn::SidebarMenu>
+      <shadcn::SidebarMenuItem>
+        <shadcn::DropdownMenu>
+          <shadcn::DropdownMenuTrigger as_child>
+            <shadcn::SidebarMenuButton size={.Lg} label="Lin">
+              <shadcn::Avatar><shadcn::AvatarFallback text="LN" /></shadcn::Avatar>
+              <ui::Col grow={1.0}>
+                <shadcn::Span text="Lin" />
+                <shadcn::Span text="lin@example.com" />
+              </ui::Col>
+              <ui::Box height={40.0} pad_y={2.0}><lucide::ChevronsUpDown /></ui::Box>
+            </shadcn::SidebarMenuButton>
+          </shadcn::DropdownMenuTrigger>
+          <shadcn::DropdownMenuContent align={.End}>
+            <shadcn::DropdownMenuItem text="Account" on_select=>{ selected.set("Account") } />
+            <shadcn::DropdownMenuItem text="Notifications" on_select=>{ selected.set("Notifications") } />
+          </shadcn::DropdownMenuContent>
+        </shadcn::DropdownMenu>
+      </shadcn::SidebarMenuItem>
+    </shadcn::SidebarMenu>
+  </shadcn::SidebarFooter>
+  ()
+}
+
+fn sidebar_block(parent : view::View, n : Int) -> Unit {
+  if n == 13 { settings_dialog(parent); return }
+  if n == 9 { mail_block(parent); return }
+  let initial = match n {
+    7 | 8 | 16 => "History"
+    10 | 15 => "Team workspace"
+    11 => "button.tsx"
+    12 => "My calendars"
+    _ => "Data Fetching"
+  }
+  let selected = signals::signal(initial)
+  let expanded = signals::signal(true)
+  let has_rail = n != 4 && n != 8 && n != 16
+  let mobile = fn() { shadcn::available_width(parent) < bp_md }
+  let header = fn(host : view::View) -> Unit {
+    host.box(fn(bar : view::View) -> Unit {
+      bar.row(true).height(if n == 16 { 56.0 } else { 64.0 }).shrink(0.0).fills_across(true).padding((16.0, 0.0, 16.0, 0.0)).gap(12.0).lines_up(Some(view::Along::Middle))
+      if n != 14 { shadcn::SidebarTrigger(bar, label="Toggle navigation"); header_rule(bar) }
+      bar.show(fn() { n != 16 || shadcn::available_width(parent) >= 640.0 }, fn(path : view::View) -> Unit {
+        path.min_width(0.0).shrink(1.0).clips(true)
+        shadcn::Breadcrumb(path, children=fn(crumb : view::View) -> Unit {
+          shadcn::BreadcrumbList(crumb, children=fn(list : view::View) -> Unit {
+            list.show(fn() { shadcn::available_width(parent) >= bp_lg }, fn(slot : view::View) -> Unit {
+              slot.row(true).gap(8.0).lines_up(Some(view::Along::Middle))
+              shadcn::BreadcrumbItem(slot, children=fn(item : view::View) -> Unit {
+                shadcn::BreadcrumbLink(item, label=if n == 11 { "components" } else if n == 12 { "Calendar" } else if n >= 7 && n != 14 { "Workspace" } else { "Build Your Application" },
+                  on_press=fn() { selected.set(initial) })
+              })
+              shadcn::BreadcrumbSeparator(slot)
+            }, at_once=true)
+            shadcn::BreadcrumbItem(list, children=fn(item : view::View) -> Unit { shadcn::BreadcrumbPage(item, label_by=fn() { selected.get() }) })
+          })
+        })
+      }, at_once=true)
+      ui::Spacer(bar)
+      if n == 16 {
+        bar.box(fn(slot : view::View) -> Unit {
+          slot.width(fn() { Some(if mobile() { 212.0 } else { 320.0 }) }).shrink(0.0)
+          shadcn::Input(slot, placeholder="Search...", label="Site search", on_submit=fn(v) {
+            if v.trim() != "" { selected.set(v) }
+          })
+        })
+        ()
+      }
+      if n == 14 { shadcn::SidebarTrigger(bar) }
+      if n == 10 { sidebar_actions(bar, selected) }
+    })
+    shadcn::Separator(host)
+    ()
+  }
+  shadcn::SidebarProvider(parent, width=if n == 12 || n == 15 { 288.0 } else { 256.0 }, mobile_by=mobile,
+    open_by=fn() { expanded.get() }, on_open_change=fn(v) { expanded.set(v) }, children=fn(provider : view::View) -> Unit {
+      let shell = if n == 16 {
+        provider.row(false)
+        header(provider)
+        provider.box(fn(row : view::View) -> Unit {
+          row.row(true).grow(1.0).basis(0.0).min_height(0.0).fills_across(true)
+        })
+      } else { provider }
+      shadcn::Sidebar(shell, side=if n == 14 { .Right } else { .Left },
+        variant=if n == 4 { .Floating } else if n == 8 { .Inset } else { .Sidebar },
+        collapsible=if n == 7 { .Icon } else { .Offcanvas }, children=fn(side : view::View) -> Unit {
+          if n == 12 { calendar_sidebar(side, selected) } else { sidebar_navigation(side, selected, n) }
+          if has_rail { shadcn::SidebarRail(side) }
+      })
+      shadcn::SidebarInset(shell, children=fn(main : view::View) -> Unit {
+        main.min_width(0.0)
+        if n != 16 { header(main) }
+        ui::scroll_box(main, fn(doc : view::View) -> Unit {
+          doc.fills_across(true).padding((20.0, 24.0, 20.0, 24.0)).gap(16.0)
+          if n == 12 || n == 15 { schedule_content(doc, selected) } else if n == 11 {
+            say(doc, fn() { selected.get() }, 22.0, 28.0, weight=600)
+            doc.pick(fn() { selected.get() }, fn(slot : view::View, file : String) -> Unit {
+              slot.fills_across(true)
+              let example = match file {
+                "badge.tsx" => "badge-demo"
+                "page.tsx" => "card-demo"
+                "layout.tsx" => "sidebar-demo"
+                "icons" => "button-icon"
+                "images" => "avatar-demo"
+                _ => "button-demo"
+              }
+              code_block(slot, fn() { example_code(example) })
+            }, at_once=true)
+            ()
+          } else {
+            sidebar_reading(doc, selected, n)
+          }
+        }).margin(fn() {
+          let scale = shadcn::tokens(main).scale.navigation.sidebar
+          let rail = if !has_rail || mobile() { 0.0 } else if n != 7 && !expanded.get() { scale.rail_offcanvas_out } else { scale.rail_w }
+          if n == 14 { (0.0, 0.0, rail, 0.0) } else { (rail, 0.0, 0.0, 0.0) }
+        })
+      })
+      if n == 15 {
+        shell.show(fn() { shadcn::available_width(parent) >= bp_lg }, fn(slot : view::View) -> Unit {
+          slot.order(2).row(true).shrink(0.0).fills_across(true)
+          shadcn::Sidebar(slot, side=.Right, collapsible=.None, children=fn(side : view::View) -> Unit { calendar_sidebar(side, selected) })
+        }, at_once=true)
+        ()
+      }
+  })
+}
+
+fn sidebar_reading(doc : view::View, selected : signals::Signal[String], n : Int) -> Unit {
+  let workspace = n >= 7 && n != 14
+  say(doc, fn() { selected.get() }, 28.0, 34.0, weight=600, tracking=-0.7)
+  say(doc, fn() { if workspace { "Track recent changes and review the work shared with your team." } else {
+    "Learn how to load data, handle pending requests and keep the current view up to date."
+  } }, 16.0, 24.0, muted=true)
+  let sections = if workspace {
+    [("Design review", "Updated the navigation and layout for smaller screens."), ("Product roadmap", "Added milestones and owners for the next release."), ("Weekly notes", "Shared the latest decisions with the team.")]
+  } else {
+    [("Fetching data", "Load independent resources in parallel and show each section as soon as its data is ready."), ("Loading states", "Keep navigation available while a request is pending."), ("Revalidation", "Refresh the affected records when a change is saved.")]
+  }
+  shadcn::Card(doc, children=fn(card : view::View) -> Unit {
+    shadcn::CardHeader(card, children=fn(h : view::View) -> Unit {
+      shadcn::CardTitle(h, text=if workspace { "Recent activity" } else { "On this page" })
+    })
+    shadcn::CardContent(card, children=fn(c : view::View) -> Unit {
+      c.gap(16.0)
+      for i, section in sections {
+        if i > 0 { shadcn::Separator(c) }
+        c.box(fn(row : view::View) -> Unit {
+          row.gap(4.0).fills_across(true)
+          say(row, fn() { section.0 }, 15.0, 22.0, weight=500)
+          say(row, fn() { section.1 }, 14.0, 20.0, muted=true)
+        })
+      }
+    })
+  }).fills_across(true)
+}
+
+fn sidebar_navigation(side : view::View, selected : signals::Signal[String], n : Int) -> Unit {
+  let query = ui::Field::new()
+  let workspace = n >= 7 && n != 14
+  if n != 11 && n != 14 {
+    shadcn::SidebarHeader(side, children=fn(h : view::View) -> Unit {
+      let team = signals::signal(if workspace { "Acme Inc." } else { "Documentation" })
+      let options = if workspace { ["Acme Inc.", "Studio", "Personal"] } else { ["Documentation", "Guides", "Reference"] }
+      <shadcn::SidebarMenu in={h}>
+        <shadcn::SidebarMenuItem>
+          <shadcn::DropdownMenu>
+            <shadcn::DropdownMenuTrigger as_child>
+              <shadcn::SidebarMenuButton size={.Lg} label_by=>{ team.get() }>
+                <ui::Box width={32.0} height={32.0} center rigid radius={8.0} bg_by=>{ shadcn::tokens(side).palette.sidebar_primary }>
+                  <lucide::GalleryVerticalEnd color_by=>{ shadcn::tokens(side).palette.sidebar_primary_foreground } />
+                </ui::Box>
+                <ui::Col grow={1.0}>
+                  <shadcn::Span text_by=>{ team.get() } />
+                  <shadcn::Span text={if workspace { "Enterprise" } else { "v1.0.0" }} />
+                </ui::Col>
+                <ui::Box height={40.0} pad_y={2.0}><lucide::ChevronsUpDown /></ui::Box>
+              </shadcn::SidebarMenuButton>
+            </shadcn::DropdownMenuTrigger>
+            <shadcn::DropdownMenuContent align={.Start} children={fn(list : view::View) -> Unit {
+              for name in options {
+                shadcn::DropdownMenuItem(list, text=name, on_select=fn() { team.set(name) })
+              }
+            }} />
+          </shadcn::DropdownMenu>
+        </shadcn::SidebarMenuItem>
+      </shadcn::SidebarMenu>
+      if n == 1 || n == 2 || n == 5 { shadcn::SidebarInput(h, field=query, label="Search the docs", placeholder="Search the docs...") }
+    })
+    ()
+  }
+  shadcn::SidebarContent(side, children=fn(content : view::View) -> Unit {
+    if n == 11 {
+      block_menu(content, "Changes", ["button.tsx", "badge.tsx"], selected, changes=true)
+      shadcn::SidebarGroup(content, children=fn(g : view::View) -> Unit {
+        shadcn::SidebarGroupLabel(g, text="Files")
+        shadcn::SidebarMenu(g, children=fn(menu : view::View) -> Unit {
+          sidebar_folder(menu, "components", ["button.tsx", "badge.tsx"], selected, true, true, file=true)
+          sidebar_folder(menu, "app", ["page.tsx", "layout.tsx"], selected, false, true, file=true)
+          sidebar_folder(menu, "public", ["icons", "images"], selected, false, true, file=true)
+        })
+      })
+      return
+    }
+    if n == 10 || n == 15 {
+      block_menu(content, "", ["Search", "Home", "Inbox"], selected)
+      block_menu(content, "Favorites", ["Roadmap", "Design system", "Weekly notes"], selected)
+      block_menu(content, "Workspaces", ["Team workspace", "Personal"], selected)
+      block_menu(content, "", ["Settings", "Get Help"], selected)
+      return
+    }
+    let groups = if workspace {
+      [("Playground", ["History", "Starred", "Settings"]), ("Models", ["Overview", "Library"]), ("Documentation", ["Introduction", "Get Started", "Tutorials"]), ("Settings", ["General", "Team", "Billing"])]
+    } else {
+      [("Getting Started", ["Installation", "Project Structure"]), ("Build Your Application", ["Routing", "Data Fetching", "Rendering", "Caching", "Styling", "Optimizing", "Configuring", "Testing", "Deploying"]), ("API Reference", ["Components", "File Conventions", "Functions"])]
+    }
+    content.pick(fn() { lower(query.text().trim()) }, fn(list : view::View, filter : String) -> Unit {
+      list.fills_across(true)
+      let visible = fn(pages : Array[String]) -> Array[String] {
+        let names : Array[String] = []
+        for name in pages { if lower(name).contains(filter) { names.push(name) } }
+        names
+      }
+      if n == 1 {
+        for group in groups {
+          let names = visible(group.1)
+          if names.is_empty() { continue }
+          shadcn::SidebarGroup(list, children=fn(g : view::View) -> Unit {
+            shadcn::SidebarGroupLabel(g, text=group.0)
+            sidebar_pages(g, names, selected, false)
+          })
+        }
+        return
+      }
+      shadcn::SidebarGroup(list, children=fn(g : view::View) -> Unit {
+        if n == 14 { shadcn::SidebarGroupLabel(g, text="Table of Contents") }
+        if workspace { shadcn::SidebarGroupLabel(g, text="Platform") }
+        shadcn::SidebarMenu(g, children=fn(menu : view::View) -> Unit {
+          for i, group in groups {
+            let names = visible(group.1)
+            if names.is_empty() { continue }
+            if n == 6 {
+              sidebar_dropdown(menu, group.0, names, selected)
+            } else if n == 3 || n == 4 || n == 14 {
+              shadcn::SidebarMenuItem(menu, children=fn(item : view::View) -> Unit {
+                shadcn::SidebarMenuButton(item, label=group.0, on_press=fn() { selected.set(group.0) })
+                sidebar_pages(item, names, selected, true)
+              })
+              ()
+            } else {
+              sidebar_folder(menu, group.0, names, selected, !workspace || i == 0, n != 2, icon=workspace)
+            }
+          }
+        })
+      })
+      ()
+    }, at_once=true)
+    if workspace {
+      block_menu(content, "Projects", ["Design Engineering", "Sales & Marketing", "Travel"], selected, actions=n == 8 || n == 16)
+      if n == 8 || n == 16 { block_menu(content, "", ["Settings", "Get Help"], selected) }
+    }
+  })
+  if workspace { block_user(side, selected) }
+  if n == 6 {
+    let subscribed = signals::signal(false)
+    shadcn::SidebarFooter(side, children=fn(f : view::View) -> Unit {
+      shadcn::Card(f, size=.Sm, children=fn(c : view::View) -> Unit {
+        shadcn::CardContent(c, children=fn(slot : view::View) -> Unit {
+          slot.gap(8.0)
+          say(slot, fn() { "Subscribe for updates" }, 14.0, 20.0, weight=500)
+          shadcn::Input(slot, label="Email", placeholder="lin@example.com")
+          shadcn::Button(slot, full=true, label_by=fn() { if subscribed.get() { "Subscribed" } else { "Subscribe" } }, on_press=fn() { subscribed.set(true) })
+        })
+      })
+    })
+    ()
+  }
+}
+
+fn sidebar_pages(parent : view::View, names : Array[String], selected : signals::Signal[String], nested : Bool) -> Unit {
+  let active = parent.selected(fn() { Some(selected.get()) })
+  if nested {
+    shadcn::SidebarMenuSub(parent, children=fn(sub : view::View) -> Unit {
+      for name in names {
+        shadcn::SidebarMenuSubItem(sub, children=fn(item : view::View) -> Unit {
+          shadcn::SidebarMenuSubButton(item, label=name, is_active_by=fn() { active(name) }, on_press=fn() { selected.set(name) })
+        })
+      }
+    })
+    ()
+  } else {
+    shadcn::SidebarMenu(parent, children=fn(menu : view::View) -> Unit {
+      for name in names {
+        shadcn::SidebarMenuItem(menu, children=fn(item : view::View) -> Unit {
+          shadcn::SidebarMenuButton(item, label=name, is_active_by=fn() { active(name) }, on_press=fn() { selected.set(name) })
+        })
+      }
+    })
+    ()
+  }
+}
+
+fn sidebar_folder(parent : view::View, title : String, names : Array[String], selected : signals::Signal[String], initial : Bool, nested : Bool, icon~ : Bool = true, file~ : Bool = false) -> Unit {
+  let expanded = signals::signal(initial)
+  <shadcn::Collapsible in={parent} open_by=>{ expanded.get() } on_open_change={fn(v) { expanded.set(v) }}>
+    <shadcn::SidebarMenuItem>
+      <shadcn::CollapsibleTrigger as_child>
+        <shadcn::SidebarMenuButton label={title} tooltip={title}>
+          if icon {
+            if file {
+              <lucide::Folder />
+            } else {
+              <ui::Box width={16.0} height={16.0} center children={fn(slot : view::View) -> Unit { block_icon(slot, title) }} />
+            }
+          }
+          <shadcn::Span text={title} />
+          <ui::Spacer />
+          <ui::Show when=>{ expanded.get() } at_once><lucide::ChevronDown /></ui::Show>
+          <ui::Show when=>{ !expanded.get() } at_once><lucide::ChevronRight /></ui::Show>
+        </shadcn::SidebarMenuButton>
+      </shadcn::CollapsibleTrigger>
+      <shadcn::CollapsibleContent children={fn(slot : view::View) -> Unit { sidebar_pages(slot, names, selected, nested) }} />
+    </shadcn::SidebarMenuItem>
+  </shadcn::Collapsible>
+  ()
+}
+
+fn sidebar_dropdown(parent : view::View, title : String, names : Array[String], selected : signals::Signal[String]) -> Unit {
+  <shadcn::SidebarMenuItem in={parent}>
+    <shadcn::DropdownMenu>
+      <shadcn::DropdownMenuTrigger as_child>
+        <shadcn::SidebarMenuButton label={title}>
+          <shadcn::Span text={title} />
+          <ui::Spacer />
+          <lucide::Ellipsis />
+        </shadcn::SidebarMenuButton>
+      </shadcn::DropdownMenuTrigger>
+      <shadcn::DropdownMenuContent align={.Start} children={fn(list : view::View) -> Unit {
+        for name in names { shadcn::DropdownMenuItem(list, text=name, on_select=fn() { selected.set(name) }) }
+      }} />
+    </shadcn::DropdownMenu>
+  </shadcn::SidebarMenuItem>
+  ()
+}

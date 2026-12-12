@@ -798,7 +798,7 @@ test "site navigation: search by click or keyboard, filter and open a page" {
     t.click(view::Role::Button, label="Search documentation...")
     shadcn_parts::run_ms(t, 240.0)
     sc_assert(t.query(view::Role::Dialog, label="Search documentation") is Some(_), "search opens")
-    sc_assert(t.all(view::Role::Option).length() == 100, "all pages and both actions")
+    sc_assert(t.all(view::Role::Option).length() == 136, "all pages and both actions")
     shadcn_parts::assert_craft(t, "search")
     t.type_text("calend")
     t.frame()
@@ -858,11 +858,16 @@ test "site navigation: a narrow screen has a sheet of all pages" {
     shadcn_parts::run_ms(t, 550.0)
     let nav = t.get(view::Role::Navigation, label="Components")
     let links = t.all(view::Role::Button, within=nav)
-    sc_assert(links.length() == 99, "all pages and overview: \{links.length()}")
+    sc_assert(links.length() == 105, "all pages and overview: \{links.length()}")
     for name in ["Chat", "Tool", "Scroll Fade", "Shimmer"] {
       sc_assert(t.query(view::Role::Button, label=name, within=nav) is Some(_), name)
     }
     shadcn_parts::assert_craft(t, "narrow sheet")
+    // The Blocks and Charts groups put the component links below the fold.
+    t.wheel(120.0, 400.0, 450.0)
+    shadcn_parts::run_ms(t, 550.0)
+    let (_, y, _, h) = t.get(view::Role::Button, label="Button", within=nav).rect
+    sc_assert(y >= nav.rect.1 && y + h <= nav.rect.1 + nav.rect.3, "Button scrolled into view")
     t.click(view::Role::Button, label="Button", within=nav)
     shadcn_parts::run_ms(t, 550.0)
     sc_assert(state.route.get() == "button" && t.query(view::Role::Navigation, label="Components") is None, "visit a page and close the sheet")

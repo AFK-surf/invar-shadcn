@@ -1,0 +1,187 @@
+import "lucide"
+import "shadcn"
+import "signals"
+import "ui"
+import "view"
+
+// Sidebars embedded in an overlay are fixed panels, never another mobile sheet.
+fn sidebar_actions(bar : view::View, selected : signals::Signal[String]) -> Unit {
+  <shadcn::Popover in={bar}>
+    <shadcn::PopoverTrigger as_child>
+      <shadcn::Button label="Page actions" variant={.Ghost} size={.IconSm}><lucide::Ellipsis /></shadcn::Button>
+    </shadcn::PopoverTrigger>
+    <shadcn::PopoverContent align={.End} width={240.0}>
+      <ui::Row height={184.0} fills_across>
+        <shadcn::SidebarProvider width={204.0} mobile={false}>
+          <shadcn::Sidebar collapsible={.None} children={fn(side : view::View) -> Unit {
+            block_menu(side, "Actions", ["Favorites", "Page history", "Notifications", "Trash"], selected)
+          }} />
+        </shadcn::SidebarProvider>
+      </ui::Row>
+    </shadcn::PopoverContent>
+  </shadcn::Popover>
+  ()
+}
+
+fn settings_dialog(parent : view::View) -> Unit {
+  let selected = signals::signal("Notifications")
+  let options = ["Notifications", "Navigation", "Appearance", "Messages", "Accessibility"]
+  parent.center()
+  <shadcn::Dialog in={parent}>
+    <shadcn::DialogTrigger as_child><shadcn::Button label="Open Settings" /></shadcn::DialogTrigger>
+    <shadcn::DialogContent>
+      <shadcn::DialogHeader>
+        <shadcn::DialogTitle text="Settings" />
+        <shadcn::DialogDescription text="Manage workspace preferences." />
+      </shadcn::DialogHeader>
+      <ui::Row height={280.0} fills_across>
+        <shadcn::SidebarProvider width={178.0} mobile_by=>{ window_w() < 520.0 }>
+          <shadcn::Sidebar children={fn(side : view::View) -> Unit { block_menu(side, "Preferences", options, selected) }} />
+          <shadcn::SidebarInset children={fn(main : view::View) -> Unit {
+            main.padding((12.0, 12.0, 12.0, 12.0)).gap(12.0)
+            main.show(fn() { window_w() < 520.0 }, fn(slot : view::View) -> Unit { shadcn::SidebarTrigger(slot) }, at_once=true)
+            say(main, fn() { selected.get() }, 16.0, 24.0, weight=600)
+            shadcn::Separator(main)
+            main.pick(fn() { selected.get() }, fn(slot : view::View, name : String) -> Unit {
+              slot.fills_across(true).gap(12.0)
+              let labels = match name {
+                "Notifications" => ["Mentions", "Replies", "Daily digest"]
+                "Navigation" => ["Show favorites", "Compact mode"]
+                "Appearance" => ["High contrast", "Large text"]
+                "Messages" => ["Link previews", "Read receipts"]
+                _ => ["Reduce motion", "Captions"]
+              }
+              for label in labels { preference(slot, label, label == labels[0]) }
+            }, at_once=true)
+          }} />
+        </shadcn::SidebarProvider>
+      </ui::Row>
+    </shadcn::DialogContent>
+  </shadcn::Dialog>
+  ()
+}
+
+fn preference(parent : view::View, label : String, initial : Bool) -> Unit {
+  parent.box(fn(row : view::View) -> Unit {
+    row.row(true).fills_across(true).gap(8.0).lines_up(Some(view::Along::Middle))
+    say(row, fn() { label }, 14.0, 20.0)
+    ui::Spacer(row)
+    shadcn::Switch(row, label=label, default_checked=initial)
+  })
+}
+
+fn calendar_sidebar(side : view::View, selected : signals::Signal[String]) -> Unit {
+  let date = signals::signal(Some(shadcn::today_local()))
+  block_user(side, selected)
+  shadcn::SidebarContent(side, children=fn(content : view::View) -> Unit {
+    content.box(fn(box : view::View) -> Unit {
+      box.fills_across(true).lines_up(Some(view::Along::Middle))
+      shadcn::provide_available_width(box, fn() { 288.0 })
+      shadcn::Calendar(box, selected=fn() { date.get() }, on_selected=fn(day) {
+        date.set(day)
+        if day is Some(d) { selected.set(d.year.to_string() + "/" + d.month.to_string() + "/" + d.day.to_string()) }
+      })
+    })
+    shadcn::SidebarSeparator(content)
+    shadcn::SidebarGroup(content, children=fn(group : view::View) -> Unit {
+      shadcn::SidebarGroupLabel(group, text="My calendars")
+      for name in ["Personal", "Work", "Family", "Holidays"] {
+        group.box(fn(row : view::View) -> Unit {
+          row.row(true).gap(8.0).padding((8.0, 6.0, 8.0, 6.0)).lines_up(Some(view::Along::Middle))
+          shadcn::Checkbox(row, label=name, default_checked=name != "Holidays", on_checked_change=fn(v) { selected.set(if v { name } else { "My calendars" }) })
+          shadcn::Label(row, text=name)
+        })
+      }
+    })
+  })
+}
+
+fn schedule_content(doc : view::View, selected : signals::Signal[String]) -> Unit {
+  say(doc, fn() { selected.get() }, 24.0, 30.0, weight=600)
+  for item in [("09:00", "Team check-in"), ("11:30", "Project review"), ("14:00", "Design workshop"), ("16:00", "Planning")] {
+    shadcn::Card(doc, size=.Sm, children=fn(c : view::View) -> Unit {
+      shadcn::CardHeader(c, children=fn(h : view::View) -> Unit {
+        shadcn::CardDescription(h, text=item.0)
+        shadcn::CardTitle(h, text=item.1)
+      })
+    }).fills_across(true)
+  }
+}
+
+fn mail_block(parent : view::View) -> Unit {
+  let folder = signals::signal("Inbox")
+  let query = ui::Field::new()
+  let unread = signals::signal(false)
+  let mails = [
+    ("Lin", "Project update", "The new dashboard is ready for review. Can we walk through the changes on Friday?"),
+    ("Alex", "Meeting tomorrow", "Let’s meet at 10 to go over the launch checklist."),
+    ("Sam", "Design feedback", "I added notes on the new sidebar and attached the revised navigation plan."),
+    ("Morgan", "Weekend plans", "Would you like to join the team for a walk on Saturday?"),
+    ("Jo", "Budget review", "Please review the latest estimate before the planning meeting."),
+  ]
+  let active = signals::signal(0)
+  let mobile = fn() { shadcn::available_width(parent) < bp_md }
+  shadcn::SidebarProvider(parent, width=368.0, mobile_by=mobile, children=fn(shell : view::View) -> Unit {
+    shadcn::Sidebar(shell, collapsible=.Icon, children=fn(side : view::View) -> Unit {
+      let info = shadcn::use_sidebar(side)
+      side.row(true)
+      side.box(fn(rail : view::View) -> Unit {
+        rail.width(48.0).shrink(0.0).padding((0.0, 12.0, 0.0, 12.0)).gap(8.0).lines_up(Some(view::Along::Middle))
+        for i, name in ["Inbox", "Drafts", "Sent", "Trash"] {
+          shadcn::Button(rail, label=name, size=.Icon, variant_by=fn() { if name == folder.get() { .Secondary } else { .Ghost } },
+            on_press=fn() { folder.set(name); active.set(i); query.set(""); unread.set(false); (info.set_open)(true) },
+            children=fn(b : view::View) -> Unit { block_icon(b, name) })
+        }
+      })
+      let collapsed = fn() { !(info.is_mobile)() && !(info.open)() }
+      shadcn::Separator(side, orientation=.Vertical).laid_nowhere(collapsed)
+      side.box(fn(list : view::View) -> Unit {
+        list.laid_nowhere(collapsed).grow(1.0).min_width(0.0).basis(0.0)
+        shadcn::SidebarHeader(list, children=fn(h : view::View) -> Unit {
+          h.box(fn(row : view::View) -> Unit {
+            row.row(true).gap(8.0).lines_up(Some(view::Along::Middle))
+            say(row, fn() { folder.get() }, 16.0, 24.0, weight=600).grow(1.0)
+            say(row, fn() { "Unread only" }, 12.0, 16.0, muted=true)
+            shadcn::Switch(row, label="Unread only", checked_by=fn() { unread.get() }, on_checked_change=fn(v) { unread.set(v) })
+          })
+          shadcn::SidebarInput(h, field=query, label="Search mail", placeholder="Type to search...")
+        })
+        shadcn::SidebarContent(list, children=fn(c : view::View) -> Unit {
+          shadcn::SidebarGroup(c, children=fn(g : view::View) -> Unit {
+            shadcn::SidebarMenu(g, children=fn(menu : view::View) -> Unit {
+              for i, mail in mails {
+                menu.show(fn() {
+                  let in_folder = folder.get() == "Inbox" || folder.get() == ["Inbox", "Drafts", "Sent", "Trash", "Inbox"][i]
+                  in_folder && (!unread.get() || i % 2 == 0) && lower(mail.0 + " " + mail.1).contains(lower(query.text()))
+                }, fn(slot : view::View) -> Unit {
+                  slot.fills_across(true)
+                  shadcn::SidebarMenuItem(slot, children=fn(item : view::View) -> Unit {
+                    shadcn::SidebarMenuButton(item, label=mail.1, size=.Lg, is_active_by=fn() { active.get() == i },
+                      on_press=fn() { active.set(i); (info.set_open_mobile)(false) }, children=fn(btn : view::View) -> Unit {
+                        btn.box(fn(summary : view::View) -> Unit {
+                          say(summary, fn() { mail.0 }, 14.0, 18.0, weight=500)
+                          say(summary, fn() { mail.1 }, 13.0, 18.0, muted=true)
+                        })
+                    })
+                  })
+                }, at_once=true)
+              }
+            })
+          })
+        })
+      })
+    })
+    shadcn::SidebarInset(shell, children=fn(main : view::View) -> Unit {
+      main.min_width(0.0).padding((20.0, 20.0, 20.0, 20.0)).gap(16.0)
+      main.box(fn(row : view::View) -> Unit {
+        row.row(true).lines_up(Some(view::Along::Middle)).gap(12.0)
+        shadcn::SidebarTrigger(row)
+        say(row, fn() { folder.get() }, 16.0, 24.0, weight=500)
+      })
+      shadcn::Separator(main)
+      say(main, fn() { mails[active.get()].1 }, 22.0, 30.0, weight=600)
+      say(main, fn() { "From " + mails[active.get()].0 }, 14.0, 20.0, muted=true)
+      say(main, fn() { mails[active.get()].2 }, 16.0, 24.0)
+    })
+  })
+}
