@@ -1,0 +1,161 @@
+import "lucide"
+import "shadcn"
+import "shadcn_tokens"
+import "signals"
+import "view"
+
+fn gallery_config(route : String, v : String) -> Array[shadcn::ChartSeries] {
+  if route == "charts/tooltip" {
+    let out = [shadcn::chart_series("activities", label="Activities"), shadcn::chart_series("total", label="Total")]
+    if v == "icons" {
+      out.push(shadcn::chart_series("running", label="Running", color=.Theme(1), icon=fn(p) { lucide::Footprints(p) }))
+      out.push(shadcn::chart_series("swimming", label="Swimming", color=.Theme(2), icon=fn(p) { lucide::Waves(p) }))
+    } else {
+      out.push(shadcn::chart_series("running", label="Running", color=.Theme(1)))
+      out.push(shadcn::chart_series("swimming", label="Swimming", color=.Theme(2)))
+    }
+    return out
+  }
+  let config = [shadcn::chart_series("visitors", label="Visitors", color=.Theme(1)),
+    shadcn::chart_series("other", label="Other", color=.Theme(3))]
+  if v == "icons" {
+    let area = route == "charts/area"
+    config.push(shadcn::chart_series("desktop", label="Desktop", color=.Theme(1), icon=fn(p) { if area { lucide::TrendingDown(p) } else { lucide::ArrowDownFromLine(p) } }))
+    config.push(shadcn::chart_series("mobile", label="Mobile", color=.Theme(2), icon=fn(p) { if area { lucide::TrendingUp(p) } else { lucide::ArrowUpFromLine(p) } }))
+  } else {
+    config.push(shadcn::chart_series("desktop", label="Desktop", color=.Theme(1)))
+    config.push(shadcn::chart_series("mobile", label="Mobile", color=.Theme(2)))
+  }
+  for i, key in ["Chrome", "Safari", "Firefox", "Edge", "Other"] {
+    config.push(shadcn::chart_series(key, label=key, color=.Theme(i + 1)))
+  }
+  config
+}
+
+fn gallery_plot(parent : view::View, route : String, ex : ChartExample, choice : signals::Signal[String]) -> Unit {
+  let v = ex.variant
+  let polar = route == "charts/radar" || route == "charts/pie" || route == "charts/radial"
+  shadcn::ChartContainer(parent, height=if polar || ex.wide { 250.0 } else { 200.0 },
+    config=gallery_config(route, v), children=fn(slot : view::View) -> Unit {
+      // Data updates keep the chart and its keyboard cursor mounted. Only a
+      // change of series identity replaces the registered mark.
+      let rows = signals::computed(fn(_last : Option[Array[shadcn::ChartDatum]]) { gallery_rows(route, ex, choice.get()) })
+      let data = fn() { rows.get() }
+      match route {
+        "charts/area" => gallery_area(slot, v, data)
+        "charts/bar" => gallery_bar(slot, v, data, choice)
+        "charts/line" => gallery_line(slot, v, data, choice)
+        "charts/pie" => gallery_pie(slot, v, data, choice)
+        "charts/radar" => gallery_radar(slot, v, data)
+        "charts/radial" => gallery_radial(slot, v, data, choice)
+        _ => gallery_tooltip(slot, v, data)
+      }
+  })
+}
+
+fn gallery_x(p : view::View, wide : Bool) -> Unit {
+  shadcn::CartesianGrid(p, vertical=false)
+  shadcn::XAxis(p, tick_line=false, axis_line=false, tick_margin=8.0, min_tick_gap=if wide { 32.0 } else { 5.0 },
+    tick_formatter=fn(s) { if !wide && s.length() > 3 { s.slice(0, 3) } else { s } })
+}
+
+fn gallery_area(slot : view::View, v : String, data : () -> Array[shadcn::ChartDatum]) -> Unit {
+  let wide = v == "interactive"
+  let stacked = !(v == "default" || v == "step" || v == "linear")
+  let curve : shadcn::ChartCurveType = if v == "linear" { .Linear } else if v == "step" { .Step } else { .Natural }
+  let gradient = wide || v == "gradient"
+  shadcn::AreaChart(slot, data_by=data, accessibility_layer=true, stack_offset=if v == "stacked-expand" { .Expand } else { .None },
+    margin=shadcn::chart_margin(left=12.0, right=12.0), children=fn(p : view::View) -> Unit {
+      gallery_x(p, wide)
+      if v == "axes" { shadcn::YAxis(p, tick_line=false, axis_line=false, width=40.0, tick_margin=8.0) }
+      if v == "stacked-expand" { shadcn::Area(p, data_key="other", fill_opacity=0.1, stack_id="a") }
+      let opacity = if wide { 1.0 } else { 0.4 }
+      if stacked { shadcn::Area(p, data_key="mobile", gradient=gradient, stack_id="a", fill_opacity=opacity) }
+      shadcn::Area(p, data_key="desktop", gradient=gradient, curve=curve, stack_id=if stacked { "a" } else { "" }, fill_opacity=opacity)
+      shadcn::ChartTooltip(p, indicator=if wide || v == "linear" || v == "stacked" { .Dot } else { .Line }, hide_label=v == "linear")
+      if wide || v == "legend" || v == "icons" { shadcn::ChartLegend(p) }
+  })
+}
+
+fn gallery_bar(slot : view::View, v : String, data : () -> Array[shadcn::ChartDatum], choice : signals::Signal[String]) -> Unit {
+  let horizontal = v == "horizontal" || v == "label-custom" || v == "mixed"
+  let wide = v == "interactive"
+  let labeled = v == "label" || v == "negative"
+  shadcn::BarChart(slot, data_by=data, accessibility_layer=true, layout=if horizontal { .Vertical } else { .Horizontal },
+    margin=shadcn::chart_margin(top=if labeled { 24.0 } else { 5.0 }, right=if v == "label-custom" { 38.0 } else { 5.0 }),
+    children=fn(p : view::View) -> Unit {
+      if horizontal {
+        shadcn::YAxis(p, tick_line=false, axis_line=false, width=if v == "mixed" { 65.0 } else { 36.0 },
+          hide=v == "label-custom", tick_margin=8.0, tick_formatter=fn(s) { if v == "mixed" { s } else { s.slice(0, 3) } })
+        if v == "label-custom" { shadcn::CartesianGrid(p, horizontal=false) }
+      } else if v == "negative" || v == "active" {
+        shadcn::CartesianGrid(p, vertical=false)
+        if v == "active" { shadcn::XAxis(p, tick_line=false, axis_line=false, tick_margin=8.0) }
+      } else { gallery_x(p, wide) }
+      shadcn::ChartTooltip(p, indicator=if v == "multiple" { .Dashed } else if v == "label-custom" { .Line } else { .Dot },
+        hide_indicator=v == "negative", hide_label=v == "negative")
+      if wide {
+        p.pick(fn() { choice.get() }, fn(host : view::View, name : String) -> Unit { shadcn::Bar(host, data_key=lower(name)) },
+          at_once=true)
+      } else if v == "stacked" {
+        shadcn::Bar(p, data_key="desktop", stack_id="a", radii=(0.0, 0.0, 4.0, 4.0))
+        shadcn::Bar(p, data_key="mobile", stack_id="a", radii=(4.0, 4.0, 0.0, 0.0))
+        shadcn::ChartLegend(p)
+      } else if v == "mixed" || v == "active" || v == "negative" {
+        p.pick(fn() { choice.get() }, fn(host : view::View, selected : String) -> Unit {
+          let recent = selected == "recent"
+          let colors : Array[shadcn::ChartColor] = if v == "negative" {
+            if recent { [.Theme(1), .Theme(2), .Theme(1)] } else { [.Theme(1), .Theme(1), .Theme(2), .Theme(1), .Theme(2), .Theme(1)] }
+          } else { browser_colors(recent) }
+          shadcn::Bar(host, data_key="visitors", colors=colors, radius=if v == "active" { 8.0 } else if v == "mixed" { 5.0 } else { 0.0 },
+            active_index=if v == "active" { if recent { 0 } else { 2 } } else { -1 }, children=fn(b : view::View) -> Unit {
+              if v == "negative" { shadcn::LabelList(b, data_key="month", formatter=fn(m) { m.slice(0, 3) }) }
+          })
+        }, at_once=true)
+      } else {
+        shadcn::Bar(p, data_key="desktop", radius=if v == "multiple" || v == "label-custom" { 4.0 } else if horizontal { 5.0 } else { 8.0 },
+          children=fn(b : view::View) -> Unit {
+            if v == "label" { shadcn::LabelList(b, offset=12.0) }
+            if v == "label-custom" {
+              shadcn::LabelList(b, position=.InsideLeft, data_key="month")
+              shadcn::LabelList(b, position=.Right)
+            }
+        })
+        if v == "multiple" { shadcn::Bar(p, data_key="mobile", radius=4.0) }
+      }
+  })
+}
+
+fn browser_colors(recent : Bool) -> Array[shadcn::ChartColor] {
+  if recent { [.Theme(3), .Theme(4), .Theme(5)] } else { [.Theme(1), .Theme(2), .Theme(3), .Theme(4), .Theme(5)] }
+}
+
+fn gallery_line(slot : view::View, v : String, data : () -> Array[shadcn::ChartDatum], choice : signals::Signal[String]) -> Unit {
+  let wide = v == "interactive"
+  let custom = v == "label-custom" || v == "dots-colors"
+  let labels = v == "label" || v == "label-custom"
+  let edge = if custom { 26.0 } else { 12.0 }
+  shadcn::LineChart(slot, data_by=data, accessibility_layer=true, margin=shadcn::chart_margin(top=if labels { 28.0 } else { 8.0 }, left=edge, right=edge),
+    children=fn(p : view::View) -> Unit {
+      if custom { shadcn::CartesianGrid(p, vertical=false); () } else { gallery_x(p, wide) }
+      shadcn::ChartTooltip(p, indicator=if labels || custom { .Line } else { .Dot }, hide_label=custom)
+      if wide {
+        p.pick(fn() { choice.get() }, fn(host : view::View, name : String) -> Unit { shadcn::Line(host, data_key=lower(name), curve=.Monotone) },
+          at_once=true)
+      } else if v == "dots-custom" {
+        shadcn::Line(p, data_key="desktop", dot_content=fn(box) { lucide::GitCommitVertical(box, size=24.0, color_by=fn() { shadcn_tokens::palette(box).chart_1 }, fill_by=fn() { shadcn_tokens::palette(box).card }) })
+        ()
+      } else if v == "dots-colors" {
+        p.pick(fn() { choice.get() == "recent" }, fn(host : view::View, recent : Bool) -> Unit {
+          shadcn::Line(host, data_key="visitors", dot=true, colors=browser_colors(recent))
+        }, at_once=true)
+      } else {
+        let curve : shadcn::ChartCurveType = match v { "linear" => .Linear; "step" => .Step; "multiple" => .Monotone; _ => .Natural }
+        shadcn::Line(p, data_key=if custom { "visitors" } else { "desktop" }, dot=labels || v == "dots",
+          curve=curve, children=fn(line : view::View) -> Unit {
+            if labels { shadcn::LabelList(line, offset=12.0, data_key=if custom { "browser" } else { "desktop" }) }
+        })
+        if v == "multiple" { shadcn::Line(p, data_key="mobile", curve=.Monotone) }
+      }
+  })
+}

@@ -9,6 +9,8 @@ The component measures, colours, motion and the names of components, parts and v
 `apps/v4/public/avatars/{02,10}.png` and `apps/v4/public/avatars/shadcn.jpg` at `c666d3cf`.
 The AI Elements and utility pages adapt `apps/v4/content/docs/ai-elements/radix`, `apps/v4/content/docs/utils`,
 `apps/v4/examples/radix` and the scroll masks in `packages/shadcn/src/tailwind.css` at the same revision.
+The charts gallery adapts the datasets, examples and layout in `apps/v4/registry/new-york-v4/charts`,
+`apps/v4/app/(app)/charts` and `apps/v4/components/charts-nav.tsx` at `c666d3cf`.
 
 ```
 MIT License

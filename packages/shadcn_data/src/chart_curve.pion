@@ -1,0 +1,111 @@
+import "dmath"
+import "headless_core"
+import "paint"
+import "shadcn_tokens"
+
+// Clip a closed area to a horizontal half-plane, keeping the exact intersections
+// of its flattened edges. This also clips the lower edge of stacked gradients.
+fn cut_area(path : Array[(Double, Double)], y : Double, below : Bool) -> Array[(Double, Double)] {
+  let out : Array[(Double, Double)] = []
+  if path.length() == 0 { return out }
+  let mut prev = path[path.length() - 1]
+  for pt in path {
+    if (prev.1 < y) != (pt.1 < y) {
+      let x = prev.0 + (pt.0 - prev.0) * (y - prev.1) / (pt.1 - prev.1)
+      out.push((x, y))
+    }
+    if (pt.1 >= y) == below { out.push(pt) }
+    prev = pt
+  }
+  out
+}
+
+fn fill_curve(out : Array[paint::Shape], top : Array[(Double, Double)], base : Array[(Double, Double)],
+  ink : Int64, opacity : Double, gradient : Bool) -> Unit {
+  if top.length() < 2 || opacity <= 0.0 { return }
+  if !gradient {
+    out.push(paint::shape_of([headless_core::band_between(top, base)], fill=shadcn_tokens::alpha(ink, opacity)))
+    return
+  }
+  let path : Array[(Double, Double)] = []
+  for pt in top { path.push(pt) }
+  for i in 0..<base.length() { path.push(base[base.length() - 1 - i]) }
+  let mut low = top[0].1
+  let mut high = low
+  for pt in path {
+    low = dmath::min(low, pt.1)
+    high = dmath::max(high, pt.1)
+  }
+  if high <= low { return }
+  // Integer boundaries align on all integer device scales. Adjacent strips use
+  // the same interpolated edge. The example's stops are 80% at 5%, 10% at 95%.
+  let first = low.floor()
+  let extent = high.ceil() - first
+  let stride = dmath::max(1.0, (extent / 128.0).ceil())
+  for i in 0..<(extent / stride).ceil().to_int() {
+    let y = first + i.to_double() * stride
+    let strip = cut_area(cut_area(path, y, true), y + stride, false)
+    let fraction = clamp_plot(((y + stride * 0.5 - low) / (high - low) - 0.05) / 0.9, 0.0, 1.0)
+    if strip.length() >= 3 {
+      out.push(paint::shape_of([headless_core::polygon(strip)], fill=shadcn_tokens::alpha(ink, opacity * (0.8 - 0.7 * fraction))))
+    }
+  }
+}
+
+fn draw_curve(p : ChartPlot, s : SeriesSpec, j : Int, cfg : Array[ChartSeries],
+  rows : Array[ChartDatum], stack : SeriesStack, xs : Array[Double], scale : headless_core::LinearScale) -> Unit {
+  let sc = p.tok.scale.data.chart
+  let (curve, stroke, width, pattern, dot, active, radius) = match s.mark {
+    LineMark(st) => (st.curve, st.stroke, st.stroke_width.unwrap_or(sc.series_stroke),
+      st.stroke_dasharray, st.dot, st.active_dot, st.dot_radius.unwrap_or(sc.dot_radius))
+    AreaMark(st) => (st.curve, st.stroke, st.stroke_width.unwrap_or(sc.grid_stroke_w),
+      st.stroke_dasharray, st.dot, st.active_dot, sc.dot_radius)
+    _ => return
+  }
+  let shape : headless_core::Curve = match curve {
+    Natural => .Natural
+    Linear => .Linear
+    Step => .Step
+    Monotone => .MonotoneX
+  }
+  let color = series_color(cfg, s).unwrap_or(.Theme(j % 5 + 1))
+  let ink = chart_color(p.tok, stroke.unwrap_or(color))
+  let labels = s.labels.in_order()
+  let mut i = 0
+  while i < rows.length() {
+    let first = i
+    let points : Array[(Double, Double)] = []
+    let base : Array[(Double, Double)] = []
+    while i < rows.length() {
+      guard rows[i].value(s.data_key) is Some(value) else { break }
+      if !value.is_finite() { break }
+      points.push((xs[i], scale.map_clamped(stack.hi[j][i])))
+      base.push((xs[i], scale.map_clamped(stack.lo[j][i])))
+      i = i + 1
+    }
+    if points.length() > 0 {
+      let top = headless_core::curve_points(points, shape, tolerance=0.08)
+      match s.mark {
+        AreaMark(st) => fill_curve(p.shapes, top, headless_core::curve_points(base, shape, tolerance=0.08),
+          chart_color(p.tok, color), st.fill_opacity.unwrap_or(sc.area_opacity), st.gradient)
+        _ => ()
+      }
+      plot_stroke(p.shapes, top, ink, width, pattern)
+      for k, pt in points {
+        let idx = first + k
+        let mark = if idx < s.colors.length() { chart_color(p.tok, s.colors[idx]) } else { ink }
+        plot_dot(p, idx, pt, mark, radius, dot, active)
+        match s.mark {
+          LineMark(line) => match line.dot_content {
+            Some(draw) => p.icons.push((pt.0, pt.1, draw))
+            None => ()
+          }
+          _ => ()
+        }
+        for label in labels { cartesian_label(p, label, rows[idx], s.data_key, pt.0, pt.1, 0.0, 0.0) }
+      }
+    }
+    // Skip the missing datum. A following run starts a fresh path.
+    i = i + 1
+  }
+}

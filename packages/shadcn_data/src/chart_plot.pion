@@ -1,0 +1,267 @@
+import "color"
+import "dmath"
+import "headless_core"
+import "paint"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn last_part[T](parts : shadcn_parts::Registry[T]) -> Option[T] {
+  let all = parts.in_order()
+  if all.length() == 0 { None } else { Some(all[all.length() - 1]) }
+}
+
+fn clamp_plot(x : Double, low : Double, high : Double) -> Double {
+  dmath::max(low, dmath::min(high, x))
+}
+
+fn plot_title(kind : PlotKind) -> String {
+  match kind {
+    Columns => "Bar chart"
+    Lines => "Line chart"
+    Areas => "Area chart"
+    Slices => "Pie chart"
+    Web => "Radar chart"
+    Rings => "Radial bar chart"
+  }
+}
+
+fn item_color(cfg : Array[ChartSeries], s : SeriesSpec, i : Int) -> Option[ChartColor] {
+  if i >= 0 && i < s.colors.length() { Some(s.colors[i]) } else { series_color(cfg, s) }
+}
+
+fn plot_legend(kind : PlotKind, rows : Array[ChartDatum], series : Array[SeriesSpec], cfg : Array[ChartSeries]) -> Array[ChartItem] {
+  if kind == Slices && series.length() > 0 {
+    let items : Array[ChartItem] = []
+    let s = series[0]
+    let key = match s.mark { PieMark(p) => p.name_key; _ => "" }
+    for i, row in rows {
+      items.push(chart_item(row.text(key), color=slice_color(s, cfg, row.text(key), i)))
+    }
+    return items
+  }
+  legend_items_for_series(series, cfg)
+}
+
+// A group occupies one bar slot or radial band. Unnamed series each have their own.
+// Invar stacks series-major arrays, including divergent positive and negative bars.
+struct SeriesStack {
+  groups : Array[Array[Int]]
+  slot : Array[Int]
+  lo : Array[Array[Double]]
+  hi : Array[Array[Double]]
+  min : Double
+  max : Double
+}
+
+fn stack_series(series : Array[SeriesSpec], rows : Array[ChartDatum], offset : ChartStackOffset) -> SeriesStack {
+  let keys : Array[String] = []
+  let ids : Array[String] = []
+  for s in series {
+    keys.push(s.data_key)
+    ids.push(s.stack_id)
+  }
+  stack_keys(keys, ids, rows, offset)
+}
+
+fn stack_keys(keys : Array[String], ids : Array[String], rows : Array[ChartDatum], offset : ChartStackOffset) -> SeriesStack {
+  let groups : Array[Array[Int]] = []
+  let slot : Array[Int] = []
+  let lo : Array[Array[Double]] = []
+  let hi : Array[Array[Double]] = []
+  for i, _key in keys {
+    lo.push([])
+    hi.push([])
+    let mut index = groups.length()
+    if i < ids.length() && ids[i] != "" {
+      for j in 0..<i {
+        if ids[j] == ids[i] {
+          index = slot[j]
+          break
+        }
+      }
+    }
+    if index == groups.length() { groups.push([]) }
+    groups[index].push(i)
+    slot.push(index)
+  }
+  let mut low = 0.0
+  let mut high = 0.0
+  for group in groups {
+    let values : Array[Array[Double]] = []
+    for k in group {
+      let points : Array[Double] = []
+      for row in rows { points.push(row.value(keys[k]).unwrap_or(0.0)) }
+      values.push(points)
+    }
+    let mode : headless_core::StackOffset = match offset {
+      Sign => .Sign
+      Expand if group[0] < ids.length() && ids[group[0]] != "" => .Expand
+      _ => .None
+    }
+    let stacked = headless_core::stack(values, offset=mode)
+    for j, k in group {
+      lo[k] = stacked.lo[j]
+      hi[k] = stacked.hi[j]
+      for a in [lo[k], hi[k]] {
+        for v in a {
+          low = dmath::min(low, v)
+          high = dmath::max(high, v)
+        }
+      }
+    }
+  }
+  SeriesStack::{ groups, slot, lo, hi, min: low, max: high }
+}
+
+fn plot_ticks(stack : SeriesStack, domain : Option[(Double, Double)]) -> Array[Double] {
+  match domain {
+    Some((a, b)) if a.is_finite() && b.is_finite() && b > a => return headless_core::tick_values_fixed_domain(a, b)
+    _ => ()
+  }
+  if stack.min == stack.max { return [0.0, 1.0] }
+  let ticks = headless_core::nice_tick_values(stack.min, stack.max)
+  if ticks.length() >= 2 { ticks } else { [stack.min, stack.max] }
+}
+
+#derive(Eq)
+struct PlotLabel {
+  id : Int
+  words : String
+  x : Double
+  y : Double
+  ink : Int64
+  angle : Double
+  large : Bool
+  weight : Int
+}
+
+struct ChartPlot {
+  width : Double
+  height : Double
+  left : Double
+  right : Double
+  top : Double
+  bottom : Double
+  tok : shadcn_tokens::ShadcnTokens
+  shapes : Array[paint::Shape]
+  cursor : Array[Array[paint::Shape]]
+  highlight : Array[Array[paint::Shape]]
+  anchors : Array[(Double, Double)]
+  hits : Array[(Double, Double) -> Int]
+  labels : Array[PlotLabel]
+  icons : Array[(Double, Double, (view::View) -> view::View)]
+}
+
+fn new_plot(w : Double, h : Double, m : ChartMargin, n : Int, tok : shadcn_tokens::ShadcnTokens) -> ChartPlot {
+  let plot = ChartPlot::{ width: w, height: h, left: m.left, right: w - m.right,
+    top: m.top, bottom: h - m.bottom, tok, shapes: [], cursor: [], highlight: [],
+    anchors: [], hits: [], labels: [], icons: [] }
+  for _i in 0..<n {
+    plot.cursor.push([])
+    plot.highlight.push([])
+    plot.anchors.push((w * 0.5, m.top))
+  }
+  plot
+}
+
+fn formatted(raw : String, formatter : Option[(String) -> String]) -> String {
+  match formatter { Some(f) => f(raw); None => raw }
+}
+
+fn data_label(label : LabelSpec, row : ChartDatum, key : String) -> String {
+  let field = if label.data_key == "" { key } else { label.data_key }
+  let raw = match row.value(field) {
+    Some(v) => locale_number(v)
+    None => row.text(field)
+  }
+  formatted(raw, label.formatter)
+}
+
+fn ChartPlot::label(self : ChartPlot, words : String, x : Double, y : Double,
+  ink : Int64, align~ : Double = 0.5, large~ : Bool = false, angle~ : Double = 0.0) -> Unit {
+  if words == "" { return }
+  let sc = self.tok.scale.data.chart
+  let step = if large { sc.center_text } else { sc.text }
+  let weight = if large { self.tok.scale.weight_bold } else { self.tok.scale.weight_normal }
+  let w = ui::measure_text_width(words, step.size, weight=weight)
+  if w > self.width { return }
+  let left = clamp_plot(x - align * w, 0.0, self.width - w)
+  let top = clamp_plot(y - step.line * 0.5, 0.0, self.height - step.line)
+  self.labels.push(PlotLabel::{ id: self.labels.length(), words, x: left, y: top, ink, large, weight, angle })
+}
+
+fn plot_labels(canvas : view::View, scene : signals::Computed[ChartPlot]) -> Unit {
+  canvas.box(fn(layer : view::View) -> Unit {
+    layer.over(true).points(false)
+    layer.each(fn() { scene.get().labels }, fn(l : PlotLabel) -> String { "\{l.id}-\{l.large}-\{l.weight}" },
+      fn(box : view::View, held : signals::Signal[PlotLabel]) -> Unit {
+        let sc = shadcn_tokens::tokens_now(box).scale.data.chart
+        let large = held.untracked().large
+        let step = if large { sc.center_text } else { sc.text }
+        box.over_at(fn() { (Some(held.get().x), Some(held.get().y), None, None) })
+        .words(fn() { held.get().words }, look=shadcn_parts::text_look(step, weight=held.untracked().weight))
+        .ink(fn() { held.get().ink })
+        .turn(fn() { held.get().angle })
+        ()
+    })
+    layer.each(fn() -> Array[Int] {
+      let indices : Array[Int] = []
+      for i in 0..<scene.get().icons.length() { indices.push(i) }
+      indices
+    }, fn(i : Int) { "\{i}" }, fn(box : view::View, i : signals::Signal[Int]) -> Unit {
+      let (x, y, draw) = scene.untracked().icons[i.untracked()]
+      box.over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+        let icons = scene.get().icons
+        let j = i.get()
+        let (cx, cy) = if j < icons.length() { (icons[j].0, icons[j].1) } else { (x, y) }
+        let (w, h) = box.laid_size_told().unwrap_or((0.0, 0.0))
+        (Some(cx - w * 0.5), Some(cy - h * 0.5), None, None)
+      })
+      draw(box)
+      ()
+    })
+    ()
+  })
+}
+
+let chart_tau : Double = 6.283185307179586
+
+fn plot_dot(p : ChartPlot, i : Int, point : (Double, Double), ink : Int64, r : Double, dot : Bool, active : Bool) -> Unit {
+  let frame = headless_core::PolarFrame::new(point.0, point.1)
+  let sc = p.tok.scale.data.chart
+  if dot {
+    p.shapes.push(paint::shape_of([headless_core::ring_piece(frame, 0.0, r, 0.0, chart_tau, tol=0.06)], fill=ink))
+  }
+  if active {
+    p.highlight[i].push(paint::shape_of([headless_core::ring_piece(frame, 0.0, dmath::max(sc.active_radius, r), 0.0, chart_tau, tol=0.06)], fill=ink, stroke=p.tok.palette.background, width=sc.series_stroke))
+  }
+}
+
+fn plot_stroke(out : Array[paint::Shape], pts : Array[(Double, Double)], ink : Int64,
+  width : Double, pattern : Array[Double], closed~ : Bool = false) -> Unit {
+  if pts.length() < 2 || width <= 0.0 { return }
+  if pattern.length() == 0 {
+    out.push(paint::shape_of([if closed { headless_core::polygon(pts) } else { line_to_outline(pts) }], stroke=ink, width=width))
+  } else {
+    let path : Array[(Double, Double)] = []
+    for pt in pts { path.push(pt) }
+    if closed { path.push(pts[0]) }
+    let outlines : Array[(Array[Double], Bool)] = []
+    for part in headless_core::dashes(path, pattern) {
+      if part.length() > 1 { outlines.push(line_to_outline(part)) }
+    }
+    if outlines.length() > 0 { out.push(paint::shape_of(outlines, stroke=ink, width=width)) }
+  }
+}
+
+fn ChartPlot::on_fill(self : ChartPlot, ink : Int64) -> Int64 {
+  let pal = self.tok.palette
+  if color::contrast_ratio(ink, pal.foreground) > color::contrast_ratio(ink, pal.background) {
+    pal.foreground
+  } else {
+    pal.background
+  }
+}

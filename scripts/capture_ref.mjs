@@ -326,13 +326,21 @@ function docsUrl(slug) {
   return `https://ui.shadcn.com/docs/components/radix/${slug}`;
 }
 
+function previewUrl(slug, docs, name) {
+  if (docs.views?.[name]) return `https://ui.shadcn.com/view/new-york-v4/${docs.views[name]}`;
+  return docs.viewBase ? `${docs.viewBase}/${name}` : (docs.url || docsUrl(slug));
+}
+
 // A docs case: the stage of the documentation page's preview of example `name` (`[data-slot=preview]`, the example as
 // the page shows it, without its frame or its code), taken whole at its own size: the twin draws the same example
 // function in a stage of that size (packages/shadcn_examples' `stage`).
 async function runDocsCase(page, slug, theme, name, docs, n) {
-  const order = docs.order;
-  const isView = Boolean(docs.viewBase);
-  const url = isView ? `${docs.viewBase}/${name}` : (docs.url || docsUrl(slug));
+  // A guide can also show standalone registry examples. Keep their names
+  // out of the preview count and the positional lookup on the docs page.
+  const order = docs.order.filter((key) => !docs.views?.[key]);
+  n = docs.order.slice(0, n).filter((key) => !docs.views?.[key]).length;
+  const isView = Boolean(docs.viewBase || docs.views?.[name]);
+  const url = previewUrl(slug, docs, name);
   const sel = isView ? 'div.bg-background' : (docs.selector || '[data-slot=component-preview]');
   await page.goto(url);
   await page.eval('document.fonts.ready.then(() => true)');
@@ -348,9 +356,16 @@ async function runDocsCase(page, slug, theme, name, docs, n) {
     await page.eval(`(() => {
       const el = document.querySelector('div.bg-background');
       if (!el) throw new Error('missing div.bg-background');
+      const selector = ${JSON.stringify(docs.viewSelector || '')};
+      if (selector) {
+        const plot = el.querySelector(selector);
+        if (!plot) throw new Error('missing ' + selector);
+        plot.style.cssText += 'width:100%;height:100%;max-height:none;max-width:none;aspect-ratio:auto';
+        el.replaceChildren(plot);
+      }
       el.style.width = '638px';
-      el.style.height = ${autoHeight ? "'auto'" : "'288px'"};
-      el.style.minHeight = ${autoHeight ? "'0px'" : "'288px'"};
+      el.style.height = ${autoHeight ? "'auto'" : `'${docs.viewHeight || 288}px'`};
+      el.style.minHeight = ${autoHeight ? "'0px'" : `'${docs.viewHeight || 288}px'`};
       el.style.padding = '40px';
       el.style.display = 'flex';
       el.style.flexDirection = 'column';
@@ -359,7 +374,7 @@ async function runDocsCase(page, slug, theme, name, docs, n) {
       el.style.boxSizing = 'border-box';
       return true;
     })()`);
-    await sleep(120);
+    await sleep(docs.viewSelector ? 1800 : 120);
     target = `document.querySelector('div.bg-background')`;
   } else {
     await page.eval(DOCS_HELPERS);
@@ -482,7 +497,7 @@ async function captureTheme(slug, theme, outDir, opts) {
         writeFileSync(join(outDir, `${id}.png`), png);
         if (images.length) mkdirSync(join(outDir, 'img'), { recursive: true });
         images.forEach((img, n) => writeFileSync(join(outDir, 'img', `${id}-${n}.png`), img));
-        out.cases[id] = { note: `the documentation page's preview of ${name}`, forced: null, docs: name, url: docs.viewBase ? `${docs.viewBase}/${name}` : dUrl, ...metrics };
+        out.cases[id] = { note: `the documentation page's preview of ${name}`, forced: null, docs: name, url: previewUrl(slug, docs, name), ...metrics };
         process.stderr.write(`  ${slug}/${theme}/${id}: ${metrics.cell.w}x${metrics.cell.h}\n`);
       } catch (e) {
         out.cases[id] = { error: String(e.message || e) };

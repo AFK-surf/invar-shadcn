@@ -1,0 +1,255 @@
+import "ui"
+import "dmath"
+import "headless_core"
+import "paint"
+import "shadcn_tokens"
+
+fn slice_color(s : SeriesSpec, cfg : Array[ChartSeries], key : String, i : Int) -> ChartColor {
+  if i < s.colors.length() { return s.colors[i] }
+  match series_of(cfg, key) {
+    Some(entry) => match entry.color { Some(c) => return c; None => () }
+    None => ()
+  }
+  series_color(cfg, s).unwrap_or(.Theme(i % 5 + 1))
+}
+
+// Recharts angles turn counterclockwise from 3 o'clock. Flip the frame for
+// descending intervals, so hit testing and outlines share a positive sweep.
+fn angle_frame(cx : Double, cy : Double, start : Double, end : Double) -> (headless_core::PolarFrame, Double) {
+  let unit = chart_tau / 360.0
+  (headless_core::PolarFrame::new(cx, cy, start=(90.0 - start) * unit, clockwise=end < start),
+    dmath::min(chart_tau, (end - start).abs() * unit))
+}
+
+fn polar_plot(p : ChartPlot, kind : PlotKind, ctx : PlotCtx, rows : Array[ChartDatum],
+  series : Array[SeriesSpec], cfg : Array[ChartSeries], stack : SeriesStack, start : Double,
+  end : Double, inner : Option[Double], outer : Option[Double]) -> Unit {
+  let sc = p.tok.scale.data.chart
+  let cx = (p.left + p.right) * 0.5
+  let cy = (p.top + p.bottom) * 0.5
+  let available = dmath::min(p.right - p.left, p.bottom - p.top) * 0.5
+  if available <= 0.0 || rows.length() == 0 { return }
+  let (frame, sweep) = if kind == Web { (headless_core::PolarFrame::new(cx, cy), chart_tau) } else { angle_frame(cx, cy, start, end) }
+  // Shrink a radial frame as a unit. Clamping each edge independently
+  // would collapse the band when even the requested hole exceeds the box.
+  let hole = if kind == Rings { inner.unwrap_or(sc.polar_padding) } else { 0.0 }
+  let automatic = if kind == Rings {
+    dmath::max(hole + sc.polar_padding, available - sc.polar_padding)
+  } else { available - sc.polar_padding }
+  let requested = outer.unwrap_or(automatic)
+  let radius = clamp_plot(requested, 0.0, available)
+  let ratio = if requested > available { radius / requested } else { 1.0 }
+  let inner_radius = clamp_plot(hole * ratio, 0.0, radius)
+  let axis = last_part(ctx.radii)
+  let domain = match axis { Some(a) => a.domain; None => None }
+  let ticks = plot_ticks(stack, domain)
+  let low = ticks[0]
+  let high = ticks[ticks.length() - 1]
+  let n = rows.length()
+  let grid = last_part(ctx.polar_grids)
+  match grid {
+    Some(spec) => polar_grid(p, frame, spec, radius, n, ticks.length() - 1, kind, ratio)
+    None => ()
+  }
+  match last_part(ctx.angles) {
+    Some(a) if !a.hide => {
+      for i, row in rows {
+        let (x, y) = frame.point(radius + sc.text.line, chart_tau * i.to_double() / n.to_double())
+        let align = if (x - cx).abs() < sc.text.line { 0.5 } else if x < cx { 1.0 } else { 0.0 }
+        p.label(formatted(row.text(a.data_key), a.tick_formatter), x, y, p.tok.palette.muted_foreground, align~)
+      }
+    }
+    _ => ()
+  }
+  match axis {
+    Some(a) => {
+      if a.axis_line {
+        push_grid_line(p.shapes, cx, cy, cx + radius, cy, [], p.tok.palette.border, sc.grid_stroke_w)
+      }
+      if a.tick {
+        for t in ticks {
+          p.label(formatted(locale_number(t), a.tick_formatter), cx + radius * (t - low) / (high - low),
+            cy - sc.text.line * 0.5, p.tok.palette.muted_foreground)
+        }
+      }
+    }
+    None => ()
+  }
+  if kind == Web {
+    p.hits.push(fn(x : Double, y : Double) -> Int {
+      let (a, r) = frame.polar_of(x, y)
+      if r > radius + sc.text.line { return -1 }
+      (a * n.to_double() / chart_tau + 0.5).floor().to_int() % n
+    })
+  }
+  let bands = headless_core::radial_bands(n * stack.groups.length(), inner_radius, radius, gap=sc.grid_stroke_w)
+  for j, s in series {
+    let ink = chart_color(p.tok, series_color(cfg, s).unwrap_or(.Theme(j % 5 + 1)))
+    match s.mark {
+      RadarMark(st) => {
+        let values : Array[Double] = []
+        for row in rows { values.push(row.value(s.data_key).unwrap_or(0.0) - low) }
+        let pts = headless_core::radar_points(values, high - low, radius, frame)
+        let opacity = st.fill_opacity.unwrap_or(sc.radar_opacity)
+        if opacity > 0.0 {
+          p.shapes.push(paint::shape_of([headless_core::polygon(pts)], fill=shadcn_tokens::alpha(ink, opacity)))
+        }
+        let stroke = match st.stroke { Some(c) => chart_color(p.tok, c); None => ink }
+        plot_stroke(p.shapes, pts, stroke, st.stroke_width.unwrap_or(sc.series_stroke), st.stroke_dasharray, closed=true)
+        for i, pt in pts {
+          p.anchors[i] = pt
+          plot_dot(p, i, pt, ink, sc.dot_radius, st.dot, st.active_dot)
+          for label in s.labels.in_order() { cartesian_label(p, label, rows[i], s.data_key, pt.0, pt.1, 0.0, 0.0) }
+        }
+      }
+      PieMark(st) => draw_pie(p, rows, s, st, cfg, cx, cy, available, j * n)
+      RadialBarMark(st) => {
+        let k = stack.slot[j]
+        let max = if domain is Some(_) { high } else { stack.max }
+        if max <= low { continue }
+        for i, row in rows {
+          let index = i * stack.groups.length() + k
+          if index >= bands.length() { continue }
+          let (r0, r1) = bands[index]
+          if st.background && stack.groups[k][0] == j {
+            let track = headless_core::ring_piece(frame, r0, r1, 0.0, sweep, corner=st.corner_radius, tol=0.06)
+            p.shapes.push(paint::shape_of([track], fill=p.tok.palette.muted))
+          }
+          let a = sweep * clamp_plot((stack.lo[j][i] - low) / (max - low), 0.0, 1.0)
+          let b = sweep * clamp_plot((stack.hi[j][i] - low) / (max - low), 0.0, 1.0)
+          if b <= a { continue }
+          let color = if s.colors.length() > i { chart_color(p.tok, s.colors[i]) } else { ink }
+          let ring = headless_core::ring_piece(frame, r0, r1, a, b, corner=st.corner_radius, tol=0.06)
+          p.shapes.push(paint::shape_of([ring], fill=color))
+          p.highlight[i].push(paint::shape_of([ring], stroke=p.tok.palette.foreground, width=sc.grid_stroke_w))
+          p.anchors[i] = frame.point((r0 + r1) * 0.5, (a + b) * 0.5)
+          p.hits.push(fn(x : Double, y : Double) -> Int {
+            if headless_core::hit_polar_slice_in(frame, r0, r1, [a], [b], x, y) is Some(_) { i } else { -1 }
+          })
+          for label in s.labels.in_order() {
+            let ink = match label.fill { Some(c) => chart_color(p.tok, c); None => p.on_fill(color) }
+            arc_label(p, frame, (r0 + r1) * 0.5, a, b, label.offset.unwrap_or(sc.label_gap), data_label(label, row, s.data_key), ink)
+          }
+        }
+      }
+      _ => ()
+    }
+  }
+  match last_part(ctx.centers) {
+    Some(text) => {
+      let caption = text.subtitle()
+      let shift = if sweep <= chart_tau * 0.5 && kind == Rings { sc.text.line } else { 0.0 }
+      let top = cy - shift - (if caption == "" { 0.0 } else { sc.text.line * 0.5 })
+      p.label(text.value(), cx, top, p.tok.palette.foreground, large=true)
+      p.label(caption, cx, top + (sc.center_text.line + sc.text.line) * 0.5, p.tok.palette.muted_foreground)
+    }
+    None => ()
+  }
+}
+
+fn draw_pie(p : ChartPlot, rows : Array[ChartDatum], s : SeriesSpec, style : PieStyle,
+  cfg : Array[ChartSeries], cx : Double, cy : Double, available : Double, base : Int) -> Unit {
+  let sc = p.tok.scale.data.chart
+  let (frame, sweep) = angle_frame(cx, cy, style.start_angle, style.end_angle)
+  let r1 = clamp_plot(style.outer_radius.unwrap_or(available * 0.8), 0.0, available)
+  let r0 = clamp_plot(style.inner_radius, 0.0, r1)
+  let values : Array[Double] = []
+  for row in rows { values.push(row.value(s.data_key).unwrap_or(0.0)) }
+  let pieces = headless_core::pie(values, end=sweep, pad=style.padding_angle * chart_tau / 360.0)
+  let starts : Array[Double] = []
+  let ends : Array[Double] = []
+  let active = s.active_index()
+  for i, piece in pieces {
+    let a = piece.start + piece.pad * 0.5
+    let b = piece.end - piece.pad * 0.5
+    starts.push(a)
+    ends.push(b)
+    if a >= b || r1 <= r0 { continue }
+    let mid = (a + b) * 0.5
+    let ink = chart_color(p.tok, slice_color(s, cfg, rows[i].text(style.name_key), i))
+    let sector = fn(r : Double) -> paint::Shape {
+      let arc = headless_core::ring_piece(frame, r0, r, a, b, corner=style.corner_radius, tol=0.06)
+      paint::shape_of([arc], fill=ink, stroke=p.tok.palette.background, width=style.stroke_width.unwrap_or(sc.grid_stroke_w))
+    }
+    let expanded = dmath::min(available, r1 + sc.active_offset)
+    p.shapes.push(sector(if active == i { expanded } else { r1 }))
+    p.highlight[base + i].push(sector(expanded))
+    p.anchors[base + i] = frame.point((r0 + r1) * 0.5, mid)
+    for label in s.labels.in_order() {
+      let outside = label.position == Outside || label.position == Top
+      let radius = if outside { r1 + label.offset.unwrap_or(sc.text.line) } else { r0 + (r1 - r0) * 0.6 }
+      let (x, y) = frame.point(radius, mid)
+      let text = data_label(label, rows[i], s.data_key)
+      let color = match label.fill { Some(c) => chart_color(p.tok, c); None => if outside { p.tok.palette.foreground } else { p.on_fill(ink) } }
+      if outside && label.label_line {
+        let from = frame.point(r1, mid)
+        let to = frame.point(radius - sc.label_gap, mid)
+        push_grid_line(p.shapes, from.0, from.1, to.0, to.1, [], ink, sc.grid_stroke_w)
+      }
+      p.label(text, x, y, color, align=if !outside { 0.5 } else if x < cx { 1.0 } else { 0.0 })
+    }
+  }
+  p.hits.push(fn(x : Double, y : Double) -> Int {
+    match headless_core::hit_polar_slice_in(frame, r0, r1, starts, ends, x, y) {
+      Some(i) => base + i
+      None => -1
+    }
+  })
+}
+
+fn polar_grid(p : ChartPlot, frame : headless_core::PolarFrame, spec : PolarGridSpec, r : Double, n : Int, count : Int, kind : PlotKind, ratio : Double) -> Unit {
+  let sc = p.tok.scale.data.chart
+  let ink = shadcn_tokens::alpha(p.tok.palette.border, sc.grid_stroke_alpha)
+  let radii : Array[Double] = []
+  if spec.polar_radius.length() > 0 {
+    // Paint outside in without sorting the caller's array in place.
+    for v in spec.polar_radius {
+      let value = v * ratio
+      let mut i = radii.length()
+      radii.push(value)
+      while i > 0 && radii[i - 1] < value {
+        radii[i] = radii[i - 1]
+        i = i - 1
+      }
+      radii[i] = value
+    }
+  } else {
+    for k in 0..<count { radii.push(r * (count - k).to_double() / count.to_double()) }
+  }
+  for j, radius in radii {
+    let points : Array[(Double, Double)] = []
+    let steps = if spec.grid_type == Circle { 128 } else { n }
+    for i in 0..<steps { points.push(frame.point(radius, chart_tau * i.to_double() / steps.to_double())) }
+    // Radar fills the grid once. Radial tracks alternate the surface of
+    // concentric bands, leaving the center on the surrounding card.
+    if spec.fill && (kind != Web || j == 0) {
+      let fill = if kind == Web {
+        shadcn_tokens::alpha(p.tok.palette.chart_1, sc.polar_fill_opacity)
+      } else if j % 2 == 0 { p.tok.palette.muted } else { p.tok.palette.card }
+      p.shapes.push(paint::shape_of([headless_core::polygon(points)], fill=fill))
+    }
+    plot_stroke(p.shapes, points, ink, sc.grid_stroke_w, spec.stroke_dasharray, closed=true)
+  }
+  if spec.radial_lines {
+    for i in 0..<n {
+      let pt = frame.point(r, chart_tau * i.to_double() / n.to_double())
+      push_grid_line(p.shapes, frame.cx, frame.cy, pt.0, pt.1, spec.stroke_dasharray, ink, sc.grid_stroke_w)
+    }
+  }
+}
+
+// Place short labels along the arc. Keep shaped scripts together so a turn
+// never splits a surrogate pair, joining form or combining sequence.
+fn arc_label(p : ChartPlot, frame : headless_core::PolarFrame, radius : Double,
+  start : Double, end : Double, gap : Double, words : String, ink : Int64,
+) -> Unit {
+  if radius <= 0.0 || words == "" { return }
+  let size = p.tok.scale.data.chart.text.size
+  let width = ui::measure_text_width(words, size, weight=p.tok.scale.weight_normal)
+  if width + gap > radius * (end - start) { return }
+  let a = start + (gap + width * 0.5) / radius
+  // Inset the tangent by half the sagitta so both ends fit the track.
+  let (x, y) = frame.point(radius - width * width / (16.0 * radius), a)
+  let angle = if frame.clockwise { frame.start + a } else { frame.start - a - chart_tau * 0.5 }
+  p.label(words, x, y, ink, angle~)
+}

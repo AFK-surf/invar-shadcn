@@ -181,6 +181,16 @@ export const CASES = {
   chart: {
     example: 'chart-example',
     docs: {
+      // These five previews live in the chart registry, outside the docs walkthrough.
+      views: {
+        'chart-area-demo': 'chart-area-gradient',
+        'chart-line-demo': 'chart-line-multiple',
+        'chart-pie-demo': 'chart-pie-donut-text',
+        'chart-radar-demo': 'chart-radar-multiple',
+        'chart-radial-demo': 'chart-radial-stacked',
+      },
+      viewSelector: '[data-slot=chart]',
+      viewHeight: 320,
       order: [
         'chart-demo',
         'chart-example',
@@ -188,6 +198,11 @@ export const CASES = {
         'chart-example-axis',
         'chart-example-tooltip',
         'chart-example-legend',
+        'chart-area-demo',
+        'chart-line-demo',
+        'chart-pie-demo',
+        'chart-radar-demo',
+        'chart-radial-demo',
         'chart-tooltip',
         'chart-rtl',
       ],
