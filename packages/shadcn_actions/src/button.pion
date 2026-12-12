@@ -127,10 +127,10 @@ pub fn button_paint(
   }
 }
 
-/// What a button's `cls` may say: its box across, padding, radius (its frame, fill, ring and a group's seat with it),
+/// What a button's `cls` may say: its width, height, padding, radius (its frame, fill, ring and a group's seat with it),
 /// ground, edge and words' colour at rest, opacity (with `disabled`'s) and a move (with the press's).
 let button_takes : Array[tw::Field] = [
-  tw::Field::Width, tw::Field::MaxWidth, tw::Field::Grow, tw::Field::Shrink, tw::Field::Padding, tw::Field::Radius,
+  tw::Field::Width, tw::Field::Height, tw::Field::MaxWidth, tw::Field::Grow, tw::Field::Shrink, tw::Field::Padding, tw::Field::Radius,
   tw::Field::Ground, tw::Field::Edge, tw::Field::Ink, tw::Field::Opacity, tw::Field::Translate,
 ]
 
@@ -214,6 +214,14 @@ fn button_look(
         None => button_size_of(shadcn_tokens::scale(v).actions.button, size)
       }
     }
+    // A height utility changes only the vertical measure. An icon's default width
+    // still comes from its size. A group reads the laid-out height for shares.
+    let height = fn() -> Double {
+      match said {
+        Some(c) if c.height is Some(tw::Len::Pt(h)) => h
+        _ => m().height
+      }
+    }
     let radius = match said {
       Some(c) if c.radius is Some(_) => fn() -> Double { c.radius_over(0.0) }
       _ => fn() -> Double { shadcn_tokens::tokens(v).r(m().radius) }
@@ -287,7 +295,7 @@ fn button_look(
         let tk = shadcn_tokens::tokens(v)
         ring_values(tk, invalid(), tone?=ring_tone(tk, variant()))
       },
-      height=fn() -> Double { m().height },
+      height~,
     )
     let seated = seat(parent, v, ring=sring)
     let lead = fn() -> (Double, Double) { seated_lead(seated, border()) }
@@ -299,12 +307,20 @@ fn button_look(
       Some(c) => base.then(c)
       None => base
     }
-    box.apply_box(v)
+    // Keep a proportional height on the layout engine. Only fixed heights
+    // need the seam adjustment, so each height has a single writer.
+    if box.height is Some(tw::Len::Share(_)) {
+      box.apply_box(v)
+    } else {
+      let layout = { ..box, height: None }
+      layout.apply_box(v)
+      v.height(fn() -> Option[Double] { Some(height() - lead().1) })
+      ()
+    }
     let fade = shadcn_parts::cls_opacity(said)
     v
     .row(true)
     .center()
-    .height(fn() -> Option[Double] { Some(m().height - lead().1) })
     .min_width(fn() -> Option[Double] { if icon_only && box.width is None { Some(m().height - lead().0) } else { None } })
     .padding(fn() -> (Double, Double, Double, Double) {
       let (l, r) = pad()

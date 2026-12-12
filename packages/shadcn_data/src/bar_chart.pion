@@ -721,7 +721,9 @@ pub fn bar_chart_node(
       })
       // XAxis tick labels (single O(N) pass computes formatted text, widths and non-overlapping visible subset)
       canvas.show(fn() -> Bool { active_x_axis() is Some(_) }, fn(axis_layer : view::View) -> Unit {
-        axis_layer.over_at((Some(0.0), Some(0.0), None, None))
+        // The labels are positioned absolutely. Give their layer the plot's bounds so it
+        // survives paint culling even when its children contribute no intrinsic size.
+        axis_layer.over(true).points(false)
         let visible_ticks = fn() -> Array[(Int, String, Double, Double)] {
           let g = geom()
           let rows = data()
@@ -743,10 +745,14 @@ pub fn bar_chart_node(
             None => (sc.min_tick_gap, 0.0, sc.tick_margin, None)
           }
           let y = g.plot_y + g.plot_h + tick_off + margin_y
-          let mut last_right = -1.0e9
-          for j in 0..<n {
+          // Preserve the last tick when labels compete for room. Work back from
+          // that edge, then emit the visible labels in reading order.
+          let mut next_left = 1.0e9
+          let kept : Array[(Int, String, Double, Double)] = []
+          for offset in 0..<n {
+            let j = n - 1 - offset
             if j >= g.band_starts.length() {
-              break
+              continue
             }
             let label_j = match xa_opt {
               Some(xa) => {
@@ -762,10 +768,13 @@ pub fn bar_chart_node(
             let cx = g.plot_x + g.band_starts[j] + g.band_w * 0.5
             let left = cx - tw * 0.5
             let right = cx + tw * 0.5
-            if j == 0 || left >= last_right + min_gap {
-              last_right = right
-              out.push((j, label_j, left, y))
+            if right + min_gap <= next_left {
+              next_left = left
+              kept.push((j, label_j, left, y))
             }
+          }
+          for i in 0..<kept.length() {
+            out.push(kept[kept.length() - 1 - i])
           }
           out
         }

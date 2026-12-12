@@ -10,7 +10,7 @@ As in `docs/parity/w0.md`: `node scripts/capture_ref.mjs --slug <slug>` takes ea
 `scripts/cases/navigation.mjs` from `https://ui.shadcn.com/preview/radix/<slug>-example` (Nova, neutral, Geist,
 Lucide; 1280 x 900 at device scale 3, a local Chrome on macOS), with the control's computed styles and the boxes of
 its words (`metrics.json`). Upstream at the time: shadcn/ui `c666d3c` (2026-12-08). The twins
-(`packages/shadcn_shots/src/parity_navigation.pion`) are drawn with `film::picture` on Apple Metal, web lines on, each
+(`packages/shadcn_twins/src/parity_navigation.pion`) are drawn with `film::picture` on Apple Metal, web lines on, each
 where the reference has it: across where its words are laid (`laidAt`'s x), down where its box is drawn (`controlAt`'s
 y), a cell with no words where its box is drawn (two cells placed by hand: `Placed by hand`); compared with
 `python3 scripts/parity_report.py --wave navigation --cand <dir>`; the overview sheets with `--overview`.
@@ -253,3 +253,27 @@ Differences kept (platform/asset or component-class gaps):
 | Nested 25 % panel vertical center | `resizable/docs-resizable-demo` | `INK` 0.03 (`"Two"` label in 60 pt top panel; RMSE 11.7–12.5, colour 0.0) | Upstream's `p-6` (24 pt) inside a 60 pt nested vertical panel overflows padding vertically in CSS while Invar centres within the inner box. Report alarms kept: `INK light resizable/docs-resizable-demo`, `INK dark resizable/docs-resizable-demo`. |
 | Placeholder gallery photos | `scroll-area/docs-scroll-area-horizontal-demo` | `INK` 0.00, `INK COLOUR` 89–115 | Same-origin bundled `assets/aspect-ratio.png` artwork instead of upstream external Unsplash URLs (matching `aspect-ratio` / `item-image` policy). Report alarms kept: `INK light scroll-area/docs-scroll-area-horizontal-demo`, `INK COLOUR light scroll-area/docs-scroll-area-horizontal-demo`, `INK dark scroll-area/docs-scroll-area-horizontal-demo`, `INK COLOUR dark scroll-area/docs-scroll-area-horizontal-demo`. |
 | Dark card description ink | `tabs/docs-tabs-demo` | `INK COLOUR` 64 (dark only; light 0 alarms) | Subtle vertical shift of the card description in dark mode across the card's `19.25 pt` title line (`docs/parity/w0.md`). Report alarms kept: `INK COLOUR dark tabs/docs-tabs-demo`. |
+
+## Interactive documentation previews
+
+The 3× Metal run compares the live documentation stage with the matching example on the Nova stage.
+Each column gives RGB RMSE, the percentage of pixels differing by more than 16, and the count and
+percentage over that threshold outside text and icon boxes. The interaction tests exercise states
+that the opening screenshot cannot show.
+
+| Example | Light | Dark | Observations |
+| --- | --- | --- | --- |
+| `sidebar-demo` | 29.24 / 3.39% / 32338 (1.404%) | 26.41 / 3.05% / 25110 (1.090%) | The iframe includes a 1 pt border. The Invar stage draws the sidebar directly and highlights the expanded trigger. |
+| `navigation-menu-demo` | 15.03 / 0.51% / 0 (0.000%) | 14.14 / 0.51% / 0 (0.000%) | The three top-level destinations are centered. Chevron strokes and text advances differ at fractional positions. |
+
+### Sidebar frame and controls
+
+The 640 × 400 pt preview contains a same-origin iframe. Both captures include 12 text boxes,
+12 icons, 11 controls and 6 surfaces in stage coordinates. The mask excludes items outside the
+scrollport and screen-reader-only labels. The amount of ink per glyph box is 0.989–1.041 times
+the reference in light mode and 0.987–1.040 in dark mode. The largest mean ink colour differences
+are 23 and 5 on the 0–255 scale.
+
+The team and account triggers occupy the 239 pt inside the sidebar's border and padding.
+The projects are below the fold. The interaction test scrolls to them and checks the full link
+widths and the 4 pt inset of the action buttons at the right edge.

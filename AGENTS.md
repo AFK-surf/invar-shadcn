@@ -261,7 +261,8 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   text a `<shadcn::Span>`, an icon its `lucide` tag (`<ArrowUpIcon />`: `<lucide::ArrowUp />`), a part of words alone its shorthand throughout a page: `label="..."` on a control, which is also what a screen reader calls it (Button, Toggle, a trigger), `text="..."` on content that is no control (Badge, Label, Kbd, Span); either is only the shorthand for one piece of words, and given children, the children are all it holds. Its body is the root tag, after
   only the state it needs, as upstream's hooks come before its `return` (`let x = signals::signal(...)`, `signals::computed`,
   `ui::after(parent, ...)`: `gen_catalog.py` knows these and refuses any other statement). No view
-  built by hand (`.box(fn`, `.row(`, `.gap(`), no `in={...}` but the root's, no loop (written out as upstream writes
+  built by hand (`.box(fn`, `.row(`, `.gap(`), only the example root takes `in={parent}` and only the root of a
+  `fn(p : view::View, ...) -> Unit` render callback takes `in={p}`, no loop (written out as upstream writes
   it), no closing `()`: `gen_catalog.py` refuses them. What the tags cannot say yet is not built by hand either: write
   the example as it should read and report the missing prop. The Code part shows the function whole with the imports
   it uses, as upstream's shows its file. The showcase shows it live (`example("button-demo")`) and the parity twins draw

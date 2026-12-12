@@ -690,16 +690,16 @@ test "showcase: navigation and chat interactive previews respond to pointer and 
   let preview3 = t3.get(view::Role::Group, label="Preview: navigation-menu-demo")
   t3.click(view::Role::Button, label="Components", within=preview3)
   t3.frame(ms=250.0)
-  t3.click(view::Role::Link, label="Alert", within=preview3)
+  t3.click(view::Role::Link, label="Alert Dialog", within=preview3)
   t3.frame(ms=250.0)
-  sc_assert(s3.route.get() == "alert", "navigation-menu Alert click navigates to alert: " + s3.route.get())
-  sc_assert(t3.query(view::Role::Heading, label="Alert") is Some(_), "Alert page rendered after selection")
+  sc_assert(s3.route.get() == "alert-dialog", "navigation-menu Alert Dialog click navigates to alert: " + s3.route.get())
+  sc_assert(t3.query(view::Role::Heading, label="Alert Dialog") is Some(_), "Alert Dialog page rendered after selection")
   t3.dispose()
 
   let s3b = ShowcaseState::new(route="navigation-menu")
   let t3b = sc_tree(s3b)
   let preview3b = t3b.get(view::Role::Group, label="Preview: navigation-menu-demo")
-  let doc_id = t3b.get(view::Role::Link, label="Documentation", within=preview3b).id
+  let doc_id = t3b.get(view::Role::Link, label="Docs", within=preview3b).id
   let mut reached_doc = false
   for _ in 0..<200 {
     t3b.tab()
@@ -711,10 +711,10 @@ test "showcase: navigation and chat interactive previews respond to pointer and 
       None => ()
     }
   }
-  sc_assert(reached_doc, "navigation-menu Documentation reachable by Tab")
+  sc_assert(reached_doc, "navigation-menu Docs reachable by Tab")
   t3b.key(ui::key_enter)
   t3b.frame(ms=250.0)
-  sc_assert(s3b.route.get() == "", "navigation-menu Documentation keyboard navigates to overview: " + s3b.route.get())
+  sc_assert(s3b.route.get() == "", "navigation-menu Docs keyboard navigates to overview: " + s3b.route.get())
   t3b.dispose()
 
   // Accordion selects second item and collapses first.
@@ -926,5 +926,38 @@ test "site navigation: widening dismisses the sheet and the last group scrolls i
     sc_assert(state.route.get() == "data-table" && !state.menu_open.get(), "visit a page in the last group")
     shadcn_parts::assert_craft(t, "narrow data table page")
     t.dispose()
+  }
+}
+
+test "page title follows the initial deep link and subsequent routes" {
+  let state = ShowcaseState::new(route="calendar")
+  sc_assert(state.page_title() == "Calendar - Invar shadcn", "initial title")
+  state.route.set("alert-dialog")
+  sc_assert(state.page_title() == "Alert Dialog - Invar shadcn", "next title")
+  state.route.set("unknown")
+  sc_assert(state.page_title() == "Invar shadcn", "unknown route")
+  state.route.set("")
+  sc_assert(state.page_title() == "Invar shadcn", "overview")
+}
+
+test "the reference guides keep their usage sections in reading order" {
+  for entry in [
+    ("chart", ["Chart Config", "Theming", "Tooltip", "Legend", "Accessibility", "RTL"]),
+    ("calendar", ["About", "Date Picker", "Persian / Hijri / Jalali Calendar", "Selected Date (With TimeZone)", "Basic", "Week Numbers"]),
+    ("message-scroller", ["Performance", "Virtualization", "Accessibility", "API Reference"]),
+    ("sidebar", ["SidebarHeader", "SidebarFooter", "SidebarContent", "SidebarGroup", "SidebarMenu", "SidebarMenuButton", "SidebarMenuAction", "SidebarMenuSub", "SidebarMenuBadge", "SidebarMenuSkeleton", "SidebarTrigger", "SidebarRail", "Controlled Sidebar", "Theming", "Styling", "RTL"]),
+  ] {
+    let (slug, expected) = entry
+    let page = match page_of(slug) {
+      Some(p) => p
+      None => panic("missing " + slug)
+    }
+    let mut matched = 0
+    for block in page.body {
+      if block is Heading(h) && matched < expected.length() && h == expected[matched] {
+        matched = matched + 1
+      }
+    }
+    sc_assert(matched == expected.length(), slug + " guide order")
   }
 }

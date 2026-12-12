@@ -105,22 +105,49 @@ const HELPERS = `(() => {
     boxShadow: c.boxShadow, gap: c.columnGap, transform: c.transform } };
   window.__metrics = (el) => {
     const root = box(el);
-    const rel = (b) => ({ x: +(b.x - root.x).toFixed(2), y: +(b.y - root.y).toFixed(2), w: +b.w.toFixed(2), h: +b.h.toFixed(2) });
+    const rel = (b, origin = root) => ({ x: +(b.x - origin.x).toFixed(2), y: +(b.y - origin.y).toFixed(2), w: +b.w.toFixed(2), h: +b.h.toFixed(2) });
     const parts = [];
-    const walk = (n, depth) => {
+    // A sidebar scrolls behind its pinned header and footer. A DOM box beyond
+    // the scrollport or a screen-reader-only label has no ink in the capture.
+    const visibleInFrame = (c, b) => {
+      if (b.w <= 1 && b.h <= 1) return false;
+      for (let a = c.parentElement; a; a = a.parentElement) {
+        const cs = getComputedStyle(a);
+        const r = a.getBoundingClientRect();
+        if (cs.overflowY !== 'visible' && (b.y >= r.bottom || b.y + b.h <= r.top)) return false;
+        if (cs.overflowX !== 'visible' && (b.x >= r.right || b.x + b.w <= r.left)) return false;
+      }
+      return true;
+    };
+    const walk = (n, depth, origin = root) => {
       for (const c of n.children) {
         const cs = getComputedStyle(c);
         if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) continue;
-        if (c.getBoundingClientRect().width <= 0.5) continue;
+        const b = box(c);
+        if (b.w <= 0.5) continue;
+        // Child rectangles use the frame viewport. Move the measurement origin
+        // into that viewport, including the frame border. Cross-origin frames
+        // have no accessible contentDocument.
+        if (c.tagName === 'IFRAME' && c.contentDocument?.body) {
+          walk(c.contentDocument.body, 0, { x: origin.x - b.x - c.clientLeft, y: origin.y - b.y - c.clientTop });
+          continue;
+        }
+        if (origin !== root) {
+          if (!visibleInFrame(c, b)) continue;
+          if (b.x + b.w <= origin.x || b.x >= origin.x + root.w || b.y + b.h <= origin.y || b.y >= origin.y + root.h) continue;
+          if (c.matches('button, a[href], input, [role=button]')) {
+            parts.push({ kind: 'control', slot: c.getAttribute('data-slot'), box: rel(b, origin), label: c.getAttribute('aria-label') || own(c) });
+          }
+        }
         if (c.tagName.toLowerCase() === 'svg') {
-          parts.push({ kind: 'icon', cls: String(c.getAttribute('class') || ''), box: rel(box(c)), color: cs.color });
+          parts.push({ kind: 'icon', cls: String(c.getAttribute('class') || ''), box: rel(b, origin), color: cs.color });
           continue;
         }
         const words = [...c.childNodes].some((t) => t.nodeType === 3 && t.textContent.trim());
         const s = style(c);
-        if (words) parts.push({ kind: 'text', text: c.textContent.trim(), box: rel(box(c)), fontSize: s.fontSize, fontWeight: s.fontWeight, lineHeight: s.lineHeight, color: s.color });
-        else if (s.backgroundColor !== 'rgba(0, 0, 0, 0)' || s.borderWidth > 0 || s.boxShadow !== 'none') parts.push({ kind: 'surface', slot: c.getAttribute('data-slot') || c.tagName.toLowerCase(), box: rel(box(c)), ...s });
-        if (depth < 10) walk(c, depth + 1);
+        if (words) parts.push({ kind: 'text', text: c.textContent.trim(), box: rel(b, origin), fontSize: s.fontSize, fontWeight: s.fontWeight, lineHeight: s.lineHeight, color: s.color });
+        else if (s.backgroundColor !== 'rgba(0, 0, 0, 0)' || s.borderWidth > 0 || s.boxShadow !== 'none') parts.push({ kind: 'surface', slot: c.getAttribute('data-slot') || c.tagName.toLowerCase(), box: rel(b, origin), ...s });
+        if (depth < (origin === root ? 10 : 32)) walk(c, depth + 1, origin);
       }
     };
     walk(el, 0);
@@ -248,7 +275,7 @@ async function imagesOf(page, target, beyond) {
   const found = await page.eval(`(() => {
     const e = ${target};
     const root = e.getBoundingClientRect();
-    return [...e.querySelectorAll('img')].filter((img) => img.complete && img.naturalWidth > 0).map((img, n) => {
+    return [...e.querySelectorAll('img')].filter((img) => img.complete && img.naturalWidth > 0 && img.getClientRects().length > 0).map((img, n) => {
       img.setAttribute('data-ref-img', String(n));
       const b = img.getBoundingClientRect();
       const cs = getComputedStyle(img);
@@ -364,7 +391,23 @@ async function runDocsCase(page, slug, theme, name, docs, n) {
       changed();
     })`);
   }
+  if (name === 'sidebar-demo') {
+    await page.eval(`(async () => {
+      const frame = ${target}.querySelector('iframe');
+      const ready = () => frame.contentDocument?.querySelector('[data-slot=sidebar-menu-button]');
+      const start = performance.now();
+      while (!ready()) {
+        if (performance.now() - start > 10000) throw new Error('sidebar frame did not load');
+        await new Promise(requestAnimationFrame);
+      }
+      await frame.contentDocument.fonts.ready;
+      await Promise.all([...frame.contentDocument.images].map(img => img.decode()));
+    })()`);
+  }
   const metrics = await page.eval(`(() => window.__metrics(${target}))()`);
+  if (name === 'sidebar-demo' && !['text', 'icon', 'control'].every(kind => metrics.parts.some(p => p.kind === kind))) {
+    throw new Error('missing sidebar frame metrics');
+  }
   const rect = await page.eval(`(() => {
     const e = ${target};
     window.__isolate([e], []);
@@ -376,7 +419,9 @@ async function runDocsCase(page, slug, theme, name, docs, n) {
   const y = Math.round(rect[1] * SCALE) / SCALE;
   const w = Math.round(rect[2] * SCALE) / SCALE;
   const h = Math.round(rect[3] * SCALE) / SCALE;
-  const png = await page.shot({ x: x + rect[4], y: y + rect[5], width: w, height: h }, true);
+  // These charts fit in the viewport. A beyond-viewport capture can restart the
+  // responsive layout and leave just the grid and legend after the bars settled.
+  const png = await page.shot({ x: x + rect[4], y: y + rect[5], width: w, height: h }, !name.startsWith('chart-example'));
   metrics.cell = { w, h, controlAt: { x: 0, y: 0 }, laidAt: { x: 0, y: 0 } };
   const images = await imagesOf(page, target, true);
   metrics.images = images.map(({ png: _, ...meta }) => meta);

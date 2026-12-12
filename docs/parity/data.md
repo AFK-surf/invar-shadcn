@@ -50,7 +50,7 @@ All 8 `data-table` cells (`basic`, `selected`, `empty`, `docs-data-table-demo`, 
 | Chart tooltip hover anchor | `chart/bar-hover`: RMSE 17.48 dark / 17.55 light (1.56–1.59 % > 16, 0 px outside glyphs): the floating `ChartTooltipContent` anchors to the active category band (`plot_y`, `band_mid_x + 10`) while Chrome's hover step anchors to the pointer's exact bar hit point (~6 pt higher and slightly left), plus `shadow-xl` renders the larger of its two shadows (`docs/invar-gaps.md`) | Kept, measured: indicator geometry (`Dashed` vertical dashes via `headless_core::dashes`), typography, and padding match `chart.tsx` and Nova's `cn-chart-tooltip`. |
 | Chart card footer spacing | `chart/bar-card`: RMSE 11.79 dark / 13.21 light (5 598–6 397 px > 16 outside glyphs, 0.338–0.386 %, `ink 0.989..1.037`): inherits the XAxis baseline offset above plus ~2 pt difference in `CardFooter` `leading-none` block height | Kept, measured. |
 | DataTable glyph antialiasing & dark selection wash | `data-table/basic` (RMSE 6.99 dark / 7.43 light, 39–149 px > 16 outside glyphs, 0.002–0.008 %), `selected` (RMSE 7.15 dark / 7.43 light; dark muted row wash mixes at 0.505 % / 9 306 px > 16), `empty` (RMSE 14.36 dark / 14.98 light, 18–35 px > 16), `docs-data-table-demo` (RMSE 17.86 dark / 18.98 light, 615–801 px > 16, 0.024–0.031 %); `[&:has([role=checkbox])]:pr-0`, vertical row centring and 1 pt frame border inset align every column and hairline with Chrome | Platform glyph rasterisation and smooth-corner curve; 0 `INK` / `INK COLOUR` alarms across all 8 cells. |
-| Promoted data docs previews (`calendar`, `chart`, `date-picker`) | `calendar` 34 cells (0 alarms on `docs-calendar-basic`, `docs-calendar-booked-dates`, `docs-calendar-week-numbers`; kept glyph/tint/responsive-cell alarms: `INK COLOUR light calendar/docs-calendar-caption`, `INK COLOUR dark calendar/docs-calendar-caption`, `INK light calendar/docs-calendar-presets`, `INK dark calendar/docs-calendar-presets`, `INK COLOUR dark calendar/docs-calendar-presets`, `INK COLOUR light calendar/docs-calendar-time`, `INK COLOUR dark calendar/docs-calendar-time`, `INK light calendar/docs-calendar-custom-days`, `INK COLOUR light calendar/docs-calendar-custom-days`, `INK dark calendar/docs-calendar-custom-days`, `INK COLOUR dark calendar/docs-calendar-custom-days`); `chart` 18 cells (0 alarms on all 5 promoted `docs-chart-example*`, 0 px outside glyphs); `date-picker` 12 cells (0 alarms on all 5 promoted `docs-date-picker-{basic,range,dob,input,time}`). Pre-existing hero demos diverged from live `ui.shadcn.com` (`INK light calendar/docs-calendar-demo`, `INK COLOUR light calendar/docs-calendar-demo`, `INK dark calendar/docs-calendar-demo`, `INK COLOUR dark calendar/docs-calendar-demo`, `INK light calendar/docs-calendar-range`, `INK COLOUR light calendar/docs-calendar-range`, `INK dark calendar/docs-calendar-range`, `INK COLOUR dark calendar/docs-calendar-range`, `INK light chart/docs-chart-demo`, `INK dark chart/docs-chart-demo`, `INK light date-picker/docs-date-picker-demo`, `INK dark date-picker/docs-date-picker-demo`). | Kept, measured: CoreText vs Blink sub-pixel glyph boxes, `Select` dropdown caption icon vs native `<select>`, `CardFooter` muted tint & `InputGroup` clock icon seating, and `docs-calendar-custom-days` responsive 40 pt cell width at `< 768 pt` (638 pt parity stage) vs Chrome's desktop `md` 48 pt viewport; pre-existing hero demos pre-date upstream's live docs refresh. |
+| Promoted data docs previews (`calendar`, `chart`, `date-picker`) | `calendar` 34 cells (0 alarms on `docs-calendar-basic`, `docs-calendar-booked-dates`, `docs-calendar-week-numbers`; kept glyph/tint/responsive-cell alarms: `INK COLOUR light calendar/docs-calendar-caption`, `INK COLOUR dark calendar/docs-calendar-caption`, `INK light calendar/docs-calendar-presets`, `INK dark calendar/docs-calendar-presets`, `INK COLOUR dark calendar/docs-calendar-presets`, `INK COLOUR light calendar/docs-calendar-time`, `INK COLOUR dark calendar/docs-calendar-time`, `INK light calendar/docs-calendar-custom-days`, `INK COLOUR light calendar/docs-calendar-custom-days`, `INK dark calendar/docs-calendar-custom-days`, `INK COLOUR dark calendar/docs-calendar-custom-days`); `chart` 18 cells (0 alarms on all 5 promoted `docs-chart-example*`, 0 px outside glyphs); `date-picker` 12 cells (0 alarms on all 5 promoted `docs-date-picker-{basic,range,dob,input,time}`). Range and Date Picker differences (`INK light calendar/docs-calendar-range`, `INK COLOUR light calendar/docs-calendar-range`, `INK dark calendar/docs-calendar-range`, `INK COLOUR dark calendar/docs-calendar-range`, `INK light date-picker/docs-date-picker-demo`, `INK dark date-picker/docs-date-picker-demo`). | Kept, measured: CoreText vs Blink sub-pixel glyph boxes, `Select` dropdown caption icon vs native `<select>`, `CardFooter` muted tint & `InputGroup` clock icon seating, and `docs-calendar-custom-days` responsive 40 pt cell width at `< 768 pt` (638 pt parity stage) vs Chrome's desktop `md` 48 pt viewport. |
 
 ## Every cell
 
@@ -101,25 +101,36 @@ All 8 `data-table` cells (`basic`, `selected`, `empty`, `docs-data-table-demo`, 
 
 ## Chart walkthrough previews
 
-The 3× Metal comparison for `--wave data --slugs chart` covers 18 cells with median RMSE 7.71.
-The light legend was recaptured after all twelve bars settled. The other cells reuse the complete
+The 3× Metal comparison for `--wave data --slugs chart` covers 18 cells with median RMSE 7.90.
+The light legend was recaptured in the viewport after all twelve bars settled. The other cells reuse the complete
 reference captures from the same documentation page and gallery. The five walkthrough
 examples sit inside Steps. Their preview is 589 pt wide after the step indent and rule. With 40 pt
 padding on each side, ChartContainer uses its 16:9 ratio at 509 pt wide with a 200 pt minimum height.
-The opening chart keeps the separate difference recorded above. It shows a six-month comparison
-with a tooltip here, while the live page opens with an interactive daily chart. The legend text in
+The opening card switches between Desktop and Mobile for 30 days in April. The legend text in
 the walkthrough sits about 5 pt lower in Invar.
 
 | Case | RMSE light | RMSE dark | Changed > 16 (light) |
 | --- | ---: | ---: | ---: |
-| `chart/docs-chart-demo` | 73.3 | 78.3 | 28.59 % |
-| `chart/docs-chart-example` | 6.5 | 7.8 | 0.40 % |
-| `chart/docs-chart-example-grid` | 3.5 | 4.0 | 0.20 % |
-| `chart/docs-chart-example-axis` | 7.5 | 6.4 | 0.49 % |
-| `chart/docs-chart-example-tooltip` | 6.2 | 4.1 | 0.34 % |
-| `chart/docs-chart-example-legend` | 14.6 | 14.1 | 1.01 % |
+| `chart/docs-chart-demo` | 20.80 | 18.94 | 2.41 % |
+| `chart/docs-chart-example` | 6.54 | 7.78 | 0.40 % |
+| `chart/docs-chart-example-grid` | 3.55 | 4.04 | 0.20 % |
+| `chart/docs-chart-example-axis` | 7.61 | 7.61 | 0.55 % |
+| `chart/docs-chart-example-tooltip` | 6.56 | 5.93 | 0.41 % |
+| `chart/docs-chart-example-legend` | 14.60 | 14.70 | 1.07 % |
 
 The interactive `chart-example-tooltip` and the hovered bar are both measured. The separate
 `chart-tooltip` illustration remains pending. In `apps/v4/examples/radix/chart-tooltip.tsx` at
 `c666d3cf`, lines 13–32, 46–65 and 96–115 draw annotation arrows in SVG. Lines 121–213 lay out
 static samples and labels. This illustration needs inline vector annotations and has no parity cell.
+
+## Interactive documentation previews
+
+The 3× Metal run compares the live documentation stage with the matching example on the Nova stage.
+Each column gives RGB RMSE, the percentage of pixels differing by more than 16, and the count and
+percentage over that threshold outside text and icon boxes. The interaction tests exercise states
+that the opening screenshot cannot show.
+
+| Example | Light | Dark | Observations |
+| --- | --- | --- | --- |
+| `chart-demo` | 20.80 / 2.41% / 28497 (1.136%) | 18.94 / 2.43% / 29245 (1.165%) | Daily bars use the configured Nova series. The card ring and text rasterization account for edge and label differences. |
+| `calendar-demo` | 24.01 / 2.17% / 16775 (0.761%) | 22.56 / 2.21% / 17095 (0.775%) | The month and year controls draw their own Nova outlines and chevrons. The selected day stays June 12 in both captures. `INK COLOUR light calendar/docs-calendar-demo` `INK COLOUR dark calendar/docs-calendar-demo` |

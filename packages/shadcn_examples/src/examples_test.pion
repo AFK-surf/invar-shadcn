@@ -375,7 +375,7 @@ test "typography examples preserve heading roles, first paragraph margin, table 
 }
 
 test "remaining_examples_interactive_and_accessible" {
-  // 1. CalendarDemo: clicking a day updates the formatted selection readout
+  // 1. CalendarDemo: clicking a day updates selection, and both caption dropdowns operate
   let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
     <shadcn::ShadcnProvider in={root}>
       <CalendarDemo />
@@ -383,13 +383,24 @@ test "remaining_examples_interactive_and_accessible" {
   }, w=480.0, h=480.0)
   t1.click(view::Role::GridCell, label="Monday, June 15, 2026")
   t1.frame()
-  let mut saw_june15 = false
-  for d in t1.drawn() {
-    if d.words == "Selected: June 15th, 2026" {
-      saw_june15 = true
-    }
-  }
-  debug_assert(saw_june15, "CalendarDemo updates readout on day click")
+  debug_assert(t1.get(view::Role::GridCell, label="Monday, June 15, 2026").selected == Some(true), "selected day")
+  t1.click(view::Role::Combobox, label="Choose the Month")
+  t1.frame(ms=240.0)
+  t1.click(view::Role::Option, label="Aug")
+  t1.frame(ms=240.0)
+  debug_assert(t1.query(view::Role::Grid, label="August 2026") is Some(_), "month changed")
+  t1.click(view::Role::Combobox, label="Choose the Year")
+  t1.frame(ms=240.0)
+  debug_assert(t1.query(view::Role::Option, label="2025") is Some(_), "year choices")
+  debug_assert(t1.all(view::Role::Option).length() < 50, "windowed years")
+  t1.key(ui::key_code_home)
+  t1.frame(ms=240.0)
+  debug_assert(t1.query(view::Role::Option, label="1926") is Some(_), "first year reachable")
+  t1.key(ui::key_code_end)
+  t1.frame(ms=240.0)
+  t1.click(view::Role::Option, label="2025")
+  t1.frame(ms=240.0)
+  debug_assert(t1.query(view::Role::Grid, label="August 2025") is Some(_), "year changed")
   t1.dispose()
 
   // 2. DatePickerDemo: starts unselected ("Pick a date"), opens popover, picks a day, closes and updates button
@@ -410,12 +421,12 @@ test "remaining_examples_interactive_and_accessible" {
   debug_assert(t2.query(view::Role::Grid, label="June 2026") is None, "DatePickerDemo closes popover after selection")
   t2.dispose()
 
-  // 3. ChartDemo: renders bars, x-axis, legend, and tooltip
+  // 3. ChartDemo: switching the active series updates keyboard readings
   let t3 = ui::Tester::tree(fn(root : view::View) -> Unit {
     <shadcn::ShadcnProvider in={root}>
       <ChartDemo />
     </shadcn::ShadcnProvider>
-  }, w=600.0, h=360.0)
+  }, w=600.0, h=440.0)
   t3.frame(ms=16.0)
   let chart_words : Array[String] = []
   for d in t3.drawn() {
@@ -423,8 +434,22 @@ test "remaining_examples_interactive_and_accessible" {
       chart_words.push(d.words)
     }
   }
-  for w in ["Jan", "Feb", "Desktop", "Mobile", "February", "305", "200"] {
+  for w in ["Bar Chart - Interactive", "Desktop", "Mobile", "7,324", "7,250", "Apr 30"] {
     debug_assert(chart_words.contains(w), "ChartDemo missing \{w}: " + chart_words.join("|"))
+  }
+  for pair in [("Desktop", "Apr 1, Desktop 222"), ("Mobile", "Apr 1, Mobile 150"), ("Desktop", "Apr 1, Desktop 222")] {
+    t3.click(view::Role::Button, label=pair.0)
+    t3.move_to(0.0, 0.0)
+    t3.frame()
+    for _ in 0..<4 {
+      if t3.get(view::Role::Slider, label="Bar chart").focused {
+        break
+      }
+      t3.tab()
+      t3.frame()
+    }
+    let reading = t3.get(view::Role::Slider, label="Bar chart").value
+    debug_assert(reading == pair.1, "active series: "+reading)
   }
   t3.dispose()
 
@@ -1559,11 +1584,14 @@ test "overlay batch-b context-menu, dropdown-menu, menubar, and sonner-position 
     let (lbl, make_ex) = pair
     let td = ui::Tester::tree(fn(root : view::View) -> Unit {
       shadcn::ShadcnProvider(root, children=fn(p : view::View) -> Unit {
+        // The host sets the alignment. The menu contributes no layout box.
+        p.lines_up(Some(view::Along::Start))
         make_ex(p)
         ()
       })
       ()
     }, w=560.0, h=520.0)
+    debug_assert(td.get(view::Role::Button, label=lbl).rect.2 < 224.0, "inline menu trigger " + lbl)
     td.click(view::Role::Button, label=lbl)
     for _i in 0..<35 {
       td.frame(ms=16.0)
