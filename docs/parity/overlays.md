@@ -94,3 +94,6 @@ that the opening screenshot cannot show.
 | `drawer-demo` | 1.87 / 0.06% / 0 (0.000%) | 1.69 / 0.06% / 0 (0.000%) | The preview shows the trigger. Tests open the chart and step to both disabled limits. |
 | `context-menu-demo` | 2.23 / 0.29% / 3837 (0.232%) | 2.11 / 0.29% / 3815 (0.231%) | The Nova trigger uses a continuous border. The browser uses dashes. Tests open More Tools and select a nested item. |
 | `alert-dialog-destructive` | 1.31 / 0.05% / 0 (0.000%) | 0.93 / 0.06% / 0 (0.000%) | Both previews center the destructive trigger on a 224 pt stage. Tests open the prompt, find its Settings link and exercise both actions. |
+| `dialog-close-button` | 3.12 / 0.10% / 0 (0.000%) | 2.84 / 0.11% / 0 (0.000%) | The Dialog capture shows Share. The interaction test opens it, reads the direct page URL and attempts to edit the read-only field. |
+| `dropdown-menu-demo` | 0.63 / 0.03% / 0 (0.000%) | 0.63 / 0.03% / 0 (0.000%) | The capture shows Open. The test opens the team and support groups, checks the disabled API item and opens Invite users to reach More. |
+| `hover-card-demo` | 1.75 / 0.04% / 0 (0.000%) | 1.50 / 0.04% / 0 (0.000%) | The hero and Basic triggers have the same measurements. The test checks visibility during the 10 ms open and 100 ms close sequence and reads the join date. |

@@ -251,7 +251,7 @@ Differences kept (platform/asset or component-class gaps):
 | What | Cells | Measured | Why it stays |
 | --- | --- | --- | --- |
 | Nested 25 % panel vertical center | `resizable/docs-resizable-demo` | `INK` 0.03 (`"Two"` label in 60 pt top panel; RMSE 11.7–12.5, colour 0.0) | Upstream's `p-6` (24 pt) inside a 60 pt nested vertical panel overflows padding vertically in CSS while Invar centres within the inner box. Report alarms kept: `INK light resizable/docs-resizable-demo`, `INK dark resizable/docs-resizable-demo`. |
-| Placeholder gallery photos | `scroll-area/docs-scroll-area-horizontal-demo` | `INK` 0.00, `INK COLOUR` 89–115 | Same-origin bundled `assets/aspect-ratio.png` artwork instead of upstream external Unsplash URLs (matching `aspect-ratio` / `item-image` policy). Report alarms kept: `INK light scroll-area/docs-scroll-area-horizontal-demo`, `INK COLOUR light scroll-area/docs-scroll-area-horizontal-demo`, `INK dark scroll-area/docs-scroll-area-horizontal-demo`, `INK COLOUR dark scroll-area/docs-scroll-area-horizontal-demo`. |
+| Placeholder gallery photos | `scroll-area/docs-scroll-area-horizontal-demo` | `INK COLOUR` 106 | The horizontal gallery uses bundled `assets/aspect-ratio.png` artwork in place of external photos. The remaining alarm is `INK COLOUR light scroll-area/docs-scroll-area-horizontal-demo`. |
 | Dark card description ink | `tabs/docs-tabs-demo` | `INK COLOUR` 64 (dark only; light 0 alarms) | Subtle vertical shift of the card description in dark mode across the card's `19.25 pt` title line (`docs/parity/w0.md`). Report alarms kept: `INK COLOUR dark tabs/docs-tabs-demo`. |
 
 ## Interactive documentation previews
@@ -277,3 +277,12 @@ are 23 and 5 on the 0–255 scale.
 The team and account triggers occupy the 239 pt inside the sidebar's border and padding.
 The projects are below the fold. The interaction test scrolls to them and checks the full link
 widths and the 4 pt inset of the action buttons at the right edge.
+
+## Order details and releases
+
+Mac Metal at 3×. Each entry gives RMSE, the fraction of pixels over 16 and the count and fraction over 16 outside glyphs.
+
+| Example | Light | Dark | Observations |
+| --- | --- | --- | --- |
+| `collapsible-demo` | 15.29 / 1.41% / 13616 (0.823%) | 14.73 / 1.01% / 7037 (0.426%) | The closed status row has a taller tinted background in Nova. The interaction test opens the order to check the complete address and item description. |
+| `scroll-area-demo` | 29.31 / 2.62% / 11608 (0.526%) | 27.59 / 2.62% / 11594 (0.526%) | Small differences in row spacing shift the separators down the list. The release list contains all 50 entries. |

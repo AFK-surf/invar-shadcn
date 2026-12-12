@@ -558,3 +558,24 @@ test "calendar_cls_border_width_and_unsupported_fault" {
   debug_assert(faults.length() == 1, "expected 1 unsupported cls fault on Calendar, got \{faults.length()}")
   tbad.dispose()
 }
+
+test "calendar lets a direct card or popover supply its background" {
+  for dark in [false, true] {
+    for slot in [shadcn_parts::slot_card_content, shadcn_parts::slot_popover_content] {
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+        shadcn_tokens::ShadcnProvider(root, mode=if dark { .Dark } else { .Light }, children=fn(p : view::View) -> Unit {
+          p.box(fn(panel : view::View) -> Unit {
+            shadcn_parts::slot(panel, slot)
+            <Calendar in={panel} label="In panel" today={cal_date(2026, 6, 12)} />
+          })
+          <Calendar in={p} label="Standalone" today={cal_date(2026, 6, 12)} />
+        })
+      }, w=600.0, h=800.0, dark~)
+      let panel = shadcn_parts::need(t, "In panel", role=view::Role::Group)
+      let standalone = shadcn_parts::need(t, "Standalone", role=view::Role::Group)
+      debug_assert(panel.ground == 0L && standalone.ground != 0L, "only the embedded calendar is transparent")
+      shadcn_parts::assert_craft(t, "calendar on a panel")
+      t.dispose()
+    }
+  }
+}

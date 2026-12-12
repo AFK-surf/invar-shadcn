@@ -21,10 +21,7 @@ fn data_stage(name : String) -> Option[Stage] {
     // `h-[32rem]`
     return Some(Stage::{ ..default_stage, height: Some(512.0), max_width: Some(320.0) })
   }
-  if name == "calendar-range" {
-    return Some(Stage::{ ..default_stage, pad: 24.0, align: Middle, height: Some(360.0) })
-  }
-  if name == "calendar-demo" {
+  if name == "calendar-range" || name == "calendar-demo" {
     return Some(Stage::{ ..default_stage, height: Some(384.0) })
   }
   if name == "calendar-basic"
@@ -44,9 +41,6 @@ fn data_stage(name : String) -> Option[Stage] {
   if name == "calendar-time" {
     // `h-[600px]`
     return Some(Stage::{ ..default_stage, height: Some(600.0) })
-  }
-  if name == "date-picker-demo" {
-    return Some(Stage::{ ..default_stage, pad: 24.0, align: Top, height: Some(340.0) })
   }
   if name == "chart-demo" {
     return Some(Stage::{ ..default_stage, pad: 0.0, height: Some(437.0) })
@@ -543,56 +537,46 @@ pub fn CalendarDemo(parent : view::View) -> view::View {
 
 // @example calendar-range
 pub fn CalendarRangeDemo(parent : view::View) -> view::View {
-  let range = signals::signal(Some(shadcn::date_range(shadcn::cal_date(2026, 6, 12), shadcn::cal_date(2026, 6, 18))))
-  <ui::Col in={parent} align={.Middle} gap={12.0}>
-    <shadcn::Calendar
-      mode={.Range}
-      number_of_months={2}
-      today={shadcn::cal_date(2026, 6, 12)}
-      default_month={shadcn::cal_date(2026, 6, 1)}
-      range={fn() { range.get() }}
-      on_range={fn(r) { range.set(r) }}
-    />
-    <shadcn::Span
-      text_by=>{
-        match range.get() {
-          Some(r) => "Range: " + shadcn::format_date(r.start) + " – " + shadcn::format_date(r.end)
-          None => "Range: None"
-        }
-      }
-    />
-  </ui::Col>
+  let range = signals::signal(Some(shadcn::date_range(shadcn::cal_date(2026, 1, 12), shadcn::cal_date(2026, 2, 11))))
+  <shadcn::Card in={parent} cls={[tw::p(0.0)]}>
+    <shadcn::CardContent cls={[tw::p(0.0)]}>
+      <shadcn::Calendar
+        mode={.Range}
+        number_of_months={2}
+        today={shadcn::cal_date(2026, 6, 12)}
+        default_month={shadcn::cal_date(2026, 1, 12)}
+        range={fn() { range.get() }}
+        on_range={fn(r) { range.set(r) }}
+        is_disabled={fn(d) -> Bool { d.year < 1900 || d.compare(shadcn::cal_date(2026, 6, 12)) > 0 }}
+      />
+    </shadcn::CardContent>
+  </shadcn::Card>
 }
 // @end
 
 // @example date-picker-demo
 pub fn DatePickerDemo(parent : view::View) -> view::View {
   let date = signals::signal(if false { Some(shadcn::cal_date(2026, 6, 12)) } else { None })
-  let open = signals::signal(false)
-  <shadcn::Popover in={parent} open_by=>{ open.get() } on_open_change={fn(v : Bool) { open.set(v) }}>
+  <shadcn::Popover in={parent}>
     <shadcn::PopoverTrigger as_child>
-      <shadcn::Button variant={.Outline}>
-        <lucide::Calendar ref_view={shadcn::inline_start} />
-        <shadcn::Span
-          text_by=>{
-            match date.get() {
-              Some(d) => shadcn::format_date(d)
-              None => "Pick a date"
-            }
-          }
-        />
+      <shadcn::Button variant={.Outline} cls={[tw::w_px(212.0)]}>
+        <ui::Show when=>{ date.get().is_none() } at_once>
+          <shadcn::Span text="Pick a date" cls={[tw::font_normal, tw::text_muted_foreground]} />
+        </ui::Show>
+        <ui::Show when=>{ date.get().is_some() } at_once>
+          <shadcn::Span text_by=>{ match date.get() { Some(d) => shadcn::format_date(d) None => "" } } cls={[tw::font_normal]} />
+        </ui::Show>
+        <ui::Spacer />
+        <lucide::ChevronDown color_by=>{ if date.get().is_none() { shadcn::tokens(parent).palette.muted_foreground } else { shadcn::tokens(parent).palette.foreground } } />
       </shadcn::Button>
     </shadcn::PopoverTrigger>
     <shadcn::PopoverContent align={.Start}>
       <shadcn::Calendar
         mode={.Single}
         today={shadcn::cal_date(2026, 6, 12)}
-        default_month={shadcn::cal_date(2026, 6, 1)}
+        default_month={date.untracked().unwrap_or(shadcn::cal_date(2026, 6, 1))}
         selected={fn() { date.get() }}
-        on_selected={fn(d) {
-          date.set(d)
-          open.set(false)
-        }}
+        on_selected={fn(d) { date.set(d) }}
       />
     </shadcn::PopoverContent>
   </shadcn::Popover>
