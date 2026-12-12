@@ -1,0 +1,102 @@
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "scroll-fade follows overflow, physical edges, viewport size and reveal distance" {
+  let zero = (0.0, 0.0, 0.0, 0.0)
+  debug_assert(scroll_fade_edges(0.0, 0.0, 500.0) == zero)
+  debug_assert(scroll_fade_edges(100.0, 200.0, 500.0, side=.None) == zero)
+  debug_assert(scroll_fade_edges(100.0, 200.0, 500.0, size=0.0) == zero)
+  debug_assert(scroll_fade_edges(0.0, 200.0, 200.0) == (0.0, 0.0, 0.0, 24.0))
+  debug_assert(scroll_fade_edges(200.0, 200.0, 500.0, side=.Horizontal) == (40.0, 0.0, 0.0, 0.0))
+  debug_assert(scroll_fade_edges(100.0, 200.0, 500.0, side=.Left) == (40.0, 0.0, 0.0, 0.0))
+  debug_assert(scroll_fade_edges(100.0, 200.0, 500.0, side=.Right) == (0.0, 0.0, 40.0, 0.0))
+  debug_assert(scroll_fade_edges(100.0, 200.0, 500.0, side=.Top) == (0.0, 40.0, 0.0, 0.0))
+  debug_assert(scroll_fade_edges(100.0, 200.0, 500.0, side=.Bottom, size=96.0) == (0.0, 0.0, 0.0, 96.0))
+  let (l, _, r, _) = scroll_fade_edges(48.0, 96.0, 400.0, side=.Horizontal, size=16.0)
+  debug_assert(l == r && l > 7.99 && l < 8.01)
+}
+
+test "mounted scroll fade follows the display clock, viewport and overflow" {
+  for dark in [false, true] {
+    let scroll = view::Scroll::new()
+    let height = signals::signal(200.0)
+    let content = signals::signal(600.0)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn_tokens::ShadcnProvider(root, mode=if dark { .Dark } else { .Light }, ground=true, children=fn(parent : view::View) -> Unit {
+        parent.box(fn(frame : view::View) -> Unit {
+          frame.width(Some(240.0)).height(fn() { Some(height.get()) })
+          let vp = ui::scroll_box(frame, fn(body : view::View) -> Unit {
+            <ui::Box in={body} fills_across rigid height_by=>{ Some(content.get()) } bg_by=>{ shadcn_tokens::tokens(body).palette.muted } />
+          }, scroll~, bar=false)
+          scroll_fade(vp, scroll)
+        })
+      })
+    }, w=320.0, h=340.0)
+    let vp = match scroll.shown_by() { Some(v) => v None => panic("unmounted viewport") }
+    let mask = fn() { vp.tree.fades_of(vp.id()) }
+    debug_assert(scroll.most() == 400.0 && mask() == (0.0, 0.0, 0.0, 24.0), "top fades only at the foot")
+    assert_craft(t, "top")
+    t.wheel(60.0, 60.0, 48.0)
+    let mut last = 0.0
+    for _ in 0..<18 {
+      let now = t.time() + 16.0
+      t.frame_shown_at(now, now + 8.0)
+      let (_, top, _, bottom) = mask()
+      debug_assert(top >= last && top < 24.0 && bottom == 24.0, "display frames reveal the top edge monotonically")
+      last = top
+    }
+    debug_assert(last > 0.0, "partial reveal after scrolling")
+    scroll.put(200.0)
+    t.frame()
+    debug_assert(mask() == (0.0, 24.0, 0.0, 24.0), "middle fades at both edges")
+    assert_craft(t, "middle")
+    height.set(250.0)
+    t.frame()
+    debug_assert(mask() == (0.0, 30.0, 0.0, 30.0), "depth tracks the viewport")
+    scroll.put(scroll.most())
+    t.frame()
+    debug_assert(mask() == (0.0, 30.0, 0.0, 0.0), "bottom fades only at the top")
+    assert_craft(t, "bottom")
+    content.set(120.0)
+    t.frame()
+    debug_assert(scroll.most() == 0.0 && mask() == (0.0, 0.0, 0.0, 0.0), "no overflow after content shrinks")
+    assert_craft(t, "fits")
+    t.dispose()
+  }
+}
+
+test "ScrollFade mounts the selected axis and masks only the requested edges" {
+  for dark in [false, true] {
+    for side in [FadeEdge::Vertical, .Horizontal, .Left, .Right, .Top, .Bottom, .None] {
+      let across = side == .Horizontal || side == .Left || side == .Right
+      let ports : Array[view::View] = []
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+        shadcn_tokens::ShadcnProvider(root, mode=if dark { .Dark } else { .Light }, ground=true, children=fn(p : view::View) -> Unit {
+          p.box(fn(frame : view::View) -> Unit {
+            frame.width(Some(200.0)).height(Some(160.0))
+            let vp = <ScrollFade in={frame} side={side} size={16.0}>
+              <ui::Box rigid width={if across { 600.0 } else { 200.0 }} height={if across { 160.0 } else { 560.0 }} bg_by=>{ shadcn_tokens::tokens(p).palette.muted } />
+            </ScrollFade>
+            ports.push(vp)
+          })
+        })
+      }, w=320.0, h=260.0)
+      let vp = ports[0]
+      let scroll = match vp.scroll_holding(across~) { Some(s) => s None => panic("wrong axis") }
+      debug_assert(scroll.most() == 400.0, "content overflows along the chosen axis")
+      for at in [0.0, 200.0, 400.0] {
+        scroll.put(at)
+        t.frame()
+        let left = if at > 0.0 && (side == .Horizontal || side == .Left) { 16.0 } else { 0.0 }
+        let right = if at < 400.0 && (side == .Horizontal || side == .Right) { 16.0 } else { 0.0 }
+        let top = if at > 0.0 && (side == .Vertical || side == .Top) { 16.0 } else { 0.0 }
+        let bottom = if at < 400.0 && (side == .Vertical || side == .Bottom) { 16.0 } else { 0.0 }
+        debug_assert(vp.tree.fades_of(vp.id()) == (left, top, right, bottom), "mounted edge mask at \{at}")
+        assert_craft(t, "ScrollFade")
+      }
+      t.dispose()
+    }
+  }
+}

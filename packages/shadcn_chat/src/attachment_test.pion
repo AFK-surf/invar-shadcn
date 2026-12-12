@@ -167,3 +167,43 @@ test "attachment_and_group_cls_widths_and_unsupported_faults" {
   debug_assert(faults.length() == 2, "expected 2 unsupported cls faults, got \{faults.length()}: \{msg}")
   tbad.dispose()
 }
+
+test "attachment rows follow picked names, duplicates and removals without reading file data" {
+  for dark in [false, true] {
+    let files : signals::Signal[Array[String]] = signals::signal([])
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} width={640.0}>
+          <AttachmentGroup items_by=>{ files.get() } row={fn(p : view::View, name : String, index : Int) -> Unit {
+            <Attachment in={p} size={.Sm}>
+              <AttachmentContent><AttachmentTitle text={"\{index} \{name}"} /></AttachmentContent>
+            </Attachment>
+          }} />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=720.0, h=400.0)
+    t.picks_held([("a.txt", "first".to_bytes(), "file:///one/a.txt"), ("a.txt", "second".to_bytes(), "file:///two/a.txt"), ("b.txt", "last".to_bytes(), "file:///b.txt")])
+    pick_attachment_names(fn(name) {
+      let next = files.get().copy()
+      next.push(name)
+      files.set(next)
+    })
+    t.frame()
+    t.frame()
+    debug_assert(t.picked_read_calls().is_empty() && t.picked_release_calls() == [1, 2, 3], "release every handle without reading contents")
+    debug_assert(files.get() == ["a.txt", "a.txt", "b.txt"], "file names in picker order")
+    for label in ["0 a.txt", "1 a.txt", "2 b.txt"] {
+      debug_assert(shadcn_parts::words_node(t, label) is Some(_), label)
+    }
+    shadcn_parts::assert_craft(t, "picked attachments")
+    files.set(["a.txt", "b.txt"])
+    t.frame()
+    debug_assert(shadcn_parts::words_node(t, "1 b.txt") is Some(_) && shadcn_parts::words_node(t, "1 a.txt") is None && shadcn_parts::words_node(t, "2 b.txt") is None, "indices follow removal")
+    shadcn_parts::assert_craft(t, "remaining attachments")
+    files.set([])
+    t.frame()
+    debug_assert(shadcn_parts::words_node(t, "0 a.txt") is None && shadcn_parts::words_node(t, "1 b.txt") is None, "rows cleared")
+    shadcn_parts::assert_craft(t, "empty attachments")
+    t.dispose()
+  }
+}

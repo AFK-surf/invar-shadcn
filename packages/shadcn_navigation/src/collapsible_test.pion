@@ -2,6 +2,7 @@ import "shadcn_actions"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -292,4 +293,32 @@ test "a_collapsible_whose_content_opens_with_reduced_motion_is_there_at_once" {
   t.frame(ms=16.0)
   debug_assert(shadcn_parts::need(t, "After").y == closed, "and closed at once")
   t.dispose()
+}
+
+test "expanded trigger colours stay local to that button" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} gap={8.0}>
+          <Collapsible default_open>
+            <CollapsibleTrigger as_child>
+              <shadcn_actions::Button label="Folder" variant={.Ghost} expanded_cls={[tw::bg(tw::blue_700), tw::text(0xFFFFFFFFL)]} />
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <ui::Text text="Contents" />
+            </CollapsibleContent>
+          </Collapsible>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    let folder = shadcn_parts::need(t, "Folder")
+    debug_assert(folder.ground == tw::blue_700 || shadcn_parts::ground_in(t, folder, tw::blue_700) is Some(_), "expanded paint")
+    shadcn_parts::assert_craft(t, "expanded folder")
+    t.click(view::Role::Button, label="Folder")
+    shadcn_parts::run_ms(t, 350.0)
+    let closed = shadcn_parts::need(t, "Folder")
+    debug_assert(closed.ground != tw::blue_700 && shadcn_parts::ground_in(t, closed, tw::blue_700) is None, "closed paint")
+    shadcn_parts::assert_craft(t, "closed folder")
+    t.dispose()
+  }
 }

@@ -203,9 +203,11 @@ fn button_look(
   pressed? : () -> Bool,
   cls? : Array[tw::Style],
   pressed_cls? : Array[tw::Style],
+  expanded_cls? : Array[tw::Style],
 ) -> (view::View, shadcn_parts::Press) -> Unit {
   fn(v : view::View, hb : shadcn_parts::Press) -> Unit {
     let said = shadcn_parts::take_cls(v, "Button", cls, button_takes)
+    let expanded_said = shadcn_parts::take_cls(v, "Button expanded_cls", expanded_cls, button_pressed_takes)
     let pressed_said = shadcn_parts::take_cls(v, "Button pressed_cls", pressed_cls, button_pressed_takes)
     // The size's measures, or a part's own (`measures`: InputGroupButton's h-6 px-1.5, drawn as a Button).
     let m = fn() -> shadcn_tokens::ButtonSize {
@@ -242,8 +244,14 @@ fn button_look(
         None => now
         Some(c) => cls_paint(v, tk, c, variant(), now, hovered, focused, bad, expanded)
       }
+      // aria-expanded colours replace the trigger's own expanded colours. Hover and focus still win.
+      let base = if expanded && expanded_said is Some(ec) {
+        cls_paint(v, tk, ec, variant(), base, hovered, focused, bad, false)
+      } else {
+        base
+      }
       match (pressed, pressed_said) {
-        (Some(on), Some(pc)) if on() => cls_paint(v, tk, pc, variant(), base, hovered, focused, bad, expanded)
+        (Some(on), Some(pc)) if on() => cls_paint(v, tk, pc, variant(), base, hovered, focused, bad, expanded && expanded_said is None)
         _ => base
       }
     }
@@ -417,10 +425,11 @@ pub fn button_node(
   measures? : () -> shadcn_tokens::ButtonSize,
   cls? : Array[tw::Style],
   pressed_cls? : Array[tw::Style],
+  expanded_cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
   // (its words drawn where it holds nothing else: the label's)
-  let look = button_look(parent, variant, size, invalid, full, measures?=measures, words?=if content is None { Some(label) } else { None }, pressed?=pressed, cls?=cls, pressed_cls?=pressed_cls)
+  let look = button_look(parent, variant, size, invalid, full, measures?=measures, words?=if content is None { Some(label) } else { None }, pressed?=pressed, cls?=cls, pressed_cls?=pressed_cls, expanded_cls?=expanded_cls)
   shadcn_parts::pressable(
     parent,
     label,
@@ -463,6 +472,7 @@ pub fn Button(
   pressed_by? : () -> Bool,
   cls? : Array[tw::Style],
   pressed_cls? : Array[tw::Style],
+  expanded_cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
@@ -477,7 +487,7 @@ pub fn Button(
     // (Radix's Slot: the link it holds drawn as this Button, its own role and name kept)
     return shadcn_parts::look_child(
       parent,
-      button_look(parent, variant, size, invalid, full, pressed?=pressed, cls?=cls, pressed_cls?=pressed_cls),
+      button_look(parent, variant, size, invalid, full, pressed?=pressed, cls?=cls, pressed_cls?=pressed_cls, expanded_cls?=expanded_cls),
       match children {
         Some(c) => c
         None => fn(_v : view::View) -> Unit { () }
@@ -501,6 +511,7 @@ pub fn Button(
     content?=children,
     cls?=cls,
     pressed_cls?=pressed_cls,
+    expanded_cls?=expanded_cls,
     loc=loc,
   )
 }
