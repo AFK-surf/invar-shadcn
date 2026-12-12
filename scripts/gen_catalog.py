@@ -19,6 +19,7 @@ What it writes, and nothing else (README.md's table of packages and tags is gen_
                                                 packages/shadcn_examples/src/<category>.pion, as written
 """
 import json
+from collections import Counter
 import os
 import re
 import subprocess
@@ -438,7 +439,7 @@ def example_sources():
     return out, problems
 
 
-PENDING = re.compile(r'Pending\(\s*"((?:\\.|[^"\\])*)"\s*,\s*"([a-z0-9-]*)"\s*\)')
+PENDING = re.compile(r'Pending\s*\(\s*"((?:\\.|[^"\\])*)"\s*,\s*"((?:\\.|[^"\\])*)"\s*,?\s*\)')
 EXAMPLE_REF = re.compile(r'example\(\s*"([a-z0-9-]+)"')
 # An example's function named where it is shown or drawn, not its name: the one registry (examples_gen.pion) bypassed
 EXAMPLE_FN = re.compile(r"shadcn_examples::([A-Z][A-Za-z0-9]*)\b")
@@ -506,16 +507,12 @@ def page_examples(text):
 def twin_problems(where, shown, twins):
     """The parity twins of a category (`twins`, `(component, name)` pairs from `<category>_docs()`) against the examples
     its pages show (`shown`, `(slug, name)` pairs): one twin for each with the same component, in the pages' order, none
-    twice, none the pages do not show."""
+    missing or added, even when two previews have the same name."""
     out = []
-    for pair in sorted({p for p in twins if twins.count(p) > 1}):
-        out.append(f"{where}: example {pair[0]}/{pair[1]} is drawn {twins.count(pair)} times")
-    for pair in shown:
-        if pair not in twins:
-            out.append(f"{where}: example {pair[0]}/{pair[1]} is shown on its page and has no twin under {pair[0]}")
-    for pair in twins:
-        if pair not in shown:
-            out.append(f"{where}: example {pair[0]}/{pair[1]} is drawn and no page for {pair[0]} shows it")
+    for slug, name in (Counter(shown) - Counter(twins)).elements():
+        out.append(f"{where}: {slug}/{name} is shown on its page and has no matching twin")
+    for slug, name in (Counter(twins) - Counter(shown)).elements():
+        out.append(f"{where}: {slug}/{name} is drawn without a matching preview")
     if not out and twins != shown:
         out.append(f"{where}: the twins are not in the order the pages show them")
     return out
@@ -576,7 +573,10 @@ def page_problems(where, text, items, examples):
     for name in EXAMPLE_REF.findall(text):
         if name not in examples:
             out.append(f"{where}: shows example {name}, which no examples file marks")
-    for note, slug in PENDING.findall(text):
+    pending = PENDING.findall(text)
+    if len(pending) != len(re.findall(r"\bPending\s*\(", text)):
+        out.append(f"{where}: Pending expects a literal reason and a literal component slug or empty string")
+    for note, slug in pending:
         if slug:
             if slug not in by_slug:
                 out.append(f"{where}: a Pending block waits for {slug}, which the catalogue does not list")
@@ -756,6 +756,8 @@ def self_test():
     shown = [("button", "button-demo"), ("button", "button-outline"), ("button", "button-ghost")]
     expect("twins one to one with the page", twin_problems("t", shown, list(shown)), 0)
     expect("a twin drawn twice in place of another", twin_problems("t", shown, [("button", "button-demo"), ("button", "button-ghost"), ("button", "button-ghost")]), 2)
+    expect("two occurrences with matching twins", twin_problems("t", shown * 2, shown * 2), 0)
+    expect("a repeated preview missing its twin", twin_problems("t", shown + shown[:1], shown))
     expect("a twin missing", twin_problems("t", shown, shown[:2]))
     expect("a twin of an example no page shows", twin_problems("t", shown, shown + [("button", "button-link")]))
     expect("twins out of the page's order", twin_problems("t", shown, [shown[1], shown[0], shown[2]]))
@@ -782,6 +784,7 @@ def self_test():
     ]
     expect("a page showing an example none marks", page_problems("t", 'example("nope", f)', items, {"a"}))
     expect("a Pending block waiting for a built component", page_problems("t", 'Pending("x", "button")', items, set()))
+    expect("reversed Pending arguments", page_problems("t", 'Pending("calendar-hijri", "Waiting for calendar support.")', items, set()))
     expect("a Pending block waiting for no listed component", page_problems("t", 'Pending("x", "nope")', items, set()))
     expect(
         "a Pending block naming a built component as not built",

@@ -15,8 +15,7 @@
 // - a key: the leaf's own handling first, then each slot's `on_key` from the innermost out, till one takes it;
 // - a context press: each slot's `on_menu`, the same way;
 // - what is read out: the leaf's own, `expanded` and `controls` from the innermost slot saying `expanded`,
-//   `haspopup` if any slot says so, disabled if the leaf or any slot is (a leaf that is a button made a disclosure for
-//   it; a link or a toggle cannot say it yet: a fault);
+//   `haspopup` if any slot says so (innermost first), disabled if the leaf or any slot is;
 // - what a `headless` function asking for a node hangs (`attach`): on the leaf.
 // All of it is the leaf's: it goes with the leaf, nothing is hung on any other node, nothing is left behind as a leaf
 // comes and goes. A leaf on its way out takes no press, no key and is no slot's `node()`. Where a chain is unclear
@@ -32,7 +31,7 @@ pub struct TriggerSlot {
   on_press : Option[() -> Unit]
   expanded : Option[() -> Bool]
   controls : Option[() -> Option[view::NodeId]]
-  haspopup : Bool
+  haspopup : Option[view::SaidPopup]
   disabled : () -> Bool
   on_key : Option[(view::Key) -> Bool]
   on_menu : Option[(view::Menu) -> Unit]
@@ -67,7 +66,7 @@ pub fn TriggerSlot::new(
   on_press? : () -> Unit,
   expanded? : () -> Bool,
   controls? : () -> Option[view::NodeId],
-  haspopup~ : Bool = false,
+  haspopup? : view::SaidPopup,
   disabled~ : () -> Bool = fn() -> Bool { false },
   on_key? : (view::Key) -> Bool,
   on_menu? : (view::Menu) -> Unit,
@@ -315,7 +314,7 @@ pub fn take_trigger_faults() -> Array[String] {
 
 /// What kind of control a leaf is: a button (it can be made a disclosure, read out expanded), a link that is an `<a>`
 /// (`Link`: it takes the look a slot hands it, as an `<a>` in `<Button asChild>` does), or another (a link of the
-/// library's own, a toggle). Neither of the last two can say it is expanded yet.
+/// library's own, a toggle).
 #derive(Eq)
 pub enum LeafKind {
   Button
@@ -331,7 +330,7 @@ pub struct Leaf {
 }
 
 /// A leaf of `kind` about to be made in `parent`: the chain round it, its faults told (a pressable part in a trigger of
-/// its own control; a chain saying `expanded` round a leaf that cannot say it). Every pressable part is made through
+/// its own control). Every pressable part is made through
 /// one: `pressable` does it; a part made by another `headless` control calls `Leaf::made` in its look and
 /// `Leaf::wire` on what that control returns.
 pub fn leaf(parent : view::View, kind~ : LeafKind = LeafKind::Button) -> Leaf {
@@ -339,11 +338,7 @@ pub fn leaf(parent : view::View, kind~ : LeafKind = LeafKind::Button) -> Leaf {
   if c.own {
     fault(parent, "[TRIGGER] a pressable part in a trigger that is its own control (a button in a button): say as_child on the trigger, or keep the part out of it")
   }
-  let lf = Leaf::{ layers: c.layers, kind, node: signals::ref_new(None) }
-  if kind != LeafKind::Button && lf.open_layer() is Some(_) {
-    fault(parent, "[TRIGGER] a trigger saying expanded round a leaf that cannot say it (a link, a toggle): hold a Button there")
-  }
-  lf
+  Leaf::{ layers: c.layers, kind, node: signals::ref_new(None) }
 }
 
 fn Leaf::open_layer(self : Leaf) -> Option[Layer] {
@@ -359,6 +354,9 @@ fn Leaf::open_layer(self : Leaf) -> Option[Layer] {
 /// is there (made, not on its way out) and its chain is clear (no trigger of it holds two leaves). While not, the leaf
 /// is only itself: no slot's press, key, context press, disabled, expanded, `haspopup` or attached behaviour.
 fn Leaf::live(self : Leaf) -> Bool {
+  if self.layers.is_empty() {
+    return false
+  }
   match self.node.v {
     Some(v) => present(v) && !view::array_any(self.layers, fn(l : Layer) -> Bool { l.count() > 1 })
     None => false
@@ -368,6 +366,9 @@ fn Leaf::live(self : Leaf) -> Bool {
 /// What a press runs: the leaf's own, then (its slots holding it as it is pressed) each slot's from the innermost out,
 /// all of them though the leaf's own takes it away.
 pub fn Leaf::press(self : Leaf, own : () -> Unit) -> () -> Unit {
+  if self.layers.is_empty() {
+    return own
+  }
   fn() -> Unit {
     let slots = signals::untracked(fn() -> Bool { self.live() })
     own()
@@ -384,13 +385,17 @@ pub fn Leaf::press(self : Leaf, own : () -> Unit) -> () -> Unit {
 
 /// Whether it is disabled: its own say, or (its slots holding it) any slot's.
 pub fn Leaf::disabled(self : Leaf, own : () -> Bool) -> () -> Bool {
+  // A plain control has no slots to disable it. It need not follow its container's departure.
+  if self.layers.is_empty() {
+    return own
+  }
   fn() -> Bool { own() || (self.live() && view::array_any(self.layers, fn(l : Layer) -> Bool { (l.slot.disabled)() })) }
 }
 
-/// Whether what it opens is open, and what that is: the innermost slot saying `expanded` (a button leaf only), while
+/// Whether what it opens is open, and what that is: the innermost slot saying `expanded`, while
 /// its slots hold it; None where none says it.
 pub fn Leaf::expanded(self : Leaf) -> Option[(() -> Bool, () -> Option[view::NodeId])] {
-  if self.kind != LeafKind::Button {
+  if self.layers.is_empty() {
     return None
   }
   match self.open_layer() {
@@ -409,9 +414,21 @@ pub fn Leaf::expanded(self : Leaf) -> Option[(() -> Bool, () -> Option[view::Nod
   }
 }
 
+fn Leaf::popup(self : Leaf) -> Option[view::SaidPopup] {
+  for l in self.layers {
+    if l.slot.haspopup is Some(_) {
+      return l.slot.haspopup
+    }
+  }
+  None
+}
+
 /// Whether what it opens is a popup: any slot says so, while its slots hold it.
 pub fn Leaf::haspopup(self : Leaf) -> () -> Bool {
-  let any = view::array_any(self.layers, fn(l : Layer) -> Bool { l.slot.haspopup })
+  if self.layers.is_empty() {
+    return never
+  }
+  let any = self.popup() is Some(_)
   fn() -> Bool { any && self.live() }
 }
 
@@ -455,7 +472,10 @@ pub fn Leaf::made(self : Leaf, v : view::View, own~ : () -> Unit, disabled? : ()
         hovered_: fn() -> Bool { v.pointed() },
         pressed_: fn() -> Bool { v.press_shown() },
         focus_shown_: fn() -> Bool { v.focus_shown() },
-        expanded_: never,
+        expanded_: match self.expanded() {
+          Some((open, _)) => open
+          None => never
+        },
         haspopup_: self.haspopup(),
         disabled_: off,
       })
@@ -477,6 +497,22 @@ pub fn Leaf::made(self : Leaf, v : view::View, own~ : () -> Unit, disabled? : ()
 pub fn Leaf::wire(self : Leaf, v : view::View) -> Unit {
   if self.layers.is_empty() {
     return
+  }
+  // A button's disclosure already supplies expanded and controls. Other headless controls keep their
+  // role and actions, with disclosure state in place of pressed while acting as a disclosure.
+  let popup = self.popup()
+  let disclosure = if self.kind == LeafKind::Button { None } else { self.expanded() }
+  if popup is Some(_) || disclosure is Some(_) {
+    v.says_over(fn(s : view::Said) -> view::Said {
+      if !self.live() {
+        return s
+      }
+      let said = if popup is Some(_) { { ..s, haspopup: popup } } else { s }
+      match disclosure {
+        Some((open, controls)) => { ..said, expanded: Some(open()), controls: controls(), pressed: None }
+        None => said
+      }
+    })
   }
   // (one way in for keys, after the leaf's own handling: none set by an owner, where one would put another's out)
   v.owns(

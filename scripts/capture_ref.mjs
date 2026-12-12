@@ -28,7 +28,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch } from './cdp_lib.mjs';
-import { CASES, QUERY } from './shadcn_cases.mjs';
+import { CASES, QUERY, docsCases } from './shadcn_cases.mjs';
 
 const SCALE = 3;
 const ROOT = join(homedir(), '.cache', 'invar-shadcn-ref');
@@ -302,7 +302,7 @@ function docsUrl(slug) {
 // A docs case: the stage of the documentation page's preview of example `name` (`[data-slot=preview]`, the example as
 // the page shows it, without its frame or its code), taken whole at its own size: the twin draws the same example
 // function in a stage of that size (packages/shadcn_examples' `stage`).
-async function runDocsCase(page, slug, theme, name, docs) {
+async function runDocsCase(page, slug, theme, name, docs, n) {
   const order = docs.order;
   const isView = Boolean(docs.viewBase);
   const url = isView ? `${docs.viewBase}/${name}` : (docs.url || docsUrl(slug));
@@ -336,7 +336,6 @@ async function runDocsCase(page, slug, theme, name, docs) {
     target = `document.querySelector('div.bg-background')`;
   } else {
     await page.eval(DOCS_HELPERS);
-    const n = order.indexOf(name);
     const count = await page.eval(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
     if (n < 0 || count !== order.length) throw new Error(`docs-${name}: the page has ${count} previews, the order ${order.length} (${url})`);
     target = docs.selector
@@ -402,11 +401,10 @@ async function captureTheme(slug, theme, outDir, opts) {
     const docs = spec.docs || { order: [], skip: [] };
     const dUrl = docs.viewBase || docs.url || docsUrl(slug);
     const out = { slug, theme, url: spec.example ? pageUrl(spec.example) : dUrl, page: info, ...(clock ? { clock, timezone } : {}), capturedAt: new Date().toISOString(), cases: opts.only ? { ...previous } : {} };
-    for (const name of docs.order.filter((x) => !docs.skip.includes(x))) {
-      const id = `docs-${name}`;
+    for (const { name, index, id } of docsCases(docs)) {
       if (opts.only && id !== opts.only) continue;
       try {
-        const { png, metrics, images } = await runDocsCase(page, slug, theme, name, docs);
+        const { png, metrics, images } = await runDocsCase(page, slug, theme, name, docs, index);
         writeFileSync(join(outDir, `${id}.png`), png);
         if (images.length) mkdirSync(join(outDir, 'img'), { recursive: true });
         images.forEach((img, n) => writeFileSync(join(outDir, 'img', `${id}-${n}.png`), img));

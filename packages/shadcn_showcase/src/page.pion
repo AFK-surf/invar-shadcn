@@ -256,26 +256,104 @@ fn ModeIcon(parent : view::View) -> view::View {
   }, size=18.0)
 }
 
+fn SearchPages(parent : view::View, state~ : ShowcaseState) -> view::View {
+  shadcn::CommandGroup(parent, heading="Components", children=fn(group : view::View) -> Unit {
+    for entry in catalog_entries() {
+      <shadcn::CommandItem in={group} text={entry.name} keywords={[entry.slug]} on_select={fn(_) { state.go(entry.slug) }} />
+    }
+  })
+}
+
+fn search_dialog(parent : view::View, state : ShowcaseState) -> Unit {
+  parent.on_key_first(fn(key : view::Key) -> Bool {
+    if key.code == ui::key_of_char('k') && (key.mods == ui::mod_cmd || key.mods == ui::mod_ctrl) {
+      state.search_open.set(true)
+      return true
+    }
+    false
+  })
+  <shadcn::CommandDialog in={parent} title="Search documentation" description="Find a component or choose an action." open_by=>{ state.search_open.get() } on_open_change={fn(v) { state.search_open.set(v) }}>
+    <shadcn::Command>
+      <shadcn::CommandInput placeholder="Search documentation..." />
+      <shadcn::CommandList>
+        <shadcn::CommandEmpty text="No results found." />
+        <shadcn::CommandGroup heading="Quick links">
+          <shadcn::CommandItem text="Overview" on_select={fn(_) { state.go("") }} />
+          <shadcn::CommandItem text="Toggle theme" on_select={fn(_) { state.toggle_theme() }} />
+        </shadcn::CommandGroup>
+        <SearchPages state={state} />
+      </shadcn::CommandList>
+    </shadcn::Command>
+  </shadcn::CommandDialog>
+  ()
+}
+
+fn MobileLinks(parent : view::View, state~ : ShowcaseState) -> view::View {
+  let viewport = ui::scroll_box(parent, fn(list : view::View) -> Unit {
+    list.fills_across(true).padding((0.0, 0.0, 0.0, 24.0))
+    let links : Array[(String, view::View)] = []
+    list.box(fn(row : view::View) -> Unit {
+      row.fills_across(true).padding((8.0, 0.0, 8.0, 0.0))
+      side_link(row, state, "Overview", "", true, links)
+    })
+    let entries = catalog_entries()
+    for category in catalog_categories() {
+      side_group(list, category.1, 0.0, fn(group) {
+        for entry in entries {
+          if entry.category == category.0 {
+            side_link(group, state, entry.name, entry.slug, true, links)
+          }
+        }
+      })
+    }
+  })
+  // Give the sheet's initial focus to the viewport. The first link can scroll out of sight.
+  viewport.focusable(true, keys=0).focus_ring_theme().says(Some(view::said(view::Role::Navigation, label="Components")))
+}
+
+fn mobile_menu(parent : view::View, state : ShowcaseState) -> Unit {
+  parent.reacts(fn() { window_w() >= bp_lg }, fn(wide : Bool) {
+    if wide {
+      state.menu_open.set(false)
+    }
+  })
+  parent.show(fn() { window_w() < bp_lg }, fn(host : view::View) -> Unit {
+    <shadcn::Sheet in={host} open_by=>{ state.menu_open.get() } on_open_change={fn(v) { state.menu_open.set(v) }}>
+      <shadcn::SheetTrigger as_child>
+        <shadcn::Button label="Menu" variant={.Ghost} size={.IconSm}>
+          <lucide::Menu />
+        </shadcn::Button>
+      </shadcn::SheetTrigger>
+      <shadcn::SheetContent side={.Left}>
+        <shadcn::SheetHeader>
+          <shadcn::SheetTitle text="Documentation" />
+        </shadcn::SheetHeader>
+        <MobileLinks state={state} />
+      </shadcn::SheetContent>
+    </shadcn::Sheet>
+    ()
+  })
+}
+
 fn site_header(parent : view::View, state : ShowcaseState) -> Unit {
   parent.box(fn(h : view::View) -> Unit {
     h.height(Some(header_h)).shrink(0.0).fills_across(true).padding((24.0, 0.0, 24.0, 0.0)).row(true).lines_up(Some(view::Along::Middle))
     h.ground(fn() { shadcn_tokens::palette(h).background })
+    mobile_menu(h, state)
     h.box(fn(nav : view::View) -> Unit {
-      // (MainNav `hidden lg:flex`; under `lg` upstream has its MobileNav, a Popover: not built here yet, docs/parity/w0.md)
       nav.row(true).lines_up(Some(view::Along::Middle)).says(Some(view::said(view::Role::Navigation, label="Main")))
       nav.laid_nowhere(fn() { window_w() < bp_lg })
       for item in ["Invar shadcn", "Docs", "Components"] {
-        nav_item(nav, item, fn() { state.route.set("") })
+        nav_item(nav, item, fn() { state.go("") })
       }
     })
     h.box(fn(gap : view::View) -> Unit { gap.grow(1.0) })
     h.box(fn(right : view::View) -> Unit {
       right.row(true).gap(8.0).lines_up(Some(view::Along::Middle))
       // the search (the docs' CommandMenu trigger, a Button: h-8 xl:w-64 rounded-lg bg-muted dark:bg-card pl-3, its
-      // words medium, hover:bg-muted/50). It opens the command menu upstream; here a press does nothing yet (Command
-      // and Dialog's command menu are not built: docs/invar-gaps.md), but it is the control it will be. (`hidden md:flex`)
+      // words medium, hover:bg-muted/50). (`hidden md:flex`)
       let search = right.box(fn(s : view::View) -> Unit { s.laid_nowhere(fn() { window_w() < bp_md }) })
-      shadcn_parts::pressable(search, fn() { "Search documentation..." }, fn() { () }, fn(b : view::View, press : shadcn_parts::Press) {
+      shadcn_parts::pressable(search, fn() { "Search documentation..." }, fn() { state.search_open.set(true) }, fn(b : view::View, press : shadcn_parts::Press) {
         b.width(Some(256.0)).height(Some(32.0)).radius(8.0).padding((12.0, 0.0, 12.0, 0.0)).row(true).lines_up(Some(view::Along::Middle))
         b.ground(fn() { if press.hovered() { shadcn_tokens::palette(b).muted & 0xFFFFFF00L | 0x80L } else { code_ground(b) } })
         shadcn_parts::focus_ring(b, fn() { press.focus_shown() })
@@ -285,7 +363,7 @@ fn site_header(parent : view::View, state : ShowcaseState) -> Unit {
       nav_item(right, "GitHub", fn() { ui::open_url("https://github.com/AFK-surf/invar-shadcn") })
       header_rule(right)
       // the docs' ModeSwitcher: one icon whatever the theme (its own drawing, size-4.5), read out "Toggle theme"
-      <shadcn::Button in={right} label="Toggle theme" variant={.Ghost} size={.IconSm} on_press={fn() { state.dark.toggle() }}>
+      <shadcn::Button in={right} label="Toggle theme" variant={.Ghost} size={.IconSm} on_press={fn() { state.toggle_theme() }}>
         <ModeIcon />
       </shadcn::Button>
       ()
@@ -303,7 +381,7 @@ fn site_header(parent : view::View, state : ShowcaseState) -> Unit {
 fn side_link(parent : view::View, state : ShowcaseState, label : String, route : String, able : Bool, links : Array[(String, view::View)]) -> Unit {
   parent.box(fn(row : view::View) -> Unit {
     row.row(true).fills_across(true)
-    shadcn_parts::pressable(row, fn() { label }, fn() { state.route.set(route) }, fn(b : view::View, press : shadcn_parts::Press) {
+    shadcn_parts::pressable(row, fn() { label }, fn() { state.go(route) }, fn(b : view::View, press : shadcn_parts::Press) {
       b.height(Some(30.0)).padding((8.0, 0.0, 8.0, 0.0)).radius(6.0).row(true).gap(8.0).lines_up(Some(view::Along::Middle)).shrink(0.0)
       links.push((route, b))
       shadcn_parts::focus_ring(b, fn() { press.focus_shown() })
@@ -457,32 +535,35 @@ fn docs_sidebar(parent : view::View, state : ShowcaseState) -> Unit {
 
 /// The preview of `ex` (the docs' ComponentPreview): its stage, then its code cut short with "View Code", or whole
 /// once asked.
-fn preview(parent : view::View, state : ShowcaseState, ex : DocExample) -> Unit {
+fn preview(parent : view::View, state : ShowcaseState, ex : DocExample, key : String) -> Unit {
   parent.box(fn(frame : view::View) -> Unit {
     frame.fills_across(true).radius(16.0).clips(true).margin((0.0, 16.0, 0.0, 18.0))
     frame.edge(fn() { (1.0, shadcn_tokens::palette(frame).border) })
-    frame.says(Some(view::said(view::Role::Group, label="Preview: " + ex.name)))
+    frame.says(Some(view::said(view::Role::Group, label="Preview: " + key)))
     shadcn_examples::stage(frame, ex.name, ex.make)
     if !ex.hide_code {
       shadcn_parts::hairline(frame, fn() { shadcn_tokens::palette(frame).border }, fn() { 1.0 })
       frame.box(fn(code : view::View) -> Unit {
         code.fills_across(true).ground(fn() { code_ground(code) })
-        code.pick(fn() { state.code_open.has(ex.name) }, fn(c : view::View, open : Bool) {
+        code.pick(fn() { state.code_open.has(key) }, fn(c : view::View, open : Bool) {
           c.fills_across(true)
           if open {
             code_block(c, fn() { example_code(ex.name) })
           } else {
             c.height(Some(107.5)).clips(true)
-            code_block(c, fn() { example_code(ex.name) }, lines_max=3)
+            // Below sm even the imports reach the centre. Leave a separate row for the button.
+            c.pick(fn() { window_w() < bp_sm }, fn(sample : view::View, narrow : Bool) {
+              code_block(sample, fn() { example_code(ex.name) }, lines_max=if narrow { 1 } else { 3 })
+            }, at_once=true)
             c.box(fn(fade : view::View) -> Unit {
               // (a fade from nothing at the top to `--code` at the foot, the button centred over it, pb-4)
-              fade.over(true).center().padding((0.0, 0.0, 0.0, 16.0))
+              fade.over(true).center().padding(fn() { (0.0, if window_w() < bp_sm { 46.0 } else { 0.0 }, 0.0, 16.0) })
               fade.gradient(fn() {
                 let g = code_ground(fade)
                 Some(paint::linear_gradient(from=g & 0xFFFFFF00L, to=g, angle=180.0))
               })
 
-              <shadcn::Button in={fade} label="View Code" variant={.Outline} size={.Sm} on_press={fn() { state.code_open.add(ex.name) }} />
+              <shadcn::Button in={fade} label="View Code" variant={.Outline} size={.Sm} on_press={fn() { state.code_open.add(key) }} />
               ()
             })
           }
@@ -642,7 +723,7 @@ fn page_head(parent : view::View, state : ShowcaseState, title : String, descrip
         </shadcn::Button>
         match prev {
           Some(e) => {
-            <shadcn::Button in={nav} label={"Previous: " + e.name} variant={.Secondary} size={.IconSm} on_press={fn() { state.route.set(e.slug) }}>
+            <shadcn::Button in={nav} label={"Previous: " + e.name} variant={.Secondary} size={.IconSm} on_press={fn() { state.go(e.slug) }}>
               <lucide::ArrowLeft />
             </shadcn::Button>
             ()
@@ -651,7 +732,7 @@ fn page_head(parent : view::View, state : ShowcaseState, title : String, descrip
         }
         match next {
           Some(e) => {
-            <shadcn::Button in={nav} label={"Next: " + e.name} variant={.Secondary} size={.IconSm} on_press={fn() { state.route.set(e.slug) }}>
+            <shadcn::Button in={nav} label={"Next: " + e.name} variant={.Secondary} size={.IconSm} on_press={fn() { state.go(e.slug) }}>
               <lucide::ArrowRight />
             </shadcn::Button>
             ()
@@ -696,6 +777,7 @@ fn component_page(parent : view::View, state : ShowcaseState, page : DocPage) ->
   parent.box(fn(body : view::View) -> Unit {
     body.fills_across(true)
     base_switcher(body)
+    let occurrences : Map[String, Int] = Map::new()
     for b in page.body {
       match b {
         Heading(t) => doc_heading(body, state, t)
@@ -711,7 +793,12 @@ fn component_page(parent : view::View, state : ShowcaseState, page : DocPage) ->
           p.margin((0.0, 0.0, 0.0, 16.0)).fills_across(true)
           say(p, fn() { t }, 15.0, 26.25)
         })
-        Example(ex) => preview(body, state, ex)
+        Example(ex) => {
+          // Repeated previews share their source, but each expands independently.
+          let n = occurrences.get(ex.name).unwrap_or(0) + 1
+          occurrences.set(ex.name, n)
+          preview(body, state, ex, if n == 1 { ex.name } else { ex.name + "-\{n}" })
+        }
         Code(src) =>
         body.box(fn(c : view::View) -> Unit {
           c.margin((0.0, 8.0, 0.0, 16.0)).fills_across(true).radius(12.0).clips(true)
@@ -734,7 +821,7 @@ fn notice_block(parent : view::View, state : ShowcaseState, note : String, actio
       <shadcn::AlertTitle text="Deprecated" />
       <shadcn::AlertDescription text={note} />
       <shadcn::AlertAction>
-        <shadcn::Button label={action_label} variant={.Outline} size={.Sm} on_press={fn() { state.route.set(slug) }} />
+        <shadcn::Button label={action_label} variant={.Outline} size={.Sm} on_press={fn() { state.go(slug) }} />
       </shadcn::AlertAction>
     </shadcn::Alert>
     ()
@@ -753,7 +840,7 @@ fn pending_block(parent : view::View, state : ShowcaseState, note : String, slug
     })
     match entry_of(slug) {
       Some(e) => {
-        <shadcn::Button in={f} label={"See " + e.name} variant={.Outline} size={.Sm} on_press={fn() { state.route.set(e.slug) }} />
+        <shadcn::Button in={f} label={"See " + e.name} variant={.Outline} size={.Sm} on_press={fn() { state.go(e.slug) }} />
         ()
       }
       None => ()
@@ -782,7 +869,7 @@ fn missing_page(parent : view::View, state : ShowcaseState, route : String) -> U
   parent.box(fn(p : view::View) -> Unit {
     p.gap(16.0).fills_across(true)
     <ui::Row in={p}>
-      <shadcn::Button label="See all components" variant={.Outline} size={.Sm} on_press={fn() { state.route.set("") }} />
+      <shadcn::Button label="See all components" variant={.Outline} size={.Sm} on_press={fn() { state.go("") }} />
     </ui::Row>
     ()
   })
@@ -846,7 +933,7 @@ fn components_grid(parent : view::View, state : ShowcaseState, label : String, e
 }
 
 fn grid_link(cell : view::View, state : ShowcaseState, e : ShowcaseEntry, dots : Bool) -> Unit {
-  shadcn_parts::pressable(cell, fn() { e.name }, fn() { state.route.set(e.slug) }, fn(b : view::View, press : shadcn_parts::Press) {
+  shadcn_parts::pressable(cell, fn() { e.name }, fn() { state.go(e.slug) }, fn(b : view::View, press : shadcn_parts::Press) {
     b.row(true).gap(8.0).lines_up(Some(view::Along::Middle))
     shadcn_parts::focus_ring(b, fn() { press.focus_shown() })
     b.box(fn(w : view::View) -> Unit {
@@ -1037,13 +1124,14 @@ fn content(parent : view::View, state : ShowcaseState) -> Unit {
 let showcase_nav_ctx : ui::Context[(String) -> Unit] = ui::Context::new(fn() -> (String) -> Unit { fn(_s : String) -> Unit { () } })
 
 pub fn showcase_page(parent : view::View, state : ShowcaseState) -> view::View {
-  showcase_nav_ctx.provide_is(parent, fn(slug : String) -> Unit { state.route.set(slug) })
+  showcase_nav_ctx.provide_is(parent, fn(slug : String) -> Unit { state.go(slug) })
   // (the documentation site's own theme: shadcn_examples::docs_tokens)
   shadcn_tokens::ShadcnProvider(parent, tokens_by=fn() { shadcn_examples::docs_tokens(state.dark.get()) }, ground=true, children=fn(
     root : view::View,
   ) {
     root.fill()
-    root.reacts(fn() { state.route.get() }, fn(r : String) { state.shown.set([r]) })
+    state.listen(root)
+    search_dialog(root, state)
     site_header(root, state)
     root.box(fn(row : view::View) -> Unit {
       row.row(true).fill().padding((8.0, 0.0, 8.0, 0.0))

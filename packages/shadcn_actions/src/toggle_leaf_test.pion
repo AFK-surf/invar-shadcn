@@ -2,7 +2,7 @@
 // one control, a toggle still (read out a button pressed or not), its own turn first and then the slots' presses from
 // the innermost out, a key to its own handling and then the slots'; on its way out it takes nothing from its slots;
 // a slot disabled disables it (read out so, pressing nothing, no key stop) until it is enabled again; two in one
-// trigger, or one round which a trigger says `expanded`, is a fault.
+// trigger are a fault. A disclosure says expanded instead of pressed.
 
 import "shadcn_parts"
 import "signals"
@@ -100,7 +100,7 @@ test "a_toggle_on_its_way_out_takes_nothing_from_its_slots" {
   }
 }
 
-test "two_toggles_in_one_trigger_and_a_toggle_round_which_a_trigger_says_expanded_are_faults" {
+test "a_trigger_takes_one_toggle_and_says_expanded_on_it" {
   for group in [false, true] {
     let ran = ui::ref_new("")
     let t = ui::Tester::tree(fn(root : view::View) -> Unit {
@@ -112,12 +112,19 @@ test "two_toggles_in_one_trigger_and_a_toggle_round_which_a_trigger_says_expande
     t.frame()
     debug_assert(told("two pressable parts in one trigger"), "group=\{group}: two leaves: a fault")
     t.dispose()
+    let open = signals::signal(false)
     let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
-      Layer(root, name="slot", ran~, expanded=fn() -> Bool { true }, children=fn(o : view::View) -> Unit { a_leaf(o, group, ran) })
+      Layer(root, name="slot", ran~, haspopup=.Menu, expanded=fn() -> Bool { open.get() }, children=fn(o : view::View) -> Unit { a_leaf(o, group, ran) })
     })
+    t2.set_a11y(true)
     t2.frame()
-    debug_assert(told("hold a Button there"), "group=\{group}: expanded round a toggle: a fault")
-    debug_assert(t2.get(view::Role::Button, label="Bold").expanded is None, "group=\{group}: it says nothing of it")
+    let b = t2.get(view::Role::Button, label="Bold")
+    debug_assert(b.expanded == Some(false) && b.pressed is None, "toggle as disclosure")
+    debug_assert(t2.a11y_dump().contains("haspopup=menu"), "toggle opens a menu")
+    open.set(true)
+    t2.frame()
+    debug_assert(t2.get(view::Role::Button, label="Bold").expanded == Some(true), "disclosure follows the slot")
+    shadcn_parts::assert_craft(t2, "toggle disclosure")
     t2.dispose()
   }
 }

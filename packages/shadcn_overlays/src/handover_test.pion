@@ -294,6 +294,9 @@ test "the_triggers_of_popups_are_not_nudged_as_they_are_pressed" {
             <PopoverText text="Words" />
           </PopoverContent>
         </Popover>
+        <Dialog>
+          <DialogTrigger label="Dialog" />
+        </Dialog>
         <AlertDialog>
           <AlertDialogTrigger label="Alert" />
         </AlertDialog>
@@ -306,10 +309,21 @@ test "the_triggers_of_popups_are_not_nudged_as_they_are_pressed" {
       </ui::Row>
     </shadcn_tokens::ShadcnProvider>
   }, w=1024.0, h=600.0)
+  t.set_a11y(true)
   t.frame()
+  let dump = t.a11y_dump()
+  for pair in [("Menu", "menu"), ("Pop", "dialog"), ("Dialog", "dialog"), ("Alert", "dialog"), ("Sheet", "dialog"), ("Drawer", "dialog")] {
+    let mut found = false
+    for line in dump.split("\n") {
+      if line.contains("\"" + pair.0 + "\"") && line.contains("haspopup=" + pair.1) {
+        found = true
+      }
+    }
+    debug_assert(found, pair.0 + " popup missing in " + dump)
+  }
   let dy = shadcn_tokens::ShadcnTokens::new().scale.press_dy
   debug_assert(words_nudged_by(t, "Plain") == dy, "a button is nudged")
-  for name in ["Menu", "Pop", "Alert", "Sheet", "Drawer"] {
+  for name in ["Menu", "Pop", "Dialog", "Alert", "Sheet", "Drawer"] {
     debug_assert(words_nudged_by(t, name) == 0.0, "\{name}'s trigger is not nudged: \{words_nudged_by(t, name)}")
     t.key(ui::key_escape)
     shadcn_parts::run_ms(t, 600.0)

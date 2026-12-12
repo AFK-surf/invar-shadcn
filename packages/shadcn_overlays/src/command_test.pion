@@ -640,3 +640,57 @@ test "command: cls sets max_width, radius, and border without breaking defaults 
   debug_assert(!faults.is_empty(), "unsupported cls field must be reported by take_cls")
   t3.dispose()
 }
+
+fn ManyChoices(parent : view::View, pick~ : (String) -> Unit) -> view::View {
+  CommandGroup(parent, heading="Pages", children=fn(group : view::View) -> Unit {
+    for i in 0..<75 {
+      <CommandItem in={group} text={"Page " + i.to_string()} on_select={pick} />
+    }
+  })
+}
+
+test "command_dialog_filters_and_navigates_75_choices_with_the_default_fanout_limit" {
+  let open = signals::signal(false)
+  let picked = signals::ref_new("")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <CommandDialog open_by=>{ open.get() } on_open_change={fn(v) { open.set(v) }}>
+        <Command>
+          <CommandInput />
+          <CommandList>
+            <ManyChoices pick={fn(name) {
+              picked.v = name
+              open.set(false)
+            }} />
+          </CommandList>
+        </Command>
+      </CommandDialog>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  open.set(true)
+  shadcn_parts::run_ms(t, 240.0)
+  debug_assert(t.all(view::Role::Option).length() == 75, "full palette")
+  shadcn_parts::assert_craft(t, "75 choices")
+  for _ in 0..<12 {
+    t.key(ui::key_code_down)
+    t.frame()
+  }
+  shadcn_parts::run_ms(t, 300.0)
+  let row = need_row(t, "Page 12")
+  debug_assert(row.y >= 256.0 && row.y + row.h <= 256.0 + 360.0, "the highlight scrolls into view")
+  t.type_text("Page 7")
+  t.frame()
+  debug_assert(row_of(t, "Page 7").is_some() && row_of(t, "Page 2").is_none(), "only matches remain")
+  t.key(ui::key_code_down)
+  t.frame()
+  t.key(ui::key_code_up)
+  t.frame()
+  t.key(ui::key_code_down)
+  t.frame()
+  shadcn_parts::assert_craft(t, "filtered palette")
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 240.0)
+  debug_assert(picked.v == "Page 70" && t.query(view::Role::Dialog) is None, "second match chosen, palette closed: " + picked.v)
+  shadcn_parts::assert_craft(t, "closed palette")
+  t.dispose()
+}

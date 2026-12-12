@@ -1,0 +1,105 @@
+<!doctype html>
+<!-- Boot adapted from Invar web/index.html (MIT, see THIRD_PARTY_NOTICES.md).
+     Only the host can show recovery UI once the Wasm instance has stopped. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Invar shadcn</title>
+<link rel="icon" href="data:,">
+<link rel="preload" href="./lg_web.wasm" as="fetch" crossorigin>
+<link rel="preload" href="./inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="modulepreload" href="./pion_wasm_rt_web.min.mjs">
+<link rel="modulepreload" href="./pion_host_bridge.mjs">
+<style>
+:root {
+  --background:#fff; --card:#fff; --border:#e5e5e5; --muted:#737373;
+  --primary:#171717; --ink:#fafafa; --destructive:#e7000b;
+}
+:root.dark {
+  color-scheme:dark; --background:#0a0a0a; --card:#171717; --border:#ffffff1a;
+  --muted:#a1a1a1; --primary:#e5e5e5; --ink:#171717; --destructive:#ff6467;
+}
+body { margin:0; overflow:hidden; overscroll-behavior:none; background:var(--background); font:14px/20px system-ui,sans-serif }
+#c { position:fixed; inset:0; width:100%; height:100%; touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none }
+#ime { position:fixed; left:0; top:0; width:2px; height:20px; opacity:0; padding:0; border:0; resize:none; white-space:pre; overflow-wrap:normal; overflow:hidden; font-size:16px; pointer-events:none }
+#boot { position:fixed; inset:0; display:grid; place-items:center; background:var(--background); color:var(--primary); pointer-events:none }
+#boot.out { opacity:0; transition:opacity .2s }
+.bt-in { text-align:center; max-width:calc(100vw - 48px); animation:appear .18s .18s both }
+@keyframes appear { from { opacity:0 } to { opacity:1 } }
+.bt-tr { margin:12px auto; width:156px; height:3px; background:var(--border); border-radius:4px; overflow:hidden }
+#boot-p { height:100%; background:currentColor }
+#boot-s { color:var(--muted); font-size:12px }
+#boot:not(.err) #boot-r, #boot.err :is(.bt-tr,#boot-s) { display:none }
+#boot.err { pointer-events:auto }
+#boot.err .bt-in { animation:none }
+#boot-e { overflow-wrap:anywhere; color:var(--destructive) }
+#boot-et { display:block; font-weight:600 }
+dialog { background:var(--card); border:1px solid var(--border); border-radius:10px; color:var(--destructive); width:min(420px,calc(100vw - 32px)); padding:8px 10px; box-sizing:border-box }
+dialog::backdrop { background:rgb(0 0 0 / 50%) }
+[role=alert].fatal { display:grid; grid-template-columns:16px minmax(0,1fr); gap:2px 8px }
+.fatal svg { margin-top:2px }
+.fatal strong { font-weight:500; letter-spacing:-.025em }
+.fatal p { grid-column:2; margin:0; overflow-wrap:anywhere; white-space:pre-wrap; opacity:.9; max-height:50vh; overflow:auto }
+button { grid-column:2; justify-self:start; margin-top:10px; height:32px; border:none; border-radius:8px; padding:0 12px; font:inherit; font-weight:500; background:var(--primary); color:var(--ink); cursor:pointer }
+button:hover { opacity:.9 }
+button:focus-visible { outline:2px solid var(--muted); outline-offset:2px }
+@media(prefers-reduced-motion:reduce) { .bt-in { animation:none } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas><textarea id="ime"></textarea>
+<div id="boot" role="status" aria-live="polite">
+  <div class="bt-in">
+    <strong>Invar shadcn</strong>
+    <div class="bt-tr" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><div id="boot-p"></div></div>
+    <div id="boot-s">Loading runtime…</div><div id="boot-e"></div>
+    <button type="button" id="boot-r">Reload</button>
+  </div>
+</div>
+<dialog id="recovery" aria-labelledby="fatal-title" aria-describedby="fatal-message">
+  <div class="fatal" role="alert">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none">
+      <circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/>
+    </svg>
+    <strong id="fatal-title">The documentation stopped responding</strong>
+    <p id="fatal-message"></p>
+    <button type="button" autofocus>Reload</button>
+  </div>
+</dialog>
+<noscript>Invar shadcn requires JavaScript and WebGL2.</noscript>
+<script>
+function syncTheme() {
+  const dark = new URLSearchParams(location.search).get("dark");
+  document.documentElement.classList.toggle("dark", ["1", "true", "dark"].includes(dark));
+}
+syncTheme();
+const recovery = document.getElementById("recovery");
+recovery.addEventListener("cancel", e => e.preventDefault());
+recovery.querySelector("button").addEventListener("click", () => location.reload());
+window.addEventListener("invar:fatal", e => {
+  if (!window.__invarReady) return;
+  syncTheme();
+  const error = e.detail?.error;
+  document.getElementById("fatal-message").textContent = error?.message || String(error || "Reload the page to try again.");
+  e.preventDefault();
+  if (!recovery.open) recovery.showModal();
+});
+</script>
+<script src="./host.js"></script>
+<script type="module">
+import{createPionRuntime as R}from"./pion_wasm_rt_web.min.mjs";import{attachHostBridge as B}from"./pion_host_bridge.mjs";
+let D=document,W=WebAssembly,G=s=>D.getElementById(s),q=new URLSearchParams(location.search),b=G("boot"),bp=G("boot-p"),bs=G("boot-s"),be=G("boot-e"),br=G("boot-r"),bt=b?.querySelector(".bt-tr"),cl=b?.classList,N=()=>performance.now(),ms=t=>+(N()-t).toFixed(2),L=console.log,on=(t,f)=>window.addEventListener(t,f);
+let C=Object.assign({loading:"Loading runtime…",starting:"Starting app…",errorTitle:"Failed to load",stoppedTitle:"This page stopped after an error."},window.__invarBootConfig||{});
+let em=d=>{try{window.__invarBoot?.(d)}catch{}try{window.dispatchEvent(new CustomEvent("invar:boot",{detail:d}))}catch{}};
+let bk=window.__mbhost?.bootTracker?.({bp,bs,bt,cfg:C}),st=k=>bk?.step(k);
+let bo=0,cd=(t,m)=>{if(b){cl.add("err");b.setAttribute("role","alert");if(be){be.textContent="";let h=D.createElement("span");h.id="boot-et";h.textContent=t;be.append(h,D.createTextNode(m))}}},se=e=>{if(window.__invarReady)return;bk?.stop();let m=""+(e?.message||e);window.__bootError=""+(e?.stack||e);em({phase:"error",message:m,error:e});cd(C.errorTitle,m)},stp=e=>{if(!b||b.isConnected&&!cl.contains("out"))return;clearTimeout(bo);cl.remove("out");cd(C.stoppedTitle,""+(e?.message||e));D.body.append(b)};
+let isW=x=>x instanceof W.RuntimeError||x instanceof W.CompileError||x instanceof W.LinkError,own=s=>{if(!s)return false;try{let x=new URL(s,location.href);return x.origin!=="null"&&x.origin===location.origin&&/\/(?:host\.js|pion_host_bridge\.mjs|pion_wasm_rt_web(?:\.min)?\.mjs)$/.test(x.pathname)}catch{return false}},oe=e=>{if(isW(e.error)||own(e.filename))se(e.error||e.message||e)},or=e=>{if(isW(e.reason))se(e.reason)};
+on("error",oe);on("unhandledrejection",or);on("invar:fatal",e=>window.__invarReady?queueMicrotask(()=>e.defaultPrevented||stp(e.detail?.error)):se(e.detail?.error));
+br?.addEventListener("click",()=>location.reload());
+let w=q.get("wasm"),u=w&&/^\.\/(?!.*\.\.)[A-Za-z0-9._-]+\.wasm$/.test(w)?w:"./lg_web.wasm",p=window.__perf={wasmUrl:u,wasmFetchMs:0,compileInstantiateMs:0,firstFrameMs:0,navToFirstFrameMs:0,wasmBytes:0,memoryMB:0,frameCount:0,frameTimesMs:[]};
+window.__invarReady=false;
+let rt=window.__pionRt=R({print:L,println:L,eprintln:console.error}),mb=()=>+(rt.getMemory()?.buffer.byteLength/(1<<20)||0).toFixed(2);
+let hb=window.__hostBridge=B(rt,{onFirstFrame(d){p.firstFrameMs=d;p.navToFirstFrameMs=ms(0);p.memoryMB=mb();window.__invarReady=true;delete window.__bootError;window.removeEventListener("error",oe);window.removeEventListener("unhandledrejection",or);st("ready");em({phase:"ready",firstFrameMs:d,navToFirstFrameMs:p.navToFirstFrameMs});if(b){cl.remove("err");let bi=b.querySelector(".bt-in"),shown=bi&&parseFloat(getComputedStyle(bi).opacity)>.01;if(!shown||matchMedia("(prefers-reduced-motion:reduce)").matches)b.remove();else{cl.add("out");bo=setTimeout(()=>b.remove(),250)}}},onFrame(){p.frameCount++;p.frameTimesMs=hb.frameTimes;p.memoryMB=mb()}});
+(async()=>{st("fetch");em({phase:"fetch",loaded:0,total:0,progress:null});let t=N(),fd=0,fp=Promise.resolve().then(()=>window.__mbhost?.faceAddAsync?.(1,"./inter.woff2",0)).then(()=>fd=1,()=>fd=1),r=await fetch(u),i;if(!r.ok)throw Error("HTTP "+r.status);p.wasmFetchMs=ms(t);p.wasmBytes=+r.headers.get("content-length")||0;st("compile");try{t=N();i=(await W.instantiateStreaming(r.clone(),rt.imports)).instance;p.compileInstantiateMs=ms(t);r.body?.cancel?.().catch(()=>{})}catch{let a=await r.arrayBuffer();p.wasmBytes=a.byteLength;t=N();i=(await W.instantiate(a,rt.imports)).instance;p.compileInstantiateMs=ms(t)}em({phase:"start",loaded:p.wasmBytes,total:p.wasmBytes,progress:1});if(!fd){st("font");let ft=0;await Promise.race([fp,new Promise(x=>{ft=setTimeout(x,180)})]);clearTimeout(ft)}if(!window.__mbhost)throw Error("Failed to initialize host.js");st("start");let x=i.exports;rt.bindExports(x);p.memoryMB=mb();window.__pionInstance=i;let m=x.main||x._start;m&&hb.enter(m,0,0n)})().catch(se);
+</script></body></html>
