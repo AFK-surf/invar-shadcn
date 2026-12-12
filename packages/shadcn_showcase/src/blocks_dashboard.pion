@@ -1,0 +1,190 @@
+import "lucide"
+import "shadcn"
+import "signals"
+import "ui"
+import "view"
+
+fn dashboard(parent : view::View) -> Unit {
+  let section = signals::signal("Documents")
+  let open = signals::signal(true)
+  let mobile = fn() { shadcn::available_width(parent) < bp_md }
+  shadcn::SidebarProvider(parent, width=288.0, mobile_by=mobile, open_by=fn() { open.get() },
+    on_open_change=fn(v) { open.set(v) }, children=fn(shell : view::View) -> Unit {
+      shadcn::Sidebar(shell, variant=.Inset, children=fn(side : view::View) -> Unit {
+        shadcn::SidebarHeader(side, children=fn(h : view::View) -> Unit {
+          <shadcn::SidebarMenu in={h}>
+            <shadcn::SidebarMenuItem>
+              <shadcn::SidebarMenuButton label="Acme Inc." on_press=>{ section.set("Documents") }>
+                <lucide::Command size={20.0} />
+                <shadcn::Span text="Acme Inc." />
+              </shadcn::SidebarMenuButton>
+            </shadcn::SidebarMenuItem>
+          </shadcn::SidebarMenu>
+        })
+        shadcn::SidebarContent(side, children=fn(c : view::View) -> Unit {
+          shadcn::SidebarGroup(c, children=fn(g : view::View) -> Unit {
+            shadcn::Button(g, full=true, label="Quick Create", on_press=fn() { section.set("New document") },
+              children=fn(b : view::View) -> Unit { lucide::CirclePlus(b); shadcn::Span(b, text="Quick Create") })
+          })
+          block_menu(c, "", ["Dashboard", "Lifecycle", "Analytics", "Projects", "Team"], section)
+          block_menu(c, "Documents", ["Data Library", "Reports", "Word Assistant"], section)
+          ui::Spacer(c)
+          block_menu(c, "", ["Settings", "Get Help", "Search"], section)
+        })
+        block_user(side, section)
+      })
+      shadcn::SidebarInset(shell, children=fn(main : view::View) -> Unit {
+        main.min_width(0.0)
+        main.box(fn(bar : view::View) -> Unit {
+          bar.row(true).fills_across(true).padding((16.0, 0.0, 16.0, 0.0)).gap(12.0).height(48.0).lines_up(Some(view::Along::Middle))
+          shadcn::SidebarTrigger(bar)
+          header_rule(bar)
+          say(bar, fn() { section.get() }, 16.0, 24.0, weight=500)
+        })
+        shadcn::Separator(main)
+        ui::scroll_box(main, fn(body : view::View) -> Unit {
+          let room = fn() { shadcn::available_width(parent) - (if mobile() { 0.0 } else if open.get() { 296.0 } else { 16.0 }) }
+          let pad = fn() { if shadcn::available_width(parent) >= bp_lg { 24.0 } else { 16.0 } }
+          body.fills_across(true).gap(24.0).padding(fn() { (pad(), 24.0, pad(), 24.0) })
+          shadcn::provide_available_width(body, fn() { room() - 2.0 * pad() })
+          body.pick(fn() { if room() >= 1024.0 { 4 } else if room() >= 576.0 { 2 } else { 1 } },
+            fn(grid : view::View, cols : Int) -> Unit { dashboard_metrics(grid, cols) }, at_once=true)
+          dashboard_chart(body)
+          dashboard_documents(body)
+        })
+      })
+  })
+}
+
+fn dashboard_metrics(grid : view::View, cols : Int) -> Unit {
+  let cards = [
+    ("Total Revenue", "$1,250.00", "+12.5%", "Trending up this month", "Visitors for the last 6 months"),
+    ("New Customers", "1,234", "-20%", "Down 20% this period", "Acquisition needs attention"),
+    ("Active Accounts", "45,678", "+12.5%", "Strong user retention", "Engagement exceeds targets"),
+    ("Growth Rate", "4.5%", "+4.5%", "Steady growth", "Meets growth projections"),
+  ]
+  grid.fills_across(true).gap(16.0)
+  for i in 0..<(4 / cols) {
+    grid.box(fn(row : view::View) -> Unit {
+      row.fills_across(true).row(true).gap(16.0)
+      for j in 0..<cols {
+        let item = cards[i * cols + j]
+        row.box(fn(cell : view::View) -> Unit {
+          cell.basis(0.0).grow(1.0).min_width(0.0)
+          shadcn::Card(cell, children=fn(card : view::View) -> Unit {
+            shadcn::CardContent(card, children=fn(content : view::View) -> Unit {
+              content.gap(6.0)
+              content.box(fn(line : view::View) -> Unit {
+                line.fills_across(true).row(true).lines_up(Some(view::Along::Middle)).wraps(Some(4.0)).gap(4.0)
+                shadcn::CardDescription(line, text=item.0)
+                ui::Spacer(line)
+                shadcn::Badge(line, variant=.Outline, children=fn(b : view::View) -> Unit {
+                  if item.2.starts_with("-") { lucide::TrendingDown(b) } else { lucide::TrendingUp(b) }
+                  shadcn::Span(b, text=item.2)
+                })
+              })
+              say(content, fn() { item.1 }, 26.0, 32.0, weight=600, tracking=-0.6)
+            })
+            shadcn::CardFooter(card, column=true, gap=6.0, children=fn(f : view::View) -> Unit {
+              say(f, fn() { item.3 }, 14.0, 20.0, weight=500)
+              say(f, fn() { item.4 }, 14.0, 20.0, muted=true)
+            })
+          }).fills_across(true).grow(1.0)
+        })
+      }
+    })
+  }
+}
+
+fn dashboard_chart(body : view::View) -> Unit {
+  let choice = signals::signal("Last 3 months")
+  let ex = chart_examples("charts/area")[0]
+  shadcn::Card(body, children=fn(card : view::View) -> Unit {
+    shadcn::CardHeader(card, children=fn(header : view::View) -> Unit {
+      shadcn::CardTitle(header, text="Total Visitors")
+      shadcn::CardDescription(header, text_by=fn() { "Total for the " + lower(choice.get()) })
+      header.pick(fn() { shadcn::available_width(body) >= 620.0 }, fn(slot : view::View, wide : Bool) -> Unit {
+        if wide {
+          shadcn::CardAction(slot, children=fn(bar : view::View) -> Unit {
+            bar.row(true).gap(4.0)
+            for range in ["Last 3 months", "Last 30 days", "Last 7 days"] {
+              shadcn::Button(bar, label=range, size=.Sm,
+                variant_by=fn() { if choice.get() == range { .Secondary } else { .Outline } }, on_press=fn() { choice.set(range) })
+            }
+          })
+          ()
+        } else {
+          gallery_controls(slot, "charts/area", ex, choice)
+        }
+      }, at_once=true)
+    })
+    shadcn::CardContent(card, children=fn(content : view::View) -> Unit { gallery_plot(content, "charts/area", ex, choice) })
+  }).fills_across(true)
+}
+
+fn dashboard_documents(body : view::View) -> Unit {
+  let rows = [
+    ("Cover page", "Cover page", "In Process", "18", "5"),
+    ("Table of contents", "Table of contents", "Done", "29", "24"),
+    ("Executive summary", "Narrative", "Done", "10", "13"),
+    ("Technical approach", "Narrative", "Done", "27", "23"),
+    ("Design", "Narrative", "In Process", "2", "16"),
+    ("Capabilities", "Narrative", "In Process", "20", "8"),
+    ("Integration with existing systems", "Narrative", "In Process", "19", "21"),
+    ("Innovation and Advantages", "Narrative", "Done", "25", "26"),
+    ("Overview of EMR's Innovative Solutions", "Technical content", "Done", "7", "23"),
+    ("Advanced Algorithms and Machine Learning", "Narrative", "Done", "30", "28"),
+    ("Adaptive Communication Protocols", "Narrative", "Done", "9", "31"),
+    ("Advantages Over Current Technologies", "Narrative", "Done", "12", "0"),
+    ("Past Performance", "Narrative", "Done", "22", "33"),
+    ("Customer Feedback and Satisfaction Levels", "Narrative", "Done", "15", "34"),
+    ("Implementation Challenges and Solutions", "Narrative", "Done", "3", "35"),
+    ("Security Measures and Data Protection Policies", "Narrative", "In Process", "6", "36"),
+    ("Scalability and Future Proofing", "Narrative", "Done", "4", "37"),
+    ("Cost-Benefit Analysis", "Plain language", "Done", "14", "38"),
+    ("User Training and Onboarding Experience", "Narrative", "Done", "17", "39"),
+    ("Future Development Roadmap", "Narrative", "Done", "11", "40"),
+  ]
+  let id = fn(r : (String, String, String, String, String)) { r.0 }
+  let columns = [shadcn::data_table_column("header", fn(c : view::View, r : () -> (String, String, String, String, String)) -> Unit {
+    shadcn::Span(c, text_by=fn() { r().0 })
+  }, header_text="Header", can_hide=false, filter=fn(r, q) { lower(r.0).contains(lower(q)) })]
+  for i, name in ["Section Type", "Status", "Target", "Limit"] {
+    columns.push(shadcn::data_table_column(name, fn(c : view::View, r : () -> (String, String, String, String, String)) -> Unit {
+      if i < 2 {
+        shadcn::Badge(c, variant=.Outline, text_by=fn() { if i == 0 { r().1 } else { r().2 } })
+        ()
+      } else {
+        shadcn::Span(c, text_by=fn() { if i == 2 { r().3 } else { r().4 } })
+        ()
+      }
+    }, header_text=name))
+  }
+  let hidden : signals::Signal[Array[String]] = signals::signal([])
+  let (model, cols) = shadcn::data_table_models(columns, fn() { rows }, id, page_size=5, owner=body,
+    hidden=fn() { if shadcn::available_width(body) < 660.0 { ["Section Type", "Target", "Limit"] } else { hidden.get() } },
+    on_hidden=fn(keys) { hidden.set(keys) })
+  body.box(fn(panel : view::View) -> Unit {
+    panel.fills_across(true).gap(12.0)
+    panel.box(fn(tools : view::View) -> Unit {
+      tools.row(true).gap(8.0).fills_across(true).lines_up(Some(view::Along::Middle)).wraps(Some(8.0))
+      say(tools, fn() { "Outline" }, 16.0, 24.0, weight=600)
+      ui::Spacer(tools)
+      tools.box(fn(field : view::View) -> Unit {
+        field.width(184.0)
+        shadcn::Input(field, label="Filter documents", placeholder="Filter documents...", on_value_change=fn(v) { cols.set_filter_value("header", v) })
+      })
+      tools.show(fn() { shadcn::available_width(body) >= 660.0 }, fn(slot : view::View) -> Unit {
+        shadcn::DataTableViewOptions(slot, columns=cols, label="Customize Columns")
+      }, at_once=true)
+    })
+    shadcn::DataTable(panel, label="Documents", columns=columns, data=rows, row_id=id, model=model, column_model=cols)
+    panel.box(fn(bar : view::View) -> Unit {
+      bar.row(true).fills_across(true).lines_up(Some(view::Along::Middle)).gap(8.0).wraps(Some(8.0))
+      say(bar, fn() { "Page " + (model.page() + 1).to_string() + " of " + model.page_count().to_string() }, 14.0, 20.0)
+      ui::Spacer(bar)
+      shadcn::Button(bar, variant=.Outline, size=.Sm, label="Previous", disabled_by=fn() { !model.can_prev() }, on_press=fn() { model.prev_page() })
+      shadcn::Button(bar, variant=.Outline, size=.Sm, label="Next", disabled_by=fn() { !model.can_next() }, on_press=fn() { model.next_page() })
+    })
+  })
+}

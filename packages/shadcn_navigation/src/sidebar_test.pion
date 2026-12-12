@@ -793,3 +793,24 @@ test "sidebar_list_semantics_icon_no_scroll_and_missing_provider_fault" {
   debug_assert(faults.length() > 0, "SidebarTrigger outside SidebarProvider reports a fault")
   to.dispose()
 }
+
+test "desktop sidebar fills a tall provider even with a short menu" {
+  for mode in [shadcn_tokens::ShadcnMode::Light, shadcn_tokens::ShadcnMode::Dark] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={mode} ground>
+        <ui::Col height={640.0} fills_across>
+          <SidebarProvider>
+            <Sidebar><SidebarHeader><shadcn_parts::Span text="Workspace" /></SidebarHeader></Sidebar>
+            <SidebarInset><SidebarTrigger /></SidebarInset>
+          </SidebarProvider>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=1024.0, h=640.0)
+    t.frame()
+    let pal = shadcn_tokens::palette_of(mode, .Neutral)
+    guard find_sidebar_ground(t, pal.sidebar) is Some(side) else { panic("short sidebar") }
+    debug_assert(side.h == 640.0, "sidebar fills provider: \{side.h}")
+    shadcn_parts::assert_craft(t, "tall sidebar")
+    t.dispose()
+  }
+}

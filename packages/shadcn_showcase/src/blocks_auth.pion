@@ -1,0 +1,169 @@
+import "lucide"
+import "shadcn"
+import "signals"
+import "ui"
+import "view"
+
+fn auth_brand(parent : view::View) -> Unit {
+  <ui::Row in={parent} gap={8.0} align={.Middle}>
+    <ui::Box width={24.0} height={24.0} radius={6.0} center bg_by=>{ shadcn::tokens(parent).palette.primary }>
+      <lucide::GalleryVerticalEnd size={16.0} color_by=>{ shadcn::tokens(parent).palette.primary_foreground } />
+    </ui::Box>
+    <shadcn::Span text="Acme Inc." />
+  </ui::Row>
+  ()
+}
+
+fn auth_cover(parent : view::View, visible : () -> Bool, inset~ : Bool = false) -> Unit {
+  parent.show(visible, fn(cover : view::View) -> Unit {
+    cover.grow(1.0).basis(0.0).min_width(0.0).clips(true)
+    cover.ground(fn() { shadcn::tokens(cover).palette.muted })
+    if inset {
+      cover.margin(fn() {
+        let space = shadcn::tokens(cover).scale.surfaces.card.spacing
+        (0.0, -space, 0.0, -space)
+      })
+    }
+    cover.image(Some(("assets/aspect-ratio.png", "", 0))).image_covers(true).image_fades(false)
+  }, at_once=true)
+}
+
+fn auth_block(parent : view::View, n : Int, signup : Bool) -> Unit {
+  let mode = signals::signal(signup)
+  let split = fn() { shadcn::available_width(parent) >= (if n == 2 { bp_lg } else { bp_md }) }
+  let form = fn(p : view::View) -> Unit {
+    p.pick(fn() { mode.get() }, fn(slot : view::View, create : Bool) -> Unit {
+      slot.fills_across(true).gap(16.0)
+      auth_form(slot, n, create, fn() { mode.toggle() })
+    }, at_once=true)
+  }
+  if n == 2 {
+    parent.row(true)
+    parent.box(fn(col : view::View) -> Unit {
+      col.grow(1.0).basis(0.0).min_width(0.0).gap(16.0).padding((24.0, 24.0, 24.0, 24.0))
+      col.box(fn(brand : view::View) -> Unit {
+        brand.row(true).fills_across(true).lies_along(fn() {
+          if shadcn::available_width(parent) < bp_md { view::Lies::Middle } else { view::Lies::Start }
+        })
+        auth_brand(brand)
+      })
+      col.box(fn(body : view::View) -> Unit {
+        body.fills_across(true).grow(1.0).center()
+        body.box(fn(panel : view::View) -> Unit { panel.width_share(1.0).max_width(320.0); form(panel) })
+      })
+    })
+    auth_cover(parent, split)
+    return
+  }
+  parent.center().padding((24.0, 32.0, 24.0, 32.0)).gap(24.0)
+  if n == 3 || n == 4 { parent.ground(fn() { shadcn::tokens(parent).palette.muted }) }
+  if n == 3 || n == 5 { auth_brand(parent) }
+  parent.box(fn(wrap : view::View) -> Unit {
+    wrap.width_share(1.0).max_width(fn() { Some(if n == 4 && split() { 896.0 } else { 384.0 }) })
+    if n == 5 { form(wrap); return }
+    shadcn::Card(wrap, children=fn(card : view::View) -> Unit {
+      if n == 4 {
+        card.row(true)
+        card.box(fn(half : view::View) -> Unit {
+          half.grow(1.0).basis(0.0).min_width(0.0)
+          shadcn::CardContent(half, children=form)
+        })
+        auth_cover(card, split, inset=true)
+      } else {
+        shadcn::CardContent(card, children=form)
+        ()
+      }
+    }).fills_across(true)
+  })
+}
+
+fn block_field(parent : view::View, label : String, hint : String, field : ui::Field, submit : () -> Unit, secret~ : Bool = false) -> Unit {
+  <shadcn::Field in={parent}>
+    <shadcn::FieldLabel text={label} />
+    <shadcn::Input field={field} label={label} placeholder={hint} type_={if secret { .Password } else { .Text }} on_submit={fn(_) { submit() }} />
+  </shadcn::Field>
+  ()
+}
+
+// All form actions are local to this example. No submitted value leaves it.
+fn auth_form(parent : view::View, n : Int, signup : Bool, change : () -> Unit) -> Unit {
+  let name = ui::Field::new()
+  let email = ui::Field::new()
+  let password = ui::Field::new()
+  let confirm = ui::Field::new()
+  let feedback = signals::signal("")
+  let needs_name = signup && n <= 3
+  let submit = fn() -> Unit {
+    if needs_name && name.text().trim() == "" { feedback.set("Enter your full name."); return }
+    if !email.text().contains("@") { feedback.set("Enter a valid email address."); return }
+    if n != 5 {
+      if password.text() == "" { feedback.set("Enter your password."); return }
+      if signup && password.text().length() < 8 { feedback.set("Use at least 8 characters."); return }
+      if signup && password.text() != confirm.text() { feedback.set("Passwords do not match."); return }
+    }
+    password.set("")
+    confirm.set("")
+    feedback.set(if signup { "Account created in this demo." } else { "Signed in to this demo." })
+  }
+  let title = if signup { "Create an account" } else if n >= 3 { "Welcome back" } else { "Login to your account" }
+  parent.box(fn(header : view::View) -> Unit {
+    header.fills_across(true).gap(6.0)
+    if n > 1 { header.lines_up(Some(view::Along::Middle)) }
+    say(header, fn() { title }, if n == 1 { 16.0 } else { 22.0 }, if n == 1 { 22.0 } else { 28.0 }, weight=600)
+    say(header, fn() {
+      if n == 5 { "Enter your email to continue" } else if signup { "Enter your information below to create your account" } else if n == 3 {
+        "Login with your Apple or Google account"
+      } else if n == 4 { "Login to your Acme Inc. account" } else { "Enter your email below to login to your account" }
+    }, 14.0, 20.0, muted=true)
+  })
+  let provider = fn(p : view::View, label : String) -> Unit {
+    shadcn::Button(p, label=label, variant=.Outline, full=true, on_press=fn() { feedback.set(label + " is unavailable in this demo.") })
+  }
+  if n == 3 && !signup {
+    provider(parent, "Login with Apple")
+    provider(parent, "Login with Google")
+    shadcn::FieldSeparator(parent, text="Or continue with")
+  }
+  if needs_name { block_field(parent, "Full Name", "Lin Chen", name, submit) }
+  block_field(parent, "Email", "lin@example.com", email, submit)
+  if n != 5 {
+    if signup {
+      block_field(parent, "Password", "", password, submit, secret=true)
+      block_field(parent, "Confirm Password", "", confirm, submit, secret=true)
+    } else {
+      <shadcn::Field in={parent}>
+        <ui::Row fills_across align={.Middle} gap={4.0}>
+          <shadcn::FieldLabel text="Password" />
+          <ui::Spacer />
+          <shadcn::Link label="Forgot your password?" on_press=>{ feedback.set("Password reset is unavailable in this demo.") } />
+        </ui::Row>
+        <shadcn::Input field={password} label="Password" type_={.Password} on_submit={fn(_) { submit() }} />
+      </shadcn::Field>
+      ()
+    }
+  }
+  shadcn::Button(parent, label=if signup { "Create Account" } else { "Login" }, full=true, on_press=submit)
+  parent.show(fn() { feedback.get() != "" }, fn(slot : view::View) -> Unit {
+    say(slot, fn() { feedback.get() }, 14.0, 20.0, weight=500)
+  }, at_once=true)
+  if n == 1 || n == 2 {
+    provider(parent, (if signup { "Sign up with " } else { "Login with " }) + (if n == 1 { "Google" } else { "GitHub" }))
+  } else if n == 4 || n == 5 {
+    shadcn::FieldSeparator(parent, text="Or continue with")
+    parent.box(fn(row : view::View) -> Unit {
+      row.row(true).fills_across(true).gap(8.0).wraps(Some(8.0))
+      for label in (if n == 4 { ["Apple", "Google", "Meta"] } else { ["Apple", "Google"] }) {
+        row.box(fn(cell : view::View) -> Unit {
+          cell.grow(1.0).min_width(72.0)
+          provider(cell, label)
+        })
+      }
+    })
+    ()
+  }
+  parent.box(fn(row : view::View) -> Unit {
+    row.fills_across(true).row(true).center().gap(4.0).wraps(Some(4.0))
+    say(row, fn() { if signup { "Already have an account?" } else { "Don’t have an account?" } }, 14.0, 20.0, muted=true)
+    shadcn::Link(row, label=if signup { "Sign in" } else { "Sign up" }, on_press=change)
+  })
+}

@@ -252,7 +252,7 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   documentation one to one in Invar: its shell, every page's text and sections, its live examples with their code. No
   HTML, no web view, no `NativeView` (`site`, `page`): the web build (`packages/shadcn_showcase_web`) is the same app
   compiled to wasm32 and drawn on a canvas. The original's installation and CLI sections become this library's
-  `pion.toml` and `import "shadcn"`; its own site's items (blocks, charts, sponsors) are left out.
+  `pion.toml` and `import "shadcn"`; the Blocks and Charts galleries use the same shell and theme. Sponsors are left out.
 - **An example is written once, in Pion-JSX, tag for tag as upstream writes it.** Every example a documentation page
   shows is a tag of its own, `pub fn ButtonDemo(parent : view::View) -> view::View { <ui::Row in={parent} ...>...
   </ui::Row> }` (upstream's `export function ButtonDemo()`), in `packages/shadcn_examples/src/<category>.pion` between

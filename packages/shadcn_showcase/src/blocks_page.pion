@@ -1,0 +1,247 @@
+import "lucide"
+import "shadcn"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+// One registry for the viewer, search, and standalone pages. The upstream
+// name "preview" belongs to both a category and its first example.
+struct Block {
+  name : String
+  description : String
+  category : String
+  number : Int
+}
+
+fn Block::route(self : Block) -> String {
+  "blocks/" + (if self.name == "preview" { "preview-01" } else { self.name })
+}
+
+fn blocks_categories() -> Array[ShowcaseEntry] {
+  let out : Array[ShowcaseEntry] = []
+  for name in ["Featured", "Dashboard", "Sidebar", "Login", "Signup", "Preview"] {
+    let path = "blocks/" + lower(name)
+    out.push(entry(path, name, "blocks", "", "", "https://ui.shadcn.com/" + path, "", "", true, true))
+  }
+  out
+}
+
+fn blocks_registry() -> Array[Block] {
+  let items : Array[Block] = []
+  let add = fn(category : String, descriptions : Array[String]) -> Unit {
+    for i, description in descriptions {
+      let number = i + 1
+      let suffix = if number < 10 { "-0" } else { "-" }
+      let name = if category == "preview" && i == 0 { category } else { category + suffix + number.to_string() }
+      items.push(Block::{ name, description, category, number })
+    }
+  }
+  add("dashboard", [
+    "A dashboard with sidebar, charts and data table.",
+  ])
+  add("sidebar", [
+    "A simple sidebar with navigation grouped by section.",
+    "A sidebar with collapsible sections.",
+    "A sidebar with submenus.",
+    "A floating sidebar with submenus.",
+    "A sidebar with collapsible submenus.",
+    "A sidebar with submenus as dropdowns.",
+    "A sidebar that collapses to icons.",
+    "An inset sidebar with secondary navigation.",
+    "Collapsible nested sidebars.",
+    "A sidebar in a popover.",
+    "A sidebar with a collapsible file tree.",
+    "A sidebar with a calendar.",
+    "A sidebar in a dialog.",
+    "A sidebar on the right.",
+    "A left and right sidebar.",
+    "A sidebar with a sticky site header.",
+  ])
+  add("login", [
+    "A simple login form.",
+    "A two column login page with a cover image.",
+    "A login page with a muted background color.",
+    "A login page with form and image.",
+    "A simple email-only login page.",
+  ])
+  add("signup", [
+    "A simple signup form.",
+    "A two column signup page with a cover image.",
+    "A signup page with a muted background color.",
+    "A signup page with form and image.",
+    "A simple signup form with social providers.",
+  ])
+  add("preview", [
+    "Forms, team members and notification settings.",
+    "Savings, payments and account controls.",
+    "Four conversations with group replies, reasoning and files.",
+  ])
+  items
+}
+
+fn blocks_entries() -> Array[ShowcaseEntry] {
+  let out = blocks_categories()
+  for e in block_examples() { out.push(e) }
+  out
+}
+
+fn block_examples() -> Array[ShowcaseEntry] {
+  let out : Array[ShowcaseEntry] = []
+  for b in blocks_registry() {
+    out.push(entry(b.route(), b.name, "blocks", "", "", "https://ui.shadcn.com/blocks/" + b.category, b.description, "", true, true))
+  }
+  out
+}
+
+fn blocks_route(slug : String) -> String {
+  let route = canonical_route(slug)
+  if route.starts_with("blocks/") {
+    for e in blocks_entries() { if route == e.slug { return route } }
+  }
+  ""
+}
+
+fn blocks_for(route : String) -> Array[Block] {
+  let all = blocks_registry()
+  let out : Array[Block] = []
+  if route == "blocks/featured" {
+    for name in ["dashboard-01", "sidebar-07", "sidebar-03", "login-03", "login-04"] {
+      for b in all { if name == b.name { out.push(b) } }
+    }
+  } else {
+    for b in all { if "blocks/" + b.category == route { out.push(b) } }
+  }
+  out
+}
+
+fn blocks_gutter() -> Double {
+  let w = window_w()
+  if w < bp_md { 16.0 } else { 32.0 + shadcn_parts::dmax(0.0, (w - 1400.0) * 0.5) }
+}
+
+fn blocks_page(parent : view::View, state : ShowcaseState) -> Unit {
+  state.heads.clear()
+  parent.pick(fn() { state.route.get() }, fn(viewport : view::View, route : String) -> Unit {
+    viewport.fill()
+    let scroll = view::Scroll::list()
+    scroll.put(0.0)
+    for b in blocks_registry() {
+      if b.route() == route {
+        ui::scroll_box(viewport, scroll=scroll, fn(page : view::View) -> Unit {
+          page.fills_across(true)
+          page.box(fn(bar : view::View) -> Unit {
+            bar.row(true).padding((16.0, 8.0, 16.0, 12.0)).gap(12.0).lines_up(Some(view::Along::Middle))
+            shadcn::Button(bar, label="Back to Blocks", variant=.Outline, size=.Sm, on_press=fn() { state.go("blocks/" + b.category) })
+            say(bar, fn() { b.name }, 14.0, 20.0, weight=500)
+          })
+          block_stage(page, b, window_w, true)
+        })
+        return
+      }
+    }
+    // Each block is an entire app. Mount only the viewers in sight, using
+    // the list's own layout pass to resolve their variable heights.
+    let items = blocks_for(route)
+    let keys : Array[Int] = []
+    let devices : Array[signals::Signal[String]] = []
+    for i, _ in items { keys.push(i); devices.push(signals::signal("Desktop")) }
+    viewport.scrolls_window(scroll, fn() { keys }, fn(slot : view::View, i : Int) -> Unit {
+      slot.fills_across(true).padding(fn() { let pad = blocks_gutter(); (pad, 0.0, pad, 0.0) })
+      block_viewer(slot, state, items[i], devices[i])
+      if i == items.length() - 1 {
+        slot.box(fn(end : view::View) -> Unit {
+          end.fills_across(true).padding((0.0, 32.0, 0.0, 32.0)).lines_up(Some(view::Along::Middle))
+          if route == "blocks/featured" {
+            shadcn::Button(end, label="Browse more blocks", variant=.Outline, on_press=fn() { state.go("blocks/sidebar") })
+          }
+        })
+        ()
+      }
+    }, est=800.0, gap_by=fn() { if window_w() < bp_md { 48.0 } else { 96.0 } },
+    slop=ui::touch_slop(), bar=ui::tree_scroll_bar(), at_once=true, head=fn(page : view::View) -> Unit {
+      page.fills_across(true)
+      page.gap(32.0).padding(fn() { let pad = blocks_gutter(); (pad, 32.0, pad, 32.0) })
+      let head = page.box(fn(h : view::View) -> Unit {
+        h.fills_across(true).gap(12.0)
+        let title = "Building Blocks for the Web"
+        h.says(Some(view::said(view::Role::Heading, label=title)))
+        h.pick(fn() { window_w() < bp_md }, fn(slot : view::View, narrow : Bool) -> Unit {
+          say(slot, fn() { title }, if narrow { 28.0 } else { 48.0 }, if narrow { 34.0 } else { 54.0 },
+            weight=600, tracking=if narrow { -0.8 } else { -1.6 })
+        }, at_once=true)
+        say(h, fn() { "Explore dashboard layouts, sidebars and forms built with Invar. Try them at different screen sizes or open a block on its own." },
+          16.0, 24.0).max_width(580.0)
+      })
+      page.box(fn(actions : view::View) -> Unit {
+        actions.row(true).wraps(Some(8.0)).gap(8.0)
+        shadcn::Button(actions, label="Browse Blocks", on_press=fn() { scroll.put(head.rect().3 + actions.rect().3 + 96.0) })
+        shadcn::Button(actions, variant=.Secondary, label="View Components", on_press=fn() { state.go("") })
+      })
+      gallery_nav(page, state, "Blocks", blocks_categories())
+    })
+  }, at_once=true)
+}
+
+fn block_viewer(parent : view::View, state : ShowcaseState, b : Block, device : signals::Signal[String]) -> Unit {
+  let width = fn() -> Double {
+    let room = window_w() - 2.0 * blocks_gutter() - 2.0
+    match device.get() {
+      "Mobile" => shadcn_parts::dmin(room, 390.0)
+      "Tablet" => shadcn_parts::dmin(room, 768.0)
+      _ => room
+    }
+  }
+  parent.box(fn(card : view::View) -> Unit {
+    card.fills_across(true).gap(12.0).says(Some(view::said(view::Role::Group, label=b.name)))
+    card.box(fn(bar : view::View) -> Unit {
+      bar.row(true).fills_across(true).lines_up(Some(view::Along::Middle)).gap(8.0).wraps(Some(8.0))
+      bar.box(fn(info : view::View) -> Unit {
+        info.grow(1.0).min_width(0.0).gap(2.0)
+        say(info, fn() { b.name }, 15.0, 22.0, weight=600)
+        say(info, fn() { b.description }, 14.0, 20.0, muted=true)
+      })
+      bar.box(fn(tools : view::View) -> Unit {
+        tools.row(true).gap(4.0).lines_up(Some(view::Along::Middle))
+        for name in ["Desktop", "Tablet", "Mobile"] {
+          shadcn::Button(tools, label=name, size=.IconSm, variant_by=fn() { if name == device.get() { .Secondary } else { .Ghost } },
+            on_press=fn() { device.set(name) }, children=fn(icon : view::View) -> Unit {
+              if name == "Desktop" { lucide::Monitor(icon) } else if name == "Tablet" { lucide::Tablet(icon) } else { lucide::Smartphone(icon) }
+          })
+        }
+        header_rule(tools)
+        shadcn::Button(tools, label="Open " + b.name, size=.IconSm, variant=.Ghost,
+          on_press=fn() { state.go(b.route()) }, children=fn(icon : view::View) -> Unit { lucide::Maximize(icon) })
+      })
+    })
+    card.box(fn(frame : view::View) -> Unit {
+      frame.fills_across(true).padding((1.0, 1.0, 1.0, 1.0)).lines_up(Some(view::Along::Middle))
+      frame.radius(14.0).clips(true).ground(fn() { shadcn_tokens::palette(frame).muted })
+      frame.edge(fn() { (1.0, shadcn_tokens::palette(frame).border) })
+      block_stage(frame, b, width, false)
+    })
+  })
+}
+
+fn block_stage(parent : view::View, b : Block, width : () -> Double, standalone : Bool) -> Unit {
+  parent.box(fn(stage : view::View) -> Unit {
+    stage.width(fn() { Some(width()) }).min_width(0.0).clips(true)
+    stage.says(Some(view::said(view::Role::Group, label=b.name + " viewport")))
+    stage.ground(fn() { shadcn_tokens::palette(stage).background })
+    if !standalone { stage.radius(13.0) }
+    shadcn::provide_available_width(stage, width)
+    let min_h = if b.category == "dashboard" { 930.0 } else { 720.0 }
+    let height = fn() { if standalone { shadcn_parts::dmax(min_h, ui::window_size_now().1 - 116.0) } else { min_h } }
+    stage.min_height(fn() { Some(height()) })
+    if b.category == "sidebar" || b.category == "dashboard" {
+      stage.height(fn() { Some(height()) })
+    }
+    match b.category {
+      "dashboard" => dashboard(stage)
+      "sidebar" => sidebar_block(stage, b.number)
+      "preview" => preview_block(stage, b.number)
+      _ => auth_block(stage, b.number, b.category == "signup")
+    }
+  })
+}

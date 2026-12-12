@@ -1,0 +1,301 @@
+import "lucide"
+import "shadcn"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+// Reflow the registry's wide capture grids into columns inside the selected viewport.
+fn preview_block(parent : view::View, n : Int) -> Unit {
+  let panels = match n {
+    1 => ["Invite team", "Visitors", "Preferences", "Monthly activity", "Feedback", "Traffic sources", "Contributors", "Usage", "Book appointment"]
+    2 => ["Savings targets", "Upcoming payments", "Spending", "Recent transactions", "Payout threshold", "Payment method", "Payment questions", "Linked accounts", "Account access"]
+    _ => ["Simple chat", "Group chat", "Reasoning", "Files"]
+  }
+  parent.ground(fn() { shadcn_tokens::palette(parent).muted })
+  parent.pick(fn() {
+    let w = shadcn::available_width(parent)
+    if n == 3 && w >= 1280.0 { 4 } else if n != 3 && w >= 1080.0 { 3 } else if w >= 720.0 { 2 } else { 1 }
+  }, fn(grid : view::View, count : Int) -> Unit {
+    let pad = if count == 1 { 12.0 } else { 24.0 }
+    grid.row(true).fills_across(true).padding((pad, pad, pad, pad)).gap(pad)
+    for i in 0..<count {
+      grid.box(fn(col : view::View) -> Unit {
+        col.grow(1.0).basis(0.0).min_width(0.0).gap(pad)
+        shadcn::provide_available_width(col, fn() { (shadcn::available_width(parent) - pad) / count.to_double() - pad })
+        for j, title in panels {
+          if j % count == i {
+            if n == 3 { preview_chat(col, title) } else { preview_panel(col, title) }
+          }
+        }
+      })
+    }
+  }, at_once=true)
+}
+
+fn preview_panel(parent : view::View, title : String) -> Unit {
+  shadcn::Card(parent, children=fn(c : view::View) -> Unit {
+    shadcn::CardHeader(c, children=fn(h : view::View) -> Unit {
+      shadcn::CardTitle(h, text=title)
+      if title == "Invite team" { shadcn::CardDescription(h, text="Add a teammate to this workspace.") }
+      if title == "Visitors" || title == "Monthly activity" { shadcn::CardDescription(h, text="January – June 2024") }
+    })
+    shadcn::CardContent(c, children=fn(body : view::View) -> Unit {
+      body.gap(14.0)
+      match title {
+        "Visitors" => gallery_plot(body, "charts/line", chart_examples("charts/line")[4], signals::signal(""))
+        "Monthly activity" => gallery_plot(body, "charts/bar", chart_examples("charts/bar")[3], signals::signal(""))
+        "Traffic sources" => gallery_plot(body, "charts/pie", chart_examples("charts/pie")[0], signals::signal(""))
+        "Usage" => gallery_plot(body, "charts/radial", chart_examples("charts/radial")[3], signals::signal(""))
+        "Preferences" => {
+          preference(body, "Email notifications", true)
+          preference(body, "Weekly reports", false)
+          shadcn::Separator(body)
+          preference(body, "Product updates", true)
+        }
+        "Invite team" | "Feedback" => {
+          let invite = title == "Invite team"
+          let field = ui::Field::new()
+          let feedback = signals::signal("")
+          let submit = fn() -> Unit {
+            let value = field.text().trim()
+            if invite && !value.contains("@") { feedback.set("Enter a valid email address."); return }
+            if value == "" { feedback.set("Enter your feedback."); return }
+            field.set("")
+            feedback.set("Saved in this preview")
+          }
+          if invite {
+            block_field(body, "Email", "lin@example.com", field, submit)
+          } else {
+            shadcn::Textarea(body, label="Feedback", field=field, placeholder="How can we improve?")
+            ()
+          }
+          shadcn::Button(body, label=if invite { "Send invitation" } else { "Send feedback" }, full=true, on_press=submit)
+          body.show(fn() { feedback.get() != "" }, fn(slot : view::View) -> Unit {
+            say(slot, fn() { feedback.get() }, 14.0, 20.0, weight=500)
+          }, at_once=true)
+          ()
+        }
+        "Contributors" => {
+          let items = [("Lin", "Owner"), ("Sam", "Editor"), ("Jo", "Viewer")]
+          for item in items {
+            <ui::Row in={body} align={.Middle} gap={10.0} fills_across>
+              <shadcn::Avatar><shadcn::AvatarFallback text={item.0.slice(0, 1)} /></shadcn::Avatar>
+              <shadcn::Span text={item.0} />
+              <ui::Spacer />
+              <shadcn::Badge variant={.Outline} text={item.1} />
+            </ui::Row>
+          }
+        }
+        "Upcoming payments" => {
+          for item in [("Rent", "Oct 1", "$1,100.00"), ("Internet", "Oct 7", "$45.00"), ("Electricity", "Oct 12", "$68.40")] {
+            <ui::Row in={body} fills_across align={.Middle} gap={8.0}>
+              <shadcn::Badge text={item.1} variant={.Outline} />
+              <shadcn::Span text={item.0} />
+              <ui::Spacer />
+              <shadcn::Span text={item.2} />
+            </ui::Row>
+          }
+        }
+        "Spending" => {
+          <shadcn::ChartContainer in={body} config={[shadcn::chart_series("amount", label="Amount")]} height={220.0}>
+            <shadcn::PieChart accessibility_layer data={[
+              shadcn::chart_datum("Groceries", [("amount", 84.0)]),
+              shadcn::chart_datum("Coffee", [("amount", 5.20)]),
+              shadcn::chart_datum("Books", [("amount", 32.50)]),
+            ]}>
+            <shadcn::ChartTooltip />
+            <shadcn::Pie data_key="amount" inner_radius={66.0} stroke_width={4.0} colors={[.Theme(1), .Theme(2), .Theme(3)]} />
+            <shadcn::PieLabel value="$121.70" subtitle="This week" />
+            </shadcn::PieChart>
+          </shadcn::ChartContainer>
+          ()
+        }
+        "Book appointment" => {
+          let day = signals::signal(Some(shadcn::today_local()))
+          shadcn::Calendar(body, selected=fn() { day.get() }, on_selected=fn(v) { day.set(v) })
+          ()
+        }
+        "Savings targets" => {
+          for item in [("Travel", 75.0), ("New home", 42.0), ("Education", 60.0)] {
+            shadcn::Label(body, text=item.0)
+            shadcn::Progress(body, label=item.0, value=item.1)
+          }
+        }
+        "Recent transactions" => {
+          <shadcn::Table in={body} label="Transactions">
+            <shadcn::TableHeader>
+              <shadcn::TableRow><shadcn::TableHead text="Purchase" /><shadcn::TableHead text="Amount" align={.End} /></shadcn::TableRow>
+            </shadcn::TableHeader>
+            <shadcn::TableBody>
+              <shadcn::TableRow><shadcn::TableCell text="Groceries" /><shadcn::TableCell text="$84.00" align={.End} /></shadcn::TableRow>
+              <shadcn::TableRow><shadcn::TableCell text="Coffee" /><shadcn::TableCell text="$5.20" align={.End} /></shadcn::TableRow>
+              <shadcn::TableRow><shadcn::TableCell text="Books" /><shadcn::TableCell text="$32.50" align={.End} /></shadcn::TableRow>
+            </shadcn::TableBody>
+          </shadcn::Table>
+          ()
+        }
+        "Payout threshold" => {
+          let amount = signals::signal(250.0)
+          say(body, fn() { "$" + amount.get().to_int().to_string() }, 24.0, 30.0, weight=600)
+          shadcn::Slider(body, label="Minimum payout", min=50.0, max=500.0, step=50.0,
+            value_by=fn() { [amount.get()] }, on_value_change=fn(v) { amount.set(v[0]) })
+          say(body, fn() { "Transfer the balance once it reaches this amount." }, 14.0, 20.0, muted=true)
+          ()
+        }
+        "Payment questions" => {
+          <shadcn::Accordion in={body} collapsible>
+            <shadcn::AccordionItem value="schedule">
+              <shadcn::AccordionTrigger label="When are payouts sent?" />
+              <shadcn::AccordionContent text="Payouts are scheduled every Friday." />
+            </shadcn::AccordionItem>
+            <shadcn::AccordionItem value="method">
+              <shadcn::AccordionTrigger label="Can I switch accounts?" />
+              <shadcn::AccordionContent text="Select Bank under Payment method to change accounts." />
+            </shadcn::AccordionItem>
+          </shadcn::Accordion>
+          ()
+        }
+        "Linked accounts" => {
+          <shadcn::Empty in={body}>
+            <shadcn::EmptyHeader>
+              <shadcn::EmptyMedia variant={.Icon}><lucide::Landmark /></shadcn::EmptyMedia>
+              <shadcn::EmptyTitle text="No bank connected" />
+              <shadcn::EmptyDescription text="Linked bank accounts will appear here." />
+            </shadcn::EmptyHeader>
+          </shadcn::Empty>
+          ()
+        }
+        "Account access" => {
+          <ui::Row in={body} fills_across align={.Middle} gap={8.0}>
+            <lucide::ShieldCheck size={16.0} />
+            <shadcn::Span text="Verification" />
+            <ui::Spacer />
+            <shadcn::Badge text="Complete" variant={.Secondary} />
+          </ui::Row>
+          shadcn::Separator(body)
+          preference(body, "Sign-in alerts", true)
+        }
+        _ => {
+          <shadcn::Tabs in={body} default_value="card">
+            <shadcn::TabsList label="Method">
+              <shadcn::TabsTrigger value="card" label="Card" />
+              <shadcn::TabsTrigger value="bank" label="Bank" />
+            </shadcn::TabsList>
+            <shadcn::TabsContent value="card" text="Debit card ending in 4242" />
+            <shadcn::TabsContent value="bank" text="Checking account" />
+          </shadcn::Tabs>
+          ()
+        }
+      }
+    })
+  }).fills_across(true)
+}
+
+// The same compositions as the AI Elements guides. Each conversation owns
+// its viewport, immutable turns and draft, including when the text repeats.
+fn preview_chat(parent : view::View, title : String) -> Unit {
+  let (description, messages) = match title {
+    "Group chat" => ("Lin, Sam and you", [
+      ("You", "Can we review the release notes?"), ("Lin", "I added the screenshots."),
+      ("Sam", "The copy is ready too."), ("You", "Great, I’ll share the draft."),
+    ])
+    "Reasoning" => ("Visitor analytics", [
+      ("You", "Which day had the most visitors?"),
+      ("Assistant", "Friday led the week with 842 visitors, 96 more than Thursday."),
+    ])
+    "Files" => ("Document summary", [
+      ("You", "Summarize this document."),
+      ("Assistant", "The team will test the new sidebar on small screens before Friday’s review."),
+    ])
+    _ => ("Design review", [
+      ("You", "Help me plan a design review."), ("Assistant", "Start with the main flow, then cover the open questions."),
+      ("You", "How long should it take?"), ("Assistant", "Allow 20 minutes for the walkthrough and 10 for feedback."),
+    ])
+  }
+  let ids : Array[String] = []
+  for i, _ in messages { ids.push(i.to_string()) }
+  let turns = signals::signal(ids)
+  let draft = ui::Field::new()
+  let send = fn() -> Unit {
+    if draft.text().trim() == "" { return }
+    let next = turns.get().copy()
+    next.push(messages.length().to_string())
+    messages.push(("You", draft.text()))
+    turns.set(next)
+    draft.set("")
+  }
+  <shadcn::Card in={parent}>
+    <shadcn::CardHeader>
+      <shadcn::CardTitle text={title} />
+      <shadcn::CardDescription text={description} />
+    </shadcn::CardHeader>
+    <shadcn::CardContent>
+      <shadcn::MessageScrollerProvider auto_scroll>
+        <ui::Col height={360.0} fills_across>
+          <ui::Col fill>
+            <shadcn::MessageScroller>
+              <shadcn::MessageScrollerViewport>
+                <shadcn::MessageScrollerContent messages_by=>{ turns.get() } row={fn(slot : view::View, id : String) -> Unit {
+                  let i = id.to_int().unwrap_or(0)
+                  let (author, text) = messages[i]
+                  let mine = author == "You"
+                  <shadcn::MessageScrollerItem in={slot} message_id={id}>
+                    <shadcn::Message align={if mine { .End } else { .Start }}>
+                      <shadcn::MessageContent>
+                        <ui::Col gap={8.0} fills_across>
+                          if title == "Files" && i == 0 {
+                            <shadcn::Attachment size={.Sm}>
+                              <shadcn::AttachmentMedia><lucide::FileText /></shadcn::AttachmentMedia>
+                              <shadcn::AttachmentContent><shadcn::AttachmentTitle text="Review notes.pdf" /></shadcn::AttachmentContent>
+                            </shadcn::Attachment>
+                          }
+                          if title == "Reasoning" && i == 1 {
+                            <shadcn::Trace>
+                              <shadcn::TraceCollapsible default_open>
+                                <shadcn::TraceCollapsibleTrigger>
+                                  <shadcn::TraceLine><shadcn::TraceTitle text="Compared daily totals" /></shadcn::TraceLine>
+                                </shadcn::TraceCollapsibleTrigger>
+                                <shadcn::TraceCollapsibleContent>
+                                  <shadcn::TraceLine>
+                                    <shadcn::TraceIcon><lucide::Table /></shadcn::TraceIcon>
+                                    <shadcn::TraceTitle text="Read visitors.csv" />
+                                  </shadcn::TraceLine>
+                                  <shadcn::TraceLine><shadcn::TraceTitle text="Sorted seven days" /></shadcn::TraceLine>
+                                </shadcn::TraceCollapsibleContent>
+                              </shadcn::TraceCollapsible>
+                            </shadcn::Trace>
+                          }
+                          if title == "Group chat" && !mine {
+                            <shadcn::Span text={author} />
+                          }
+                          <shadcn::Bubble align={if mine { .End } else { .Start }} variant={if mine { .Default } else { .Muted }}>
+                            <shadcn::BubbleContent text={text} />
+                          </shadcn::Bubble>
+                        </ui::Col>
+                      </shadcn::MessageContent>
+                    </shadcn::Message>
+                  </shadcn::MessageScrollerItem>
+                }} />
+              </shadcn::MessageScrollerViewport>
+              <shadcn::MessageScrollerButton />
+            </shadcn::MessageScroller>
+          </ui::Col>
+        </ui::Col>
+      </shadcn::MessageScrollerProvider>
+    </shadcn::CardContent>
+    <shadcn::CardFooter column>
+      <shadcn::InputGroup>
+        <ui::Col grow={1.0} basis={0.0} min_width={0.0}>
+          <shadcn::InputGroupTextarea field={draft} label={title + " message"} placeholder="Ask a question..." min_height={52.0} on_submit={fn(_) { send() }} />
+          <ui::Row pad={8.0} fills_across>
+            <shadcn::InputGroupButton push label={"Send to " + title} size={.IconSm} variant={.Default} round on_press={send}>
+              <lucide::ArrowUp />
+            </shadcn::InputGroupButton>
+          </ui::Row>
+        </ui::Col>
+      </shadcn::InputGroup>
+    </shadcn::CardFooter>
+  </shadcn::Card>
+  ()
+}

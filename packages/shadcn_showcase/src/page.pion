@@ -281,6 +281,8 @@ fn search_dialog(parent : view::View, state : ShowcaseState) -> Unit {
           <shadcn::CommandItem text="Toggle theme" on_select={fn(_) { state.toggle_theme() }} />
         </shadcn::CommandGroup>
         <SearchPages state={state} heading="Components" entries={catalog_entries()} />
+        <SearchPages state={state} heading="Block Categories" entries={blocks_categories()} />
+        <SearchPages state={state} heading="Blocks" entries={block_examples()} />
         <SearchPages state={state} heading="Charts" entries={charts_entries()} />
         <SearchPages state={state} heading="AI Elements" entries={guide_entries("ai_elements")} />
         <SearchPages state={state} heading="Utils" entries={guide_entries("utils")} />
@@ -295,6 +297,10 @@ fn MobileLinks(parent : view::View, state~ : ShowcaseState) -> view::View {
     list.fills_across(true).padding((0.0, 0.0, 0.0, 24.0))
     let links : Array[(String, view::View)] = []
     side_group(list, "Sections", 0.0, fn(g) { side_link(g, state, "Overview", "", true, links) })
+    side_group(list, "Blocks", 0.0, fn(g) {
+      g.says(Some(view::said(view::Role::Group, label="Blocks")))
+      for e in blocks_categories() { side_link(g, state, e.name, e.slug, true, links) }
+    })
     side_group(list, "Charts", 0.0, fn(g) {
       for e in charts_entries() { side_link(g, state, e.name, e.slug, true, links) }
     })
@@ -339,6 +345,7 @@ fn site_header(parent : view::View, state : ShowcaseState) -> Unit {
       for item in ["Invar shadcn", "Docs", "Components"] {
         nav_item(nav, item, fn() { state.go("") })
       }
+      nav_item(nav, "Blocks", fn() { state.go("blocks/featured") })
       nav_item(nav, "Charts", fn() { state.go("charts/area") })
     })
     h.box(fn(gap : view::View) -> Unit { gap.grow(1.0) })
@@ -471,6 +478,7 @@ fn docs_sidebar(parent : view::View, state : ShowcaseState) -> Unit {
       list.fills_across(true).padding((0.0, 0.0, 0.0, 24.0)).says(Some(view::said(view::Role::Navigation, label="Docs")))
       side_group(list, "Sections", 40.0, fn(g) {
         side_link(g, state, "Components", "", true, links)
+        side_link(g, state, "Blocks", "blocks/featured", true, links)
         side_link(g, state, "Charts", "charts/area", true, links)
       })
       // (the docs leave 56.6 from their last Sections link's words to the Components label's, measured on their
@@ -488,7 +496,7 @@ fn docs_sidebar(parent : view::View, state : ShowcaseState) -> Unit {
     s.reacts(fn() { state.route.get() }, fn(r : String) {
       if !opened.v {
         opened.v = true
-        scroll.put(if r == "" { 0.0 } else { 131.9 })
+        scroll.put(if r == "" { 0.0 } else { 163.9 })
       }
       side_keep_shown(side_box, links, r)
     })
@@ -1123,9 +1131,14 @@ pub fn showcase_page(parent : view::View, state : ShowcaseState) -> view::View {
     state.listen(root)
     search_dialog(root, state)
     site_header(root, state)
-    root.pick(fn() { charts_route(state.route.get()) != "" }, fn(row : view::View, gallery : Bool) -> Unit {
+    root.pick(fn() {
+      let route = state.route.get()
+      if blocks_route(route) != "" { "blocks" } else if charts_route(route) != "" { "charts" } else { "docs" }
+    }, fn(row : view::View, gallery : String) -> Unit {
       row.fill()
-      if gallery {
+      if gallery == "blocks" {
+        blocks_page(row, state)
+      } else if gallery == "charts" {
         charts_page(row, state)
       } else {
         row.row(true).padding((8.0, 0.0, 8.0, 0.0))
