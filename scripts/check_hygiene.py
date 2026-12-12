@@ -30,9 +30,9 @@ PATTERNS = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "a private key"),
     (re.compile(r"\b(?:ghp|gho|ghs|github_pat)_[A-Za-z0-9_]{20,}"), "a GitHub token"),
     (re.compile(r"\b(?:sk|rk)_live_[A-Za-z0-9]{16,}"), "a live API key"),
-    (re.compile(r"\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?:\.\d{1,3})?\b"), "a private IP"),
+    (re.compile(r"\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b"), "a private IP"),
     # Names of the machines, tools and models a change was made with have no place in a public repository.
-    (re.compile(r"(?i)\b(?:still\.fail|stillfail|monoid|pvg-office|tokyo-mac|office-host|tha-\d|afk-ap-pool|claude|anthropic|opus|gpt-\d|gemini|codex)\b"), "an internal or tool name"),
+    (re.compile(r"(?i)\b(?:still\.fail|stillfail|monoid|pvg-office|tokyo-mac|office-host|tha-\d|afk-ap-pool|claude|anthropic|opus|sonnet|gpt-\d|gemini|codex)\b"), "an internal or tool name"),
 ]
 
 # What the repository's rules forbid in Pion sources, as a line shows it.
@@ -103,6 +103,11 @@ def commits_since(base):
 
 SELF_CASES = [
     # (name, email, message, faults expected)
+    ("zuozijian", "26162189+zuozijian@users.noreply.github.com", "pnpm 10.18.0", 0),
+    ("zuozijian", "26162189+zuozijian@users.noreply.github.com", "10.18.0.1", 1),
+    ("zuozijian", "26162189+zuozijian@users.noreply.github.com", "172.16.0.2", 1),
+    ("zuozijian", "26162189+zuozijian@users.noreply.github.com", "192.168.1.3", 1),
+    ("zuozijian", "26162189+zuozijian@users.noreply.github.com", "sample-Sonnet-v1", 1),
     ("zuozijian", "26162189+zuozijian@users.noreply.github.com", "Badge said as_child keeps its rest look\n\nWhy.", 0),
     ("zuozijian", "26162189+zuozijian@users.noreply.github.com",
      "A title\n\nCo-authored-by: zuozijian <26162189+zuozijian@users.noreply.github.com>", 0),

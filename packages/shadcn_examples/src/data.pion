@@ -21,8 +21,11 @@ fn data_stage(name : String) -> Option[Stage] {
     // `h-[32rem]`
     return Some(Stage::{ ..default_stage, height: Some(512.0), max_width: Some(320.0) })
   }
-  if name == "calendar-demo" || name == "calendar-range" {
+  if name == "calendar-range" {
     return Some(Stage::{ ..default_stage, pad: 24.0, align: Middle, height: Some(360.0) })
+  }
+  if name == "calendar-demo" {
+    return Some(Stage::{ ..default_stage, height: Some(384.0) })
   }
   if name == "calendar-basic"
   || name == "calendar-caption"
@@ -46,7 +49,7 @@ fn data_stage(name : String) -> Option[Stage] {
     return Some(Stage::{ ..default_stage, pad: 24.0, align: Top, height: Some(340.0) })
   }
   if name == "chart-demo" {
-    return Some(Stage::{ ..default_stage, pad: 24.0, align: Middle, height: Some(340.0) })
+    return Some(Stage::{ ..default_stage, pad: 0.0, height: Some(437.0) })
   }
   if name == "chart-example"
   || name == "chart-example-grid"
@@ -526,23 +529,15 @@ pub fn CarouselPlugin(parent : view::View) -> view::View {
 // @example calendar-demo
 pub fn CalendarDemo(parent : view::View) -> view::View {
   let selected = signals::signal(Some(shadcn::cal_date(2026, 6, 12)))
-  <ui::Col in={parent} align={.Middle} gap={12.0}>
-    <shadcn::Calendar
-      mode={.Single}
-      today={shadcn::cal_date(2026, 6, 12)}
-      default_month={shadcn::cal_date(2026, 6, 1)}
-      selected={fn() { selected.get() }}
-      on_selected={fn(d) { selected.set(d) }}
-    />
-    <shadcn::Span
-      text_by=>{
-        match selected.get() {
-          Some(d) => "Selected: " + shadcn::format_date(d)
-          None => "Selected: None"
-        }
-      }
-    />
-  </ui::Col>
+  <shadcn::Calendar
+    in={parent}
+    mode={.Single}
+    caption_layout={.Dropdown}
+    today={shadcn::cal_date(2026, 6, 12)}
+    default_month={shadcn::cal_date(2026, 6, 1)}
+    selected={fn() { selected.get() }}
+    on_selected={fn(d) { selected.set(d) }}
+    cls={[tw::rounded_lg, tw::border_1, tw::border_border]} />
 }
 // @end
 
@@ -606,39 +601,88 @@ pub fn DatePickerDemo(parent : view::View) -> view::View {
 
 // @example chart-demo
 pub fn ChartDemo(parent : view::View) -> view::View {
-  <shadcn::ChartContainer
-    in={parent}
-    config={[
-      shadcn::chart_series("desktop", label="Desktop", color=.Own(0x2563EBFFL)),
-      shadcn::chart_series("mobile", label="Mobile", color=.Own(0x60A5FAFFL)),
-    ]}
-    width={520.0}
-    height={240.0}>
-    <shadcn::BarChart
-      data={[
-        shadcn::chart_datum("January", [("desktop", 186.0), ("mobile", 80.0)], meta=[("month", "January")]),
-        shadcn::chart_datum("February", [("desktop", 305.0), ("mobile", 200.0)], meta=[("month", "February")]),
-        shadcn::chart_datum("March", [("desktop", 237.0), ("mobile", 120.0)], meta=[("month", "March")]),
-        shadcn::chart_datum("April", [("desktop", 73.0), ("mobile", 190.0)], meta=[("month", "April")]),
-        shadcn::chart_datum("May", [("desktop", 209.0), ("mobile", 130.0)], meta=[("month", "May")]),
-        shadcn::chart_datum("June", [("desktop", 214.0), ("mobile", 140.0)], meta=[("month", "June")]),
-      ]}
-      accessibility_layer={true}
-    >
+  let active = signals::signal("desktop")
+  <shadcn::Card in={parent} cls={[tw::w_full, tw::py(0.0), tw::pb(4.0)]}>
+    <ui::Col fills_across>
+      <ui::Row fills_across wrap align={.Middle}>
+        <ui::Col grow={1.0} basis={220.0} gap={4.0} pad_x={24.0}>
+          <shadcn::CardTitle text="Bar Chart - Interactive" />
+          <shadcn::CardDescription text="Showing total visitors for the last 3 months" />
+        </ui::Col>
+        <ui::Row align={.Middle}>
+          <shadcn::Separator orientation={.Vertical} />
+          <shadcn::Button variant={.Ghost} label="Desktop" pressed_by=>{ active.get() == "desktop" }
+            cls={[tw::w(35.75), tw::h(24.5), tw::rounded_none]} pressed_cls={[tw::bg_muted]}
+            on_press=>{ active.set("desktop") }>
+            <ui::Col gap={4.0}>
+              <shadcn::Span text="Desktop" cls={[tw::text_xs, tw::text_muted_foreground]} />
+              <shadcn::Span text="7,324" cls={[tw::text_3xl, tw::leading_none, tw::font_bold]} />
+            </ui::Col>
+          </shadcn::Button>
+          <shadcn::Separator orientation={.Vertical} />
+          <shadcn::Button variant={.Ghost} label="Mobile" pressed_by=>{ active.get() == "mobile" }
+            cls={[tw::w(35.75), tw::h(24.5), tw::rounded_none]} pressed_cls={[tw::bg_muted]}
+            on_press=>{ active.set("mobile") }>
+            <ui::Col gap={4.0}>
+              <shadcn::Span text="Mobile" cls={[tw::text_xs, tw::text_muted_foreground]} />
+              <shadcn::Span text="7,250" cls={[tw::text_3xl, tw::leading_none, tw::font_bold]} />
+            </ui::Col>
+          </shadcn::Button>
+        </ui::Row>
+      </ui::Row>
+      <shadcn::Separator />
+    </ui::Col>
+    <shadcn::CardContent cls={[tw::px(6.0), tw::pt(8.0), tw::pb(6.0)]}>
+      <shadcn::ChartContainer height={250.0} config={[
+        shadcn::chart_series("views", label="Page Views"),
+        shadcn::chart_series("desktop", label="Desktop", color=.Theme(2)),
+        shadcn::chart_series("mobile", label="Mobile", color=.Theme(1)),
+      ]}>
+      <shadcn::BarChart accessibility_layer margin={shadcn::chart_margin(left=12.0, right=12.0, top=0.0, bottom=0.0)} data={[
+        shadcn::chart_datum("Apr 1", [("desktop", 222.0), ("mobile", 150.0)]),
+        shadcn::chart_datum("Apr 2", [("desktop", 97.0), ("mobile", 180.0)]),
+        shadcn::chart_datum("Apr 3", [("desktop", 167.0), ("mobile", 120.0)]),
+        shadcn::chart_datum("Apr 4", [("desktop", 242.0), ("mobile", 260.0)]),
+        shadcn::chart_datum("Apr 5", [("desktop", 373.0), ("mobile", 290.0)]),
+        shadcn::chart_datum("Apr 6", [("desktop", 301.0), ("mobile", 340.0)]),
+        shadcn::chart_datum("Apr 7", [("desktop", 245.0), ("mobile", 180.0)]),
+        shadcn::chart_datum("Apr 8", [("desktop", 409.0), ("mobile", 320.0)]),
+        shadcn::chart_datum("Apr 9", [("desktop", 59.0), ("mobile", 110.0)]),
+        shadcn::chart_datum("Apr 10", [("desktop", 261.0), ("mobile", 190.0)]),
+        shadcn::chart_datum("Apr 11", [("desktop", 327.0), ("mobile", 350.0)]),
+        shadcn::chart_datum("Apr 12", [("desktop", 292.0), ("mobile", 210.0)]),
+        shadcn::chart_datum("Apr 13", [("desktop", 342.0), ("mobile", 380.0)]),
+        shadcn::chart_datum("Apr 14", [("desktop", 137.0), ("mobile", 220.0)]),
+        shadcn::chart_datum("Apr 15", [("desktop", 120.0), ("mobile", 170.0)]),
+        shadcn::chart_datum("Apr 16", [("desktop", 138.0), ("mobile", 190.0)]),
+        shadcn::chart_datum("Apr 17", [("desktop", 446.0), ("mobile", 360.0)]),
+        shadcn::chart_datum("Apr 18", [("desktop", 364.0), ("mobile", 410.0)]),
+        shadcn::chart_datum("Apr 19", [("desktop", 243.0), ("mobile", 180.0)]),
+        shadcn::chart_datum("Apr 20", [("desktop", 89.0), ("mobile", 150.0)]),
+        shadcn::chart_datum("Apr 21", [("desktop", 137.0), ("mobile", 200.0)]),
+        shadcn::chart_datum("Apr 22", [("desktop", 224.0), ("mobile", 170.0)]),
+        shadcn::chart_datum("Apr 23", [("desktop", 138.0), ("mobile", 230.0)]),
+        shadcn::chart_datum("Apr 24", [("desktop", 387.0), ("mobile", 290.0)]),
+        shadcn::chart_datum("Apr 25", [("desktop", 215.0), ("mobile", 250.0)]),
+        shadcn::chart_datum("Apr 26", [("desktop", 75.0), ("mobile", 130.0)]),
+        shadcn::chart_datum("Apr 27", [("desktop", 383.0), ("mobile", 420.0)]),
+        shadcn::chart_datum("Apr 28", [("desktop", 122.0), ("mobile", 180.0)]),
+        shadcn::chart_datum("Apr 29", [("desktop", 315.0), ("mobile", 240.0)]),
+        shadcn::chart_datum("Apr 30", [("desktop", 454.0), ("mobile", 380.0)]),
+      ]}>
       <shadcn::CartesianGrid vertical={false} />
-      <shadcn::XAxis
-        data_key="month"
-        tick_line={false}
-        axis_line={false}
-        tick_margin={10.0}
-        tick_formatter={fn(v : String) -> String { if v.length() > 3 { v.slice(0, 3) } else { v } }}
-      />
-      <shadcn::ChartTooltip default_index={1} />
-      <shadcn::ChartLegend />
-      <shadcn::Bar data_key="desktop" radius={4.0} />
-      <shadcn::Bar data_key="mobile" radius={4.0} />
-    </shadcn::BarChart>
-  </shadcn::ChartContainer>
+      <shadcn::XAxis data_key="date" tick_line={false} axis_line={false} tick_margin={8.0} min_tick_gap={32.0} />
+      <shadcn::ChartTooltip name_key="views" label_formatter={fn(day : String) -> String { day + ", 2024" }} />
+      <ui::Show when=>{ active.get() == "desktop" } at_once>
+        <shadcn::Bar data_key="desktop" />
+      </ui::Show>
+      <ui::Show when=>{ active.get() == "mobile" } at_once>
+        <shadcn::Bar data_key="mobile" />
+      </ui::Show>
+      </shadcn::BarChart>
+      </shadcn::ChartContainer>
+    </shadcn::CardContent>
+  </shadcn::Card>
 }
 // @end
 
@@ -878,12 +922,12 @@ pub fn CalendarCustomDays(parent : view::View) -> view::View {
           on_range={fn(r) { range.set(r) }}
           modifiers={[shadcn::calendar_modifier("weekend", fn(d) -> Bool { d.weekday() == 0 || d.weekday() == 6 })]}
           day_button={fn(btn : view::View, day : shadcn::CalendarDayInfo) -> Unit {
-            let _ = ui::Col(btn, align=.Middle, gap=2.0, children=fn(c : view::View) -> Unit {
-              let _ = shadcn::Span(c, text="\{day.date.day}")
-              if !day.outside {
-                let _ = shadcn::Span(c, text=if day.has_modifier("weekend") { "$120" } else { "$100" }, cls=[tw::text_xs, tw::text_muted_foreground])
-              }
-            })
+            let _ = <ui::Col in={btn} align={.Middle} gap={2.0}>
+              <shadcn::Span text="\{day.date.day}" />
+              <ui::Show when=>{ !day.outside } at_once>
+                <shadcn::Span text={if day.has_modifier("weekend") { "$120" } else { "$100" }} cls={[tw::text_xs, tw::text_muted_foreground]} />
+              </ui::Show>
+            </ui::Col>
           }}
         />
       </ui::Show>
@@ -901,12 +945,12 @@ pub fn CalendarCustomDays(parent : view::View) -> view::View {
           on_range={fn(r) { range.set(r) }}
           modifiers={[shadcn::calendar_modifier("weekend", fn(d) -> Bool { d.weekday() == 0 || d.weekday() == 6 })]}
           day_button={fn(btn : view::View, day : shadcn::CalendarDayInfo) -> Unit {
-            let _ = ui::Col(btn, align=.Middle, gap=2.0, children=fn(c : view::View) -> Unit {
-              let _ = shadcn::Span(c, text="\{day.date.day}")
-              if !day.outside {
-                let _ = shadcn::Span(c, text=if day.has_modifier("weekend") { "$120" } else { "$100" }, cls=[tw::text_xs, tw::text_muted_foreground])
-              }
-            })
+            let _ = <ui::Col in={btn} align={.Middle} gap={2.0}>
+              <shadcn::Span text="\{day.date.day}" />
+              <ui::Show when=>{ !day.outside } at_once>
+                <shadcn::Span text={if day.has_modifier("weekend") { "$120" } else { "$100" }} cls={[tw::text_xs, tw::text_muted_foreground]} />
+              </ui::Show>
+            </ui::Col>
           }}
         />
       </ui::Show>
@@ -1429,53 +1473,36 @@ pub fn DataTableDemo(parent : view::View) -> view::View {
         shadcn::data_table_column(
           "select",
           fn(c : view::View, row : () -> (String, String, String, String)) -> Unit {
-            let _ = shadcn::Checkbox(
-              c,
-              label="Select row",
-              checked_by=fn() -> Bool { model.is_selected(row().0) },
-              on_checked_change=fn(v : Bool) -> Unit { model.set_selected(row().0, v) },
-            )
+            let _ = <shadcn::Checkbox in={c} label="Select row" checked_by={fn() -> Bool { model.is_selected(row().0) }} on_checked_change={fn(v : Bool) -> Unit { model.set_selected(row().0, v) }} />
           },
           header=fn(h : view::View) -> Unit {
-            let _ = shadcn::Checkbox(
-              h,
-              label="Select all",
-              checked_by=fn() -> Bool { model.all_checked() == .CheckedAll },
-              indeterminate_by=fn() -> Bool { model.all_checked() == .CheckedSome },
-              on_checked_change=fn(v : Bool) -> Unit { model.set_all_selected(v) },
-            )
+            let _ = <shadcn::Checkbox in={h} label="Select all" checked_by={fn() -> Bool { model.all_checked() == .CheckedAll }} indeterminate_by={fn() -> Bool { model.all_checked() == .CheckedSome }} on_checked_change={fn(v : Bool) -> Unit { model.set_all_selected(v) }} />
           },
           can_hide=false,
         ),
         shadcn::data_table_column(
           "status",
           fn(c : view::View, row : () -> (String, String, String, String)) -> Unit {
-            let _ = shadcn::Span(c, text_by=fn() -> String { row().1 })
+            let _ = <shadcn::Span in={c} text_by={fn() -> String { row().1 }} />
           },
           header_text="Status",
         ),
         shadcn::data_table_column(
           "email",
           fn(c : view::View, row : () -> (String, String, String, String)) -> Unit {
-            let _ = shadcn::Span(c, text_by=fn() -> String { row().2 })
+            let _ = <shadcn::Span in={c} text_by={fn() -> String { row().2 }} />
           },
           header=fn(h : view::View) -> Unit {
-            let _ = shadcn::Button(
-              h,
-              variant=.Ghost,
-              label="Email",
-              on_press=fn() -> Unit { let _ = model.toggle_sort("email") },
-              children=fn(b : view::View) -> Unit {
-                let _ = shadcn::Span(b, text="Email")
-                let _ = lucide::ArrowUpDown(b)
-              },
-            )
+            let _ = <shadcn::Button in={h} variant={.Ghost} label="Email" on_press={fn() -> Unit { let _ = model.toggle_sort("email") }}>
+              <shadcn::Span text="Email" />
+              <lucide::ArrowUpDown />
+            </shadcn::Button>
           },
         ),
         shadcn::data_table_column(
           "amount",
           fn(c : view::View, row : () -> (String, String, String, String)) -> Unit {
-            let _ = shadcn::Span(c, text_by=fn() -> String { row().3 })
+            let _ = <shadcn::Span in={c} text_by={fn() -> String { row().3 }} />
           },
           header_text="Amount",
           align=.End,
@@ -1483,39 +1510,20 @@ pub fn DataTableDemo(parent : view::View) -> view::View {
         shadcn::data_table_column(
           "actions",
           fn(c : view::View, row : () -> (String, String, String, String)) -> Unit {
-            let _ = shadcn::DropdownMenu(
-              c,
-              children=fn(dm : view::View) -> Unit {
-                let _ = shadcn::DropdownMenuTrigger(
-                  dm,
-                  as_child=true,
-                  children=fn(tr : view::View) -> Unit {
-                    let _ = shadcn::Button(
-                      tr,
-                      variant=.Ghost,
-                      size=.IconXs,
-                      label="Open menu",
-                      children=fn(b : view::View) -> Unit { let _ = lucide::MoreHorizontal(b) },
-                    )
-                  },
-                )
-                let _ = shadcn::DropdownMenuContent(
-                  dm,
-                  align=.End,
-                  children=fn(mc : view::View) -> Unit {
-                    let _ = shadcn::DropdownMenuLabel(mc, text="Actions")
-                    let _ = shadcn::DropdownMenuItem(
-                      mc,
-                      text="Copy payment ID",
-                      on_select=fn() -> Unit { ui::clipboard_set_then(row().0, fn(_ : Bool) -> Unit { () }) },
-                    )
-                    let _ = shadcn::DropdownMenuSeparator(mc)
-                    let _ = shadcn::DropdownMenuItem(mc, text="View customer")
-                    let _ = shadcn::DropdownMenuItem(mc, text="View payment details")
-                  },
-                )
-              },
-            )
+            let _ = <shadcn::DropdownMenu in={c}>
+              <shadcn::DropdownMenuTrigger as_child>
+                <shadcn::Button variant={.Ghost} size={.IconXs} label="Open menu">
+                  <lucide::MoreHorizontal />
+                </shadcn::Button>
+              </shadcn::DropdownMenuTrigger>
+              <shadcn::DropdownMenuContent align={.End}>
+                <shadcn::DropdownMenuLabel text="Actions" />
+                <shadcn::DropdownMenuItem text="Copy payment ID" on_select={fn() -> Unit { ui::clipboard_set_then(row().0, fn(_ : Bool) -> Unit { () }) }} />
+                <shadcn::DropdownMenuSeparator />
+                <shadcn::DropdownMenuItem text="View customer" />
+                <shadcn::DropdownMenuItem text="View payment details" />
+              </shadcn::DropdownMenuContent>
+            </shadcn::DropdownMenu>
           },
           can_hide=false,
         ),

@@ -1,0 +1,286 @@
+import "shadcn"
+import "signals"
+import "ui"
+import "view"
+
+fn demo_tree(name : String, dark : Bool, navigate~ : (String) -> Unit = fn(_s) { () }) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, ground=true, mode=if dark { .Dark } else { .Light }, children=fn(p : view::View) -> Unit {
+      match example_make_nav(name, navigate) {
+        Some(make) => { let _ = make(p) }
+        None => panic("missing " + name)
+      }
+    })
+    ()
+  }, w=900.0, h=960.0, dark~)
+}
+
+fn settle_demo(t : ui::Tester) -> Unit {
+  for _ in 0..<24 { t.frame(ms=16.0) }
+}
+
+fn demo_click(t : ui::Tester, name : String) -> Unit {
+  t.click(view::Role::Button, label=name)
+  settle_demo(t)
+}
+
+fn demo_has(t : ui::Tester, text : String) -> Bool {
+  for d in t.drawn() {
+    if d.words.contains(text) { return true }
+  }
+  false
+}
+
+test "dimensions opens with four editable defaults" {
+  for dark in [false, true] {
+    let t = demo_tree("popover-demo", dark)
+    demo_click(t, "Open popover")
+    for pair in [("Width", "100%"), ("Max. width", "300px"), ("Height", "25px"), ("Max. height", "none")] {
+      debug_assert(t.get(view::Role::TextField, label=pair.0).value == pair.1, pair.0)
+      t.click(view::Role::TextField, label=pair.0)
+      t.type_text("1")
+      t.frame()
+      debug_assert(t.get(view::Role::TextField, label=pair.0).value != pair.1, "editable " + pair.0)
+    }
+    t.key(ui::key_escape)
+    settle_demo(t)
+    debug_assert(t.all(view::Role::TextField).length() == 0, "dismiss dimensions")
+    t.dispose()
+  }
+}
+
+test "each sheet side scrolls independently and Cancel closes it" {
+  for dark in [false, true] {
+    let t = demo_tree("sheet-side", dark)
+    for side in ["Top", "Right", "Bottom", "Left"] {
+      demo_click(t, side)
+      debug_assert(demo_has(t, "Lorem ipsum") && demo_has(t, "Edit profile"), side)
+      debug_assert(t.scroll_all_to_end() > 0, "scrollable body")
+      let _ = t.get(view::Role::Button, label="Save changes")
+      demo_click(t, "Cancel")
+      debug_assert(!demo_has(t, "Edit profile"), "closed " + side)
+    }
+    t.dispose()
+  }
+}
+
+test "drawer chart and goal buttons reflect both limits" {
+  for dark in [false, true] {
+    let t = demo_tree("drawer-demo", dark)
+    demo_click(t, "Open Drawer")
+    let _ = t.get(view::Role::Slider, label="Bar chart")
+    debug_assert(demo_has(t, "350"), "initial goal")
+    for pair in [("Increase", 5), ("Decrease", 20)] {
+      for _ in 0..<pair.1 {
+        t.click(view::Role::Button, label=pair.0, disabled=false)
+        t.frame()
+      }
+      let _ = t.get(view::Role::Button, label=pair.0, disabled=true)
+      debug_assert(demo_has(t, if pair.1 == 5 { "400" } else { "200" }), "limit")
+    }
+    demo_click(t, "Increase")
+    debug_assert(demo_has(t, "210"), "back inside range")
+    let _ = t.get(view::Role::Button, label="Decrease", disabled=false)
+    demo_click(t, "Cancel")
+    settle_demo(t)
+    debug_assert(!demo_has(t, "Move Goal"), "closed drawer")
+    t.dispose()
+  }
+}
+
+test "context submenu opens and selects a tool" {
+  for dark in [false, true] {
+    let t = demo_tree("context-menu-demo", dark)
+    let pos = match t.find("Right click here") { Some(p) => p None => panic("trigger") }
+    t.right_click(pos.0, pos.1)
+    settle_demo(t)
+    t.click(view::Role::MenuItem, label="More Tools")
+    settle_demo(t)
+    for tool in ["Save Page...", "Create Shortcut...", "Name Window...", "Developer Tools", "Delete"] {
+      let _ = t.get(view::Role::MenuItem, label=tool)
+    }
+    t.click(view::Role::MenuItem, label="Developer Tools")
+    settle_demo(t)
+    debug_assert(t.all(view::Role::MenuItem).length() == 0, "both menus closed")
+    t.dispose()
+  }
+}
+
+test "destructive dialog describes Settings and closes by either action" {
+  debug_assert(stage_of("alert-dialog-destructive").height == Some(224.0), "dialog preview uses h-56")
+  debug_assert(stage_of("alert-destructive").height == Some(288.0), "alert preview keeps h-72")
+  for dark in [false, true] {
+    let t = demo_tree("alert-dialog-destructive", dark)
+    for action in ["Cancel", "Delete"] {
+      demo_click(t, "Delete Chat")
+      debug_assert(demo_has(t, "Delete chat?") && demo_has(t, "Settings"), "destructive prompt")
+      let _ = t.get(view::Role::Link, label="Settings")
+      demo_click(t, action)
+      debug_assert(!demo_has(t, "Delete chat?"), "closed")
+    }
+    t.dispose()
+  }
+}
+
+test "navigation menu exposes both panels and routes through the selected link" {
+  for dark in [false, true] {
+    let destination = signals::signal("none")
+    let t = demo_tree("navigation-menu-demo", dark, navigate=fn(s) { destination.set(s) })
+    demo_click(t, "Getting started")
+    for label in ["Introduction", "Installation", "Typography"] { let _ = t.get(view::Role::Link, label~) }
+    t.key(ui::key_escape)
+    settle_demo(t)
+    demo_click(t, "Components")
+    for label in ["Alert Dialog", "Hover Card", "Progress", "Scroll-area", "Tabs", "Tooltip"] {
+      let _ = t.get(view::Role::Link, label~)
+    }
+    t.click(view::Role::Link, label="Progress")
+    settle_demo(t)
+    debug_assert(destination.get() == "progress", "selected component")
+    t.click(view::Role::Link, label="Docs")
+    t.frame()
+    debug_assert(destination.get() == "", "docs home")
+    t.dispose()
+  }
+}
+
+test "sidebar switches teams, expands links, exposes project and account actions, and collapses" {
+  for dark in [false, true] {
+    let t = demo_tree("sidebar-demo", dark)
+    // 16rem sidebar, 1pt border and p-2 on either side.
+    for label in ["Acme Inc", "shadcn"] {
+      let r = t.get(view::Role::Button, label~).rect
+      debug_assert(r.2 == 239.0, label + " fills sidebar: \{r.2}")
+    }
+    demo_click(t, "Acme Inc")
+    t.click(view::Role::MenuItem, label="Acme Corp.")
+    settle_demo(t)
+    debug_assert(demo_has(t, "Startup"), "new plan")
+    demo_click(t, "Playground")
+    debug_assert(!demo_has(t, "History"), "collapsed links")
+    demo_click(t, "Models")
+    t.click(view::Role::Link, label="Genesis")
+    settle_demo(t)
+    demo_click(t, "Models")
+    debug_assert(demo_has(t, "Genesis"), "current page in header")
+    let _ = t.scroll_all_to_end()
+    let design = t.get(view::Role::Link, label="Design Engineering").rect
+    let travel = t.get(view::Role::Link, label="Travel").rect
+    debug_assert(design.2 == 239.0 && travel.2 == 239.0, "project widths \{design.2}, \{travel.2}")
+    let a = t.get(view::Role::Button, label="More for Design Engineering").rect
+    let b = t.get(view::Role::Button, label="More for Travel").rect
+    debug_assert(a.0 + a.2 == b.0 + b.2 && b.0 + b.2 == travel.0 + travel.2 - 4.0, "project actions align at right-1")
+    let p = match t.find("Design Engineering") { Some(pt) => pt None => panic("projects") }
+    t.move_to(p.0, p.1)
+    settle_demo(t)
+    demo_click(t, "More for Design Engineering")
+    for label in ["View Project", "Share Project", "Delete Project"] { let _ = t.get(view::Role::MenuItem, label~) }
+    t.click(view::Role::MenuItem, label="Share Project")
+    settle_demo(t)
+    demo_click(t, "shadcn")
+    let _ = t.get(view::Role::MenuItem, label="Log out")
+    t.key(ui::key_escape)
+    settle_demo(t)
+    let toggles = t.all(view::Role::Button, label="Toggle Sidebar")
+    debug_assert(toggles.length() == 2, "trigger and rail")
+    let (x, y, w, h) = toggles[0].rect
+    t.tap(x + w / 2.0, y + h / 2.0)
+    settle_demo(t)
+    let collapsed = t.all(view::Role::Button, label="Toggle Sidebar")
+    debug_assert(collapsed[1].rect.0 + 150.0 < toggles[1].rect.0, "icon rail")
+    let (tx, ty, twidth, th) = collapsed[1].rect
+    t.tap(tx + twidth / 2.0, ty + th / 2.0)
+    settle_demo(t)
+    debug_assert(demo_has(t, "Startup") && t.all(view::Role::Button, label="Toggle Sidebar")[1].rect.0 == toggles[1].rect.0, "expanded")
+    t.dispose()
+  }
+}
+
+test "trace replay advances through tool output, errors and sources" {
+  for dark in [false, true] {
+    let t = demo_tree("trace-demo", dark)
+    debug_assert(demo_has(t, "1 file changed"), "diff initially open")
+    demo_click(t, "Failed to run pnpm install --frozen-lockfile")
+    debug_assert(demo_has(t, "ERR_PNPM_OUTDATED_LOCKFILE"), "error detail")
+    demo_click(t, "Used 2 sources")
+    debug_assert(demo_has(t, "Continuous Integration"), "source links")
+    demo_click(t, "Replay")
+    debug_assert(demo_has(t, "Thinking") && !demo_has(t, "Replay") && !demo_has(t, "Used 2 sources"), "fresh replay")
+    for stage in [(4800.0, "Running pnpm --version"), (700.0, "Running git diff"), (900.0, "Running pnpm install"), (1200.0, "Using 2 sources"), (1000.0, "Replay")] {
+      t.run_for(stage.0)
+      debug_assert(demo_has(t, stage.1), stage.1)
+    }
+    debug_assert(demo_has(t, "Used 2 sources") && demo_has(t, "The last commit"), "restored answer")
+    t.dispose()
+  }
+}
+
+test "new chat sends queued text, streams replies, stops at the last turn and resets" {
+  for dark in [false, true] {
+    let t = demo_tree("message-scroller-demo", dark)
+    debug_assert(demo_has(t, "Morning, shadcn!") && demo_has(t, "New Chat"), "empty chat")
+    demo_click(t, "Add files")
+    let _ = t.get(view::Role::MenuItem, label="Web Search")
+    t.key(ui::key_escape)
+    settle_demo(t)
+    for i in 0..<4 {
+      demo_click(t, "Send")
+      let _ = t.get(view::Role::Button, label="Reset conversation", disabled=true)
+      let _ = t.get(view::Role::Button, label="Send", disabled=true)
+      debug_assert(!demo_has(t, "Morning, shadcn!"), "conversation started")
+      if i == 0 {
+        debug_assert(demo_has(t, "I'm building a chat"), "sent user message")
+        t.run_for(950.0)
+        debug_assert(demo_has(t, "classic"), "partial reply")
+      }
+      t.run_for(5000.0)
+      let _ = t.get(view::Role::Button, label="Reset conversation", disabled=false)
+      let _ = t.get(view::Role::Button, label="Send", disabled=i == 3)
+    }
+    debug_assert(demo_has(t, "ghost focus stops"), "last response")
+    demo_click(t, "Reset conversation")
+    debug_assert(demo_has(t, "Morning, shadcn!") && !demo_has(t, "ghost focus stops"), "conversation reset")
+    let _ = t.get(view::Role::Button, label="Send", disabled=false)
+    t.dispose()
+  }
+}
+
+test "attachment states support cancellation, retry and removal" {
+  for dark in [false, true] {
+    let t = demo_tree("attachment-states", dark)
+    for phrase in ["Ready to upload", "Uploading · 64%", "Processing document", "Upload failed", "Uploaded · 1.8 MB"] {
+      debug_assert(demo_has(t, phrase), phrase)
+    }
+    demo_click(t, "Cancel upload")
+    debug_assert(!demo_has(t, "design-system.zip"), "canceled")
+    demo_click(t, "Retry upload")
+    debug_assert(demo_has(t, "Uploading · 0%") && !demo_has(t, "Upload failed"), "retry")
+    for file in ["selected-file.pdf", "market-research.pdf", "financial-model.xlsx", "uploaded-report.pdf"] {
+      demo_click(t, "Remove " + file)
+      debug_assert(!demo_has(t, file), "removed " + file)
+    }
+    t.dispose()
+  }
+}
+
+test "bubble reactions and the message status have accessible names" {
+  for dark in [false, true] {
+    for name in ["bubble-demo", "bubble-variants", "message-demo"] {
+      let t = demo_tree(name, dark)
+      if name == "message-demo" {
+        let _ = t.get(view::Role::Status, label="Oliver is typing...")
+        let _ = t.get(view::Role::Image, label="Reactions: thumbs up")
+        debug_assert(demo_has(t, "Delivered") && demo_has(t, "Alright, let me take a look."), "group and receipt")
+      } else {
+        let _ = t.get(view::Role::Image, label="Reaction: thumbs up")
+        if name == "bubble-demo" {
+          let _ = t.get(view::Role::Image, label="Reactions: thumbs up, fire, eyes, and 2 more")
+          debug_assert(demo_has(t, "+2"), "reaction count")
+        } else {
+          let _ = t.get(view::Role::Image, label="Reaction: fire")
+        }
+      }
+      t.dispose()
+    }
+  }
+}

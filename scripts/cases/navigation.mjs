@@ -201,7 +201,7 @@ export const CASES = {
     cases: navigationMenuCases,
     docs: { order: ['navigation-menu-demo', 'navigation-menu-rtl'], skip: ['navigation-menu-rtl'] },
   },
-  sidebar: { example: 'sidebar-example', cases: sidebarCases, docs: { order: ['sidebar-demo'], skip: [] } },
+  sidebar: { example: 'sidebar-example', cases: sidebarCases, docs: { order: ['sidebar-demo'], skip: [], selector: 'figure > div:has(iframe[src="/view/radix-nova/sidebar-demo"])' } },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its

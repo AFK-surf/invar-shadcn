@@ -256,12 +256,12 @@ test "an_expanded_secondary_button_keeps_its_expanded_ground_and_ink_over_cls" {
 
 test "a_field_a_button_does_not_read_is_a_fault" {
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
-    Button(root, label=.Is("X"), cls=[tw::text_xs, tw::h(4.0)])
+    Button(root, label=.Is("X"), cls=[tw::text_xs])
     ()
   })
   t.frame()
   let f = shadcn_parts::take_trigger_faults()
-  debug_assert(f.length() == 2 && f[0].contains("Button takes no height") && f[1].contains("Button takes no text size"), "faults: \{f.join("; ")}")
+  debug_assert(f.length() == 1 && f[0].contains("Button takes no text size"), "faults: \{f.join("; ")}")
   t.dispose()
 }
 
@@ -288,5 +288,65 @@ test "expanded_trigger_round_pressed_button_is_a_fault" {
   t.frame()
   let f = shadcn_parts::take_trigger_faults()
   debug_assert(f.length() == 1 && f[0].contains("expanded round a pressed button"), "expected expanded+pressed trigger fault, got: \{f.join("; ")}")
+  t.dispose()
+}
+
+test "button_height_utility_sets_the_press_target_and_frame" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root}>
+      <Button label="Visitors" cls={[tw::h(24.5)]} />
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  debug_assert(shadcn_parts::need(t, "Visitors").h == 98.0, "custom button height")
+  shadcn_parts::assert_craft(t, "chart button")
+  t.dispose()
+}
+
+test "icon button height does not change its width and fractional heights follow the parent" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} ground>
+        <ui::Row height={96.0} gap={12.0} align={.Middle}>
+          <Button label="Tall" size={.Icon} cls={[tw::h(16.0), tw::rounded_none]}>
+            <lucide::Plus />
+          </Button>
+          <Button label="Half" size={.Icon} cls={[{ ..tw::none, height: Some(tw::Len::Share(0.5)) }]}>
+            <lucide::Plus />
+          </Button>
+        </ui::Row>
+      </shadcn_tokens::ShadcnProvider>
+    }, dark~)
+    t.frame()
+    let w = shadcn_tokens::ShadcnTokens::new().scale.actions.button.icon_md.height
+    let tall = shadcn_parts::need(t, "Tall")
+    let half = shadcn_parts::need(t, "Half")
+    debug_assert(tall.w == w && tall.h == 64.0 && tall.radius == 0.0, "tall icon \{tall.w}x\{tall.h}")
+    debug_assert(half.w == w && half.h == 48.0, "half-height icon \{half.w}x\{half.h}")
+    shadcn_parts::assert_craft(t, "independent icon dimensions")
+    t.dispose()
+  }
+}
+
+test "buttons follow the column alignment unless given a width" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col width={560.0} gap={8.0}>
+        <Button label="Stretch" />
+      </ui::Col>
+      <ui::Col width={560.0} gap={8.0} align={.Start}>
+        <Button label="Open" />
+        <Button label="Full" full />
+        <Button label="Share" cls={[tw::w_full]} />
+        <Button label="Fixed" cls={[tw::w(36.0)]} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=600.0, h=320.0)
+  t.frame()
+  debug_assert(shadcn_parts::need(t, "Stretch").w == 560.0, "default column stretches")
+  debug_assert(shadcn_parts::need(t, "Open").w < 128.0, "start-aligned width")
+  debug_assert(shadcn_parts::need(t, "Full").w == 560.0 && shadcn_parts::need(t, "Share").w == 560.0, "full width")
+  debug_assert(shadcn_parts::need(t, "Fixed").w == 144.0, "fixed width")
+  shadcn_parts::assert_craft(t, "button column")
   t.dispose()
 }

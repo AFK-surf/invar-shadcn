@@ -165,10 +165,11 @@ fn caption_dropdown(
               None => ()
             }
             let shadow = signals::untracked(sc).shadow
+            let max_height = 240.0
             place.box(fn(panel : view::View) -> Unit {
               panel
               .fills_across(true)
-              .max_height(240.0)
+              .max_height(max_height)
               .radius(fn() -> Double { t().r(sc().content_radius) })
               .ground(fn() -> Int64 { t().palette.popover })
               .ink(fn() -> Int64 { t().palette.popover_foreground })
@@ -185,46 +186,60 @@ fn caption_dropdown(
                 if reduced() || !entering() { (0.0, 0.0) } else { (0.0, -sc().slide * (1.0 - shown())) }
               })
               s.popup(panel, in_node=true, fn(pop : view::View) -> Unit {
-                ui::scroll_box(pop, fn(scroll : view::View) -> Unit {
-                  scroll.fills_across(true).min_height(0.0).shrink(1.0)
-                  s.listbox(scroll, fn(list : view::View) -> Unit {
-                    list
-                    .fills_across(true)
-                    .padding(fn() -> (Double, Double, Double, Double) {
-                      let p = sc().content_pad
-                      (p, p, p, p)
-                    })
-                    list.each(keys, fn(k : String) -> String { k }, fn(item_parent : view::View, k_sig : signals::Signal[String]) -> Unit {
-                      let k = signals::untracked(fn() -> String { k_sig.get() })
-                      let text_fn = fn() -> String { label_of(k) }
-                      let off_item = fn() -> Bool { key_disabled(k) }
-                      s.option(item_parent, k, text_fn, fn(opt : view::View, active : () -> Bool, chosen : () -> Bool) -> Unit {
-                        let ink = fn() -> Int64 {
-                          let p = t().palette
-                          if active() && !off_item() { p.accent_foreground } else { p.popover_foreground }
-                        }
-                        opt
-                        .row(true)
-                        .lines_up(Some(view::Along::Middle))
-                        .fills_across(true)
-                        .gap(fn() -> Double { sc().item_gap })
-                        .padding(fn() -> (Double, Double, Double, Double) { (sc().item_pad_l, sc().item_pad_y, sc().item_pad_r, sc().item_pad_y) })
-                        .radius(fn() -> Double { t().r(sc().item_radius) })
-                        .ground(fn() -> Int64 { if active() && !off_item() { t().palette.accent } else { 0L } })
-                        .group_alpha(fn() -> Double { if off_item() { t().scale.disabled_alpha } else { 1.0 } })
-                        shadcn_parts::words(opt, text_fn, fn() -> shadcn_tokens::TextStep { sc().text }, ink, wrap=false)
-                        opt.show(chosen, fn(mark : view::View) -> Unit {
-                          mark
-                          .over(true, edges=(None, Some(0.0), Some(0.0), Some(0.0)))
-                          .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) { (None, Some(0.0), Some(sc().indicator_right), Some(0.0)) })
-                          .center()
-                          .points(false)
-                          lucide::Check(mark, size=signals::untracked(sc).icon, color_by=ink)
-                        })
-                      })
-                      ()
-                    })
+                // The default year span has 101 choices. Keep the selector's full key set for
+                // keyboard navigation, mounting only the rows near the current viewport.
+                s.listbox(pop, fn(list : view::View) -> Unit {
+                  let position : view::ListPlace[String] = view::ListPlace::new()
+                  let row_h = fn() -> Double { sc().text.line + 2.0 * sc().item_pad_y }
+                  list
+                  .fills_across(true)
+                  .height(fn() -> Option[Double] {
+                    let h = keys().length().to_double() * row_h() + 2.0 * sc().content_pad
+                    Some(if h < max_height { h } else { max_height })
                   })
+                  .padding(fn() -> (Double, Double, Double, Double) {
+                    let p = sc().content_pad
+                    (p, p, p, p)
+                  })
+                  list.reacts(fn() -> Option[String] { s.active_key() }, fn(key : Option[String]) -> Unit {
+                    if key is Some(k) {
+                      // A pointer already chose a visible row. Moving it under the cursor would change the target.
+                      if s.active_option_view() is Some(opt) && opt.pointed() {
+                        return
+                      }
+                      position.centre(k)
+                    }
+                  })
+                  list.scrolls_window(view::Scroll::list(), keys, fn(item_parent : view::View, k : String) -> Unit {
+                    let text_fn = fn() -> String { label_of(k) }
+                    let off_item = fn() -> Bool { key_disabled(k) }
+                    s.option(item_parent, k, text_fn, fn(opt : view::View, active : () -> Bool, chosen : () -> Bool) -> Unit {
+                      let ink = fn() -> Int64 {
+                        let p = t().palette
+                        if active() && !off_item() { p.accent_foreground } else { p.popover_foreground }
+                      }
+                      opt
+                      .row(true)
+                      .lines_up(Some(view::Along::Middle))
+                      .fills_across(true)
+                      .gap(fn() -> Double { sc().item_gap })
+                      .padding(fn() -> (Double, Double, Double, Double) { (sc().item_pad_l, sc().item_pad_y, sc().item_pad_r, sc().item_pad_y) })
+                      .radius(fn() -> Double { t().r(sc().item_radius) })
+                      .ground(fn() -> Int64 { if active() && !off_item() { t().palette.accent } else { 0L } })
+                      .group_alpha(fn() -> Double { if off_item() { t().scale.disabled_alpha } else { 1.0 } })
+                      shadcn_parts::words(opt, text_fn, fn() -> shadcn_tokens::TextStep { sc().text }, ink, wrap=false)
+                      opt.show(chosen, fn(mark : view::View) -> Unit {
+                        mark
+                        .over(true, edges=(None, Some(0.0), Some(0.0), Some(0.0)))
+                        .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) { (None, Some(0.0), Some(sc().indicator_right), Some(0.0)) })
+                        .center()
+                        .points(false)
+                        lucide::Check(mark, size=signals::untracked(sc).icon, color_by=ink)
+                      })
+                    })
+                    ()
+                  }, est_by=row_h, place=position, slop=ui::touch_slop(), bar=ui::tree_scroll_bar())
+                  ()
                 })
                 ()
               })

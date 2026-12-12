@@ -7,7 +7,7 @@ its measured size and why it stays. (Dialog, the category's first component, is 
 ## Method
 
 As in [`w0.md`](w0.md#method), with this category's cases (`scripts/cases/overlays.mjs`, wave `overlays`) and twins
-(`packages/shadcn_shots/src/parity_overlays.pion`):
+(`packages/shadcn_twins/src/parity_overlays.pion`):
 
 - **Reference.** `node scripts/capture_ref.mjs --slug <slug>` for each slug of the wave. A case is an overlay opened
   as a person opens it on the example page (a click, the pointer resting on a trigger, a right click, keys), measured
@@ -79,3 +79,18 @@ together (`align-items: center`), as the reference draws it; the first-line rule
   value's `each` is `at_once`). Invar's steadiness check does not yet mark an `at_once` change along a row as at once
   (an upstream ticket; `docs/invar-gaps.md`), so the test takes out the last chip (its ✕) and uses Backspace until that
   is fixed; then it takes one out from among the others.
+
+## Interactive documentation previews
+
+The 3× Metal run compares the live documentation stage with the matching example on the Nova stage.
+Each column gives RGB RMSE, the percentage of pixels differing by more than 16, and the count and
+percentage over that threshold outside text and icon boxes. The interaction tests exercise states
+that the opening screenshot cannot show.
+
+| Example | Light | Dark | Observations |
+| --- | --- | --- | --- |
+| `popover-demo` | 1.55 / 0.06% / 0 (0.000%) | 1.40 / 0.06% / 0 (0.000%) | Both captures show the trigger. Tests open and edit all four dimensions. |
+| `sheet-side` | 3.02 / 0.14% / 0 (0.000%) | 2.75 / 0.15% / 0 (0.000%) | The four triggers share a row. Tests open each side, scroll the ten paragraphs and close with Cancel. |
+| `drawer-demo` | 1.87 / 0.06% / 0 (0.000%) | 1.69 / 0.06% / 0 (0.000%) | The preview shows the trigger. Tests open the chart and step to both disabled limits. |
+| `context-menu-demo` | 2.23 / 0.29% / 3837 (0.232%) | 2.11 / 0.29% / 3815 (0.231%) | The Nova trigger uses a continuous border. The browser uses dashes. Tests open More Tools and select a nested item. |
+| `alert-dialog-destructive` | 1.31 / 0.05% / 0 (0.000%) | 0.93 / 0.06% / 0 (0.000%) | Both previews center the destructive trigger on a 224 pt stage. Tests open the prompt, find its Settings link and exercise both actions. |

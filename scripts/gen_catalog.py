@@ -5,7 +5,7 @@
   python3 scripts/gen_catalog.py --check  # validate the source and fail when a generated file is stale
 
 Validation (both modes): every documentation example is written as AGENTS.md section 4 says (Pion-JSX tags only,
-`in={...}` on its root alone, no statement before it but its state, no loop, no closing `()`); every slug is unique, every category is one of the library's, a status is "done" or
+`in={...}` only on an example or render callback root, no statement before it but its state, no loop, no closing `()`); every slug is unique, every category is one of the library's, a status is "done" or
 "planned", and a "done" entry names a package whose sources export its PascalCase tag (`pub fn <Tag>(`) and whose
 tests render it (`<Tag`): a component is never marked done on paper only.
 
@@ -81,8 +81,7 @@ def exports_tag(files, tag):
 
 
 def strip_comments_and_strings(s):
-    s = re.sub(r'"(\\.|[^"\\])*"', '""', s)
-    return re.sub(r"//[^\n]*", "", s)
+    return re.sub(r'//[^\n]*|"(?:\\.|[^"\\])*"', lambda m: "" if m[0].startswith("//") else '""', s)
 
 
 def tests_render_tag(files, tag):
@@ -300,6 +299,7 @@ BUILDER_CALL = re.compile(
     r"margin|center|says|fill|grow|shrink|basis|lines_up|fills_across|radius|edge|ink|over|clips|each|pick|show|"
     r"reacts|scroll_box|wraps|order|alpha|group_alpha)\("
     r"|\b[a-z][a-z0-9_]*_node\("
+    r"|\b(?:shadcn|ui|lucide)::[A-Z]\w*\s*\("
 )
 
 
@@ -316,57 +316,52 @@ STATE_STATEMENT = re.compile(
 )
 
 
-# The `in={...}` prop, not a prop whose name ends so (`min={0.0}`)
-IN_PROP = re.compile(r"(?<![A-Za-z0-9_])in=\{")
+# Entering a prop expression suspends the surrounding tag. Only the first tag of a
+# render function can supply its parent, never its children or an unrelated prop.
+RENDER = re.compile(r"\bfn\s*\(\s*(\w+)\s*:\s*view::View\s*(?:,[^{}]*?)?\)\s*->\s*Unit\s*\{")
+TAG_TOKEN = re.compile(r"<[A-Za-z]\w*(?:::\w+)?|\bin\s*=\s*(?=\{)|[{}]|(?<![=-])>")
 
 
-def root_opening(text):
-    """The opening tag of an example's root (`text`: its function, strings blanked): from its `<` at the body's own depth
-    to the `>` (or `/>`) that ends it, read as a tag is: a `>` inside `{...}` (an `=>`) or a string is no end. None where
-    there is no root tag."""
-    lines = text.split("\n")
-    at = next((i for i, l in enumerate(lines) if i > 0 and re.match(r"^  <[A-Za-z]", l)), None)
-    if at is None:
-        return None
-    rest = "\n".join(lines[at:])
-    depth = 0
-    quote = False
-    for i, ch in enumerate(rest):
-        if quote:
-            quote = ch != '"'
-        elif ch == '"':
-            quote = True
-        elif ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-        elif ch == ">" and depth == 0 and i > 0:
-            return rest[: i + 1]
-    return None
-
-
-def root_takes_parent(text):
-    """Whether the root tag of an example's function (`text`) says `in={parent}` in its own opening tag."""
-    head = root_opening(text)
-    return head is not None and re.search(r"(?<![A-Za-z0-9_])in=\{parent\}", head) is not None
+def valid_parents(text):
+    roots = {m.end() - 1: m[1] for m in RENDER.finditer(text)}
+    outer = text.split("\n", 1)[0].rfind("{")
+    roots[outer] = "parent"
+    stack = []
+    seen = set()
+    for token in TAG_TOKEN.finditer(text):
+        word = token[0]
+        if word == "{":
+            stack.append([token.start(), False, False])
+        elif word == "}":
+            if not stack:
+                return False
+            stack.pop()
+        elif stack:
+            frame = stack[-1]
+            scope = frame[0]
+            if word.startswith("<"):
+                frame[2] = not frame[1]
+                frame[1] = True
+            elif word == ">":
+                frame[2] = False
+            elif (not frame[2] or scope not in roots or scope in seen
+                  or not re.match(r"\{\s*" + roots[scope] + r"\s*\}", text[token.end():])):
+                return False
+            else:
+                seen.add(scope)
+    return outer in seen
 
 
 def example_problems(name, block):
     """Why the example `name` (its function's lines) is not as AGENTS.md section 4 says an example is written."""
     out = []
-    # (what the words of its strings say is no part of how it is written)
-    text = re.sub(r'"(\\.|[^"\\])*"', '""', "\n".join(block))
-    # (nor what its comments say)
-    text = re.sub(r"//[^\n]*", "", text)
+    text = strip_comments_and_strings("\n".join(block))
     if not EXAMPLE_HEAD.match(block[0] if block else ""):
         out.append(f"{name}: not `pub fn <PascalCase>(parent : view::View) -> view::View {{`")
     for m in BUILDER_CALL.finditer(text):
         out.append(f"{name}: a view built by hand (`{m.group(0)}`): write it as tags")
-    ins = len(IN_PROP.findall(text))
-    if ins != 1:
-        out.append(f"{name}: `in={{...}}` {ins} times: only the root tag takes it")
-    elif not root_takes_parent(text):
-        out.append(f"{name}: `in={{parent}}` is not on the root tag: only the root tag takes it")
+    if not valid_parents(text):
+        out.append(f"{name}: only a root tag takes in={{...}}, naming its own function's parent")
     if re.search(r"(^|\s)(for|while)\s", text):
         out.append(f"{name}: a loop: write each tag out, as upstream does")
     # its body at the function's own depth: state statements, then the root tag (its opening line, its closing one)
@@ -742,6 +737,19 @@ def self_test():
         "}",
     ]
     expect("a well-formed example", example_problems("good", good), 0)
+    for call in ("shadcn::Button", "ui::Col", "lucide::Plus"):
+        expect("direct view call", example_problems("call", good[:3] + [f"    {call}(parent)"] + good[4:]))
+    expect("quoted call", example_problems("quote", good[:3] + ['    <shadcn::Span text="ui::Col(" /> // ui::Box('] + good[4:]), 0)
+    expect("quote in comment", example_problems("comment", good[:3] + ['    // "', '    ui::Box(parent) // "'] + good[4:]))
+    render = "    <ui::Box children={fn(p : view::View, id : String) -> Unit { let _ = <ui::Col in={p}><ui::Box /></ui::Col> }} />"
+    for case, line, faults in [
+        ("render", render, 0),
+        ("wrong parent", render.replace("in={p}", "in={parent}"), 1),
+        ("nested", render.replace("<ui::Box />", "<ui::Box in={p} />"), 1),
+        ("not a renderer", render.replace("p : view::View", "p : String"), 1),
+    ]:
+        expect(case, example_problems(case, good[:3] + [line] + good[4:]), faults)
+    expect("missing outer parent", example_problems("outer", good[:2] + ["  <ui::Row>", render] + good[4:]))
     nested = good[:3] + ['    shadcn::button_node(parent, fn() { "A" })'] + good[4:]
     expect("a builder called inside the root tag", example_problems("nested", nested))
     moved = good[:2] + ["  <ui::Row gap={8.0}>", '    <shadcn::Button in={parent} label="A" />'] + good[4:]
@@ -750,6 +758,10 @@ def self_test():
     expect("`in={parent}` on a tag inside the root, on the root's own line", example_problems("inline", inline))
     arrow = good[:2] + ['  <ui::Row in={parent} gap={8.0} on_tap=>{ 1 }>'] + good[3:]
     expect("a root whose props hold `=>`", example_problems("arrow", arrow), 0)
+    before = good[:2] + ["  <ui::Show when=>{ true } in={parent}>", good[3], "  </ui::Show>", "}"]
+    expect("arrow before the root parent", example_problems("before", before), 0)
+    expect("child after an arrow", example_problems("child", before[:3] + ["    <ui::Box in={parent} />"] + before[4:]))
+    expect("arrows are not tag ends", [m[0] for m in TAG_TOKEN.finditer("=> ->")], 0)
     minimum = good[:3] + ['    <shadcn::Slider min={0.0} />'] + good[4:]
     expect("a prop named like `in` (`min={...}`)", example_problems("min", minimum), 0)
     noted = good[:3] + ["    // (a word on it, for the reader)"] + good[3:]

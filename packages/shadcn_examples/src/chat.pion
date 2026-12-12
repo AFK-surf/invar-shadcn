@@ -11,6 +11,12 @@ import "view"
 
 /// Stage heights for chat documentation examples (`h-auto` on upstream docs).
 fn chat_stage(name : String) -> Option[Stage] {
+  if name == "attachment-states"
+  || name == "bubble-demo"
+  || name == "bubble-variants"
+  || name == "message-demo" {
+    return Some(Stage::{ ..default_stage, height: None, max_width: Some(384.0) })
+  }
   if name == "attachment-image"
   || name == "attachment-sizes"
   || name == "attachment-group"
@@ -58,8 +64,10 @@ fn chat_stage(name : String) -> Option[Stage] {
   if name == "message-scroller-visibility" {
     return Some(Stage::{ ..default_stage, pad: 32.0, height: None, max_width: Some(432.0) })
   }
-  if name == "message-scroller-demo" ||
-  name == "message-scroller-anchoring" ||
+  if name == "message-scroller-demo" {
+    return Some(Stage::{ ..default_stage, pad: 64.0, height: None, max_width: Some(384.0) })
+  }
+  if name == "message-scroller-anchoring" ||
   name == "message-scroller-group-chat" ||
   name == "message-scroller-previous-context" ||
   name == "message-scroller-streaming" ||
@@ -96,57 +104,168 @@ pub fn AttachmentDemo(parent : view::View) -> view::View {
 
 // @example attachment-states
 pub fn AttachmentStates(parent : view::View) -> view::View {
-  <ui::Col in={parent} width={360.0}>
-    <shadcn::AttachmentGroup>
-      <shadcn::Attachment state={.Uploading}>
-        <shadcn::AttachmentMedia>
-          <lucide::FileText />
-        </shadcn::AttachmentMedia>
+  let idle = signals::signal(true)
+  let uploading = signals::signal(true)
+  let processing = signals::signal(true)
+  let error = signals::signal(true)
+  let done = signals::signal(true)
+  let retry = signals::signal(false)
+  <ui::Col in={parent} gap={8.0} fills_across max_width={384.0} pad_y={48.0}>
+    <ui::Show when=>{ idle.get() } at_once>
+      <shadcn::Attachment state={.Idle} cls={[tw::w_full]}>
+        <shadcn::AttachmentMedia><lucide::Clock /></shadcn::AttachmentMedia>
         <shadcn::AttachmentContent>
-          <shadcn::AttachmentTitle text="design-spec.pdf" />
-          <shadcn::AttachmentDescription text="Uploading..." />
+          <shadcn::AttachmentTitle text="selected-file.pdf" />
+          <shadcn::AttachmentDescription text="Ready to upload" />
         </shadcn::AttachmentContent>
+        <shadcn::AttachmentActions>
+
+          <shadcn::AttachmentAction label="Remove selected-file.pdf" on_press=>{ idle.set(false) }>
+            <lucide::X />
+          </shadcn::AttachmentAction>
+        </shadcn::AttachmentActions>
       </shadcn::Attachment>
-      <shadcn::Attachment state={.Error}>
-        <shadcn::AttachmentMedia>
-          <lucide::FileText />
-        </shadcn::AttachmentMedia>
+    </ui::Show>
+    <ui::Show when=>{ uploading.get() } at_once>
+      <shadcn::Attachment state={.Uploading} cls={[tw::w_full]}>
+        <shadcn::AttachmentMedia><shadcn::Spinner /></shadcn::AttachmentMedia>
         <shadcn::AttachmentContent>
-          <shadcn::AttachmentTitle text="archive.zip" />
-          <shadcn::AttachmentDescription text="Upload failed" />
+          <shadcn::AttachmentTitle text="design-system.zip" />
+          <shadcn::AttachmentDescription text="Uploading · 64%" />
         </shadcn::AttachmentContent>
+        <shadcn::AttachmentActions>
+
+          <shadcn::AttachmentAction label="Cancel upload" on_press=>{ uploading.set(false) }>
+            <lucide::X />
+          </shadcn::AttachmentAction>
+        </shadcn::AttachmentActions>
       </shadcn::Attachment>
-    </shadcn::AttachmentGroup>
+    </ui::Show>
+    <ui::Show when=>{ processing.get() } at_once>
+      <shadcn::Attachment state={.Processing} cls={[tw::w_full]}>
+        <shadcn::AttachmentMedia><lucide::FileText /></shadcn::AttachmentMedia>
+        <shadcn::AttachmentContent>
+          <shadcn::AttachmentTitle text="market-research.pdf" />
+          <shadcn::AttachmentDescription text="Processing document" />
+        </shadcn::AttachmentContent>
+        <shadcn::AttachmentActions>
+
+          <shadcn::AttachmentAction label="Remove market-research.pdf" on_press=>{ processing.set(false) }>
+            <lucide::X />
+          </shadcn::AttachmentAction>
+        </shadcn::AttachmentActions>
+      </shadcn::Attachment>
+    </ui::Show>
+    <ui::Show when=>{ error.get() } at_once>
+      <shadcn::Attachment state_by=>{ if retry.get() { .Uploading } else { .Error } } cls={[tw::w_full]}>
+        <shadcn::AttachmentMedia><ui::Show when=>{ retry.get() } at_once><shadcn::Spinner /></ui::Show>
+          <ui::Show when=>{ !retry.get() } at_once><lucide::FileWarning /></ui::Show></shadcn::AttachmentMedia>
+        <shadcn::AttachmentContent>
+          <shadcn::AttachmentTitle text="financial-model.xlsx" />
+          <shadcn::AttachmentDescription text_by=>{ if retry.get() { "Uploading · 0%" } else { "Upload failed. Try again." } } />
+        </shadcn::AttachmentContent>
+        <shadcn::AttachmentActions>
+          <ui::Show when=>{ !retry.get() } at_once>
+            <shadcn::AttachmentAction label="Retry upload" on_press=>{ retry.set(true) }>
+              <lucide::RefreshCw />
+            </shadcn::AttachmentAction>
+          </ui::Show>
+          <shadcn::AttachmentAction label="Remove financial-model.xlsx" on_press=>{ error.set(false) }>
+            <lucide::X />
+          </shadcn::AttachmentAction>
+        </shadcn::AttachmentActions>
+      </shadcn::Attachment>
+    </ui::Show>
+    <ui::Show when=>{ done.get() } at_once>
+      <shadcn::Attachment state={.Done} cls={[tw::w_full]}>
+        <shadcn::AttachmentMedia><lucide::Check /></shadcn::AttachmentMedia>
+        <shadcn::AttachmentContent>
+          <shadcn::AttachmentTitle text="uploaded-report.pdf" />
+          <shadcn::AttachmentDescription text="Uploaded · 1.8 MB" />
+        </shadcn::AttachmentContent>
+        <shadcn::AttachmentActions>
+
+          <shadcn::AttachmentAction label="Remove uploaded-report.pdf" on_press=>{ done.set(false) }>
+            <lucide::X />
+          </shadcn::AttachmentAction>
+        </shadcn::AttachmentActions>
+      </shadcn::Attachment>
+    </ui::Show>
   </ui::Col>
 }
 // @end
 
 // @example bubble-demo
 pub fn BubbleDemo(parent : view::View) -> view::View {
-  <ui::Col in={parent} width={380.0}>
+  <ui::Col in={parent} gap={32.0} max_width={384.0} pad_y={48.0} fills_across>
+    <shadcn::Bubble align={.End}>
+      <shadcn::BubbleContent text="Hey there! what's up?" />
+    </shadcn::Bubble>
     <shadcn::BubbleGroup>
-      <shadcn::Bubble align={.Start}>
-        <shadcn::BubbleContent text="How can I help with your layout today?" />
+      <shadcn::Bubble variant={.Muted}>
+        <shadcn::BubbleContent text="Hey! Want to see chat bubbles?" />
       </shadcn::Bubble>
-      <shadcn::Bubble align={.End}>
-        <shadcn::BubbleContent text="Show me how to compose a message bubble." />
+      <shadcn::Bubble variant={.Muted}>
+        <shadcn::BubbleContent text="I can group messages, switch sides, and keep the whole thread easy to scan." />
+        <shadcn::BubbleReactions label="Reaction: thumbs up">
+          <shadcn::Span text="👍" />
+        </shadcn::BubbleReactions>
       </shadcn::Bubble>
     </shadcn::BubbleGroup>
+    <shadcn::Bubble align={.End}>
+      <shadcn::BubbleContent text="Sure. Hit me with your best demo." />
+    </shadcn::Bubble>
+    <shadcn::Bubble variant={.Muted}>
+      <shadcn::BubbleContent text="Yes. You are reading a demo that is demoing itself. Very meta. Very on-brand." />
+      <shadcn::BubbleReactions label="Reactions: thumbs up, fire, eyes, and 2 more">
+        <shadcn::Span text="👍" />
+        <shadcn::Span text="🔥" />
+        <shadcn::Span text="👀" />
+        <shadcn::Span text="+2" />
+      </shadcn::BubbleReactions>
+    </shadcn::Bubble>
   </ui::Col>
 }
 // @end
 
 // @example bubble-variants
 pub fn BubbleVariants(parent : view::View) -> view::View {
-  <ui::Col in={parent} width={380.0} gap={8.0}>
-    <shadcn::Bubble variant={.Default}>
-      <shadcn::BubbleContent text="Default bubble style." />
+  let prose0 = signals::signal("Ghost bubbles work for assistant text, **markdown**, and other content that should not be framed.")
+  let prose1 = signals::signal("This is perfect for assistant messages that should not have a frame and can take the full width of the container. You can also render `code` in it.")
+  let prose2 = signals::signal("Ghost bubbles are full width and can take the full width of the container.")
+  <ui::Col in={parent} gap={48.0} max_width={384.0} pad_y={48.0} fills_across>
+    <shadcn::Bubble>
+      <shadcn::BubbleContent text="This is the default primary bubble." />
+    </shadcn::Bubble>
+    <shadcn::Bubble variant={.Secondary} align={.End}>
+      <shadcn::BubbleContent text="This is the secondary variant." />
     </shadcn::Bubble>
     <shadcn::Bubble variant={.Muted}>
-      <shadcn::BubbleContent text="Muted bubble style." />
+      <shadcn::BubbleContent text="This one is muted. It uses a lower emphasis color for the chat bubble." />
+      <shadcn::BubbleReactions label="Reaction: thumbs up">
+        <shadcn::Span text="👍" />
+      </shadcn::BubbleReactions>
+    </shadcn::Bubble>
+    <shadcn::Bubble variant={.Tinted} align={.End}>
+      <shadcn::BubbleContent text="This one is tinted. The tint is a softer color derived from the primary color." />
     </shadcn::Bubble>
     <shadcn::Bubble variant={.Outline}>
-      <shadcn::BubbleContent text="Outline bubble style." />
+      <shadcn::BubbleContent text="We can also use an outlined variant." />
+    </shadcn::Bubble>
+    <shadcn::Bubble variant={.Destructive} align={.End}>
+      <shadcn::BubbleContent text="Or a destructive variant with a reaction." />
+      <shadcn::BubbleReactions label="Reaction: fire">
+        <shadcn::Span text="🔥" />
+      </shadcn::BubbleReactions>
+    </shadcn::Bubble>
+    <shadcn::Bubble variant={.Ghost}>
+      <shadcn::BubbleContent>
+        <ui::Col gap={16.0}>
+          <shadcn::MarkdownProse runs_by=>{ shadcn::markdown_prose_runs(prose0.get(), prose0.get().length()) } />
+          <shadcn::MarkdownProse runs_by=>{ shadcn::markdown_prose_runs(prose1.get(), prose1.get().length()) } />
+          <shadcn::MarkdownProse runs_by=>{ shadcn::markdown_prose_runs(prose2.get(), prose2.get().length()) } />
+        </ui::Col>
+      </shadcn::BubbleContent>
     </shadcn::Bubble>
   </ui::Col>
 }
@@ -155,7 +274,7 @@ pub fn BubbleVariants(parent : view::View) -> view::View {
 // @example code-block-demo
 pub fn CodeBlockDemo(parent : view::View) -> view::View {
   let wrap = signals::signal(false)
-  let code = signals::signal("import { streamText } from \"ai\"\n\nexport async function POST(request: Request) {\n  const { messages } = await request.json()\n\n  const result = streamText({\n    model: \"example-ai/model-sonnet-4.5\",\n    system: \"You are a helpful assistant. Answer in one short paragraph.\",\n    messages,\n  })\n\n  return result.toUIMessageStreamResponse()\n}")
+  let code = signals::signal("import { streamText } from \"ai\"\n\nexport async function POST(request: Request) {\n  const { messages } = await request.json()\n\n  const result = streamText({\n    model: \"example-ai/demo-4.5\",\n    system: \"You are a helpful assistant. Answer in one short paragraph.\",\n    messages,\n  })\n\n  return result.toUIMessageStreamResponse()\n}")
   <ui::Col in={parent} max_width={512.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
     <shadcn::CodeBlock>
       <shadcn::CodeBlockHeader>
@@ -185,7 +304,7 @@ pub fn CodeBlockDemo(parent : view::View) -> view::View {
         <shadcn::CodeBlockLine runs_by=>{ shadcn::code_runs(parent, "ts", "  const { messages } = await request.json()") } />
         <shadcn::CodeBlockLine text="" />
         <shadcn::CodeBlockLine variant={.Highlighted} runs_by=>{ shadcn::code_runs(parent, "ts", "  const result = streamText({") } />
-        <shadcn::CodeBlockLine variant={.Highlighted} runs_by=>{ shadcn::code_runs(parent, "ts", "    model: \"example-ai/model-sonnet-4.5\",") } />
+        <shadcn::CodeBlockLine variant={.Highlighted} runs_by=>{ shadcn::code_runs(parent, "ts", "    model: \"example-ai/demo-4.5\",") } />
         <shadcn::CodeBlockLine variant={.Highlighted} runs_by=>{ shadcn::code_runs(parent, "ts", "    system: \"You are a helpful assistant. Answer in one short paragraph.\",") } />
         <shadcn::CodeBlockLine variant={.Highlighted} runs_by=>{ shadcn::code_runs(parent, "ts", "    messages,") } />
         <shadcn::CodeBlockLine variant={.Highlighted} runs_by=>{ shadcn::code_runs(parent, "ts", "  })") } />
@@ -297,7 +416,7 @@ pub fn CodeBlockStartLine(parent : view::View) -> view::View {
 
 // @example code-block-wrap
 pub fn CodeBlockWrap(parent : view::View) -> view::View {
-  let output = signals::signal("Error: The model \"example-ai/model-sonnet-4.5\" returned an error: Request too large. The prompt is 212,431 tokens and the context window is 200,000 tokens. Remove some messages or summarize the conversation and try again.")
+  let output = signals::signal("Error: The model \"example-ai/demo-4.5\" returned an error: Request too large. The prompt is 212,431 tokens and the context window is 200,000 tokens. Remove some messages or summarize the conversation and try again.")
   <ui::Col in={parent} gap={16.0} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
     <shadcn::CodeBlock>
       <shadcn::CodeBlockContent text_by=>{ output.get() } />
@@ -537,7 +656,7 @@ pub fn CodeBlockTrace(parent : view::View) -> view::View {
 
 // @example code-block-tabs
 pub fn CodeBlockTabs(parent : view::View) -> view::View {
-  let route_code = signals::signal("import { streamText } from \"ai\"\n\nexport async function POST(request: Request) {\n  const { messages } = await request.json()\n  const result = streamText({ model: \"example-ai/model-sonnet-4.5\", messages })\n\n  return result.toUIMessageStreamResponse()\n}")
+  let route_code = signals::signal("import { streamText } from \"ai\"\n\nexport async function POST(request: Request) {\n  const { messages } = await request.json()\n  const result = streamText({ model: \"example-ai/demo-4.5\", messages })\n\n  return result.toUIMessageStreamResponse()\n}")
   let chat_code = signals::signal("\"use client\"\n\nimport { useChat } from \"@ai-sdk/react\"\n\nexport function Chat() {\n  const { messages } = useChat()\n\n  return <MessageList messages={messages} />\n}")
   let env_code = signals::signal("AI_GATEWAY_API_KEY=your-api-key")
   <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
@@ -587,7 +706,7 @@ pub fn CodeBlockTabs(parent : view::View) -> view::View {
 
 // @example code-block-chat
 pub fn CodeBlockChat(parent : view::View) -> view::View {
-  let code = signals::signal("import { streamText } from \"ai\"\n\nexport async function POST(request: Request) {\n  const { messages } = await request.json()\n\n  const result = streamText({\n    model: \"example-ai/model-sonnet-4.5\",\n    messages,\n  })\n\n  return result.toUIMessageStreamResponse()\n}")
+  let code = signals::signal("import { streamText } from \"ai\"\n\nexport async function POST(request: Request) {\n  const { messages } = await request.json()\n\n  const result = streamText({\n    model: \"example-ai/demo-4.5\",\n    messages,\n  })\n\n  return result.toUIMessageStreamResponse()\n}")
   <ui::Col in={parent} gap={16.0} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
     <shadcn::Message align={.End}>
       <shadcn::MessageContent>
@@ -617,7 +736,7 @@ pub fn CodeBlockChat(parent : view::View) -> view::View {
 
 // @example code-block-typeset
 pub fn CodeBlockTypeset(parent : view::View) -> view::View {
-  let code = signals::signal("import { streamText } from \"ai\"\n\nexport async function POST(request: Request) {\n  const { messages } = await request.json()\n  const result = streamText({ model: \"example-ai/model-sonnet-4.5\", messages })\n\n  return result.toUIMessageStreamResponse()\n}")
+  let code = signals::signal("import { streamText } from \"ai\"\n\nexport async function POST(request: Request) {\n  const { messages } = await request.json()\n  const result = streamText({ model: \"example-ai/demo-4.5\", messages })\n\n  return result.toUIMessageStreamResponse()\n}")
   <ui::Col in={parent} gap={16.0} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
     <shadcn::Span cls={[tw::text_lg, tw::font_semibold]} text="Stream a response" />
     <shadcn::Span cls={[tw::text_sm]} text="Create a route handler that calls streamText and returns the stream to the client." />
@@ -725,7 +844,7 @@ pub fn CodeBlockStreaming(parent : view::View) -> view::View {
   let b0 = signals::signal("export function useDebounce<T>(value: T, delay = 300) {\n  const [debounced, setDebounced] = React.useState(value)\n\n  React.useEffect(() => {\n    const timeout = setTimeout(() => setDebounced(value), delay)\n    return () => clearTimeout(timeout)\n  }, [value, delay])\n\n  return debounced\n}")
   let b1 = signals::signal("pnpm dlx shadcn@latest add code-block")
   let b2 = signals::signal(" export function Search() {\n   const [query, setQuery] = React.useState(\"\")\n-  const results = useSearch(query)\n+  const debounced = useDebounce(query, 300)\n+  const results = useSearch(debounced)\n \n   return <SearchResults results={results} />\n }")
-  let b3 = signals::signal("import { streamText } from \"ai\"\n\nexport async function POST(request: Request) {\n  const { messages } = await request.json()\n\n  const result = streamText({\n    model: \"example-ai/model-sonnet-4.5\",\n    messages,\n  })\n\n  return result.toUIMessageStreamResponse()\n}")
+  let b3 = signals::signal("import { streamText } from \"ai\"\n\nexport async function POST(request: Request) {\n  const { messages } = await request.json()\n\n  const result = streamText({\n    model: \"example-ai/demo-4.5\",\n    messages,\n  })\n\n  return result.toUIMessageStreamResponse()\n}")
   let b4 = signals::signal("AI_GATEWAY_API_KEY=your-api-key")
   let total = signals::computed(fn(_ : Option[Int]) -> Int { b0.get().length() + b1.get().length() + b2.get().length() + b3.get().length() + b4.get().length() })
   let length = signals::signal(b0.untracked().length() + b1.untracked().length() + b2.untracked().length() + b3.untracked().length() + b4.untracked().length())
@@ -905,54 +1024,307 @@ pub fn MarkerDemo(parent : view::View) -> view::View {
 
 // @example message-demo
 pub fn MessageDemo(parent : view::View) -> view::View {
-  <ui::Col in={parent} width={400.0}>
-    <shadcn::MessageGroup>
-      <shadcn::Message align={.Start}>
-        <shadcn::MessageAvatar>
-          <shadcn::Avatar size={.Sm}>
-            <shadcn::AvatarFallback text="AI" />
-          </shadcn::Avatar>
-        </shadcn::MessageAvatar>
-        <shadcn::MessageContent>
-          <shadcn::MessageHeader text="Assistant" />
-          <shadcn::Bubble>
-            <shadcn::BubbleContent text="All checks passed on the latest commit." />
+  <ui::Col in={parent} gap={24.0} max_width={384.0} pad_y={48.0} fills_across>
+    <shadcn::Message align={.End}>
+
+      <shadcn::MessageContent>
+        <shadcn::Bubble>
+          <shadcn::BubbleContent text="Deploying to prod real quick." />
+        </shadcn::Bubble>
+      </shadcn::MessageContent>
+      <shadcn::MessageAvatar>
+        <shadcn::Avatar label="@me">
+          <shadcn::AvatarImage src="assets/avatar-10.png" />
+          <shadcn::AvatarFallback text="ME" />
+        </shadcn::Avatar>
+      </shadcn::MessageAvatar>
+    </shadcn::Message>
+    <shadcn::Message>
+      <shadcn::MessageAvatar>
+        <shadcn::Avatar label="@rabbit">
+          <shadcn::AvatarImage src="assets/avatar-02.png" />
+          <shadcn::AvatarFallback text="R" />
+        </shadcn::Avatar>
+      </shadcn::MessageAvatar>
+      <shadcn::MessageContent>
+        <shadcn::Bubble variant={.Muted}>
+          <shadcn::BubbleContent text="It's 4:55 PM. On a Friday." />
+        </shadcn::Bubble>
+      </shadcn::MessageContent>
+    </shadcn::Message>
+    <shadcn::Message align={.End}>
+
+      <shadcn::MessageContent>
+        <shadcn::Bubble>
+          <shadcn::BubbleContent text="It's a one-line change." />
+        </shadcn::Bubble>
+        <shadcn::MessageFooter text="Delivered" />
+      </shadcn::MessageContent>
+      <shadcn::MessageAvatar>
+        <shadcn::Avatar label="@me">
+          <shadcn::AvatarImage src="assets/avatar-10.png" />
+          <shadcn::AvatarFallback text="ME" />
+        </shadcn::Avatar>
+      </shadcn::MessageAvatar>
+    </shadcn::Message>
+    <shadcn::Message>
+      <shadcn::MessageAvatar>
+        <shadcn::Avatar label="@rabbit">
+          <shadcn::AvatarImage src="assets/avatar-02.png" />
+          <shadcn::AvatarFallback text="R" />
+        </shadcn::Avatar>
+      </shadcn::MessageAvatar>
+      <shadcn::MessageContent>
+        <shadcn::BubbleGroup>
+          <shadcn::Bubble variant={.Muted}>
+            <shadcn::BubbleContent text="It's always a one-line change 😭." />
           </shadcn::Bubble>
-          <shadcn::MessageFooter text="10:42 AM" />
-        </shadcn::MessageContent>
-      </shadcn::Message>
-      <shadcn::Message align={.End}>
-        <shadcn::MessageContent>
-          <shadcn::Bubble align={.End}>
-            <shadcn::BubbleContent text="Great, ready to ship." />
+          <shadcn::Bubble variant={.Muted}>
+            <shadcn::BubbleContent text="Alright, let me take a look." />
+            <shadcn::BubbleReactions label="Reactions: thumbs up">
+              <shadcn::Span text="👍" />
+            </shadcn::BubbleReactions>
           </shadcn::Bubble>
-        </shadcn::MessageContent>
-      </shadcn::Message>
-    </shadcn::MessageGroup>
+        </shadcn::BubbleGroup>
+      </shadcn::MessageContent>
+    </shadcn::Message>
+    <shadcn::Marker status label="Oliver is typing...">
+      <shadcn::MarkerContent text="Oliver is typing..." />
+    </shadcn::Marker>
   </ui::Col>
 }
 // @end
 
 // @example message-scroller-demo
 pub fn MessageScrollerDemo(parent : view::View) -> view::View {
-  <ui::Col in={parent} fills_across max_width={384.0} height={220.0}>
-    <shadcn::MessageScrollerProvider auto_scroll default_scroll_position={.End}>
-      <shadcn::MessageScroller>
-        <shadcn::MessageScrollerViewport>
-          <shadcn::MessageScrollerContent
-            messages={["01", "02", "03", "04", "05", "06", "07", "08"]}
-            row={fn(v : view::View, id : String) -> Unit {
-              let _ = shadcn::MessageScrollerItem(v, message_id=id, children=fn(c : view::View) -> Unit {
-                let _ = shadcn::Bubble(c, children=fn(b : view::View) -> Unit {
-                  let _ = shadcn::BubbleContent(b, text="Message " + id)
-                })
-              })
-            }}
-          />
-        </shadcn::MessageScrollerViewport>
-        <shadcn::MessageScrollerButton />
-      </shadcn::MessageScroller>
+  let shown = signals::signal(0)
+  let busy = signals::signal(false)
+  let gen = signals::signal(0)
+  let stream_text = signals::signal("")
+  <ui::Col in={parent} fills_across max_width={384.0} gap={16.0}>
+    <shadcn::MessageScrollerProvider auto_scroll>
+      <shadcn::Card>
+        <shadcn::CardHeader border>
+          <shadcn::CardTitle text="New Chat" />
+          <shadcn::CardDescription text="How can I help you today?" />
+          <shadcn::CardAction>
+            <shadcn::Tooltip>
+              <shadcn::TooltipTrigger as_child>
+                <shadcn::Button
+                  variant={.Outline}
+                  size={.Icon}
+                  label="Reset conversation"
+                  disabled_by=>{ busy.get() }
+                  on_press=>{
+                    gen.set(gen.get() + 1)
+                    busy.set(false)
+                    stream_text.set("")
+                    shown.set(0)
+                  }
+                >
+                  <lucide::RotateCw />
+                </shadcn::Button>
+              </shadcn::TooltipTrigger>
+              <shadcn::TooltipContent text="Reset" />
+            </shadcn::Tooltip>
+          </shadcn::CardAction>
+        </shadcn::CardHeader>
+        <shadcn::CardContent cls={[tw::p(0.0)]}>
+          <ui::Col fills_across height={311.0} clip>
+            <ui::Show when=>{ shown.get() == 0 } contents at_once>
+              <ui::Col fill center>
+                <shadcn::Empty>
+                  <shadcn::EmptyHeader>
+                    <shadcn::EmptyMedia variant={.Icon}>
+                      <lucide::MessageCircleDashed />
+                    </shadcn::EmptyMedia>
+                    <shadcn::EmptyTitle text="Morning, shadcn!" />
+                    <shadcn::EmptyDescription text="What are we working on today? Press send to start a new conversation" />
+                  </shadcn::EmptyHeader>
+                </shadcn::Empty>
+              </ui::Col>
+            </ui::Show>
+            <ui::Show when=>{ shown.get() > 0 } contents at_once>
+
+              <shadcn::MessageScroller>
+                <shadcn::MessageScrollerViewport>
+                  <shadcn::MessageScrollerContent
+                    cls={[tw::p(6.0)]}
+                    messages_by={fn() -> Array[String] {
+                      match shown.get() {
+                        1 => ["stream-1"]
+                        2 => ["stream-1", "stream-2"]
+                        3 => ["stream-1", "stream-2", "stream-3"]
+                        4 => ["stream-1", "stream-2", "stream-3", "stream-4"]
+                        5 => ["stream-1", "stream-2", "stream-3", "stream-4", "stream-5"]
+                        6 => ["stream-1", "stream-2", "stream-3", "stream-4", "stream-5", "stream-6"]
+                        7 => ["stream-1", "stream-2", "stream-3", "stream-4", "stream-5", "stream-6", "stream-7"]
+                        _ => ["stream-1", "stream-2", "stream-3", "stream-4", "stream-5", "stream-6", "stream-7", "stream-8"]
+                      }
+                    }}
+                    anchor={fn(id : String) -> Bool { id == "stream-1" || id == "stream-3" || id == "stream-5" || id == "stream-7" }}
+                    row={fn(v : view::View, id : String) -> Unit {
+                      let is_user = id == "stream-1" || id == "stream-3" || id == "stream-5" || id == "stream-7"
+                      let idx = match id {
+                        "stream-1" => 1
+                        "stream-2" => 2
+                        "stream-3" => 3
+                        "stream-4" => 4
+                        "stream-5" => 5
+                        "stream-6" => 6
+                        "stream-7" => 7
+                        _ => 8
+                      }
+                      let body_by = fn() -> String {
+                        if !is_user && busy.get() && idx == shown.get() {
+                          stream_text.get()
+                        } else {
+                          match id {
+                            "stream-1" => "I'm building a chat for our app and the scroll behavior is driving me nuts. Every time the AI streams a reply, the whole thread jumps around."
+                            "stream-2" => "That's the classic streaming scroll problem. Wrap your message list in `MessageScroller` and turn on `autoScroll` — the viewport pins to the bottom as tokens arrive, so users always see the latest text land in place.\n\nThe important part: it only auto-scrolls while the reader is already at the bottom. The moment they scroll up to read something earlier, auto-scroll backs off and their position is preserved. You get smooth streaming without fighting the user's intent."
+                            "stream-3" => "Okay, but when someone sends a new message the view still feels jarring — like the whole conversation reloads from the top."
+                            "stream-4" => "MessageScrollerItem fixes that with turn anchoring. Set `scrollAnchor` on the turn that should settle near the top instead of blindly snapping to the document bottom.\n\nIt also leaves a small peek of the previous exchange visible above the anchor, so context isn't lost. The reply starts in view without that disorienting jump you get from a plain overflow container."
+                            "stream-5" => "And if they've scrolled up to re-read an older answer? I don't want to yank them back down."
+                            "stream-6" => "You won't. Auto-scroll only runs when the viewport is already pinned to the bottom, so scrolling up is a deliberate opt-out — their place in the thread stays put even as new tokens keep arriving below.\n\nWhen there is content they haven't seen yet, `MessageScrollerButton` appears at the bottom of the viewport. One tap jumps them back to the newest message and re-engages auto-scroll. Same pattern as Slack or iMessage: quiet when you're caught up, helpful when you're not."
+                            "stream-7" => "Last one — does this work with assistive tech?"
+                            _ => "`MessageScrollerContent` sets `role=\"log\"` and `aria-relevant=\"additions\"` by default, so screen readers announce new messages as they stream in.\n\nThe scroll button is a real `<button>` with an sr-only label, and it's removed from the tab order when you're already at the bottom — no ghost focus stops."
+                          }
+                        }
+                      }
+                      let _ = <shadcn::MessageScrollerItem in={v} message_id={id}>
+                        <shadcn::Message align={if is_user { .End } else { .Start }}>
+                          <shadcn::MessageContent>
+                            <shadcn::Bubble variant={if is_user { .Muted } else { .Ghost }}>
+                              <shadcn::BubbleContent text_by={body_by} />
+                            </shadcn::Bubble>
+                          </shadcn::MessageContent>
+                        </shadcn::Message>
+                      </shadcn::MessageScrollerItem>
+                    }}
+                  />
+                </shadcn::MessageScrollerViewport>
+                <shadcn::MessageScrollerButton />
+              </shadcn::MessageScroller>
+
+            </ui::Show>
+          </ui::Col>
+        </shadcn::CardContent>
+        <shadcn::CardFooter>
+          <ui::Col fills_across gap={8.0}>
+            <shadcn::InputGroup>
+              <ui::Box fills_across pad_x={12.0} pad_y={10.0} height={56.0}>
+                <ui::Col height={36.0} clip>
+                  <shadcn::Span
+                    cls={[tw::text_sm, tw::leading(4.5)]}
+                    text_by=>{
+                      match shown.get() {
+                        0 => "I'm building a chat for our app and the scroll behavior is driving me nuts. Every time the AI streams a reply, the whole thread jumps around."
+                        1 | 2 => "Okay, but when someone sends a new message the view still feels jarring — like the whole conversation reloads from the top."
+                        3 | 4 => "And if they've scrolled up to re-read an older answer? I don't want to yank them back down."
+                        5 | 6 => "Last one — does this work with assistive tech?"
+                        _ => "No messages queued. Reset the conversation."
+                      }
+                    }
+                  />
+                </ui::Col>
+              </ui::Box>
+              <shadcn::InputGroupAddon align={.BlockEnd}>
+                <shadcn::DropdownMenu>
+                  <shadcn::DropdownMenuTrigger as_child>
+                    <shadcn::InputGroupButton label="Add files" size={.IconSm} variant={.Outline}>
+                      <lucide::Plus />
+                    </shadcn::InputGroupButton>
+                  </shadcn::DropdownMenuTrigger>
+                  <shadcn::DropdownMenuContent align={.Start} side={.Top} width={176.0}>
+                    <shadcn::DropdownMenuItem text="Add Photos & Files">
+                      <lucide::Paperclip />
+                      <shadcn::Span text="Add Photos & Files" />
+                    </shadcn::DropdownMenuItem>
+                    <shadcn::DropdownMenuSeparator />
+                    <shadcn::DropdownMenuItem text="Create Image">
+                      <lucide::Image />
+                      <shadcn::Span text="Create Image" />
+                    </shadcn::DropdownMenuItem>
+                    <shadcn::DropdownMenuItem text="Deep Research">
+                      <lucide::Telescope />
+                      <shadcn::Span text="Deep Research" />
+                    </shadcn::DropdownMenuItem>
+                    <shadcn::DropdownMenuItem text="Web Search">
+                      <lucide::Globe />
+                      <shadcn::Span text="Web Search" />
+                    </shadcn::DropdownMenuItem>
+                  </shadcn::DropdownMenuContent>
+                </shadcn::DropdownMenu>
+                <ui::Spacer />
+                <shadcn::InputGroupButton
+                  variant={.Default}
+                  size={.IconSm}
+                  label="Send"
+                  disabled_by=>{ shown.get() >= 8 || busy.get() }
+                  on_press=>{
+                    let n = shown.get()
+                    if n + 2 <= 8 && !busy.get() {
+                      let g = gen.get()
+                      let full = match n + 2 {
+                        2 => "That's the classic streaming scroll problem. Wrap your message list in `MessageScroller` and turn on `autoScroll` — the viewport pins to the bottom as tokens arrive, so users always see the latest text land in place.\n\nThe important part: it only auto-scrolls while the reader is already at the bottom. The moment they scroll up to read something earlier, auto-scroll backs off and their position is preserved. You get smooth streaming without fighting the user's intent."
+                        4 => "MessageScrollerItem fixes that with turn anchoring. Set `scrollAnchor` on the turn that should settle near the top instead of blindly snapping to the document bottom.\n\nIt also leaves a small peek of the previous exchange visible above the anchor, so context isn't lost. The reply starts in view without that disorienting jump you get from a plain overflow container."
+                        6 => "You won't. Auto-scroll only runs when the viewport is already pinned to the bottom, so scrolling up is a deliberate opt-out — their place in the thread stays put even as new tokens keep arriving below.\n\nWhen there is content they haven't seen yet, `MessageScrollerButton` appears at the bottom of the viewport. One tap jumps them back to the newest message and re-engages auto-scroll. Same pattern as Slack or iMessage: quiet when you're caught up, helpful when you're not."
+                        _ => "`MessageScrollerContent` sets `role=\"log\"` and `aria-relevant=\"additions\"` by default, so screen readers announce new messages as they stream in.\n\nThe scroll button is a real `<button>` with an sr-only label, and it's removed from the tab order when you're already at the bottom — no ghost focus stops."
+                      }
+                      let paras = full.split("\n\n")
+                      let p0 = paras[0].split(" ")
+                      let p1 = paras[1].split(" ")
+                      let total = p0.length() + p1.length()
+                      busy.set(true)
+                      stream_text.set("")
+                      shown.set(n + 1)
+                      let _ = ui::after(parent, 1000.0, fn() -> Unit {
+                        if gen.untracked() == g {
+                          let at = signals::ref_new(0)
+                          let tick : signals::Ref[() -> Unit] = signals::ref_new(fn() -> Unit { () })
+                          tick.v = fn() -> Unit {
+                            if gen.untracked() == g {
+                              let i = at.v
+                              if i < total {
+                                let piece = if i < p0.length() {
+                                  if i + 1 < p0.length() { p0[i] + " " } else { p0[i] + "\n\n" }
+                                } else {
+                                  let j = i - p0.length()
+                                  if j + 1 < p1.length() { p1[j] + " " } else { p1[j] }
+                                }
+                                if i == 0 {
+                                  shown.set(n + 2)
+                                }
+                                stream_text.set(stream_text.untracked() + piece)
+                                at.v = i + 1
+                                if i + 1 < total {
+                                  let _ = ui::after(parent, 20.0, fn() -> Unit { (tick.v)() })
+                                } else {
+                                  busy.set(false)
+                                }
+                              } else {
+                                busy.set(false)
+                              }
+                            }
+                          }
+                          let _ = ui::after(parent, 20.0, fn() -> Unit { (tick.v)() })
+                        }
+                      })
+                    }
+                  }
+                >
+                  <lucide::ArrowUp />
+                </shadcn::InputGroupButton>
+              </shadcn::InputGroupAddon>
+            </shadcn::InputGroup>
+          </ui::Col>
+        </shadcn::CardFooter>
+      </shadcn::Card>
     </shadcn::MessageScrollerProvider>
+    <shadcn::Span
+      cls={[tw::text_xs, tw::text_muted_foreground, tw::text_center]}
+      text="Demo is read only. Press send to send messages."
+    />
   </ui::Col>
 }
 // @end
@@ -1021,15 +1393,15 @@ pub fn MessageScrollerAnchoring(parent : view::View) -> view::View {
                         "anchor-3-user" => "Can I switch roles and keep adding turns?"
                         _ => "Yes. The next appended message with the selected role becomes the anchor, so you can compare user and assistant anchoring without resetting the demo."
                       }
-                      let _ = shadcn::MessageScrollerItem(v, message_id=id, children=fn(c : view::View) -> Unit {
-                        let _ = shadcn::Message(c, align=if is_user { .End } else { .Start }, children=fn(m : view::View) -> Unit {
-                          let _ = shadcn::MessageContent(m, children=fn(mc : view::View) -> Unit {
-                            let _ = shadcn::Bubble(mc, variant=if is_user { .Muted } else { .Ghost }, children=fn(b : view::View) -> Unit {
-                              let _ = shadcn::BubbleContent(b, text=body)
-                            })
-                          })
-                        })
-                      })
+                      let _ = <shadcn::MessageScrollerItem in={v} message_id={id}>
+                        <shadcn::Message align={if is_user { .End } else { .Start }}>
+                          <shadcn::MessageContent>
+                            <shadcn::Bubble variant={if is_user { .Muted } else { .Ghost }}>
+                              <shadcn::BubbleContent text={body} />
+                            </shadcn::Bubble>
+                          </shadcn::MessageContent>
+                        </shadcn::Message>
+                      </shadcn::MessageScrollerItem>
                     }}
                   />
                 </shadcn::MessageScrollerViewport>
@@ -1127,47 +1499,52 @@ pub fn MessageScrollerGroupChat(parent : view::View) -> view::View {
                   }}
                   anchor={fn(id : String) -> Bool { id == "group-3" || id == "group-4" }}
                   row={fn(v : view::View, id : String) -> Unit {
-                    let _ = shadcn::MessageScrollerItem(v, message_id=id, children=fn(c : view::View) -> Unit {
-                      if id == "group-4" {
-                        let _ = shadcn::Marker(c, variant=.Separator, children=fn(mk : view::View) -> Unit {
-                          let _ = shadcn::MarkerContent(mk, text="Rocky has joined the chat")
-                        })
-                      } else if id == "group-1" {
-                        let _ = shadcn::Message(c, align=.End, children=fn(m : view::View) -> Unit {
-                          let _ = shadcn::MessageContent(m, children=fn(mc : view::View) -> Unit {
-                            let _ = shadcn::Bubble(mc, variant=.Muted, children=fn(b : view::View) -> Unit {
-                              let _ = shadcn::BubbleContent(b, text="@mary, the astrophage line keeps matching Venus energy output. Can you check my math?")
-                            })
-                          })
-                        })
-                      } else if id == "group-2" {
-                        let _ = shadcn::Message(c, align=.Start, children=fn(m : view::View) -> Unit {
-                          let _ = shadcn::MessageContent(m, children=fn(mc : view::View) -> Unit {
-                            let _ = shadcn::MessageHeader(mc, text="Mary (Agent)")
-                            let _ = shadcn::Bubble(mc, variant=.Ghost, children=fn(b : view::View) -> Unit {
-                              let _ = shadcn::BubbleContent(b, text="Yes. Confirmed. The curve points to a microorganism harvesting stellar energy and breeding near carbon dioxide. If @rocky agrees, this is the clue we need.")
-                            })
-                          })
-                        })
-                      } else if id == "group-3" {
-                        let _ = shadcn::Message(c, align=.End, children=fn(m : view::View) -> Unit {
-                          let _ = shadcn::MessageContent(m, children=fn(mc : view::View) -> Unit {
-                            let _ = shadcn::Bubble(mc, variant=.Muted, children=fn(b : view::View) -> Unit {
-                              let _ = shadcn::BubbleContent(b, text="ping @rocky")
-                            })
-                          })
-                        })
-                      } else {
-                        let _ = shadcn::Message(c, align=.Start, children=fn(m : view::View) -> Unit {
-                          let _ = shadcn::MessageContent(m, children=fn(mc : view::View) -> Unit {
-                            let _ = shadcn::MessageHeader(mc, text="Rocky")
-                            let _ = shadcn::Bubble(mc, variant=.Tinted, children=fn(b : view::View) -> Unit {
-                              let _ = shadcn::BubbleContent(b, text="Amaze. Astrophage eats light, makes heat, goes to carbon dioxide. Rocky has fuel model. Grace is smart.")
-                            })
-                          })
-                        })
-                      }
-                    })
+                    let _ = <shadcn::MessageScrollerItem in={v} message_id={id}>
+                      <ui::Show when=>{ id == "group-4" } at_once>
+                        <shadcn::Marker variant={.Separator}>
+                          <shadcn::MarkerContent text="Rocky has joined the chat" />
+                        </shadcn::Marker>
+                      </ui::Show>
+                      <ui::Show when=>{ id == "group-1" } at_once>
+                        <shadcn::Message align={.End}>
+                          <shadcn::MessageContent>
+                            <shadcn::Bubble variant={.Muted}>
+                              <shadcn::BubbleContent text="@mary, the astrophage line keeps matching Venus energy output. Can you check my math?" />
+                            </shadcn::Bubble>
+                          </shadcn::MessageContent>
+                        </shadcn::Message>
+                      </ui::Show>
+                      <ui::Show when=>{ id == "group-2" } at_once>
+                        <shadcn::Message align={.Start}>
+                          <shadcn::MessageContent>
+                            <shadcn::MessageHeader text="Mary (Agent)" />
+                            <shadcn::Bubble variant={.Ghost}>
+                              <shadcn::BubbleContent text="Yes. Confirmed. The curve points to a microorganism harvesting stellar energy and breeding near carbon dioxide. If @rocky agrees, this is the clue we need." />
+                            </shadcn::Bubble>
+                          </shadcn::MessageContent>
+                        </shadcn::Message>
+                      </ui::Show>
+                      <ui::Show when=>{ id == "group-3" } at_once>
+                        <shadcn::Message align={.End}>
+                          <shadcn::MessageContent>
+                            <shadcn::Bubble variant={.Muted}>
+                              <shadcn::BubbleContent text="ping @rocky" />
+                            </shadcn::Bubble>
+                          </shadcn::MessageContent>
+                        </shadcn::Message>
+                      </ui::Show>
+                      <ui::Show when=>{ id != "group-4" && id != "group-1" && id != "group-2" && id != "group-3" } at_once>
+                        <shadcn::Message align={.Start}>
+                          <shadcn::MessageContent>
+                            <shadcn::MessageHeader text="Rocky" />
+                            <shadcn::Bubble variant={.Tinted}>
+                              <shadcn::BubbleContent text="Amaze. Astrophage eats light, makes heat, goes to carbon dioxide. Rocky has fuel model. Grace is smart." />
+                            </shadcn::Bubble>
+                          </shadcn::MessageContent>
+                        </shadcn::Message>
+                      </ui::Show>
+
+                    </shadcn::MessageScrollerItem>
                   }}
                 />
               </shadcn::MessageScrollerViewport>
@@ -1268,15 +1645,15 @@ pub fn MessageScrollerPreviousContext(parent : view::View) -> view::View {
                       "ctx-7" => "Last one — does this work with assistive tech?"
                       _ => "MessageScrollerContent sets role=\"log\" and aria-relevant=\"additions\" by default, so screen readers announce new messages as they stream in."
                     }
-                    let _ = shadcn::MessageScrollerItem(v, message_id=id, children=fn(c : view::View) -> Unit {
-                      let _ = shadcn::Message(c, align=if is_user { .End } else { .Start }, children=fn(m : view::View) -> Unit {
-                        let _ = shadcn::MessageContent(m, children=fn(mc : view::View) -> Unit {
-                          let _ = shadcn::Bubble(mc, variant=if is_user { .Muted } else { .Ghost }, children=fn(b : view::View) -> Unit {
-                            let _ = shadcn::BubbleContent(b, text=body)
-                          })
-                        })
-                      })
-                    })
+                    let _ = <shadcn::MessageScrollerItem in={v} message_id={id}>
+                      <shadcn::Message align={if is_user { .End } else { .Start }}>
+                        <shadcn::MessageContent>
+                          <shadcn::Bubble variant={if is_user { .Muted } else { .Ghost }}>
+                            <shadcn::BubbleContent text={body} />
+                          </shadcn::Bubble>
+                        </shadcn::MessageContent>
+                      </shadcn::Message>
+                    </shadcn::MessageScrollerItem>
                   }}
                 />
               </shadcn::MessageScrollerViewport>
@@ -1462,15 +1839,15 @@ pub fn MessageScrollerStreaming(parent : view::View) -> view::View {
                           }
                         }
                       }
-                      let _ = shadcn::MessageScrollerItem(v, message_id=id, children=fn(c : view::View) -> Unit {
-                        let _ = shadcn::Message(c, align=if is_user { .End } else { .Start }, children=fn(m : view::View) -> Unit {
-                          let _ = shadcn::MessageContent(m, children=fn(mc : view::View) -> Unit {
-                            let _ = shadcn::Bubble(mc, variant=if is_user { .Muted } else { .Ghost }, children=fn(b : view::View) -> Unit {
-                              let _ = shadcn::BubbleContent(b, text_by=body_by)
-                            })
-                          })
-                        })
-                      })
+                      let _ = <shadcn::MessageScrollerItem in={v} message_id={id}>
+                        <shadcn::Message align={if is_user { .End } else { .Start }}>
+                          <shadcn::MessageContent>
+                            <shadcn::Bubble variant={if is_user { .Muted } else { .Ghost }}>
+                              <shadcn::BubbleContent text_by={body_by} />
+                            </shadcn::Bubble>
+                          </shadcn::MessageContent>
+                        </shadcn::Message>
+                      </shadcn::MessageScrollerItem>
                     }}
                   />
                 </shadcn::MessageScrollerViewport>
@@ -1622,15 +1999,15 @@ pub fn MessageScrollerOpeningPosition(parent : view::View) -> view::View {
                     } else {
                       "Start with the invite step. Teams are creating workspaces but waiting to add collaborators.\n\nRecommended follow-up:\n1. Compare invite drop-off by account size.\n2. Check whether users who skip invites still return within 24 hours.\n3. Review the empty-state copy on the first project screen.\n4. Segment activation by template, since template users may not need invites right away."
                     }
-                    let _ = shadcn::MessageScrollerItem(v, message_id=id, children=fn(c : view::View) -> Unit {
-                      let _ = shadcn::Message(c, align=if is_user { .End } else { .Start }, children=fn(m : view::View) -> Unit {
-                        let _ = shadcn::MessageContent(m, children=fn(mc : view::View) -> Unit {
-                          let _ = shadcn::Bubble(mc, variant=if is_user { .Muted } else { .Ghost }, children=fn(b : view::View) -> Unit {
-                            let _ = shadcn::BubbleContent(b, text=body)
-                          })
-                        })
-                      })
-                    })
+                    let _ = <shadcn::MessageScrollerItem in={v} message_id={id}>
+                      <shadcn::Message align={if is_user { .End } else { .Start }}>
+                        <shadcn::MessageContent>
+                          <shadcn::Bubble variant={if is_user { .Muted } else { .Ghost }}>
+                            <shadcn::BubbleContent text={body} />
+                          </shadcn::Bubble>
+                        </shadcn::MessageContent>
+                      </shadcn::Message>
+                    </shadcn::MessageScrollerItem>
                   }}
                 />
               </shadcn::MessageScrollerViewport>
@@ -1643,33 +2020,28 @@ pub fn MessageScrollerOpeningPosition(parent : view::View) -> view::View {
             fills_across
             children={fn(box : view::View) -> Unit {
               let scroller = shadcn::message_scroller_of(box)
-              let _ = shadcn::Tabs(
-                box,
-                value_by=fn() -> String { position.get() },
-                on_value_change=fn(v : String) -> Unit {
-                  if v == "start" || v == "end" || v == "last-anchor" {
-                    position.set(v)
-                    match scroller {
-                      Some(st) =>
-                      if v == "start" {
-                        st.scroll_to_start()
-                      } else if v == "end" {
-                        st.scroll_to_end()
-                      } else {
-                        let _ = st.scroll_to_message("open-3")
-                      }
-                      None => ()
+              let _ = <shadcn::Tabs in={box} value_by={fn() -> String { position.get() }} on_value_change={fn(v : String) -> Unit {
+                if v == "start" || v == "end" || v == "last-anchor" {
+                  position.set(v)
+                  match scroller {
+                    Some(st) =>
+                    if v == "start" {
+                      st.scroll_to_start()
+                    } else if v == "end" {
+                      st.scroll_to_end()
+                    } else {
+                      let _ = st.scroll_to_message("open-3")
                     }
+                    None => ()
                   }
-                },
-                children=fn(t : view::View) -> Unit {
-                  let _ = shadcn::TabsList(t, cls=[tw::w_full], children=fn(tl : view::View) -> Unit {
-                    let _ = shadcn::TabsTrigger(tl, value="start", label="start")
-                    let _ = shadcn::TabsTrigger(tl, value="end", label="end")
-                    let _ = shadcn::TabsTrigger(tl, value="last-anchor", label="last-anchor")
-                  })
-                },
-              )
+                }
+              }}>
+              <shadcn::TabsList cls={[tw::w_full]}>
+                <shadcn::TabsTrigger value="start" label="start" />
+                <shadcn::TabsTrigger value="end" label="end" />
+                <shadcn::TabsTrigger value="last-anchor" label="last-anchor" />
+              </shadcn::TabsList>
+              </shadcn::Tabs>
             }}
           />
         </shadcn::CardFooter>
@@ -1723,34 +2095,36 @@ pub fn MessageScrollerLoadHistory(parent : view::View) -> view::View {
                     }
                   }}
                   row={fn(v : view::View, id : String) -> Unit {
-                    let _ = shadcn::MessageScrollerItem(v, message_id=id, children=fn(c : view::View) -> Unit {
-                      if id == "hist-end" {
-                        let _ = shadcn::Marker(c, variant=.Separator, children=fn(mk : view::View) -> Unit {
-                          let _ = shadcn::MarkerContent(mk, text="End of Conversation")
-                        })
-                      } else {
-                        let is_user = id == "hist-1" || id == "hist-3" || id == "hist-5" || id == "hist-7" || id == "hist-9"
-                        let body = match id {
-                          "hist-1" => "Can you summarize the incident channel?"
-                          "hist-2" => "The first alert was a delayed export job. It started backing up around 09:42 UTC and triggered the warning once the retry queue crossed the threshold."
-                          "hist-3" => "Was checkout affected?"
-                          "hist-4" => "No checkout errors were reported. Payment authorization, order creation, and confirmation emails stayed inside their normal latency bands."
-                          "hist-5" => "What changed in the last deploy?"
-                          "hist-6" => "Only the export queue worker changed. The deploy moved large CSV jobs onto the shared retry policy, which made each failed attempt hold a worker slot longer than before."
-                          "hist-7" => "Do we need to roll back?"
-                          "hist-8" => "Not yet. Queue depth is recovering after we reduced retry concurrency, and the oldest pending job is now under five minutes old."
-                          "hist-9" => "Keep watching for customer-visible issues."
-                          _ => "I will watch the queue and support tags for another 15 minutes. I am tracking export failures, delayed download requests, and any support thread that mentions missing reports."
-                        }
-                        let _ = shadcn::Message(c, align=if is_user { .End } else { .Start }, children=fn(m : view::View) -> Unit {
-                          let _ = shadcn::MessageContent(m, children=fn(mc : view::View) -> Unit {
-                            let _ = shadcn::Bubble(mc, variant=if is_user { .Muted } else { .Ghost }, children=fn(b : view::View) -> Unit {
-                              let _ = shadcn::BubbleContent(b, text=body)
-                            })
-                          })
-                        })
-                      }
-                    })
+                    let is_user = id == "hist-1" || id == "hist-3" || id == "hist-5" || id == "hist-7" || id == "hist-9"
+                    let body = match id {
+                      "hist-1" => "Can you summarize the incident channel?"
+                      "hist-2" => "The first alert was a delayed export job. It started backing up around 09:42 UTC and triggered the warning once the retry queue crossed the threshold."
+                      "hist-3" => "Was checkout affected?"
+                      "hist-4" => "No checkout errors were reported. Payment authorization, order creation, and confirmation emails stayed inside their normal latency bands."
+                      "hist-5" => "What changed in the last deploy?"
+                      "hist-6" => "Only the export queue worker changed. The deploy moved large CSV jobs onto the shared retry policy, which made each failed attempt hold a worker slot longer than before."
+                      "hist-7" => "Do we need to roll back?"
+                      "hist-8" => "Not yet. Queue depth is recovering after we reduced retry concurrency, and the oldest pending job is now under five minutes old."
+                      "hist-9" => "Keep watching for customer-visible issues."
+                      _ => "I will watch the queue and support tags for another 15 minutes. I am tracking export failures, delayed download requests, and any support thread that mentions missing reports."
+                    }
+                    let _ = <shadcn::MessageScrollerItem in={v} message_id={id}>
+                      <ui::Show when=>{ id == "hist-end" } at_once>
+                        <shadcn::Marker variant={.Separator}>
+                          <shadcn::MarkerContent text="End of Conversation" />
+                        </shadcn::Marker>
+                      </ui::Show>
+                      <ui::Show when=>{ id != "hist-end" } at_once>
+                        <shadcn::Message align={if is_user { .End } else { .Start }}>
+                          <shadcn::MessageContent>
+                            <shadcn::Bubble variant={if is_user { .Muted } else { .Ghost }}>
+                              <shadcn::BubbleContent text={body} />
+                            </shadcn::Bubble>
+                          </shadcn::MessageContent>
+                        </shadcn::Message>
+                      </ui::Show>
+
+                    </shadcn::MessageScrollerItem>
                   }}
                 />
               </shadcn::MessageScrollerViewport>
@@ -1843,7 +2217,7 @@ pub fn MessageScrollerAnimation(parent : view::View) -> view::View {
                       }
                       let way = motion::NodeWay::new(if is_user { 0.0 } else { 1.0 })
                       let chosen = preset.untracked()
-                      let _ = shadcn::MessageScrollerItem(v, message_id=id, children=fn(c : view::View) -> Unit {
+                      let _ = <shadcn::MessageScrollerItem in={v} message_id={id} children={fn(c : view::View) -> Unit {
                         if is_user {
                           let spec = match chosen {
                             "slide-up" => motion::tween_to(duration=260.0, ease=motion::cubic_bezier(0.16, 1.0, 0.3, 1.0))
@@ -1861,41 +2235,34 @@ pub fn MessageScrollerAnimation(parent : view::View) -> view::View {
                           let x = p()
                           if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
                         }
-                        let _ = ui::Box(
-                          c,
-                          fills_across=true,
-                          alpha_by=k,
-                          blur_by=fn() -> Double { if is_user && chosen == "blur-fade" { 4.0 * (1.0 - k()) } else { 0.0 } },
-                          ref_view=fn(b : view::View) -> Unit {
-                            if is_user {
-                              if chosen == "slide-up" {
-                                let _ = b.offset(fn() -> (Double, Double) { (0.0, 10.0 * (1.0 - p())) })
-                              } else if chosen == "slide-side" {
-                                let _ = b.offset(fn() -> (Double, Double) { (18.0 * (1.0 - p()), 0.0) })
-                              } else if chosen == "pop" {
-                                let _ = b.scale(fn() -> Double { 0.94 + 0.06 * p() })
-                                let _ = b.offset(fn() -> (Double, Double) { (0.0, 6.0 * (1.0 - p())) })
-                              } else if chosen == "spring-bounce" {
-                                let _ = b.scale(fn() -> Double { 0.96 + 0.04 * p() })
-                                let _ = b.offset(fn() -> (Double, Double) { (0.0, 12.0 * (1.0 - p())) })
-                              } else if chosen == "blur-fade" {
-                                let _ = b.offset(fn() -> (Double, Double) { (0.0, 6.0 * (1.0 - p())) })
-                              } else if chosen == "scale-fade" {
-                                let _ = b.scale(fn() -> Double { 0.98 + 0.02 * p() })
-                              }
+                        let _ = <ui::Box in={c} fills_across alpha_by={k} blur_by={fn() -> Double { if is_user && chosen == "blur-fade" { 4.0 * (1.0 - k()) } else { 0.0 } }} ref_view={fn(b : view::View) -> Unit {
+                          if is_user {
+                            if chosen == "slide-up" {
+                              let _ = b.offset(fn() -> (Double, Double) { (0.0, 10.0 * (1.0 - p())) })
+                            } else if chosen == "slide-side" {
+                              let _ = b.offset(fn() -> (Double, Double) { (18.0 * (1.0 - p()), 0.0) })
+                            } else if chosen == "pop" {
+                              let _ = b.scale(fn() -> Double { 0.94 + 0.06 * p() })
+                              let _ = b.offset(fn() -> (Double, Double) { (0.0, 6.0 * (1.0 - p())) })
+                            } else if chosen == "spring-bounce" {
+                              let _ = b.scale(fn() -> Double { 0.96 + 0.04 * p() })
+                              let _ = b.offset(fn() -> (Double, Double) { (0.0, 12.0 * (1.0 - p())) })
+                            } else if chosen == "blur-fade" {
+                              let _ = b.offset(fn() -> (Double, Double) { (0.0, 6.0 * (1.0 - p())) })
+                            } else if chosen == "scale-fade" {
+                              let _ = b.scale(fn() -> Double { 0.98 + 0.02 * p() })
                             }
-                          },
-                          children=fn(wrap : view::View) -> Unit {
-                            let _ = shadcn::Message(wrap, align=if is_user { .End } else { .Start }, children=fn(m : view::View) -> Unit {
-                              let _ = shadcn::MessageContent(m, children=fn(mc : view::View) -> Unit {
-                                let _ = shadcn::Bubble(mc, variant=if is_user { .Muted } else { .Ghost }, children=fn(b : view::View) -> Unit {
-                                  let _ = shadcn::BubbleContent(b, text=body)
-                                })
-                              })
-                            })
-                          },
-                        )
-                      })
+                          }
+                        }}>
+                        <shadcn::Message align={if is_user { .End } else { .Start }}>
+                          <shadcn::MessageContent>
+                            <shadcn::Bubble variant={if is_user { .Muted } else { .Ghost }}>
+                              <shadcn::BubbleContent text={body} />
+                            </shadcn::Bubble>
+                          </shadcn::MessageContent>
+                        </shadcn::Message>
+                        </ui::Box>
+                      }} />
                     }}
                   />
                 </shadcn::MessageScrollerViewport>
@@ -1964,26 +2331,26 @@ pub fn MessageScrollerCommands(parent : view::View) -> view::View {
             <ui::Box
               children={fn(box : view::View) -> Unit {
                 let scroller = shadcn::message_scroller_of(box)
-                let _ = shadcn::DropdownMenu(box, children=fn(dm : view::View) -> Unit {
-                  let _ = shadcn::DropdownMenuTrigger(dm, as_child=true, children=fn(tr : view::View) -> Unit {
-                    let _ = shadcn::Button(tr, variant=.Secondary, label="Jump to...")
-                  })
-                  let _ = shadcn::DropdownMenuContent(dm, align=.End, side=.Bottom, children=fn(mc : view::View) -> Unit {
-                    let _ = shadcn::DropdownMenuLabel(mc, text="Conversations")
-                    let _ = shadcn::DropdownMenuItem(mc, text="We're seeing activation dip after works...", on_select=fn() -> Unit {
+                let _ = <shadcn::DropdownMenu in={box}>
+                  <shadcn::DropdownMenuTrigger as_child>
+                    <shadcn::Button variant={.Secondary} label="Jump to..." />
+                  </shadcn::DropdownMenuTrigger>
+                  <shadcn::DropdownMenuContent align={.End} side={.Bottom}>
+                    <shadcn::DropdownMenuLabel text="Conversations" />
+                    <shadcn::DropdownMenuItem text="We're seeing activation dip after works..." on_select={fn() -> Unit {
                       match scroller { Some(st) => { let _ = st.scroll_to_message("command-activation") } None => () }
-                    })
-                    let _ = shadcn::DropdownMenuItem(mc, text="What should I compare before we change ...", on_select=fn() -> Unit {
+                    }} />
+                    <shadcn::DropdownMenuItem text="What should I compare before we change ..." on_select={fn() -> Unit {
                       match scroller { Some(st) => { let _ = st.scroll_to_message("command-compare") } None => () }
-                    })
-                    let _ = shadcn::DropdownMenuItem(mc, text="Can you turn that into an experiment?", on_select=fn() -> Unit {
+                    }} />
+                    <shadcn::DropdownMenuItem text="Can you turn that into an experiment?" on_select={fn() -> Unit {
                       match scroller { Some(st) => { let _ = st.scroll_to_message("command-experiment") } None => () }
-                    })
-                    let _ = shadcn::DropdownMenuItem(mc, text="What's the risk if we delay the invite ...", on_select=fn() -> Unit {
+                    }} />
+                    <shadcn::DropdownMenuItem text="What's the risk if we delay the invite ..." on_select={fn() -> Unit {
                       match scroller { Some(st) => { let _ = st.scroll_to_message("command-risk") } None => () }
-                    })
-                  })
-                })
+                    }} />
+                  </shadcn::DropdownMenuContent>
+                </shadcn::DropdownMenu>
               }}
             />
           </shadcn::CardAction>
@@ -2010,15 +2377,15 @@ pub fn MessageScrollerCommands(parent : view::View) -> view::View {
                       "command-risk" => "What's the risk if we delay the invite prompt?"
                       _ => "The main risk is reducing team creation for accounts that already know who they want to invite. Keep the invite action visible in the header and only change the empty-state guidance."
                     }
-                    let _ = shadcn::MessageScrollerItem(v, message_id=id, children=fn(c : view::View) -> Unit {
-                      let _ = shadcn::Message(c, align=if is_user { .End } else { .Start }, children=fn(m : view::View) -> Unit {
-                        let _ = shadcn::MessageContent(m, children=fn(mc : view::View) -> Unit {
-                          let _ = shadcn::Bubble(mc, variant=if is_user { .Muted } else { .Ghost }, children=fn(b : view::View) -> Unit {
-                            let _ = shadcn::BubbleContent(b, text=body)
-                          })
-                        })
-                      })
-                    })
+                    let _ = <shadcn::MessageScrollerItem in={v} message_id={id}>
+                      <shadcn::Message align={if is_user { .End } else { .Start }}>
+                        <shadcn::MessageContent>
+                          <shadcn::Bubble variant={if is_user { .Muted } else { .Ghost }}>
+                            <shadcn::BubbleContent text={body} />
+                          </shadcn::Bubble>
+                        </shadcn::MessageContent>
+                      </shadcn::Message>
+                    </shadcn::MessageScrollerItem>
                   }}
                 />
               </shadcn::MessageScrollerViewport>
@@ -2069,15 +2436,15 @@ pub fn MessageScrollerVisibility(parent : view::View) -> view::View {
                           "vis-checklist" => "Give me the follow-up checklist."
                           _ => "Compare the queue recovery graph with the deploy timeline so the handoff shows when processing returned to baseline, and add a short owner note beside each follow-up item."
                         }
-                        let _ = shadcn::MessageScrollerItem(v, message_id=id, children=fn(c : view::View) -> Unit {
-                          let _ = shadcn::Message(c, align=if is_user { .End } else { .Start }, children=fn(m : view::View) -> Unit {
-                            let _ = shadcn::MessageContent(m, children=fn(mc : view::View) -> Unit {
-                              let _ = shadcn::Bubble(mc, variant=if is_user { .Muted } else { .Ghost }, children=fn(b : view::View) -> Unit {
-                                let _ = shadcn::BubbleContent(b, text=body)
-                              })
-                            })
-                          })
-                        })
+                        let _ = <shadcn::MessageScrollerItem in={v} message_id={id}>
+                          <shadcn::Message align={if is_user { .End } else { .Start }}>
+                            <shadcn::MessageContent>
+                              <shadcn::Bubble variant={if is_user { .Muted } else { .Ghost }}>
+                                <shadcn::BubbleContent text={body} />
+                              </shadcn::Bubble>
+                            </shadcn::MessageContent>
+                          </shadcn::Message>
+                        </shadcn::MessageScrollerItem>
                       }}
                     />
                   </shadcn::MessageScrollerViewport>
@@ -2090,11 +2457,11 @@ pub fn MessageScrollerVisibility(parent : view::View) -> view::View {
         <ui::Box
           children={fn(box : view::View) -> Unit {
             let scroller = shadcn::message_scroller_of(box)
-            let _ = shadcn::HoverCard(box, open_delay=0.0, close_delay=0.0, children=fn(hc : view::View) -> Unit {
-              let _ = shadcn::HoverCardTrigger(hc, as_child=true, children=fn(tr : view::View) -> Unit {
-                let _ = shadcn::Button(tr, variant=.Ghost, size=.Icon, label="Open transcript outline", children=fn(b : view::View) -> Unit {
-                  let _ = ui::Col(b, align=.Middle, gap=4.0, children=fn(col : view::View) -> Unit {
-                    let _ = shadcn::Span(col, cls=[tw::text_xs], text_by=fn() -> String {
+            let _ = <shadcn::HoverCard in={box} open_delay={0.0} close_delay={0.0}>
+              <shadcn::HoverCardTrigger as_child>
+                <shadcn::Button variant={.Ghost} size={.Icon} label="Open transcript outline">
+                  <ui::Col align={.Middle} gap={4.0}>
+                    <shadcn::Span cls={[tw::text_xs]} text_by={fn() -> String {
                       match scroller {
                         Some(st) =>
                         match st.current_anchor_id() {
@@ -2106,27 +2473,27 @@ pub fn MessageScrollerVisibility(parent : view::View) -> view::View {
                         }
                         None => "1/4"
                       }
-                    })
-                  })
-                })
-              })
-              let _ = shadcn::HoverCardContent(hc, side=.Left, align=.Center, width=240.0, children=fn(mc : view::View) -> Unit {
-                let _ = ui::Col(mc, fills_across=true, gap=4.0, children=fn(col : view::View) -> Unit {
-                  let _ = shadcn::Button(col, variant=.Ghost, size=.Sm, cls=[tw::w_full], label="Review the incident handoff...", on_press=fn() -> Unit {
+                    }} />
+                  </ui::Col>
+                </shadcn::Button>
+              </shadcn::HoverCardTrigger>
+              <shadcn::HoverCardContent side={.Left} align={.Center} width={240.0}>
+                <ui::Col fills_across gap={4.0}>
+                  <shadcn::Button variant={.Ghost} size={.Sm} cls={[tw::w_full]} label="Review the incident handoff..." on_press={fn() -> Unit {
                     match scroller { Some(st) => { let _ = st.scroll_to_message("vis-brief") } None => () }
-                  })
-                  let _ = shadcn::Button(col, variant=.Ghost, size=.Sm, cls=[tw::w_full], label="What was the customer impact?", on_press=fn() -> Unit {
+                  }} />
+                  <shadcn::Button variant={.Ghost} size={.Sm} cls={[tw::w_full]} label="What was the customer impact?" on_press={fn() -> Unit {
                     match scroller { Some(st) => { let _ = st.scroll_to_message("vis-impact") } None => () }
-                  })
-                  let _ = shadcn::Button(col, variant=.Ghost, size=.Sm, cls=[tw::w_full], label="What actions are open?", on_press=fn() -> Unit {
+                  }} />
+                  <shadcn::Button variant={.Ghost} size={.Sm} cls={[tw::w_full]} label="What actions are open?" on_press={fn() -> Unit {
                     match scroller { Some(st) => { let _ = st.scroll_to_message("vis-actions") } None => () }
-                  })
-                  let _ = shadcn::Button(col, variant=.Ghost, size=.Sm, cls=[tw::w_full], label="Give me the follow-up checklist.", on_press=fn() -> Unit {
+                  }} />
+                  <shadcn::Button variant={.Ghost} size={.Sm} cls={[tw::w_full]} label="Give me the follow-up checklist." on_press={fn() -> Unit {
                     match scroller { Some(st) => { let _ = st.scroll_to_message("vis-checklist") } None => () }
-                  })
-                })
-              })
-            })
+                  }} />
+                </ui::Col>
+              </shadcn::HoverCardContent>
+            </shadcn::HoverCard>
           }}
         />
       </ui::Row>
@@ -2185,15 +2552,15 @@ pub fn MessageScrollerScrollable(parent : view::View) -> view::View {
                     } else {
                       "Checkpoint " + num + " is synced. The scrollable hook updates as the viewport moves.\n\nWhen the reader is at the first message, the footer should only point them down. Once they move into the middle of the transcript, it should explain that both directions are available."
                     }
-                    let _ = shadcn::MessageScrollerItem(v, message_id=id, children=fn(c : view::View) -> Unit {
-                      let _ = shadcn::Message(c, align=if is_user { .End } else { .Start }, children=fn(m : view::View) -> Unit {
-                        let _ = shadcn::MessageContent(m, children=fn(mc : view::View) -> Unit {
-                          let _ = shadcn::Bubble(mc, variant=if is_user { .Muted } else { .Ghost }, children=fn(b : view::View) -> Unit {
-                            let _ = shadcn::BubbleContent(b, text=body)
-                          })
-                        })
-                      })
-                    })
+                    let _ = <shadcn::MessageScrollerItem in={v} message_id={id}>
+                      <shadcn::Message align={if is_user { .End } else { .Start }}>
+                        <shadcn::MessageContent>
+                          <shadcn::Bubble variant={if is_user { .Muted } else { .Ghost }}>
+                            <shadcn::BubbleContent text={body} />
+                          </shadcn::Bubble>
+                        </shadcn::MessageContent>
+                      </shadcn::Message>
+                    </shadcn::MessageScrollerItem>
                   }}
                 />
               </shadcn::MessageScrollerViewport>
@@ -2206,7 +2573,7 @@ pub fn MessageScrollerScrollable(parent : view::View) -> view::View {
             fills_across
             children={fn(box : view::View) -> Unit {
               let scroller = shadcn::message_scroller_of(box)
-              let _ = shadcn::Span(box, cls=[tw::text_sm, tw::text_muted_foreground, tw::text_center, tw::w_full], text_by=fn() -> String {
+              let _ = <shadcn::Span in={box} cls={[tw::text_sm, tw::text_muted_foreground, tw::text_center, tw::w_full]} text_by={fn() -> String {
                 match scroller {
                   Some(st) => {
                     let s = st.can_scroll_start()
@@ -2223,7 +2590,7 @@ pub fn MessageScrollerScrollable(parent : view::View) -> view::View {
                   }
                   None => "All messages fit in the viewport."
                 }
-              })
+              }} />
             }}
           />
         </shadcn::CardFooter>
@@ -2239,22 +2606,147 @@ pub fn MessageScrollerScrollable(parent : view::View) -> view::View {
 
 // @example trace-demo
 pub fn TraceDemo(parent : view::View) -> view::View {
-  <ui::Col in={parent} fills_across max_width={384.0}>
-    <shadcn::Trace cls={[tw::w_full]}>
-      <shadcn::TraceLine status={.Done}>
-        <shadcn::TraceIcon>
-          <lucide::Search />
-        </shadcn::TraceIcon>
-        <shadcn::TraceTitle text="Searched repository" />
-        <shadcn::TraceDescription text="12 files" />
-      </shadcn::TraceLine>
-      <shadcn::TraceCollapsible default_open>
-        <shadcn::TraceCollapsibleTrigger label="Ran test suite" />
-        <shadcn::TraceCollapsibleContent>
-          <shadcn::Span text="All 48 unit tests passed in 1.2 s." />
-        </shadcn::TraceCollapsibleContent>
-      </shadcn::TraceCollapsible>
-    </shadcn::Trace>
+  let step = signals::signal(5)
+  let thinking = signals::signal(false)
+  <ui::Col in={parent} fills_across max_width={384.0} min_height={288.0} pad_y={24.0} gap={16.0}>
+    <shadcn::Message align={.End}>
+      <shadcn::MessageContent>
+        <shadcn::Bubble align={.End} variant={.Muted}>
+          <shadcn::BubbleContent text="Why does pnpm install fail in CI?" />
+        </shadcn::Bubble>
+      </shadcn::MessageContent>
+    </shadcn::Message>
+    <shadcn::Message>
+      <shadcn::MessageContent>
+        <ui::Col fills_across gap={16.0}>
+          <shadcn::Trace cls={[tw::w_full]}>
+            <shadcn::TraceCollapsible open_by=>{ thinking.get() } on_open_change={fn(o) { thinking.set(o) }}>
+              <shadcn::TraceCollapsibleTrigger label_by=>{ if step.get() == 0 { "Thinking" } else { "Thought for 5s" } }>
+                <shadcn::TraceLine status_by=>{ if step.get() == 0 { .Running } else { .Done } }>
+                  <shadcn::TraceIcon>
+                    <ui::Show when=>{ step.get() == 0 } at_once><shadcn::Spinner /></ui::Show>
+                    <ui::Show when=>{ step.get() > 0 } at_once><lucide::CircleCheck /></ui::Show>
+                  </shadcn::TraceIcon>
+                  <shadcn::TraceTitle text_by=>{ if step.get() == 0 { "Thinking" } else { "Thought for 5s" } } />
+                </shadcn::TraceLine>
+              </shadcn::TraceCollapsibleTrigger>
+              <shadcn::TraceCollapsibleContent>
+                <shadcn::Span text="CI installs with a frozen lockfile, so the install stops when package.json and pnpm-lock.yaml disagree. I should check what the last commit changed, then reproduce the install." />
+              </shadcn::TraceCollapsibleContent>
+            </shadcn::TraceCollapsible>
+            <ui::Show when=>{ step.get() == 1 } at_once>
+              <shadcn::TraceLine status={.Running}>
+                <shadcn::TraceIcon><shadcn::Spinner /></shadcn::TraceIcon>
+                <shadcn::TraceTitle text="Running pnpm --version" />
+              </shadcn::TraceLine>
+            </ui::Show>
+            <ui::Show when=>{ step.get() > 1 } at_once>
+              <shadcn::TraceCollapsible>
+                <shadcn::TraceCollapsibleTrigger label="Ran pnpm --version">
+                  <shadcn::TraceLine>
+                    <shadcn::TraceIcon><lucide::CircleCheck /></shadcn::TraceIcon>
+                    <shadcn::TraceTitle text="Ran pnpm --version" />
+                  </shadcn::TraceLine>
+                </shadcn::TraceCollapsibleTrigger>
+                <shadcn::TraceCollapsibleContent>
+                  <shadcn::CodeBlock size={.Sm}>
+                    <shadcn::CodeBlockContent wrap max_height={256.0} text="10.18.0" />
+                  </shadcn::CodeBlock>
+                </shadcn::TraceCollapsibleContent>
+              </shadcn::TraceCollapsible>
+            </ui::Show>
+            <ui::Show when=>{ step.get() == 2 } at_once>
+              <shadcn::TraceLine status={.Running}>
+                <shadcn::TraceIcon><shadcn::Spinner /></shadcn::TraceIcon>
+                <shadcn::TraceTitle text="Running git diff --stat HEAD~1 -- package.json pnpm-lock.yaml" />
+              </shadcn::TraceLine>
+            </ui::Show>
+            <ui::Show when=>{ step.get() > 2 } at_once>
+              <shadcn::TraceCollapsible default_open>
+                <shadcn::TraceCollapsibleTrigger label="Ran git diff --stat HEAD~1 -- package.json pnpm-lock.yaml">
+                  <shadcn::TraceLine>
+                    <shadcn::TraceIcon><lucide::CircleCheck /></shadcn::TraceIcon>
+                    <shadcn::TraceTitle text="Ran git diff --stat HEAD~1 -- package.json pnpm-lock.yaml" />
+                  </shadcn::TraceLine>
+                </shadcn::TraceCollapsibleTrigger>
+                <shadcn::TraceCollapsibleContent>
+                  <shadcn::CodeBlock size={.Sm}>
+                    <shadcn::CodeBlockContent wrap max_height={256.0} text=" package.json | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)" />
+                  </shadcn::CodeBlock>
+                </shadcn::TraceCollapsibleContent>
+              </shadcn::TraceCollapsible>
+            </ui::Show>
+            <ui::Show when=>{ step.get() == 3 } at_once>
+              <shadcn::TraceLine status={.Running}>
+                <shadcn::TraceIcon><shadcn::Spinner /></shadcn::TraceIcon>
+                <shadcn::TraceTitle text="Running pnpm install --frozen-lockfile" />
+              </shadcn::TraceLine>
+            </ui::Show>
+            <ui::Show when=>{ step.get() > 3 } at_once>
+              <shadcn::TraceCollapsible>
+                <shadcn::TraceCollapsibleTrigger label="Failed to run pnpm install --frozen-lockfile">
+                  <shadcn::TraceLine status={.Error}>
+                    <shadcn::TraceIcon><lucide::CircleAlert /></shadcn::TraceIcon>
+                    <shadcn::TraceTitle text="Failed to run pnpm install --frozen-lockfile" />
+                  </shadcn::TraceLine>
+                </shadcn::TraceCollapsibleTrigger>
+                <shadcn::TraceCollapsibleContent>
+                  <shadcn::CodeBlock size={.Sm} variant={.Destructive}>
+                    <shadcn::CodeBlockContent wrap max_height={256.0} text="ERR_PNPM_OUTDATED_LOCKFILE  Cannot install with \"frozen-lockfile\" because pnpm-lock.yaml is not up to date with package.json" />
+                  </shadcn::CodeBlock>
+                </shadcn::TraceCollapsibleContent>
+              </shadcn::TraceCollapsible>
+            </ui::Show>
+            <ui::Show when=>{ step.get() >= 4 } at_once>
+              <shadcn::TraceCollapsible>
+                <shadcn::TraceCollapsibleTrigger label_by=>{ if step.get() == 4 { "Using 2 sources" } else { "Used 2 sources" } }>
+                  <shadcn::TraceLine status_by=>{ if step.get() == 4 { .Running } else { .Done } }>
+                    <shadcn::TraceIcon>
+                      <ui::Show when=>{ step.get() == 4 } at_once><shadcn::Spinner /></ui::Show>
+                      <ui::Show when=>{ step.get() == 5 } at_once><lucide::Globe /></ui::Show>
+                    </shadcn::TraceIcon>
+                    <shadcn::TraceTitle text_by=>{ if step.get() == 4 { "Using 2 sources" } else { "Used 2 sources" } } />
+                  </shadcn::TraceLine>
+                </shadcn::TraceCollapsibleTrigger>
+                <shadcn::TraceCollapsibleContent>
+                  <shadcn::Trace cls={[tw::w_full]}>
+                    <shadcn::TraceLine label="pnpm install | pnpm.io (opens in a new tab)" href="https://pnpm.io/cli/install#--frozen-lockfile" on_press=>{ let _ = ui::open_tab("https://pnpm.io/cli/install#--frozen-lockfile") }>
+                      <shadcn::TraceIcon><lucide::Globe /></shadcn::TraceIcon>
+                      <shadcn::TraceTitle text="pnpm install | pnpm.io" />
+                      <shadcn::TraceIcon><lucide::ArrowUpRight /></shadcn::TraceIcon>
+                    </shadcn::TraceLine>
+                    <shadcn::TraceLine label="Continuous Integration | pnpm.io (opens in a new tab)" href="https://pnpm.io/continuous-integration" on_press=>{ let _ = ui::open_tab("https://pnpm.io/continuous-integration") }>
+                      <shadcn::TraceIcon><lucide::Globe /></shadcn::TraceIcon>
+                      <shadcn::TraceTitle text="Continuous Integration | pnpm.io" />
+                      <shadcn::TraceIcon><lucide::ArrowUpRight /></shadcn::TraceIcon>
+                    </shadcn::TraceLine>
+                  </shadcn::Trace>
+                </shadcn::TraceCollapsibleContent>
+              </shadcn::TraceCollapsible>
+            </ui::Show>
+          </shadcn::Trace>
+          <ui::Show when=>{ step.get() == 5 } at_once>
+            <shadcn::Span text="The last commit bumped a version in package.json without updating pnpm-lock.yaml, so the frozen install fails. Run pnpm install locally and commit the lockfile." />
+          </ui::Show>
+        </ui::Col>
+      </shadcn::MessageContent>
+    </shadcn::Message>
+    <ui::Show when=>{ step.get() == 5 } at_once>
+      <ui::Row align={.Start}>
+        <shadcn::Button variant={.Outline} size={.Sm} label="Replay" on_press=>{
+          thinking.set(true)
+          step.set(0)
+          ui::after(parent, 5000.0, fn() -> Unit {
+            thinking.set(false)
+            step.set(1)
+          })
+          ui::after(parent, 5700.0, fn() -> Unit { step.set(2) })
+          ui::after(parent, 6600.0, fn() -> Unit { step.set(3) })
+          ui::after(parent, 7800.0, fn() -> Unit { step.set(4) })
+          ui::after(parent, 8800.0, fn() -> Unit { step.set(5) })
+        } />
+      </ui::Row>
+    </ui::Show>
   </ui::Col>
 }
 // @end
