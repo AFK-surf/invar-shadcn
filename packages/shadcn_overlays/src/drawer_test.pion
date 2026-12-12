@@ -170,6 +170,7 @@ test "drawer_follows_a_drag_and_closes_past_a_quarter" {
       shadcn_parts::run_ms(t, 40.0)
     }
     let mid = need_drawer(t)
+    debug_assert((drawer_scrim(t) - 0.8).abs() < 0.02, "dragging a fifth fades the scrim by a fifth")
     let moved = if side == Bottom { mid.y - p.y } else { mid.x - p.x }
     debug_assert((moved - ext * 0.2).abs() < 2.0, "it follows the finger: \{moved} of \{ext * 0.2} \{what}")
     let (xe, ye) = step(ext * 0.2)
@@ -301,5 +302,57 @@ test "drawer_let_go_short_of_closing_is_back_at_once_where_motion_is_reduced" {
     shadcn_parts::run_ms(t, 700.0)
     debug_assert(need_drawer(t).y == p.y, "at rest")
     t.dispose()
+  }
+}
+
+fn drawer_scrim(t : ui::Tester) -> Double {
+  for d in t.drawn() {
+    if d.glass is Some(glass) {
+      return glass.strength
+    }
+  }
+  0.0
+}
+
+test "drawer_tracks_the_display_clock_on_every_edge" {
+  for dark in [false, true] {
+    for side in [Side::Bottom, Side::Top, Side::Right, Side::Left] {
+      let said : signals::Ref[Array[String]] = ui::ref_new([])
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit { drawer_app(root, dark, side, said) }, w=1024.0, h=768.0)
+      t.click(view::Role::Button, label="Open")
+      for opening in [true, false] {
+        if !opening {
+          t.key(ui::key_escape)
+        }
+        let mut last = if opening { 0.0 } else { 1.0 }
+        let mut between = 0
+        for _ in 0..<36 {
+          // A host samples ahead of logic for the next display. A synchronous measurement
+          // inside either clock binding used to rewind the clock and queue both again.
+          let now = t.time() + 16.0
+          t.frame_shown_at(now, now + 8.0)
+          let k = drawer_scrim(t)
+          let step = if opening { k - last } else { last - k }
+          debug_assert(step >= -0.001 && step < 0.5, "scrim step \{last} to \{k}")
+          if k > 0.01 && k < 0.99 {
+            let p = need_drawer(t)
+            let visible = match side {
+              Bottom => (768.0 - p.y) / p.h
+              Top => (p.y + p.h) / p.h
+              Right => (1024.0 - p.x) / p.w
+              Left => (p.x + p.w) / p.w
+            }
+            debug_assert((visible - k).abs() < 0.01, "\{side_name(side)} visible \{visible}, scrim \{k}")
+            between = between + 1
+          }
+          last = k
+        }
+        debug_assert(between >= 8 && last == (if opening { 1.0 } else { 0.0 }), "fade completed over \{between} frames")
+        debug_assert(drawer_panel(t).is_some() == opening, "drawer presence after fade")
+        shadcn_parts::assert_craft(t, "drawer \{side_name(side)} open=\{opening} dark=\{dark}")
+      }
+      debug_assert(said.v == ["open", "closed"], "one change each way")
+      t.dispose()
+    }
   }
 }

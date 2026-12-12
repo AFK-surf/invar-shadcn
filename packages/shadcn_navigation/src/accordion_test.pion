@@ -304,3 +304,48 @@ test "accordion: cls sets border, radius, max_width, and item horizontal padding
   debug_assert(saw_red_edge, "border_1 + border(red) must draw a 1pt 0xFF0000FF border")
   t_red_border.dispose()
 }
+
+test "accordion_switch_tracks_the_display_clock_for_both_panels" {
+  for dark in [false, true] {
+    let open = signals::signal_by(["a"], same=fn(a : Array[String], b : Array[String]) -> Bool { a == b })
+    let off = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { faq(root, dark, open, off) })
+    shadcn_parts::run_ms(t, 300.0)
+    let first = head(t, "Is it accessible?")
+    let start = head(t, "Is it animated?").y
+    let mut last = start
+    let mut both = 0
+    t.click(view::Role::Button, label="Is it animated?")
+    for _ in 0..<20 {
+      // Both offsets must sample the display time without measuring at the logic time.
+      let now = t.time() + 16.0
+      t.frame_shown_at(now, now + 8.0)
+      let third = head(t, "Is it animated?")
+      debug_assert(third.y <= last && last - third.y <= 10.0, "closing step \{last - third.y}")
+      if shadcn_parts::words_node(t, "Yes. It adheres to the WAI-ARIA design pattern.") is Some(a) &&
+      shadcn_parts::words_node(t, "Yes. It's animated by default.") is Some(c) {
+        // Each clip starts at its header. The full 30-point inner box slides up
+        // by the hidden height, keeping its bottom against the clip's bottom.
+        let mut matched = 0
+        for clip in t.drawn() {
+          if clip.clips && clip.h > 0.0 && clip.h < 30.0 {
+            if (clip.y - first.y - first.h).abs() < 0.01 && (a.y + 30.0 - clip.y - clip.h).abs() < 0.01 {
+              matched = matched + 1
+            }
+            if (clip.y - third.y - third.h).abs() < 0.01 && (c.y + 30.0 - clip.y - clip.h).abs() < 0.01 {
+              matched = matched + 1
+            }
+          }
+        }
+        debug_assert(matched == 2, "both panels follow their clips")
+        both = both + 1
+      }
+      last = third.y
+    }
+    debug_assert(both >= 8 && last == start - 30.0, "overlap for \{both} frames, moved \{start - last}")
+    debug_assert(open.get() == ["c"] && shadcn_parts::words_node(t, "Yes. It adheres to the WAI-ARIA design pattern.").is_none(), "only the new panel remains")
+    debug_assert(shadcn_parts::words_node(t, "Yes. It's animated by default.").is_some(), "new panel open")
+    shadcn_parts::assert_craft(t, "accordion switched dark=\{dark}")
+    t.dispose()
+  }
+}

@@ -757,3 +757,32 @@ test "range calendar respects the card limit and both layers of padding" {
     t.dispose()
   }
 }
+
+test "drawer_demo_tracks_the_display_clock_through_wheel_and_dismissal" {
+  for dark in [false, true] {
+    let t = demo_tree("drawer-demo", dark)
+    for escape in [true, false] {
+      t.click(view::Role::Button, label="Open Drawer")
+      for i in 0..<36 {
+        let now = t.time() + 16.0
+        if i == 5 {
+          // Deliver the event before presentation, without drawing an extra input frame.
+          t.wheel_told(450.0, 800.0, 0.0, 60.0, 0, now)
+        }
+        t.frame_shown_at(now, now + 8.0)
+      }
+      debug_assert(demo_has(t, "Move Goal") && demo_has(t, "350"), "drawer remains interactive")
+      if escape {
+        t.key(ui::key_escape)
+      } else {
+        t.click(view::Role::Button, label="Cancel")
+      }
+      for _ in 0..<36 {
+        let now = t.time() + 16.0
+        t.frame_shown_at(now, now + 8.0)
+      }
+      debug_assert(t.all(view::Role::Dialog).is_empty() && !demo_has(t, "Move Goal"), "drawer dismissed")
+    }
+    t.dispose()
+  }
+}
