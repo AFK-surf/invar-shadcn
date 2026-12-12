@@ -1,0 +1,322 @@
+import "paint"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn chart_shapes(t : ui::Tester) -> Array[paint::Shape] {
+  let out : Array[paint::Shape] = []
+  for d in t.drawn() {
+    for s in d.shapes { out.push(s) }
+  }
+  out
+}
+
+test "bar slots stack per id, split signs and transpose category and numeric axes" {
+  let rows = [chart_datum("A", [("a", 20.0), ("b", 30.0), ("c", -40.0)]), chart_datum("B", [("a", 10.0), ("b", -20.0), ("c", 10.0)])]
+  let g = bar_chart_geometry(410.0, 210.0, rows, ["a", "b", "c"], chart_margin(),
+    0.0, layout=.Vertical, stack_ids=["s", "s", "s"], domain=(-50.0, 50.0))
+  debug_assert(g.bars.length() == 6, "three marks per category")
+  let a = g.bars[0]
+  let b = g.bars[1]
+  let c = g.bars[2]
+  debug_assert(a.y == b.y && b.y == c.y && a.h == b.h && b.h == c.h, "one band for the stack")
+  debug_assert(a.x == 205.0 && a.x + a.w == b.x && b.x + b.w == 405.0 && c.x + c.w == a.x, "signed stacks meet at zero")
+  let stack = stack_keys(["a", "b"], ["s", "s"], rows, .Expand)
+  debug_assert(stack.lo[1][0] == 0.4 && stack.hi[1][0] == 1.0, "normalized to a whole")
+}
+
+test "area gradient stays inside the two sampled boundaries and fades toward the baseline" {
+  let out : Array[paint::Shape] = []
+  fill_curve(out, [(0.0, 0.0), (100.0, 25.0)], [(0.0, 60.0), (100.0, 75.0)], 0x2563EBFFL, 1.0, true)
+  debug_assert(out.length() >= 64, "a smooth ramp")
+  debug_assert((out[0].fill & 255L) > (out[out.length() - 1].fill & 255L), "the top is darker")
+  for s in out {
+    let path = s.outlines[0].0
+    for i in 0..<(path.length() / 2) {
+      let x = path[i * 2]
+      let y = path[i * 2 + 1]
+      debug_assert(y >= x * 0.25 - 0.001 && y <= 60.001 + x * 0.15, "strip does not bleed")
+    }
+  }
+}
+
+test "Area Line Pie Radar and RadialBar share hover, keys, live data and theme inside a mounted chart" {
+  for kind in [PlotKind::Areas, PlotKind::Lines, PlotKind::Slices, PlotKind::Web, PlotKind::Rings] {
+    let dark = signals::signal(false)
+    let changed = signals::signal(false)
+    let data = fn() -> Array[ChartDatum] {
+      [chart_datum("Alpha", [("desktop", if changed.get() { 121.0 } else { 120.0 })]),
+        chart_datum("Beta", [("desktop", 80.0)]), chart_datum("Gamma", [("desktop", 65.0)])]
+    }
+    let title = plot_title(kind)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn_tokens::ShadcnProvider(root, mode_by=fn() { if dark.get() { .Dark } else { .Light } },
+        ground=true, children=fn(host : view::View) -> Unit {
+          ChartContainer(host, width=400.0, height=240.0, config=[chart_series("desktop", label="Desktop", color=.Themed(0x2456FFFFL, 0xFB923CFFL))],
+            children=fn(c : view::View) -> Unit {
+              let build = fn(p : view::View) -> Unit {
+                ChartTooltip(p)
+                match kind {
+                  Areas => {
+                    YAxis(p, domain=(0.0, 160.0), tick_formatter=fn(v) { "Y" + v })
+                    Area(p, data_key="desktop", gradient=true)
+                  }
+                  Lines => Line(p, data_key="desktop", curve=.Step, dot=true, stroke_dasharray=[5.0, 3.0],
+                    children=fn(s : view::View) -> Unit {
+                      LabelList(s, formatter=fn(v) { "L" + v })
+                  })
+                  Slices => {
+                    Pie(p, data_key="desktop", inner_radius=42.0, outer_radius=90.0, corner_radius=4.0, padding_angle=2.0)
+                    PieLabel(p, value="265", subtitle="Visitors")
+                  }
+                  Web => {
+                    PolarGrid(p, grid_type=.Circle)
+                    PolarAngleAxis(p)
+                    Radar(p, data_key="desktop", dot=true)
+                  }
+                  _ => RadialBar(p, data_key="desktop", corner_radius=5.0, background=true)
+                }
+                ()
+              }
+              match kind {
+                Areas => AreaChart(c, data_by=data, accessibility_layer=true, children=build)
+                Lines => LineChart(c, data_by=data, accessibility_layer=true, children=build)
+                Slices => PieChart(c, data_by=data, accessibility_layer=true, children=build)
+                Web => RadarChart(c, data_by=data, accessibility_layer=true, children=build)
+                _ => RadialBarChart(c, data_by=data, accessibility_layer=true, inner_radius=30.0, outer_radius=90.0, children=build)
+              }
+          })
+      })
+    }, w=400.0, h=260.0)
+    for _ in 0..<4 { t.frame(ms=16.0) }
+    let initial = chart_shapes(t)
+    debug_assert(initial.length() >= 3, title + " must draw actual geometry")
+    if kind == Areas {
+      debug_assert(initial.length() > 40 && said(t, "Y160") is Some(_), "a vertical gradient and fixed Y domain")
+    }
+    if kind == Lines {
+      debug_assert(initial[0].outlines.length() > 5 && said(t, "L120") is Some(_), "dashed steps and data labels")
+    }
+    if kind == Slices {
+      debug_assert(said(t, "Visitors") is Some(_), "donut center")
+      t.move_to(200.0, 120.0)
+      t.frame()
+      debug_assert(said(t, "120") is None, "hole is not a slice")
+    }
+    if kind == Web { debug_assert(initial[0].outlines[0].0.length() >= 128, "circle grid") }
+    if kind == Rings { debug_assert(initial.length() == 6, "three background tracks and three arcs") }
+    shadcn_parts::assert_craft(t, title + " light")
+    let (x, y) = match kind {
+      Slices => (248.0, 78.0)
+      Web => (200.0, 55.0)
+      Rings => (240.0, 120.0)
+      _ => (69.0, 110.0)
+    }
+    t.move_to(x, y)
+    t.frame(ms=16.0)
+    debug_assert(said(t, "120") is Some(_), title + " pointer reads first datum")
+    shadcn_parts::assert_craft(t, title + " pointer")
+    changed.set(true)
+    dark.set(true)
+    for _ in 0..<8 { t.frame(ms=16.0) }
+    debug_assert(said(t, "121") is Some(_), title + " data updates while hovered")
+    let mut recolored = false
+    for shape in chart_shapes(t) {
+      if shape.stroke == 0xFB923CFFL || shape.fill == 0xFB923CFFL { recolored = true }
+    }
+    debug_assert(recolored, title + " re-reads the active theme")
+    shadcn_parts::assert_craft(t, title + " dark")
+    t.move_to(0.0, 255.0)
+    t.frame()
+    t.key(ui::key_tab)
+    t.key(4)
+    t.frame()
+    debug_assert(t.get(view::Role::Slider, label=title).value.contains("Beta"), title + " keyboard advances")
+    t.key(ui::key_escape)
+    t.frame()
+    debug_assert(said(t, "Desktop") is None, title + " escape clears tooltip")
+    t.dispose()
+  }
+}
+
+test "switching line series updates geometry, legend and tooltip together" {
+  let mobile = signals::signal(false)
+  let t = mount_bar_chart(fn(host) {
+    ChartContainer(host, width=520.0, height=240.0, config=sample_bar_config(), children=fn(c) {
+      LineChart(c, data=sample_bar_data(), accessibility_layer=true, children=fn(p) {
+        ChartLegend(p)
+        ChartTooltip(p, default_index=1)
+        p.pick(fn() { mobile.get() }, fn(slot : view::View, show : Bool) -> Unit {
+          Line(slot, data_key=if show { "mobile" } else { "desktop" })
+        }, at_once=true)
+      })
+    })
+  })
+  let first = chart_shapes(t)[1]
+  for more in [true, false] {
+    mobile.set(more)
+    t.frame(ms=16.0)
+    debug_assert(said(t, if more { "200" } else { "305" }) is Some(_), "series value")
+    debug_assert(said(t, if more { "Desktop" } else { "Mobile" }) is None, "previous legend removed")
+    debug_assert((chart_shapes(t)[1].outlines != first.outlines) == more, "switched line")
+    shadcn_parts::assert_craft(t, "series switch")
+  }
+  t.dispose()
+}
+
+test "a pointer crossing concentric pies selects the ring as well as the row" {
+  let t = mount_bar_chart(fn(host) {
+    ChartContainer(host, width=400.0, height=240.0, config=sample_bar_config(), children=fn(c) {
+      PieChart(c, data=sample_bar_data(), accessibility_layer=true, children=fn(p) {
+        ChartTooltip(p)
+        Pie(p, data_key="desktop", outer_radius=55.0)
+        Pie(p, data_key="mobile", inner_radius=64.0, outer_radius=90.0)
+      })
+    })
+  })
+  let rect = t.get(view::Role::Slider, label="Pie chart").rect
+  let cx = rect.0 + rect.2 * 0.5
+  let cy = rect.1 + rect.3 * 0.5
+  for pair in [(30.0, "186"), (78.0, "80"), (59.0, "")] {
+    let (distance, value) = pair
+    t.move_to(cx + distance, cy - 4.0)
+    t.frame(ms=16.0)
+    debug_assert((said(t, "186") is Some(_)) == (value == "186"), "inner slice")
+    debug_assert((said(t, "80") is Some(_)) == (value == "80"), "outer slice")
+    debug_assert(chart_shapes(t).length() == (if value == "" { 12 } else { 13 }), "one highlight or none in the gap")
+  }
+  t.dispose()
+}
+
+fn check_category_reading(kind : PlotKind) -> Unit {
+  let rows = [
+    chart_datum("raw", [("desktop", 50.0)], meta=[("category", "Visible"), ("other", "Wrong axis")]),
+    chart_datum("B", [("desktop", 20.0)]),
+    chart_datum("C", [("desktop", 30.0)]),
+  ]
+  let t = mount_bar_chart(fn(host) {
+    ChartContainer(host, width=400.0, height=240.0, config=sample_bar_config(), children=fn(c) {
+      let parts = fn(p : view::View) -> Unit {
+        ChartTooltip(p, default_index=0)
+        match kind {
+          Slices => Pie(p, data_key="desktop", name_key="category")
+          Web => {
+            PolarAngleAxis(p, data_key="category", hide=true)
+            Radar(p, data_key="desktop")
+          }
+          _ => {
+            XAxis(p, data_key="other")
+            YAxis(p, data_key="category", hide=true)
+            Bar(p, data_key="desktop")
+          }
+        }
+        ()
+      }
+      match kind {
+        Slices => PieChart(c, data=rows, accessibility_layer=true, children=parts)
+        Web => RadarChart(c, data=rows, accessibility_layer=true, children=parts)
+        _ => BarChart(c, data=rows, layout=.Vertical, accessibility_layer=true, children=parts)
+      }
+    })
+  })
+  // Hide the category axis so the only possible source of this text is the tooltip.
+  debug_assert(said(t, "Visible") is Some(_), plot_title(kind) + " tooltip category")
+  debug_assert(t.get(view::Role::Slider).value == "Visible, Desktop 50", "spoken category")
+  t.key(ui::key_tab)
+  t.key(4)
+  t.frame()
+  debug_assert(t.get(view::Role::Slider).value == "B, Desktop 20", "fallback to row label")
+  t.dispose()
+}
+
+test "pie name key drives both readings" { check_category_reading(.Slices) }
+test "horizontal bars read the Y axis category" { check_category_reading(.Columns) }
+test "radar reads the angle axis category" { check_category_reading(.Web) }
+
+test "keyboard visits both pie rings and continues from the pointer's ring" {
+  let rows = [
+    chart_datum("First", [("desktop", 10.0), ("mobile", 30.0)], meta=[("outer", "Outer")]),
+    chart_datum("Second", [("desktop", 20.0), ("mobile", 40.0)]),
+  ]
+  let t = mount_bar_chart(fn(host) {
+    ChartContainer(host, width=400.0, height=240.0, config=sample_bar_config(), children=fn(c) {
+      PieChart(c, data=rows, accessibility_layer=true, children=fn(p) {
+        ChartTooltip(p)
+        Pie(p, data_key="desktop", outer_radius=55.0)
+        Pie(p, data_key="mobile", name_key="outer", inner_radius=65.0, outer_radius=90.0)
+      })
+    })
+  })
+  t.key(ui::key_tab)
+  t.frame()
+  for value in ["Second, Desktop 20", "Outer, Mobile 30", "Second, Mobile 40"] {
+    t.key(4)
+    t.frame()
+    debug_assert(t.get(view::Role::Slider).value == value, "expected " + value)
+    debug_assert(chart_shapes(t).length() == 5, "one active sector")
+  }
+  let rect = t.get(view::Role::Slider).rect
+  t.move_to(rect.0 + rect.2 * 0.5 + 75.0, rect.1 + rect.3 * 0.5 - 4.0)
+  t.frame()
+  debug_assert(said(t, "Outer") is Some(_) && said(t, "30") is Some(_), "pointer picks outer series")
+  t.key(4)
+  t.frame()
+  debug_assert(said(t, "40") is Some(_), "key continues on outer ring")
+  t.dispose()
+}
+
+test "polar grid paints the smaller filled circle last without mutating the supplied radii" {
+  let radii = [74.0, 86.0]
+  let t = mount_bar_chart(fn(host) {
+    ChartContainer(host, width=400.0, height=240.0, children=fn(c) {
+      RadialBarChart(c, data=sample_bar_data(), children=fn(p) {
+        PolarGrid(p, polar_radius=radii, grid_type=.Circle, radial_lines=false, fill=true)
+      })
+    })
+  })
+  let shapes = chart_shapes(t)
+  debug_assert(shapes.length() == 4, "two fills and outlines")
+  debug_assert(shapes[0].outlines[0].0[0] == 286.0 && shapes[2].outlines[0].0[0] == 274.0, "outer circle first")
+  debug_assert(radii == [74.0, 86.0], "preserve input order")
+  t.dispose()
+}
+
+test "radial bars fit a short canvas without losing the hole or the hit target" {
+  let t = mount_bar_chart(fn(host) {
+    ChartContainer(host, width=300.0, height=90.0, children=fn(c) {
+      RadialBarChart(c, data=[chart_datum("First", [("a", 10.0)])], inner_radius=80.0, outer_radius=100.0,
+        accessibility_layer=true, children=fn(p) {
+          ChartTooltip(p)
+          RadialBar(p, data_key="a")
+      })
+    })
+  })
+  debug_assert(chart_shapes(t).length() == 1, "short chart still has an arc")
+  let rect = t.get(view::Role::Slider).rect
+  for dx in [30.0, 36.0, 42.0] {
+    t.move_to(rect.0 + rect.2 * 0.5 + dx, rect.1 + rect.3 * 0.5)
+    t.frame()
+    debug_assert((said(t, "10") is Some(_)) == (dx == 36.0), "scaled 32 to 40 pt band")
+  }
+  t.dispose()
+}
+
+test "chart labels follow the provider's normal weight" {
+  let base = shadcn_tokens::ShadcnTokens::new().scale
+  let scale = shadcn_tokens::ShadcnScale::{ ..base, weight_normal: 450, weight_bold: 650 }
+  let t = ui::Tester::tree(fn(root : view::View) {
+    shadcn_tokens::ShadcnProvider(root, scale=scale, children=fn(host) {
+      ChartContainer(host, width=400.0, height=240.0, children=fn(c) {
+        PieChart(c, data=sample_bar_data(), children=fn(p) {
+          Pie(p, data_key="desktop", inner_radius=60.0)
+          PieLabel(p, value="123", subtitle="Caption")
+        })
+      })
+    })
+  }, w=400.0, h=260.0)
+  debug_assert(need_words(t, "123").words_look.weight == 650, "center uses bold weight")
+  debug_assert(need_words(t, "Caption").words_look.weight == 450, "label uses scale")
+  t.dispose()
+}

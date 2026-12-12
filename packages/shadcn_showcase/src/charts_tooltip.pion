@@ -1,0 +1,35 @@
+import "shadcn"
+import "view"
+
+fn gallery_tooltip(slot : view::View, v : String, data : () -> Array[shadcn::ChartDatum]) -> Unit {
+  shadcn::BarChart(slot, data_by=data, accessibility_layer=true, children=fn(p : view::View) -> Unit {
+    shadcn::XAxis(p, data_key="date", axis_line=false, tick_line=false, tick_margin=10.0, tick_formatter=fn(date) {
+      for row in data() { if row.text("date") == date { return row.label } }
+      date
+    })
+    shadcn::Bar(p, data_key="running", stack_id="a", radii=(0.0, 0.0, 4.0, 4.0))
+    shadcn::Bar(p, data_key="swimming", stack_id="a", radii=(4.0, 4.0, 0.0, 0.0))
+    if v == "formatter" || v == "advanced" {
+      shadcn::ChartTooltip(p, cursor=false, default_index=1, content=fn(holder, _label, items) {
+        shadcn::ChartTooltipContent(holder, hide_label=true, hide_indicator=v == "formatter",
+          width=180.0, payload_by=fn() -> Array[shadcn::ChartItem] {
+            let out : Array[shadcn::ChartItem] = []
+            let mut total = 0.0
+            for item in items() {
+              out.push(item)
+              total = total + item.value.unwrap_or(0.0)
+            }
+            if v == "advanced" { out.push(shadcn::chart_item("total", value=total)) }
+            out
+          }, value_formatter=fn(value) { shadcn::locale_number(value) + " kcal" })
+        ()
+      })
+    } else {
+      shadcn::ChartTooltip(p, cursor=false, default_index=1, indicator=if v == "indicator-line" || v == "label-custom" { .Line } else { .Dot },
+        hide_indicator=v == "indicator-none" || v == "label-none", hide_label=v == "label-none",
+        label_key=if v == "label-custom" { "activities" } else { "" }, label_formatter=fn(date) {
+          if v == "label-formatter" && date.length() == 10 { "July " + date.slice(8, 10) + ", 2024" } else { date }
+      })
+    }
+  })
+}

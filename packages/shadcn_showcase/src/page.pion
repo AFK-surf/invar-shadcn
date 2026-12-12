@@ -281,6 +281,7 @@ fn search_dialog(parent : view::View, state : ShowcaseState) -> Unit {
           <shadcn::CommandItem text="Toggle theme" on_select={fn(_) { state.toggle_theme() }} />
         </shadcn::CommandGroup>
         <SearchPages state={state} heading="Components" entries={catalog_entries()} />
+        <SearchPages state={state} heading="Charts" entries={charts_entries()} />
         <SearchPages state={state} heading="AI Elements" entries={guide_entries("ai_elements")} />
         <SearchPages state={state} heading="Utils" entries={guide_entries("utils")} />
       </shadcn::CommandList>
@@ -294,6 +295,9 @@ fn MobileLinks(parent : view::View, state~ : ShowcaseState) -> view::View {
     list.fills_across(true).padding((0.0, 0.0, 0.0, 24.0))
     let links : Array[(String, view::View)] = []
     side_group(list, "Sections", 0.0, fn(g) { side_link(g, state, "Overview", "", true, links) })
+    side_group(list, "Charts", 0.0, fn(g) {
+      for e in charts_entries() { side_link(g, state, e.name, e.slug, true, links) }
+    })
     documentation_links(list, state, links, catalog_entries())
   })
   // Give the sheet's initial focus to the viewport. The first link can scroll out of sight.
@@ -335,6 +339,7 @@ fn site_header(parent : view::View, state : ShowcaseState) -> Unit {
       for item in ["Invar shadcn", "Docs", "Components"] {
         nav_item(nav, item, fn() { state.go("") })
       }
+      nav_item(nav, "Charts", fn() { state.go("charts/area") })
     })
     h.box(fn(gap : view::View) -> Unit { gap.grow(1.0) })
     h.box(fn(right : view::View) -> Unit {
@@ -464,7 +469,10 @@ fn docs_sidebar(parent : view::View, state : ShowcaseState) -> Unit {
     // (`scroll-fade`, as the docs' SidebarContent)
     let side_box = ui::scroll_box(s, scroll=scroll, fn(list : view::View) -> Unit {
       list.fills_across(true).padding((0.0, 0.0, 0.0, 24.0)).says(Some(view::said(view::Role::Navigation, label="Docs")))
-      side_group(list, "Sections", 40.0, fn(g) { side_link(g, state, "Components", "", true, links) })
+      side_group(list, "Sections", 40.0, fn(g) {
+        side_link(g, state, "Components", "", true, links)
+        side_link(g, state, "Charts", "charts/area", true, links)
+      })
       // (the docs leave 56.6 from their last Sections link's words to the Components label's, measured on their
       // Components page: 8.9 more than the group's classes add up to here)
       list.box(fn(gap : view::View) -> Unit { gap.height(Some(8.9)) })
@@ -480,7 +488,7 @@ fn docs_sidebar(parent : view::View, state : ShowcaseState) -> Unit {
     s.reacts(fn() { state.route.get() }, fn(r : String) {
       if !opened.v {
         opened.v = true
-        scroll.put(if r == "" { 0.0 } else { 99.9 })
+        scroll.put(if r == "" { 0.0 } else { 131.9 })
       }
       side_keep_shown(side_box, links, r)
     })
@@ -1115,12 +1123,17 @@ pub fn showcase_page(parent : view::View, state : ShowcaseState) -> view::View {
     state.listen(root)
     search_dialog(root, state)
     site_header(root, state)
-    root.box(fn(row : view::View) -> Unit {
-      row.row(true).fill().padding((8.0, 0.0, 8.0, 0.0))
-      docs_sidebar(row, state)
-      content(row, state)
-      toc(row, state)
-    })
+    root.pick(fn() { charts_route(state.route.get()) != "" }, fn(row : view::View, gallery : Bool) -> Unit {
+      row.fill()
+      if gallery {
+        charts_page(row, state)
+      } else {
+        row.row(true).padding((8.0, 0.0, 8.0, 0.0))
+        docs_sidebar(row, state)
+        content(row, state)
+        toc(row, state)
+      }
+    }, at_once=true)
     <shadcn::Toaster in={root} />
   })
 }

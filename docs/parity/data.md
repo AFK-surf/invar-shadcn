@@ -156,3 +156,33 @@ at the current month. Extending the initial January range keeps January as the s
 selecting June 10–15. Input uses the default label caption so a typed date can open a full month beyond the current
 year. It retains its controlled month and end alignment with the reference offsets. Birth date, Input and Time omit
 the reference's extra `overflow-hidden` class. The calendar already fits the panel without clipping.
+
+## Chart gallery and standalone previews
+
+The gallery follows the 70 registry entries at `c666d3cf`, including all 14 Radar entries.
+The Area, Bar and Line interactive charts span the grid. Each compact example also has a
+filter button to compare a shorter range or another reading without leaving the page.
+The Shape example draws one full circular track and a progress arc with matching radii
+(74 and 86 pt), including after a range change. No Label hides both the title and the
+indicator, as in `chart-tooltip-label-none.tsx` at line 75 of the pinned registry.
+
+The five extra Chart previews use the registry views named in `scripts/cases/data.mjs`.
+They sit outside the eight previews on the upstream documentation page, so their registry
+names do not shift the walkthrough's indexes. The reference places each view's chart without
+its surrounding card in the same 638 × 320 pt stage as its twin, with 40 pt padding.
+
+At 3× on macOS, `scripts/parity_report.py --wave data --slugs chart` compared 28 cells.
+Each entry gives RGB RMSE and the share of pixels with a channel difference over 16.
+
+| Example | Light | Dark | Visible differences |
+| --- | ---: | ---: | --- |
+| `chart-area-demo` | 6.16 / 0.38% | 5.53 / 0.49% | The ramp uses clipped horizontal bands. The tick baselines and the antialiasing of the curve differ. |
+| `chart-line-demo` | 6.19 / 0.39% | 5.58 / 0.49% | The monotone paths follow the same samples. Stroke rasterization and tick placement differ. |
+| `chart-pie-demo` | 24.20 / 2.20% | 24.07 / 2.21% | The token background draws the 5 pt separators from the example. The captured view has continuous sectors. The center text is aligned as a two-line block. |
+| `chart-radar-demo` | 8.43 / 1.04% | 8.97 / 1.08% | The grid uses the theme border. The category text sits farther from the grid to leave room for formatted labels. |
+| `chart-radial-demo` | 19.02 / 1.97% | 23.16 / 1.98% | The stack uses the actual share of each series and fills the specified 80–110 pt band. The center uses the same type scale as the donut. |
+
+The separate native regression check compares the `chart/bar` cell with the same cell
+on `f2b85838`. Both 1380 × 780 px images match their respective light and dark baselines
+at threshold zero. Flipping one pixel at (1, 1) in the light candidate produced a 1 × 1
+difference at that position.

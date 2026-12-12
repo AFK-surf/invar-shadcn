@@ -1,0 +1,211 @@
+import "dmath"
+import "headless_core"
+import "paint"
+import "shadcn_tokens"
+import "ui"
+
+/// The same band and numeric scales as a mounted BarChart, without a tree.
+pub fn bar_chart_geometry(
+  total_w : Double, total_h : Double, data : Array[ChartDatum], bar_keys : Array[String], margin : ChartMargin,
+  x_axis_h : Double, bar_gap~ : Double = 4.0, bar_category_gap_pct~ : Double = 10.0,
+  bar_sizes? : Array[Double], max_bar_size? : Double, progress~ : Double = 1.0,
+  layout~ : ChartLayout = .Horizontal, stack_ids~ : Array[String] = [], domain? : (Double, Double),
+) -> BarChartGeometry {
+  let stack = stack_keys(bar_keys, stack_ids, data, .Sign)
+  cartesian_geometry(total_w, total_h, data, bar_keys, margin, x_axis_h, bar_gap,
+    bar_category_gap_pct, bar_sizes, max_bar_size, progress, layout, stack, domain,
+    true)
+}
+
+fn cartesian_geometry(
+  total_w : Double, total_h : Double, data : Array[ChartDatum], keys : Array[String], margin : ChartMargin,
+  x_axis_h : Double, gap : Double, pct : Double, sizes : Option[Array[Double]], max_size : Option[Double],
+  progress : Double, layout : ChartLayout, stack : SeriesStack, domain : Option[(Double, Double)], columns : Bool,
+) -> BarChartGeometry {
+  let plot_x = margin.left
+  let plot_y = margin.top
+  let plot_w = dmath::max(0.0, total_w - margin.left - margin.right)
+  let plot_h = dmath::max(0.0, total_h - margin.top - margin.bottom - x_axis_h)
+  let vertical = layout == Vertical
+  let y_ticks = plot_ticks(stack, domain)
+  let y_positions : Array[Double] = []
+  let scale = headless_core::LinearScale::new(y_ticks[0], y_ticks[y_ticks.length() - 1],
+    if vertical { 0.0 } else { plot_h }, if vertical { plot_w } else { 0.0 })
+  let origin = if vertical { plot_x } else { plot_y }
+  for tick in y_ticks { y_positions.push(origin + scale.map(tick)) }
+  let n = data.length()
+  let extent = if vertical { plot_h } else { plot_w }
+  let (band_starts, band_w) = if columns || n <= 1 {
+    headless_core::band_layout(0.0, extent, n)
+  } else {
+    // A point scale includes both endpoints. Its cursor is centred on each sample.
+    let step = extent / (n - 1).to_double()
+    let starts : Array[Double] = []
+    for i in 0..<n { starts.push((i.to_double() - 0.5) * step) }
+    (starts, step)
+  }
+  let bars : Array[BarRect] = []
+  if columns && band_w > 0.0 {
+    let fixed = match sizes { Some(a) if a.length() > 0 && a[0] > 0.0 => Some(a); _ => None }
+    let slots = headless_core::bar_slots(band_w, stack.groups.length(), bar_gap=.Points(gap),
+      bar_category_gap=.Percent(pct), sizes?=fixed, max_bar_size?=max_size)
+    let fraction = clamp_plot(progress, 0.0, 1.0)
+    for r, row in data {
+      for j, key in keys {
+        if stack.slot[j] >= slots.length() || r >= band_starts.length() { continue }
+        guard row.value(key) is Some(value) else { continue }
+        if !value.is_finite() { continue }
+        let slot = slots[stack.slot[j]]
+        let a = origin + scale.map_clamped(stack.lo[j][r] * fraction)
+        let b = origin + scale.map_clamped(stack.hi[j][r] * fraction)
+        let start = dmath::min(a, b)
+        let length = (b - a).abs()
+        let pos = band_starts[r] + slot.offset
+        let (x, y, w, h) = if vertical { (start, plot_y + pos, length, slot.size) } else { (plot_x + band_starts[r] + slot.offset, start, slot.size, length) }
+        bars.push(BarRect::{ row: r, series: j, data_key: key, x, y, w, h })
+      }
+    }
+  }
+  BarChartGeometry::{ plot_x, plot_y, plot_w, plot_h, y_ticks, y_positions, band_starts, band_w, bars }
+}
+
+fn cartesian_plot(
+  p : ChartPlot, kind : PlotKind, ctx : PlotCtx, rows : Array[ChartDatum], series : Array[SeriesSpec],
+  cfg : Array[ChartSeries], stack : SeriesStack, layout : ChartLayout, gap : Double, pct : Double,
+  max_size : Option[Double], progress : Double,
+) -> Unit {
+  let sc = p.tok.scale.data.chart
+  let palette = p.tok.palette
+  let xa = last_part(ctx.x_axes)
+  let ya = last_part(ctx.y_axes)
+  let yw = match ya { Some(y) if !y.hide => y.width.unwrap_or(sc.y_axis_width); _ => 0.0 }
+  let domain = match ya { Some(y) => y.domain; None => None }
+  let xh = if xa is Some(_) { sc.x_axis_height } else { 0.0 }
+  let margin = chart_margin(top=p.top, bottom=p.height - p.bottom, left=p.left + yw, right=p.width - p.right)
+  let keys : Array[String] = []
+  let sizes : Array[Double] = []
+  for s in series { keys.push(s.data_key) }
+  for group in stack.groups {
+    match series[group[0]].mark {
+      BarMark(style) => sizes.push(style.bar_size.unwrap_or(0.0))
+      _ => ()
+    }
+  }
+  let g = cartesian_geometry(p.width, p.height, rows, keys, margin, xh, gap,
+    pct, Some(sizes), max_size, progress, layout, stack, domain, kind == Columns)
+  if g.plot_w <= 0.0 || g.plot_h <= 0.0 || g.band_w <= 0.0 || rows.length() == 0 { return }
+  let vertical = layout == Vertical
+  let x = g.plot_x
+  let y = g.plot_y
+  let right = x + g.plot_w
+  let bottom = y + g.plot_h
+  let centers : Array[Double] = []
+  for i, b in g.band_starts {
+    let center = (if vertical { y } else { x }) + b + g.band_w * 0.5
+    centers.push(center)
+    p.anchors[i] = if vertical { (x + g.plot_w * 0.5, center) } else { (center, y) }
+    if kind == Columns {
+      let (cx, cy, w, h) = if vertical { (x, y + b, g.plot_w, g.band_w) } else { (x + b, y, g.band_w, g.plot_h) }
+      let outline = headless_core::rounded_rect(cx, cy, w, h, (0.0, 0.0, 0.0, 0.0))
+      p.cursor[i].push(paint::shape_of([outline], fill=palette.muted))
+    } else {
+      push_grid_line(p.cursor[i], center, y, center, bottom, [], palette.muted_foreground, sc.grid_stroke_w)
+    }
+  }
+  p.hits.push(fn(px : Double, py : Double) -> Int {
+    if px < x || px > right || py < y || py > bottom { return -1 }
+    let q = if vertical { py - y } else { px - x }
+    let i = ((q - g.band_starts[0]) / g.band_w).floor().to_int()
+    if i >= rows.length() { rows.length() - 1 } else { i }
+  })
+  let ink = shadcn_tokens::alpha(palette.border, sc.grid_stroke_alpha)
+  let xs = if vertical { g.y_positions } else { centers }
+  let ys = if vertical { centers } else { g.y_positions }
+  match last_part(ctx.grids) {
+    Some(grid) => {
+      if grid.horizontal {
+        for yy in ys { push_grid_line(p.shapes, x, yy, right, yy, grid.stroke_dasharray, ink, sc.grid_stroke_w) }
+      }
+      if grid.vertical {
+        for xx in xs { push_grid_line(p.shapes, xx, y, xx, bottom, grid.stroke_dasharray, ink, sc.grid_stroke_w) }
+      }
+    }
+    None => ()
+  }
+  match xa {
+    Some(axis) => {
+      if axis.axis_line { push_grid_line(p.shapes, x, bottom, right, bottom, [], ink, sc.grid_stroke_w) }
+      let tick = if axis.tick_line { sc.tick_size } else { 0.0 }
+      let mut edge = p.width + sc.min_tick_gap + axis.min_tick_gap.unwrap_or(sc.min_tick_gap)
+      // Preserve the final tick when labels compete for space.
+      for offset in 0..<xs.length() {
+        let i = xs.length() - offset - 1
+        let raw = if vertical { locale_number(g.y_ticks[i]) } else { rows[i].text(axis.data_key) }
+        let words = formatted(raw, axis.tick_formatter)
+        let tw = ui::measure_text_width(words, sc.text.size, weight=p.tok.scale.weight_normal)
+        let left = clamp_plot(xs[i] - tw * 0.5, 0.0, p.width - tw)
+        if axis.tick_line { push_grid_line(p.shapes, xs[i], bottom, xs[i], bottom + tick, [], ink, sc.grid_stroke_w) }
+        if left + tw + axis.min_tick_gap.unwrap_or(sc.min_tick_gap) <= edge {
+          p.label(words, left, bottom + tick + axis.tick_margin.unwrap_or(sc.tick_margin) + sc.text.line * 0.5,
+            palette.muted_foreground, align=0.0)
+          edge = left
+        }
+      }
+    }
+    None => ()
+  }
+  match ya {
+    Some(axis) if !axis.hide => {
+      if axis.axis_line { push_grid_line(p.shapes, x, y, x, bottom, [], ink, sc.grid_stroke_w) }
+      let tick = if axis.tick_line { sc.tick_size } else { 0.0 }
+      let mut previous = -sc.text.line
+      for i, yy in ys {
+        if (yy - previous).abs() < sc.text.line { continue }
+        previous = yy
+        if axis.tick_line { push_grid_line(p.shapes, x - tick, yy, x, yy, [], ink, sc.grid_stroke_w) }
+        let raw = if vertical { rows[i].text(axis.data_key) } else { locale_number(g.y_ticks[i]) }
+        p.label(formatted(raw, axis.tick_formatter), x - tick - axis.tick_margin.unwrap_or(sc.tick_margin),
+          yy, palette.muted_foreground, align=1.0)
+      }
+    }
+    _ => ()
+  }
+  for bar in g.bars {
+    let s = series[bar.series]
+    guard s.mark is BarMark(style) else { continue }
+    let r = style.radius
+    let outline = headless_core::rounded_rect(bar.x, bar.y, bar.w, bar.h, style.radii.unwrap_or((r, r, r, r)))
+    let fill = chart_color(p.tok, item_color(cfg, s, bar.row).unwrap_or(.Theme(bar.series % 5 + 1)))
+    if outline.0.length() > 0 {
+      p.shapes.push(paint::shape_of([outline], fill=fill))
+      if bar.row == s.active_index() {
+        p.shapes.push(paint::shape_of([outline], stroke=palette.foreground, width=sc.series_stroke))
+      }
+    }
+    for label in s.labels.in_order() { cartesian_label(p, label, rows[bar.row], s.data_key, bar.x, bar.y, bar.w, bar.h, background=fill) }
+  }
+  if kind == Areas || kind == Lines {
+    let scale = headless_core::LinearScale::new(g.y_ticks[0], g.y_ticks[g.y_ticks.length() - 1], bottom, y)
+    for j, s in series { draw_curve(p, s, j, cfg, rows, stack, centers, scale) }
+  }
+}
+
+fn cartesian_label(p : ChartPlot, label : LabelSpec, row : ChartDatum, key : String,
+  x : Double, y : Double, w : Double, h : Double, background? : Int64) -> Unit {
+  let sc = p.tok.scale.data.chart
+  let gap = label.offset.unwrap_or(sc.label_gap)
+  let (cx, cy, align) = match label.position {
+    Inside => (x + w * 0.5, y + h * 0.5, 0.5)
+    InsideLeft => (x + gap, y + h * 0.5, 0.0)
+    Right => (x + w + gap, y + h * 0.5, 0.0)
+    _ => (x + w * 0.5, y - gap - sc.text.line * 0.5, 0.5)
+  }
+  let ink = match label.fill {
+    Some(color) => chart_color(p.tok, color)
+    None => match background {
+      Some(fill) if label.position == InsideLeft || label.position == Inside => p.on_fill(fill)
+      _ => p.tok.palette.foreground
+    }
+  }
+  p.label(data_label(label, row, key), cx, cy, ink, align=align)
+}

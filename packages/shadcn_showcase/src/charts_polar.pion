@@ -1,0 +1,118 @@
+import "shadcn"
+import "signals"
+import "view"
+
+fn gallery_pie(slot : view::View, v : String, data : () -> Array[shadcn::ChartDatum], choice : signals::Signal[String]) -> Unit {
+  let index = fn() -> Int {
+    if v == "donut-active" { return 0 }
+    if v == "interactive" {
+      for i, row in data() { if row.label == choice.get() { return i } }
+    }
+    -1
+  }
+  shadcn::PieChart(slot, data_by=data, accessibility_layer=true, children=fn(p : view::View) -> Unit {
+    shadcn::ChartTooltip(p, cursor=false, indicator=if v == "stacked" { .Line } else { .Dot })
+    if v == "stacked" {
+      p.pick(fn() { choice.get() == "recent" }, fn(host : view::View, recent : Bool) -> Unit {
+        shadcn::Pie(host, data_key="desktop", outer_radius=60.0, colors=browser_colors(recent))
+        shadcn::Pie(host, data_key="mobile", inner_radius=70.0, outer_radius=90.0, colors=browser_colors(recent))
+      }, at_once=true)
+    } else {
+      let interactive = v == "interactive"
+      let donut = v.starts_with("donut") || interactive
+      let colors : Array[shadcn::ChartColor] = if interactive { browser_colors(false) } else { [] }
+      shadcn::Pie(p, data_key=if interactive { "desktop" } else { "visitors" },
+        name_key=if interactive { "month" } else { "browser" }, inner_radius=if donut { 60.0 } else { 0.0 },
+        active_index_by=index, colors=colors, stroke_width=if v == "separator-none" { 0.0 } else if donut && v != "donut" { 5.0 } else { 1.0 },
+        children=fn(series : view::View) -> Unit {
+          if v == "label" || v == "label-custom" { shadcn::LabelList(series, position=.Outside, label_line=v == "label") }
+          if v == "label-list" { shadcn::LabelList(series, position=.Inside, data_key="browser") }
+      })
+      if v == "legend" { shadcn::ChartLegend(p) }
+      if interactive || v == "donut-text" {
+        shadcn::PieLabel(p, subtitle=if interactive { "Desktop" } else { "Visitors" }, value_by=fn() {
+          let rows = data()
+          let i = index()
+          if i >= 0 && i < rows.length() { return shadcn::locale_number(rows[i].value("desktop").unwrap_or(0.0)) }
+          let mut total = 0.0
+          for row in rows { total = total + row.value("visitors").unwrap_or(0.0) }
+          shadcn::locale_number(total)
+        })
+      }
+    }
+  })
+}
+
+fn gallery_radar(slot : view::View, v : String, data : () -> Array[shadcn::ChartDatum]) -> Unit {
+  let legend = v == "legend" || v == "icons"
+  let lines = v == "lines-only"
+  let multiple = legend || lines || v == "multiple" || v == "radius" || v == "label-custom"
+  let filled = v == "grid-fill" || v == "grid-circle-fill"
+  let circle = v.starts_with("grid-circle")
+  let dots = v == "dots" || v == "grid-none" || (circle && !filled)
+  shadcn::RadarChart(slot, data_by=data, accessibility_layer=true, children=fn(p : view::View) -> Unit {
+    if v != "grid-none" {
+      shadcn::PolarGrid(p, grid_type=if circle { .Circle } else { .Polygon },
+        radial_lines=!(lines || v == "grid-circle-no-lines" || v == "grid-custom"),
+        fill=filled, polar_radius=if v == "grid-custom" { [90.0] } else { [] })
+    }
+    if v == "radius" {
+      shadcn::PolarRadiusAxis(p, axis_line=false)
+    } else if v == "label-custom" {
+      shadcn::PolarAngleAxis(p, tick_formatter=fn(month) {
+        for row in data() {
+          if row.label == month {
+            return shadcn::locale_number(row.value("desktop").unwrap_or(0.0)) + "/" + shadcn::locale_number(row.value("mobile").unwrap_or(0.0)) + " " + month.slice(0, 3)
+          }
+        }
+        month
+      })
+    } else { shadcn::PolarAngleAxis(p) }
+    shadcn::Radar(p, data_key="desktop", dot=dots, stroke_width=if lines { 2.0 } else { 0.0 },
+      fill_opacity=if lines { 0.0 } else if filled { 0.5 } else { 0.6 })
+    if multiple { shadcn::Radar(p, data_key="mobile", fill_opacity=if lines { 0.0 } else { 1.0 }, stroke_width=if lines { 2.0 } else { 0.0 }) }
+    if legend { shadcn::ChartLegend(p) }
+    shadcn::ChartTooltip(p, indicator=if multiple { .Line } else { .Dot })
+  })
+}
+
+fn gallery_radial(slot : view::View, v : String, data : () -> Array[shadcn::ChartDatum], choice : signals::Signal[String]) -> Unit {
+  let stacked = v == "stacked"
+  let text = v == "text"
+  let shape = v == "shape"
+  let single = text || shape || stacked
+  let inner = if stacked || text { 80.0 } else if shape { 74.0 } else { 30.0 }
+  let outer = if shape { 86.0 } else if text { 90.0 } else if v == "grid" { 100.0 } else { 110.0 }
+  let end = if stacked { 180.0 } else if text { 250.0 } else if shape { 100.0 } else if v == "label" { 380.0 } else { 360.0 }
+  shadcn::RadialBarChart(slot, data_by=data, accessibility_layer=true, start_angle=if v == "label" { -90.0 } else { 0.0 },
+    end_angle=end, inner_radius=inner, outer_radius=outer, children=fn(p : view::View) -> Unit {
+      if single {
+        if stacked {
+          shadcn::RadialBar(p, data_key="mobile", stack_id="a", corner_radius=5.0)
+          shadcn::RadialBar(p, data_key="desktop", stack_id="a", corner_radius=5.0)
+        } else {
+          shadcn::PolarRadiusAxis(p, tick=false, axis_line=false, domain=(0.0, if text { 200.0 } else { 1260.0 }))
+          shadcn::PolarGrid(p, grid_type=.Circle, radial_lines=false, fill=true,
+            polar_radius=[outer, inner])
+          shadcn::RadialBar(p, data_key="visitors", fill=.Theme(2), background=!shape, corner_radius=if text { 10.0 } else { 0.0 })
+        }
+        shadcn::PieLabel(p, subtitle="Visitors", value_by=fn() {
+          let rows = data()
+          if rows.length() == 0 { return "" }
+          let row = rows[0]
+          let total = if stacked { row.value("desktop").unwrap_or(0.0) + row.value("mobile").unwrap_or(0.0) } else { row.value("visitors").unwrap_or(0.0) }
+          shadcn::locale_number(total)
+        })
+        ()
+      } else {
+        if v == "grid" { shadcn::PolarGrid(p, grid_type=.Circle) }
+        p.pick(fn() { choice.get() == "recent" }, fn(host : view::View, recent : Bool) -> Unit {
+          shadcn::RadialBar(host, data_key="visitors", background=v != "grid",
+            colors=browser_colors(recent), children=fn(bar : view::View) -> Unit {
+              if v == "label" { shadcn::LabelList(bar, data_key="browser", position=.InsideLeft) }
+          })
+        }, at_once=true)
+      }
+      shadcn::ChartTooltip(p, cursor=false)
+  })
+}

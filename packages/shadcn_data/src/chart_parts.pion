@@ -1,0 +1,923 @@
+// Declarative chart parts. Series and their nested label lists follow tree order
+// independently, so hiding a series also removes exactly its annotations.
+import "shadcn_parts"
+import "ui"
+import "view"
+
+// @facade
+#derive(Eq)
+pub enum ChartCurveType {
+  Natural
+  Linear
+  Step
+  Monotone
+}
+
+// @facade
+#derive(Eq)
+pub enum ChartStackOffset {
+  None
+  Expand
+  Sign
+}
+
+// @facade
+#derive(Eq)
+pub enum ChartLayout {
+  Horizontal
+  Vertical
+}
+
+// @facade
+#derive(Eq)
+pub enum ChartGridType {
+  Polygon
+  Circle
+}
+
+// @facade
+#derive(Eq)
+pub enum ChartLabelPosition {
+  Top
+  Right
+  InsideLeft
+  Inside
+  Outside
+}
+
+#derive(Eq)
+enum PlotKind {
+  Columns
+  Lines
+  Areas
+  Slices
+  Web
+  Rings
+}
+
+struct SeriesSpec {
+  data_key : String
+  fill : Option[ChartColor]
+  stack_id : String
+  mark : SeriesMark
+  labels : shadcn_parts::Registry[LabelSpec]
+  colors : Array[ChartColor]
+  active_index : () -> Int
+}
+
+let series_labels : ui::Context[Option[shadcn_parts::Registry[LabelSpec]]] = ui::Context::new(
+  fn() -> Option[shadcn_parts::Registry[LabelSpec]] { None },
+  same=fn(_a, _b) -> Bool { false },
+)
+
+fn add_series(parent : view::View, key : String, fill : Option[ChartColor], stack_id : String,
+  mark : SeriesMark, colors : Array[ChartColor], active : () -> Int, children : Option[(view::View) -> Unit],
+  loc : String) -> view::View {
+  parent.box(loc=loc, fn(node : view::View) -> Unit {
+    let labels : shadcn_parts::Registry[LabelSpec] = shadcn_parts::Registry::new()
+    series_labels.provide_is(node, Some(labels))
+    match plot_ctx.try_untracked(node) {
+      Some(Some(ctx)) => ctx.series.add(node, SeriesSpec::{ data_key: key, fill, stack_id, mark, labels, colors, active_index: active })
+      _ => ()
+    }
+    match children {
+      Some(build) => build(node)
+      None => ()
+    }
+  })
+}
+
+pub fn bar_chart_node(
+  parent : view::View,
+  data : () -> Array[ChartDatum],
+  children : (view::View) -> Unit,
+  margin? : ChartMargin,
+  accessibility_layer~ : Bool = false,
+  layout~ : ChartLayout = .Horizontal,
+  bar_gap? : Double,
+  bar_category_gap_pct? : Double,
+  max_bar_size? : Double,
+  animate~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  plot_node(parent, .Columns, data, Some(children), margin?=margin, accessibility_layer=accessibility_layer,
+    layout=layout, bar_gap?=bar_gap, bar_category_gap_pct?=bar_category_gap_pct,
+    max_bar_size?=max_bar_size, animate=animate, loc=loc)
+}
+
+pub fn BarChart(
+  parent : view::View,
+  into data~ : view::Live[Array[ChartDatum]] = .Is([]),
+  data_by? : () -> Array[ChartDatum],
+  margin? : ChartMargin,
+  accessibility_layer~ : Bool = false,
+  layout~ : ChartLayout = .Horizontal,
+  bar_gap? : Double,
+  bar_category_gap_pct? : Double,
+  max_bar_size? : Double,
+  animate~ : Bool = false,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  bar_chart_node(
+    parent,
+    shadcn_parts::live_getter(data, data_by),
+    children.unwrap_or(fn(_v : view::View) -> Unit { () }),
+    margin?=margin,
+    accessibility_layer=accessibility_layer,
+    layout=layout,
+    bar_gap?=bar_gap,
+    bar_category_gap_pct?=bar_category_gap_pct,
+    max_bar_size?=max_bar_size,
+    animate=animate,
+
+    loc=loc,
+  )
+}
+
+pub fn line_chart_node(
+  parent : view::View,
+  data : () -> Array[ChartDatum],
+  margin? : ChartMargin,
+  accessibility_layer~ : Bool = false,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  plot_node(parent, .Lines, data, children, margin?=margin, accessibility_layer=accessibility_layer, loc=loc)
+}
+
+pub fn LineChart(
+  parent : view::View,
+  into data~ : view::Live[Array[ChartDatum]] = .Is([]),
+  data_by? : () -> Array[ChartDatum],
+  margin? : ChartMargin,
+  accessibility_layer~ : Bool = false,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  line_chart_node(
+    parent,
+    shadcn_parts::live_getter(data, data_by),
+    margin?=margin,
+    accessibility_layer=accessibility_layer,
+    children?=children,
+    loc=loc,
+  )
+}
+
+pub fn area_chart_node(
+  parent : view::View,
+  data : () -> Array[ChartDatum],
+  margin? : ChartMargin,
+  accessibility_layer~ : Bool = false,
+  stack_offset~ : ChartStackOffset = .None,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  plot_node(parent, .Areas, data, children, margin?=margin, accessibility_layer=accessibility_layer,
+    stack_offset=stack_offset, loc=loc)
+}
+
+pub fn AreaChart(
+  parent : view::View,
+  into data~ : view::Live[Array[ChartDatum]] = .Is([]),
+  data_by? : () -> Array[ChartDatum],
+  margin? : ChartMargin,
+  accessibility_layer~ : Bool = false,
+  stack_offset~ : ChartStackOffset = .None,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  area_chart_node(
+    parent,
+    shadcn_parts::live_getter(data, data_by),
+    margin?=margin,
+    accessibility_layer=accessibility_layer,
+    stack_offset=stack_offset,
+    children?=children,
+    loc=loc,
+  )
+}
+
+pub fn pie_chart_node(
+  parent : view::View,
+  data : () -> Array[ChartDatum],
+  margin? : ChartMargin,
+  accessibility_layer~ : Bool = false,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  plot_node(parent, .Slices, data, children, margin?=margin, accessibility_layer=accessibility_layer, loc=loc)
+}
+
+pub fn PieChart(
+  parent : view::View,
+  into data~ : view::Live[Array[ChartDatum]] = .Is([]),
+  data_by? : () -> Array[ChartDatum],
+  margin? : ChartMargin,
+  accessibility_layer~ : Bool = false,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  pie_chart_node(
+    parent,
+    shadcn_parts::live_getter(data, data_by),
+    margin?=margin,
+    accessibility_layer=accessibility_layer,
+    children?=children,
+    loc=loc,
+  )
+}
+
+pub fn radar_chart_node(
+  parent : view::View,
+  data : () -> Array[ChartDatum],
+  margin? : ChartMargin,
+  accessibility_layer~ : Bool = false,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  plot_node(parent, .Web, data, children, margin?=margin, accessibility_layer=accessibility_layer, loc=loc)
+}
+
+pub fn RadarChart(
+  parent : view::View,
+  into data~ : view::Live[Array[ChartDatum]] = .Is([]),
+  data_by? : () -> Array[ChartDatum],
+  margin? : ChartMargin,
+  accessibility_layer~ : Bool = false,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  radar_chart_node(
+    parent,
+    shadcn_parts::live_getter(data, data_by),
+    margin?=margin,
+    accessibility_layer=accessibility_layer,
+    children?=children,
+    loc=loc,
+  )
+}
+
+pub fn radial_bar_chart_node(
+  parent : view::View,
+  data : () -> Array[ChartDatum],
+  margin? : ChartMargin,
+  accessibility_layer~ : Bool = false,
+  start_angle~ : Double = 0.0,
+  end_angle~ : Double = 360.0,
+  inner_radius? : Double,
+  outer_radius? : Double,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  plot_node(parent, .Rings, data, children, margin?=margin, accessibility_layer=accessibility_layer,
+    start_angle=start_angle, end_angle=end_angle, inner_radius?=inner_radius, outer_radius?=outer_radius,
+    loc=loc)
+}
+
+pub fn RadialBarChart(
+  parent : view::View,
+  into data~ : view::Live[Array[ChartDatum]] = .Is([]),
+  data_by? : () -> Array[ChartDatum],
+  margin? : ChartMargin,
+  accessibility_layer~ : Bool = false,
+  start_angle~ : Double = 0.0,
+  end_angle~ : Double = 360.0,
+  inner_radius? : Double,
+  outer_radius? : Double,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  radial_bar_chart_node(
+    parent,
+    shadcn_parts::live_getter(data, data_by),
+    margin?=margin,
+    accessibility_layer=accessibility_layer,
+    start_angle=start_angle,
+    end_angle=end_angle,
+    inner_radius?=inner_radius,
+    outer_radius?=outer_radius,
+    children?=children,
+    loc=loc,
+  )
+}
+
+enum SeriesMark {
+  BarMark(BarStyle)
+  LineMark(LineStyle)
+  AreaMark(AreaStyle)
+  PieMark(PieStyle)
+  RadarMark(RadarStyle)
+  RadialBarMark(RadialBarStyle)
+}
+
+struct BarStyle {
+  radius : Double
+  radii : Option[(Double, Double, Double, Double)]
+  bar_size : Option[Double]
+}
+
+pub fn bar_node(
+  parent : view::View,
+  data_key : String,
+  fill? : ChartColor,
+  stack_id~ : String = "",
+  colors~ : Array[ChartColor] = [],
+  active_index~ : () -> Int = fn() { -1 },
+  radius~ : Double = 0.0,
+  radii? : (Double, Double, Double, Double),
+  bar_size? : Double,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let style = BarStyle::{ radius, radii, bar_size }
+  add_series(parent, data_key, fill, stack_id, .BarMark(style), colors, active_index, children, loc)
+}
+
+pub fn Bar(
+  parent : view::View,
+  data_key~ : String,
+  fill? : ChartColor,
+  stack_id~ : String = "",
+  colors~ : Array[ChartColor] = [],
+  into active_index~ : view::Live[Int] = .Is(-1),
+  active_index_by? : () -> Int,
+  radius~ : Double = 0.0,
+  radii? : (Double, Double, Double, Double),
+  bar_size? : Double,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  bar_node(
+    parent,
+    data_key,
+    fill?=fill,
+    stack_id=stack_id,
+    colors=colors,
+    active_index=shadcn_parts::live_getter(active_index, active_index_by),
+    radius=radius,
+    radii?=radii,
+    bar_size?=bar_size,
+    children?=children,
+    loc=loc,
+  )
+}
+
+struct LineStyle {
+  curve : ChartCurveType
+  stroke : Option[ChartColor]
+  stroke_width : Option[Double]
+  stroke_dasharray : Array[Double]
+  dot : Bool
+  active_dot : Bool
+  dot_radius : Option[Double]
+  dot_content : Option[(view::View) -> view::View]
+}
+
+pub fn line_node(
+  parent : view::View,
+  data_key~ : String,
+  colors~ : Array[ChartColor] = [],
+  curve~ : ChartCurveType = .Natural,
+  stroke? : ChartColor,
+  stroke_width? : Double,
+  stroke_dasharray~ : Array[Double] = [],
+  dot~ : Bool = false,
+  active_dot~ : Bool = true,
+  dot_radius? : Double,
+  dot_content? : (view::View) -> view::View,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let style = LineStyle::{ curve, stroke, stroke_width, stroke_dasharray, dot, active_dot, dot_radius, dot_content }
+  add_series(parent, data_key, stroke, "", .LineMark(style), colors, fn() { -1 }, children, loc)
+}
+
+pub fn Line(
+  parent : view::View,
+  data_key~ : String,
+  colors~ : Array[ChartColor] = [],
+  curve~ : ChartCurveType = .Natural,
+  stroke? : ChartColor,
+  stroke_width? : Double,
+  stroke_dasharray~ : Array[Double] = [],
+  dot~ : Bool = false,
+  active_dot~ : Bool = true,
+  dot_radius? : Double,
+  dot_content? : (view::View) -> view::View,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  line_node(
+    parent,
+    data_key=data_key,
+    colors=colors,
+    curve=curve,
+    stroke?=stroke,
+    stroke_width?=stroke_width,
+    stroke_dasharray=stroke_dasharray,
+    dot=dot,
+    active_dot=active_dot,
+    dot_radius?=dot_radius,
+    dot_content?=dot_content,
+    children?=children,
+    loc=loc,
+  )
+}
+
+struct AreaStyle {
+  fill_opacity : Option[Double]
+  gradient : Bool
+  curve : ChartCurveType
+  stroke : Option[ChartColor]
+  stroke_width : Option[Double]
+  stroke_dasharray : Array[Double]
+  dot : Bool
+  active_dot : Bool
+}
+
+pub fn area_node(
+  parent : view::View,
+  data_key~ : String,
+  fill? : ChartColor,
+  stack_id~ : String = "",
+  fill_opacity? : Double,
+  gradient~ : Bool = false,
+  curve~ : ChartCurveType = .Natural,
+  stroke? : ChartColor,
+  stroke_width? : Double,
+  stroke_dasharray~ : Array[Double] = [],
+  dot~ : Bool = false,
+  active_dot~ : Bool = true,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let style = AreaStyle::{ fill_opacity, gradient, curve, stroke, stroke_width, stroke_dasharray, dot, active_dot }
+  add_series(parent, data_key, fill, stack_id, .AreaMark(style), [], fn() { -1 }, children, loc)
+}
+
+pub fn Area(
+  parent : view::View,
+  data_key~ : String,
+  fill? : ChartColor,
+  stack_id~ : String = "",
+  fill_opacity? : Double,
+  gradient~ : Bool = false,
+  curve~ : ChartCurveType = .Natural,
+  stroke? : ChartColor,
+  stroke_width? : Double,
+  stroke_dasharray~ : Array[Double] = [],
+  dot~ : Bool = false,
+  active_dot~ : Bool = true,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  area_node(
+    parent,
+    data_key=data_key,
+    fill?=fill,
+    stack_id=stack_id,
+    fill_opacity?=fill_opacity,
+    gradient=gradient,
+    curve=curve,
+    stroke?=stroke,
+    stroke_width?=stroke_width,
+    stroke_dasharray=stroke_dasharray,
+    dot=dot,
+    active_dot=active_dot,
+    children?=children,
+    loc=loc,
+  )
+}
+
+struct PieStyle {
+  name_key : String
+  inner_radius : Double
+  outer_radius : Option[Double]
+  start_angle : Double
+  end_angle : Double
+  padding_angle : Double
+  corner_radius : Double
+  stroke_width : Option[Double]
+}
+
+pub fn pie_node(
+  parent : view::View,
+  data_key~ : String,
+  fill? : ChartColor,
+  colors~ : Array[ChartColor] = [],
+  active_index~ : () -> Int = fn() { -1 },
+  name_key~ : String = "",
+  inner_radius~ : Double = 0.0,
+  outer_radius? : Double,
+  start_angle~ : Double = 0.0,
+  end_angle~ : Double = 360.0,
+  padding_angle~ : Double = 0.0,
+  corner_radius~ : Double = 0.0,
+  stroke_width? : Double,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let style = PieStyle::{ name_key, inner_radius, outer_radius, start_angle, end_angle, padding_angle, corner_radius, stroke_width }
+  add_series(parent, data_key, fill, "", .PieMark(style), colors, active_index, children, loc)
+}
+
+pub fn Pie(
+  parent : view::View,
+  data_key~ : String,
+  fill? : ChartColor,
+  colors~ : Array[ChartColor] = [],
+  into active_index~ : view::Live[Int] = .Is(-1),
+  active_index_by? : () -> Int,
+  name_key~ : String = "",
+  inner_radius~ : Double = 0.0,
+  outer_radius? : Double,
+  start_angle~ : Double = 0.0,
+  end_angle~ : Double = 360.0,
+  padding_angle~ : Double = 0.0,
+  corner_radius~ : Double = 0.0,
+  stroke_width? : Double,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  pie_node(
+    parent,
+    data_key=data_key,
+    fill?=fill,
+    colors=colors,
+    active_index=shadcn_parts::live_getter(active_index, active_index_by),
+    name_key=name_key,
+    inner_radius=inner_radius,
+    outer_radius?=outer_radius,
+    start_angle=start_angle,
+    end_angle=end_angle,
+    padding_angle=padding_angle,
+    corner_radius=corner_radius,
+    stroke_width?=stroke_width,
+    children?=children,
+    loc=loc,
+  )
+}
+
+struct RadarStyle {
+  stroke : Option[ChartColor]
+  stroke_width : Option[Double]
+  stroke_dasharray : Array[Double]
+  fill_opacity : Option[Double]
+  dot : Bool
+  active_dot : Bool
+}
+
+pub fn radar_node(
+  parent : view::View,
+  data_key~ : String,
+  fill? : ChartColor,
+  stroke? : ChartColor,
+  stroke_width? : Double,
+  stroke_dasharray~ : Array[Double] = [],
+  fill_opacity? : Double,
+  dot~ : Bool = false,
+  active_dot~ : Bool = true,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let style = RadarStyle::{ stroke, stroke_width, stroke_dasharray, fill_opacity, dot, active_dot }
+  add_series(parent, data_key, fill, "", .RadarMark(style), [], fn() { -1 }, children, loc)
+}
+
+pub fn Radar(
+  parent : view::View,
+  data_key~ : String,
+  fill? : ChartColor,
+  stroke? : ChartColor,
+  stroke_width? : Double,
+  stroke_dasharray~ : Array[Double] = [],
+  fill_opacity? : Double,
+  dot~ : Bool = false,
+  active_dot~ : Bool = true,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  radar_node(
+    parent,
+    data_key=data_key,
+    fill?=fill,
+    stroke?=stroke,
+    stroke_width?=stroke_width,
+    stroke_dasharray=stroke_dasharray,
+    fill_opacity?=fill_opacity,
+    dot=dot,
+    active_dot=active_dot,
+    children?=children,
+    loc=loc,
+  )
+}
+
+struct RadialBarStyle {
+  background : Bool
+  corner_radius : Double
+}
+
+pub fn radial_bar_node(
+  parent : view::View,
+  data_key~ : String,
+  fill? : ChartColor,
+  colors~ : Array[ChartColor] = [],
+  stack_id~ : String = "",
+  background~ : Bool = false,
+  corner_radius~ : Double = 0.0,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let style = RadialBarStyle::{ background, corner_radius }
+  add_series(parent, data_key, fill, stack_id, .RadialBarMark(style), colors, fn() { -1 }, children, loc)
+}
+
+pub fn RadialBar(
+  parent : view::View,
+  data_key~ : String,
+  fill? : ChartColor,
+  colors~ : Array[ChartColor] = [],
+  stack_id~ : String = "",
+  background~ : Bool = false,
+  corner_radius~ : Double = 0.0,
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  radial_bar_node(
+    parent,
+    data_key=data_key,
+    fill?=fill,
+    colors=colors,
+    stack_id=stack_id,
+    background=background,
+    corner_radius=corner_radius,
+    children?=children,
+    loc=loc,
+  )
+}
+
+struct YAxisSpec {
+  data_key : String
+  tick_line : Bool
+  axis_line : Bool
+  tick_margin : Option[Double]
+  width : Option[Double]
+  domain : Option[(Double, Double)]
+  tick_formatter : Option[(String) -> String]
+  hide : Bool
+}
+
+pub fn y_axis_node(
+  parent : view::View,
+  data_key~ : String = "",
+  tick_line~ : Bool = true,
+  axis_line~ : Bool = true,
+  tick_margin? : Double,
+  width? : Double,
+  domain? : (Double, Double),
+  tick_formatter? : (String) -> String,
+  hide~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(node : view::View) -> Unit {
+    match plot_ctx.try_untracked(node) {
+      Some(Some(ctx)) => ctx.y_axes.add(node, YAxisSpec::{ data_key, tick_line, axis_line, tick_margin, width, domain, tick_formatter, hide })
+      _ => ()
+    }
+  })
+}
+
+pub fn YAxis(
+  parent : view::View,
+  data_key~ : String = "",
+  tick_line~ : Bool = true,
+  axis_line~ : Bool = true,
+  tick_margin? : Double,
+  width? : Double,
+  domain? : (Double, Double),
+  tick_formatter? : (String) -> String,
+  hide~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  y_axis_node(
+    parent,
+    data_key=data_key,
+    tick_line=tick_line,
+    axis_line=axis_line,
+    tick_margin?=tick_margin,
+    width?=width,
+    domain?=domain,
+    tick_formatter?=tick_formatter,
+    hide=hide,
+    loc=loc,
+  )
+}
+
+struct PolarGridSpec {
+  grid_type : ChartGridType
+  radial_lines : Bool
+  fill : Bool
+  stroke_dasharray : Array[Double]
+  polar_radius : Array[Double]
+}
+
+pub fn polar_grid_node(
+  parent : view::View,
+  grid_type~ : ChartGridType = .Polygon,
+  radial_lines~ : Bool = true,
+  fill~ : Bool = false,
+  stroke_dasharray~ : Array[Double] = [],
+  polar_radius~ : Array[Double] = [],
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(node : view::View) -> Unit {
+    match plot_ctx.try_untracked(node) {
+      Some(Some(ctx)) => ctx.polar_grids.add(node, PolarGridSpec::{ grid_type, radial_lines, fill, stroke_dasharray, polar_radius })
+      _ => ()
+    }
+  })
+}
+
+pub fn PolarGrid(
+  parent : view::View,
+  grid_type~ : ChartGridType = .Polygon,
+  radial_lines~ : Bool = true,
+  fill~ : Bool = false,
+  stroke_dasharray~ : Array[Double] = [],
+  polar_radius~ : Array[Double] = [],
+  loc~ : String = "",
+) -> view::View {
+  polar_grid_node(
+    parent,
+    grid_type=grid_type,
+    radial_lines=radial_lines,
+    fill=fill,
+    stroke_dasharray=stroke_dasharray,
+    polar_radius=polar_radius,
+    loc=loc,
+  )
+}
+
+struct AngleSpec {
+  data_key : String
+  tick_formatter : Option[(String) -> String]
+  hide : Bool
+}
+
+pub fn polar_angle_axis_node(
+  parent : view::View,
+  data_key~ : String = "",
+  tick_formatter? : (String) -> String,
+  hide~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(node : view::View) -> Unit {
+    match plot_ctx.try_untracked(node) {
+      Some(Some(ctx)) => ctx.angles.add(node, AngleSpec::{ data_key, tick_formatter, hide })
+      _ => ()
+    }
+  })
+}
+
+pub fn PolarAngleAxis(
+  parent : view::View,
+  data_key~ : String = "",
+  tick_formatter? : (String) -> String,
+  hide~ : Bool = false,
+  loc~ : String = "",
+) -> view::View {
+  polar_angle_axis_node(
+    parent,
+    data_key=data_key,
+    tick_formatter?=tick_formatter,
+    hide=hide,
+    loc=loc,
+  )
+}
+
+struct RadiusSpec {
+  domain : Option[(Double, Double)]
+  tick_formatter : Option[(String) -> String]
+  axis_line : Bool
+  tick : Bool
+}
+
+pub fn polar_radius_axis_node(
+  parent : view::View,
+  domain? : (Double, Double),
+  tick_formatter? : (String) -> String,
+  axis_line~ : Bool = true,
+  tick~ : Bool = true,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(node : view::View) -> Unit {
+    match plot_ctx.try_untracked(node) {
+      Some(Some(ctx)) => ctx.radii.add(node, RadiusSpec::{ domain, tick_formatter, axis_line, tick })
+      _ => ()
+    }
+  })
+}
+
+pub fn PolarRadiusAxis(
+  parent : view::View,
+  domain? : (Double, Double),
+  tick_formatter? : (String) -> String,
+  axis_line~ : Bool = true,
+  tick~ : Bool = true,
+  loc~ : String = "",
+) -> view::View {
+  polar_radius_axis_node(
+    parent,
+    domain?=domain,
+    tick_formatter?=tick_formatter,
+    axis_line=axis_line,
+    tick=tick,
+    loc=loc,
+  )
+}
+
+struct CenterSpec {
+  value : () -> String
+  subtitle : () -> String
+}
+
+pub fn pie_label_node(
+  parent : view::View,
+  value : () -> String,
+  subtitle : () -> String,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(node : view::View) -> Unit {
+    match plot_ctx.try_untracked(node) {
+      Some(Some(ctx)) => ctx.centers.add(node, CenterSpec::{ value, subtitle })
+      _ => ()
+    }
+  })
+}
+
+pub fn PieLabel(
+  parent : view::View,
+  into value~ : view::Live[String] = .Is(""),
+  value_by? : () -> String,
+  into subtitle~ : view::Live[String] = .Is(""),
+  subtitle_by? : () -> String,
+  loc~ : String = "",
+) -> view::View {
+  pie_label_node(
+    parent,
+    shadcn_parts::live_getter(value, value_by),
+    shadcn_parts::live_getter(subtitle, subtitle_by),
+    loc=loc,
+  )
+}
+
+struct LabelSpec {
+  data_key : String
+  label_line : Bool
+  position : ChartLabelPosition
+  offset : Option[Double]
+  formatter : Option[(String) -> String]
+  fill : Option[ChartColor]
+}
+
+pub fn label_list_node(
+  parent : view::View,
+  data_key~ : String = "",
+  label_line~ : Bool = true,
+  position~ : ChartLabelPosition = .Top,
+  offset? : Double,
+  formatter? : (String) -> String,
+  fill? : ChartColor,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(node : view::View) -> Unit {
+    match series_labels.try_untracked(node) {
+      Some(Some(ctx)) => ctx.add(node, LabelSpec::{ label_line, data_key, position, offset, formatter, fill })
+      _ => ()
+    }
+  })
+}
+
+pub fn LabelList(
+  parent : view::View,
+  data_key~ : String = "",
+  label_line~ : Bool = true,
+  position~ : ChartLabelPosition = .Top,
+  offset? : Double,
+  formatter? : (String) -> String,
+  fill? : ChartColor,
+  loc~ : String = "",
+) -> view::View {
+  label_list_node(
+    parent,
+    data_key=data_key,
+    label_line=label_line,
+    position=position,
+    offset?=offset,
+    formatter?=formatter,
+    fill?=fill,
+    loc=loc,
+  )
+}

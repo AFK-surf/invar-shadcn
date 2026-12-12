@@ -1,0 +1,210 @@
+import "shadcn_tokens"
+import "shadcn_parts"
+import "ui"
+import "view"
+
+test "gallery routes, all 70 cards, live theme, desktop and narrow bounds" {
+  let expected = [10, 10, 10, 11, 14, 6, 9]
+  for w in [1440.0, 1024.0, 768.0, 390.0] {
+    for i, e in charts_entries() {
+      let state = ShowcaseState::new(route=e.slug)
+      let t = ui::Tester::tree(fn(root : view::View) { showcase_page(root, state) },
+        w=w, h=900.0, begun=fn() { ui::set_web_lines(true) })
+      let examples = chart_examples(e.slug)
+      sc_assert(examples.length() == expected[i], e.name + " example count")
+      for ex in examples {
+        let group = t.get(view::Role::Group, label=ex.title)
+        sc_assert(t.query(view::Role::Slider, within=group) is Some(_), ex.title + " live chart")
+      }
+      for dark in [false, true] {
+        if dark { t.click(view::Role::Button, label="Toggle theme") }
+        for _ in 0..<3 { t.frame(ms=16.0) }
+        let past = sc_past_right(t, w)
+        sc_assert(past.length() == 0, e.name + " overflow " + past.join(", "))
+        sc_assert(state.dark.get() == dark, e.name + " live theme")
+        shadcn_parts::assert_craft(t, e.slug)
+      }
+      t.dispose()
+    }
+  }
+}
+
+test "Charts navigation, default route, range, series switch, docs and command search" {
+  let state = ShowcaseState::new()
+  let t = sc_tree(state)
+  let nav = t.get(view::Role::Navigation, label="Main")
+  t.click(view::Role::Button, label="Charts", within=nav)
+  t.frame()
+  sc_assert(state.route.get() == "charts/area" && t.query(view::Role::Heading, label="Area Chart - Interactive") is Some(_),
+    "Charts opens Area")
+  t.click(view::Role::Combobox, label="Date range")
+  shadcn_parts::run_ms(t, 240.0)
+  t.click(view::Role::Option, label="Last 7 days")
+  shadcn_parts::run_ms(t, 240.0)
+  sc_assert(sc_words(t, "Showing total visitors for the last 7 days").0, "area date range")
+  t.click(view::Role::Button, label="Line Charts")
+  t.frame()
+  let line = t.get(view::Role::Group, label="Line Chart - Interactive")
+  t.click(view::Role::Button, label="Mobile", within=line)
+  t.frame()
+  let plot = t.get(view::Role::Slider, within=line)
+  t.move_to(plot.rect.0 + 14.0, plot.rect.1 + 30.0)
+  t.frame()
+  sc_assert(t.get(view::Role::Slider, within=line).value.contains("Mobile"), "reading reflects Mobile series")
+  t.click(view::Role::Button, label="Documentation")
+  t.frame()
+  sc_assert(state.route.get() == "chart", "gallery documentation")
+  t.key(ui::key_of_char('k'), mods=ui::mod_cmd)
+  shadcn_parts::run_ms(t, 240.0)
+  for e in charts_entries() {
+    sc_assert(t.query(view::Role::Option, label=e.name) is Some(_), e.name + " in search")
+  }
+  t.type_text("Radar Charts")
+  t.frame()
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 240.0)
+  sc_assert(state.route.get() == "charts/radar", "search chose Radar")
+  t.dispose()
+}
+
+test "the mobile drawer includes all gallery routes and closes on navigation" {
+  let state = ShowcaseState::new()
+  let t = ui::Tester::tree(fn(root : view::View) { showcase_page(root, state) },
+    w=390.0, h=844.0, begun=fn() { ui::set_web_lines(true) })
+  t.click(view::Role::Button, label="Menu")
+  shadcn_parts::run_ms(t, 550.0)
+  let nav = t.get(view::Role::Navigation, label="Components")
+  for e in charts_entries() {
+    sc_assert(t.query(view::Role::Button, label=e.name, within=nav) is Some(_), e.name + " in drawer")
+  }
+  t.click(view::Role::Button, label="Pie Charts", within=nav)
+  shadcn_parts::run_ms(t, 550.0)
+  sc_assert(!state.menu_open.get() && state.route.get() == "charts/pie", "drawer navigates and closes")
+  shadcn_parts::assert_craft(t, "mobile pie gallery")
+  t.dispose()
+}
+
+test "each compact example can switch its data and reset in place" {
+  for e in charts_entries() {
+    for ex in chart_examples(e.slug) {
+      if ex.variant == "interactive" { continue }
+      let t = ui::Tester::tree(fn(root : view::View) {
+        shadcn_tokens::ShadcnProvider(root, ground=true, children=fn(host) {
+          gallery_card(host, e.slug, ex)
+        })
+      }, w=358.0, h=480.0, begun=fn() { ui::set_web_lines(true) })
+      t.click(view::Role::Button, label="Compare data")
+      t.frame()
+      sc_assert(gallery_rows(e.slug, ex, "recent") != gallery_rows(e.slug, ex, ""), ex.title + " alternate data")
+      shadcn_parts::assert_craft(t, ex.title + " comparison")
+      t.click(view::Role::Button, label="Show full data")
+      t.frame()
+      sc_assert(t.query(view::Role::Button, label="Compare data") is Some(_), ex.title + " full data")
+      t.dispose()
+    }
+  }
+}
+
+test "the Charts deep link marks Area in the narrow drawer" {
+  let state = ShowcaseState::new(route="charts")
+  let t = ui::Tester::tree(fn(root : view::View) { showcase_page(root, state) },
+    w=390.0, h=844.0, begun=fn() { ui::set_web_lines(true) })
+  t.click(view::Role::Button, label="Menu")
+  shadcn_parts::run_ms(t, 550.0)
+  let nav = t.get(view::Role::Navigation, label="Components")
+  let rect = t.get(view::Role::Button, label="Area Charts", within=nav).rect
+  let mut marked = false
+  for d in t.drawn() {
+    if d.ground == site_tokens(false).palette.accent && (d.x - rect.0).abs() < 1.0 && (d.y - rect.1).abs() < 1.0 {
+      marked = true
+    }
+  }
+  sc_assert(marked && state.shown.has("charts/area"), "drawer marks Area for charts")
+  t.dispose()
+}
+
+test "Area and its alias share one history entry including on popstate" {
+  let state = ShowcaseState::new(route="charts")
+  let t = sc_tree(state)
+  let push = "invar.page.history_push"
+  t.click(view::Role::Button, label="Area Charts")
+  t.frame()
+  sc_assert(t.app_told(push).length() == 0, "selecting current category does not push")
+  t.click(view::Role::Button, label="Line Charts")
+  t.frame()
+  t.post("history", "{\"location\":\"/?page=charts\"}")
+  t.frame()
+  t.click(view::Role::Button, label="Charts", within=t.get(view::Role::Navigation, label="Main"))
+  t.frame()
+  sc_assert(state.shown.has("charts/area") && t.app_told(push).length() == 1, "no replay or alias push")
+  t.dispose()
+}
+
+test "changing chart categories resets the gallery scroll position" {
+  let state = ShowcaseState::new(route="charts/area")
+  let t = sc_tree(state)
+  let title = "Beautiful Charts & Graphs"
+  let top = t.get(view::Role::Heading, label=title).rect.1
+  t.wheel(500.0, 400.0, 140.0)
+  shadcn_parts::run_ms(t, 400.0)
+  sc_assert(t.get(view::Role::Heading, label=title).rect.1 < top - 20.0, "gallery scrolled")
+  t.click(view::Role::Button, label="Line Charts")
+  shadcn_parts::run_ms(t, 240.0)
+  sc_assert(state.route.get() == "charts/line" && t.get(view::Role::Heading, label=title).rect.1 == top, "new category starts at top")
+  t.dispose()
+}
+
+fn compact_chart(route : String, variant : String) -> ui::Tester {
+  let examples = chart_examples(route)
+  let mut selected = examples[0]
+  for ex in examples { if ex.variant == variant { selected = ex } }
+  sc_assert(selected.variant == variant, "registered example")
+  ui::Tester::tree(fn(root : view::View) {
+    shadcn_tokens::ShadcnProvider(root, ground=true, children=fn(host) { gallery_card(host, route, selected) })
+  }, w=358.0, h=480.0, begun=fn() { ui::set_web_lines(true) })
+}
+
+test "radial shape has one track matching the progress arc before and after comparison" {
+  let t = compact_chart("charts/radial", "shape")
+  for compare in [false, true] {
+    if compare { t.click(view::Role::Button, label="Compare data") }
+    t.frame()
+    let mut found = false
+    for d in t.drawn() {
+      if d.shapes.length() < 4 { continue }
+      sc_assert(d.shapes.length() == 5, "two grid fills, two outlines and one progress arc")
+      let path = d.shapes[4].outlines[0].0
+      let mut inner = false
+      let mut outer = false
+      for i in 0..<(path.length() / 2) {
+        let x = path[i * 2] - d.w * 0.5
+        let y = path[i * 2 + 1] - d.h * 0.5
+        let r2 = x * x + y * y
+        if (r2 - 74.0 * 74.0).abs() < 1.0 { inner = true }
+        if (r2 - 86.0 * 86.0).abs() < 1.0 { outer = true }
+      }
+      sc_assert(inner && outer, "arc uses the grid radii")
+      found = true
+    }
+    sc_assert(found, "progress arc drawn")
+  }
+  t.dispose()
+}
+
+test "No Label omits both the date and indicators as in the registry" {
+  for v in ["default", "indicator-none", "label-none"] {
+    let t = compact_chart("charts/tooltip", v)
+    t.frame()
+    let tokens = shadcn_tokens::ShadcnTokens::new()
+    let size = tokens.scale.data.chart.dot
+    let mut dots = 0
+    for d in t.drawn() {
+      if d.w == size && d.h == size && (d.ground == tokens.palette.chart_1 || d.ground == tokens.palette.chart_2) {
+        dots = dots + 1
+      }
+    }
+    sc_assert(dots == (if v == "default" { 2 } else { 0 }), v + " dots")
+    sc_assert(sc_words(t, "2024-07-16").0 == (v != "label-none"), v + " date")
+    t.dispose()
+  }
+}

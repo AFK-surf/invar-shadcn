@@ -1,0 +1,188 @@
+import "lucide"
+import "shadcn"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn charts_entries() -> Array[ShowcaseEntry] {
+  let items : Array[ShowcaseEntry] = []
+  for pair in [("area", "Area Charts"), ("bar", "Bar Charts"), ("line", "Line Charts"),
+    ("pie", "Pie Charts"), ("radar", "Radar Charts"), ("radial", "Radial Charts"),
+    ("tooltip", "Tooltip")] {
+    let path = "charts/" + pair.0
+    items.push(entry(path, pair.1, "charts", "", "", "https://ui.shadcn.com/" + path, "", "", true, true))
+  }
+  items
+}
+
+fn charts_route(slug : String) -> String {
+  let route = canonical_route(slug)
+  if route.starts_with("charts/") {
+    for e in charts_entries() { if route == e.slug { return route } }
+  }
+  ""
+}
+
+fn charts_page(parent : view::View, state : ShowcaseState) -> Unit {
+  state.heads.clear()
+  let scroll = view::Scroll::new()
+  parent.reacts(fn() { charts_route(state.route.get()) }, fn(_) { scroll.put(0.0) }, at_start=false)
+  ui::scroll_box(parent, scroll=scroll, fn(body : view::View) -> Unit {
+    body.fills_across(true).lines_up(Some(view::Along::Middle)).padding((0.0, 32.0, 0.0, 48.0))
+    body.box(fn(page : view::View) -> Unit {
+      page.fills_across(true).gap(32.0)
+      page.padding(fn() {
+        let w = window_w()
+        let pad = if w < bp_md { 16.0 } else if w > 1400.0 { 32.0 + (w - 1400.0) * 0.5 } else { 32.0 }
+        (pad, 0.0, pad, 0.0)
+      })
+      page.box(fn(head : view::View) -> Unit {
+        head.fills_across(true).gap(12.0)
+        let title = "Beautiful Charts & Graphs"
+        head.pick(fn() { window_w() < bp_md }, fn(slot : view::View, narrow : Bool) -> Unit {
+          slot.says(Some(view::said(view::Role::Heading, label=title)))
+          say(slot, fn() { title }, if narrow { 28.0 } else { 48.0 }, if narrow { 34.0 } else { 54.0 },
+            weight=600, tracking=if narrow { -0.8 } else { -1.6 })
+        }, at_once=true)
+        say(head, fn() { "Interactive charts built with Invar. Explore the examples or open the documentation to use them in your app." },
+          16.0, 24.0, muted=true).max_width(580.0)
+        head.box(fn(actions : view::View) -> Unit {
+          actions.row(true).gap(8.0)
+          shadcn::Button(actions, label="Browse Charts", on_press=fn() { scroll.put(head.rect().3 + 32.0) })
+          shadcn::Button(actions, label="Documentation", variant=.Secondary, on_press=fn() { state.go("chart") })
+        })
+      })
+      page.box(fn(nav : view::View) -> Unit {
+        nav.fills_across(true).row(true).wraps(Some(4.0)).gap(4.0)
+        nav.says(Some(view::said(view::Role::Navigation, label="Charts")))
+        for e in charts_entries() {
+          shadcn_parts::pressable(nav, fn() { e.name }, fn() { state.go(e.slug) },
+            fn(link : view::View, press : shadcn_parts::Press) -> Unit {
+              link.row(true).height(28.0).lines_up(Some(view::Along::Middle)).radius(6.0)
+              link.padding(fn() { let dx = if window_w() < bp_md { 8.0 } else { 16.0 }; (dx, 0.0, dx, 0.0) })
+              shadcn_parts::focus_ring(link, fn() { press.focus_shown() })
+              link.box(fn(w : view::View) -> Unit {
+                w.words(e.name, look=view::WordsLook::of(16.0, line=24.0, weight=500, wrap=false))
+                .ink(fn() {
+                  let pal = shadcn_tokens::palette(w)
+                  if charts_route(state.route.get()) == e.slug || press.hovered() || press.pressed() { pal.foreground } else { pal.muted_foreground }
+                })
+              })
+          })
+        }
+      })
+      page.pick(fn() { charts_route(state.route.get()) }, fn(slot : view::View, route : String) -> Unit {
+        slot.fills_across(true)
+        let examples = chart_examples(route)
+        slot.pick(fn() {
+          let w = window_w()
+          (if w >= bp_lg { 3 } else if w >= bp_md { 2 } else { 1 }, if w >= bp_xl || w < bp_md { 40.0 } else { 24.0 })
+        }, fn(grid : view::View, shape : (Int, Double)) -> Unit {
+          let (cols, gap) = shape
+          grid.fills_across(true).gap(gap)
+          let mut start = 0
+          while start < examples.length() {
+            let first = start
+            let count = if examples[first].wide { 1 } else { cols }
+            grid.box(fn(row : view::View) -> Unit {
+              row.row(true).fills_across(true).gap(gap)
+              for k in 0..<count {
+                row.box(fn(cell : view::View) -> Unit {
+                  cell.grow(1.0).shrink(1.0).basis(0.0).min_width(0.0)
+                  if first + k < examples.length() { gallery_card(cell, route, examples[first + k]) }
+                })
+              }
+            })
+            start = start + count
+          }
+        }, at_once=true)
+      }, at_once=true)
+    })
+  })
+}
+
+fn gallery_controls(p : view::View, route : String, ex : ChartExample, choice : signals::Signal[String]) -> Unit {
+  if ex.wide && route != "charts/area" {
+    p.row(true).gap(6.0)
+    let days = chart_days()
+    for name in ["Desktop", "Mobile"] {
+      let key = lower(name)
+      let mut sum = 0.0
+      for row in days { sum = sum + row.value(key).unwrap_or(0.0) }
+      let total = shadcn::locale_number(sum)
+      shadcn::Button(p, label=name, variant_by=fn() { if choice.get() == name { .Secondary } else { .Ghost } },
+        on_press=fn() { choice.set(name) }, children=fn(b : view::View) -> Unit {
+          shadcn::Span(b, text=name)
+          shadcn::Span(b, text=total)
+      })
+    }
+  } else if ex.variant == "interactive" {
+    let area = route == "charts/area"
+    let options = if area { ["Last 3 months", "Last 30 days", "Last 7 days"] } else { ["January", "February", "March", "April", "May"] }
+    shadcn::Select(p, label=if area { "Date range" } else { "Active month" },
+      value_by=fn() { choice.get() }, on_value_change=fn(v) { choice.set(v) }, children=fn(select : view::View) -> Unit {
+        shadcn::SelectTrigger(select, width=if area { 152.0 } else { 118.0 }, children=fn(trigger : view::View) -> Unit { shadcn::SelectValue(trigger) })
+        shadcn::SelectContent(select, children=fn(list : view::View) -> Unit {
+          for item in options { shadcn::SelectItem(list, value=item, text=item) }
+        })
+    })
+  } else {
+    // Small examples keep the reference data initially. A local action compares
+    // the same marks on the recent subset, or the alternate single reading.
+    let alternate = fn() { choice.get() == "recent" }
+    shadcn::Button(p, label_by=fn() { if alternate() { "Show full data" } else { "Compare data" } },
+      size=.IconSm, variant_by=fn() { if alternate() { .Secondary } else { .Ghost } },
+      on_press=fn() { choice.set(if alternate() { "" } else { "recent" }) }, children=fn(b : view::View) -> Unit {
+        lucide::ListFilter(b)
+    })
+  }
+}
+
+fn gallery_card(cell : view::View, route : String, ex : ChartExample) -> Unit {
+  let initial = if ex.wide { if route == "charts/area" { "Last 3 months" } else { "Desktop" } } else if ex.variant == "interactive" { "January" } else { "" }
+  let choice = signals::signal(initial)
+  cell.says(Some(view::said(view::Role::Group, label=ex.title)))
+  let card = shadcn::Card(cell, children=fn(c : view::View) -> Unit {
+    c.pick(fn() { ex.wide && window_w() < bp_md }, fn(slot : view::View, compact : Bool) -> Unit {
+      slot.fills_across(true)
+      shadcn::CardHeader(slot, border=ex.wide, children=fn(h : view::View) -> Unit {
+        shadcn::CardTitle(h, text=ex.title)
+        shadcn::CardDescription(h, text_by=fn() {
+          if ex.wide && route == "charts/area" { return "Showing total visitors for the " + lower(choice.get()) }
+          if choice.get() == "recent" {
+            if route == "charts/tooltip" { return "Thursday to Saturday" }
+            if route == "charts/radial" && (ex.variant == "text" || ex.variant == "shape" || ex.variant == "stacked") { return "Previous period" }
+            if browser_data(route, ex.variant) { return "Firefox, Edge and Other" }
+            if route == "charts/pie" { return "March - May 2024" }
+            return "April - June 2024"
+          }
+          ex.description
+        })
+        if compact {
+          h.box(fn(a : view::View) -> Unit { a.margin((0.0, 8.0, 0.0, 0.0)); gallery_controls(a, route, ex, choice) })
+        } else {
+          shadcn::CardAction(h, children=fn(a : view::View) -> Unit { gallery_controls(a, route, ex, choice) })
+        }
+      })
+    }, at_once=true)
+    shadcn::CardContent(c, children=fn(b : view::View) -> Unit {
+      gallery_plot(b, route, ex, choice)
+    })
+    if !ex.wide && route != "charts/tooltip" && ex.variant != "interactive" {
+      shadcn::CardFooter(c, column=true, gap=8.0, children=fn(f : view::View) -> Unit {
+        f.box(fn(row : view::View) -> Unit {
+          row.row(true).gap(8.0).lines_up(Some(view::Along::Middle))
+          say(row, fn() { "Trending up by 5.2% this month" }, 14.0, 18.0, weight=500)
+          lucide::TrendingUp(row, size=16.0)
+        })
+        say(f, fn() {
+          if choice.get() == "recent" { return "Showing comparison data" }
+          if route == "charts/area" || route == "charts/radar" { "January - June 2024" } else { "Showing total visitors for the last 6 months" }
+        }, 14.0, 18.0, muted=true)
+      })
+    }
+  })
+  card.fills_across(true).grow(1.0)
+}

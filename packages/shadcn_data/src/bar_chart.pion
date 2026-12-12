@@ -1,8 +1,6 @@
-// BarChart: Recharts' cartesian bar chart parts (`BarChart`, `Bar`, `CartesianGrid`, `XAxis`, `ChartTooltip`,
-// `ChartLegend`) composed inside `<ChartContainer>`, backed by `headless_core`'s Recharts-exact axis, band, bar-slot
-// and outline geometry and `headless::data_cursor` for pointer, keyboard and screen-reader reading.
+// Shared chart host. The same scene supplies marks, labels, hit regions and tooltip anchors.
+// Only the cursor layer changes when the pointer moves.
 
-import "headless"
 import "headless_core"
 import "motion"
 import "paint"
@@ -13,7 +11,7 @@ import "ui"
 import "view"
 
 // @facade
-/// One category datum in a cartesian chart: its default category `label`, its numeric series `values` (`(data_key, v)`),
+/// One category datum in a chart: its default category `label`, its numeric series `values` (`(data_key, v)`),
 /// and optional named string `meta` fields (for `XAxis data_key=...` when a datum carries more than one string field).
 #derive(Eq)
 pub struct ChartDatum {
@@ -100,13 +98,6 @@ pub struct BarChartGeometry {
   pub bars : Array[BarRect]
 }
 
-struct BarSpec {
-  data_key : String
-  fill : Option[ChartColor]
-  radii : (Double, Double, Double, Double)
-  bar_size : Option[Double]
-}
-
 struct GridSpec {
   vertical : Bool
   horizontal : Bool
@@ -142,17 +133,27 @@ struct LegendSpec {
   content : Option[(view::View, () -> Array[ChartItem]) -> Unit]
 }
 
-struct BarChartCtx {
-  bars : shadcn_parts::Registry[BarSpec]
+struct PlotCtx {
+  series : shadcn_parts::Registry[SeriesSpec]
+  y_axes : shadcn_parts::Registry[YAxisSpec]
+  polar_grids : shadcn_parts::Registry[PolarGridSpec]
+  angles : shadcn_parts::Registry[AngleSpec]
+  radii : shadcn_parts::Registry[RadiusSpec]
+  centers : shadcn_parts::Registry[CenterSpec]
   grids : shadcn_parts::Registry[GridSpec]
   x_axes : shadcn_parts::Registry[XAxisSpec]
   tooltips : shadcn_parts::Registry[TooltipSpec]
   legends : shadcn_parts::Registry[LegendSpec]
 }
 
-fn empty_bar_chart_ctx() -> BarChartCtx {
-  BarChartCtx::{
-    bars: shadcn_parts::Registry::new(),
+fn empty_plot_ctx() -> PlotCtx {
+  PlotCtx::{
+    series: shadcn_parts::Registry::new(),
+    y_axes: shadcn_parts::Registry::new(),
+    polar_grids: shadcn_parts::Registry::new(),
+    angles: shadcn_parts::Registry::new(),
+    radii: shadcn_parts::Registry::new(),
+    centers: shadcn_parts::Registry::new(),
     grids: shadcn_parts::Registry::new(),
     x_axes: shadcn_parts::Registry::new(),
     tooltips: shadcn_parts::Registry::new(),
@@ -160,131 +161,12 @@ fn empty_bar_chart_ctx() -> BarChartCtx {
   }
 }
 
-let bar_chart_ctx : ui::Context[Option[BarChartCtx]] = ui::Context::new(
-  fn() -> Option[BarChartCtx] { None },
+let plot_ctx : ui::Context[Option[PlotCtx]] = ui::Context::new(
+  fn() -> Option[PlotCtx] { None },
   same=fn(_a, _b) -> Bool { false },
 )
 
-/// Pure Recharts-exact bar-chart geometry calculation (exported for deterministic unit verification).
-pub fn bar_chart_geometry(
-  total_w : Double,
-  total_h : Double,
-  data : Array[ChartDatum],
-  bar_keys : Array[String],
-  margin : ChartMargin,
-  x_axis_h : Double,
-  bar_gap~ : Double = 4.0,
-  bar_category_gap_pct~ : Double = 10.0,
-  bar_sizes? : Array[Double],
-  max_bar_size? : Double,
-  progress~ : Double = 1.0,
-) -> BarChartGeometry {
-  let plot_x = margin.left
-  let plot_y = margin.top
-  let raw_w = total_w - margin.left - margin.right
-  let raw_h = total_h - margin.top - margin.bottom - x_axis_h
-  let plot_w = if raw_w > 0.0 { raw_w } else { 0.0 }
-  let plot_h = if raw_h > 0.0 { raw_h } else { 0.0 }
-  let n_rows = data.length()
-  let n_bars = bar_keys.length()
-  let mut data_min = 0.0
-  let mut data_max = 0.0
-  for row in data {
-    for k in bar_keys {
-      match row.value(k) {
-        Some(v) if v.is_finite() => {
-          if v < data_min {
-            data_min = v
-          }
-          if v > data_max {
-            data_max = v
-          }
-        }
-        _ => ()
-      }
-    }
-  }
-  let y_ticks = if data_min == 0.0 && data_max == 0.0 {
-    [0.0, 1.0]
-  } else {
-    let ticks = headless_core::nice_tick_values(data_min, data_max, count=5)
-    if ticks.length() >= 2 { ticks } else { [data_min, if data_max > data_min { data_max } else { data_min + 1.0 }] }
-  }
-  let y_lo = y_ticks[0]
-  let y_hi = y_ticks[y_ticks.length() - 1]
-  let y_scale = headless_core::LinearScale::new(y_lo, y_hi, plot_h, 0.0)
-  let y_positions : Array[Double] = []
-  for tick in y_ticks {
-    y_positions.push(plot_y + y_scale.map(tick))
-  }
-  let (band_starts, band_w) = if n_rows > 0 && plot_w > 0.0 {
-    headless_core::band_layout(0.0, plot_w, n_rows, padding_inner=0.0, padding_outer=0.0)
-  } else {
-    ([], 0.0)
-  }
-  let slots = if n_bars > 0 && band_w > 0.0 {
-    // Recharts 3.8.0 combineAllBarPositions.ts: the first series decides whether the group uses explicit bar sizes.
-    let resolved_sizes : Option[Array[Double]] = match bar_sizes {
-      Some(sz) if sz.length() > 0 && sz[0] > 0.0 => Some(sz)
-      _ => None
-    }
-    headless_core::bar_slots(
-      band_w,
-      n_bars,
-      bar_gap=headless_core::BandLength::Points(bar_gap),
-      bar_category_gap=headless_core::BandLength::Percent(bar_category_gap_pct),
-      sizes?=resolved_sizes,
-      max_bar_size?=max_bar_size,
-    )
-  } else {
-    []
-  }
-  let p = if progress < 0.0 { 0.0 } else if progress > 1.0 { 1.0 } else { progress }
-  let y_zero = plot_y + y_scale.map(0.0)
-  let bars : Array[BarRect] = []
-  for r in 0..<n_rows {
-    if r >= band_starts.length() {
-      break
-    }
-    let bx = plot_x + band_starts[r]
-    for s in 0..<slots.length() {
-      let key = bar_keys[s]
-      let slot = slots[s]
-      match data[r].value(key) {
-        Some(v) if v.is_finite() => {
-          let y_val = plot_y + y_scale.map(v * p)
-          let top = if y_val < y_zero { y_val } else { y_zero }
-          let bot = if y_val > y_zero { y_val } else { y_zero }
-          bars.push(BarRect::{ row: r, series: s, data_key: key, x: bx + slot.offset, y: top, w: slot.size, h: bot - top })
-        }
-        _ => ()
-      }
-    }
-  }
-  BarChartGeometry::{ plot_x, plot_y, plot_w, plot_h, y_ticks, y_positions, band_starts, band_w, bars }
-}
-
-fn bar_fill_color(
-  t : shadcn_tokens::ShadcnTokens,
-  config : Array[ChartSeries],
-  spec : BarSpec,
-  index : Int,
-) -> Int64 {
-  match spec.fill {
-    Some(c) => chart_color(t, c)
-    None =>
-    match series_of(config, spec.data_key) {
-      Some(sr) =>
-      match sr.color {
-        Some(c) => chart_color(t, c)
-        None => chart_color(t, ChartColor::Theme((index % 5) + 1))
-      }
-      None => chart_color(t, ChartColor::Theme((index % 5) + 1))
-    }
-  }
-}
-
-fn bar_series_color(config : Array[ChartSeries], spec : BarSpec) -> Option[ChartColor] {
+fn series_color(config : Array[ChartSeries], spec : SeriesSpec) -> Option[ChartColor] {
   match spec.fill {
     Some(c) => Some(c)
     None =>
@@ -333,7 +215,7 @@ fn push_grid_line(
 fn payload_for_row(
   data : Array[ChartDatum],
   row_idx : Int,
-  bars : Array[BarSpec],
+  series : Array[SeriesSpec],
   config : Array[ChartSeries],
 ) -> Array[ChartItem] {
   if row_idx < 0 || row_idx >= data.length() {
@@ -341,30 +223,51 @@ fn payload_for_row(
   }
   let row = data[row_idx]
   let out : Array[ChartItem] = []
-  for b in bars {
+  for b in series {
     match row.value(b.data_key) {
-      Some(v) => out.push(ChartItem::{ key: b.data_key, value: Some(v), color: bar_series_color(config, b) })
+      Some(v) => out.push(ChartItem::{ key: b.data_key, value: Some(v), color: match b.mark {
+        PieMark(style) => Some(slice_color(b, config, row.text(style.name_key), row_idx))
+        _ => item_color(config, b, row_idx)
+      } })
       None => ()
     }
   }
   out
 }
 
-fn legend_items_for_bars(bars : Array[BarSpec], config : Array[ChartSeries]) -> Array[ChartItem] {
+fn legend_items_for_series(series : Array[SeriesSpec], config : Array[ChartSeries]) -> Array[ChartItem] {
   let out : Array[ChartItem] = []
-  for b in bars {
-    out.push(ChartItem::{ key: b.data_key, value: None, color: bar_series_color(config, b) })
+  for b in series {
+    out.push(ChartItem::{ key: b.data_key, value: None, color: series_color(config, b) })
   }
   out
 }
 
-fn said_for_row(data : Array[ChartDatum], row_idx : Int, bars : Array[BarSpec], config : Array[ChartSeries]) -> view::Said {
+// A reading names the category, even when its axis is hidden. Concentric
+// pies can give the same datum a different name on each ring.
+fn category_name(row : ChartDatum, kind : PlotKind, layout : ChartLayout, ctx : PlotCtx,
+  series : Array[SeriesSpec]) -> String {
+  let key = match kind {
+    Slices => {
+      if series.length() == 0 { return row.label }
+      match series[0].mark { PieMark(style) => style.name_key; _ => "" }
+    }
+    Web => match last_part(ctx.angles) { Some(axis) => axis.data_key; None => "" }
+    Rings => ""
+    _ if layout == Vertical => match last_part(ctx.y_axes) { Some(axis) => axis.data_key; None => "" }
+    _ => match last_part(ctx.x_axes) { Some(axis) => axis.data_key; None => "" }
+  }
+  row.text(key)
+}
+
+fn said_for_row(title : String, data : Array[ChartDatum], row_idx : Int, series : Array[SeriesSpec],
+  config : Array[ChartSeries], category : String) -> view::Said {
   if row_idx < 0 || row_idx >= data.length() {
-    return view::said(view::Role::Slider, label="Bar chart")
+    return view::said(view::Role::Slider, label=title)
   }
   let row = data[row_idx]
-  let mut parts = row.label
-  for b in bars {
+  let mut parts = category
+  for b in series {
     match row.value(b.data_key) {
       Some(v) => {
         let name = chart_item_name(config, ChartItem::{ key: b.data_key, value: Some(v), color: None })
@@ -373,15 +276,20 @@ fn said_for_row(data : Array[ChartDatum], row_idx : Int, bars : Array[BarSpec], 
       None => ()
     }
   }
-  view::said(view::Role::Slider, label="Bar chart", value=parts)
+  view::said(view::Role::Slider, label=title, value=parts)
 }
 
-/// A cartesian bar chart in `parent` (Recharts' `<BarChart data={...}>`), composed with `<Bar>`, `<CartesianGrid>`,
-/// `<XAxis>`, `<ChartTooltip>` and `<ChartLegend>` children.
-pub fn bar_chart_node(
+fn plot_node(
   parent : view::View,
+  kind : PlotKind,
   data : () -> Array[ChartDatum],
-  children : (view::View) -> Unit,
+  children : Option[(view::View) -> Unit],
+  layout~ : ChartLayout = .Horizontal,
+  stack_offset~ : ChartStackOffset = .None,
+  start_angle~ : Double = 0.0,
+  end_angle~ : Double = 360.0,
+  inner_radius? : Double,
+  outer_radius? : Double,
   margin? : ChartMargin,
   bar_gap? : Double,
   bar_category_gap_pct? : Double,
@@ -391,34 +299,23 @@ pub fn bar_chart_node(
   loc~ : String = "",
 ) -> view::View {
   parent.box(loc=loc, fn(root : view::View) -> Unit {
-    let ctx = empty_bar_chart_ctx()
-    bar_chart_ctx.provide_is(root, Some(ctx))
+    let ctx = empty_plot_ctx()
+    plot_ctx.provide_is(root, Some(ctx))
     root.fills_across(true).grow(1.0).shrink(1.0).basis(0.0).min_width(0.0).min_height(0.0)
     // Mount declarative child parts in a zero-size holder so they register in tree order and react to `ui::Show`.
     root.box(fn(reg_host : view::View) -> Unit {
       reg_host.width(Some(0.0)).height(Some(0.0)).clips(true)
-      children(reg_host)
+      match children {
+        Some(make) => make(reg_host)
+        None => ()
+      }
     })
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(root) }
     let s = fn() -> shadcn_tokens::ChartScale { t().scale.data.chart }
     let cfg = fn() -> Array[ChartSeries] { chart_config(root) }
-    let active_bars = fn() -> Array[BarSpec] { ctx.bars.in_order() }
-    let active_grid = fn() -> Option[GridSpec] {
-      let gs = ctx.grids.in_order()
-      if gs.length() > 0 { Some(gs[gs.length() - 1]) } else { None }
-    }
-    let active_x_axis = fn() -> Option[XAxisSpec] {
-      let xs = ctx.x_axes.in_order()
-      if xs.length() > 0 { Some(xs[xs.length() - 1]) } else { None }
-    }
-    let active_tooltip = fn() -> Option[TooltipSpec] {
-      let ts = ctx.tooltips.in_order()
-      if ts.length() > 0 { Some(ts[ts.length() - 1]) } else { None }
-    }
-    let active_legend = fn() -> Option[LegendSpec] {
-      let ls = ctx.legends.in_order()
-      if ls.length() > 0 { Some(ls[ls.length() - 1]) } else { None }
-    }
+    let active_series = fn() -> Array[SeriesSpec] { ctx.series.in_order() }
+    let active_tooltip = fn() -> Option[TooltipSpec] { last_part(ctx.tooltips) }
+    let active_legend = fn() -> Option[LegendSpec] { last_part(ctx.legends) }
     let render_legend = fn(at : view::View, align : ChartVerticalAlign) -> Unit {
       at.show(fn() -> Bool {
         match active_legend() {
@@ -429,7 +326,7 @@ pub fn bar_chart_node(
         slot.fills_across(true).shrink(0.0)
         match signals::untracked(active_legend) {
           Some(l) => {
-            let items = fn() -> Array[ChartItem] { legend_items_for_bars(active_bars(), cfg()) }
+            let items = fn() -> Array[ChartItem] { plot_legend(kind, data(), active_series(), cfg()) }
             match l.content {
               Some(custom) => custom(slot, items)
               None => {
@@ -474,79 +371,43 @@ pub fn bar_chart_node(
         let u = if elapsed <= 0.0 { 0.0 } else if elapsed >= dur { 1.0 } else { elapsed / dur }
         if u >= 1.0 { 1.0 } else { motion::ease_out(u) }
       }
-      let geom = fn() -> BarChartGeometry {
-        let (w, h) = match canvas.laid_size_told() {
-          Some((lw, lh)) => (lw, lh)
-          None => (320.0, 200.0)
-        }
+      let scene = signals::computed_ref(fn(_last : Option[ChartPlot]) -> ChartPlot {
+        let (w, h) = canvas.laid_size_told().unwrap_or((320.0, 200.0))
         let sc = s()
-        let m = match margin {
-          Some(cm) => cm
-          None => ChartMargin::{ top: sc.margin_top, right: sc.margin_right, bottom: sc.margin_bottom, left: sc.margin_left }
-        }
-        let xh = match active_x_axis() {
-          Some(_) => sc.x_axis_height
-          None => 0.0
-        }
-        let bars = active_bars()
-        let keys : Array[String] = []
-        let mut has_sizes = false
-        for b in bars {
-          keys.push(b.data_key)
-          if b.bar_size is Some(_) {
-            has_sizes = true
-          }
-        }
-        let sizes_opt : Option[Array[Double]] = if has_sizes {
-          let sz : Array[Double] = []
-          for b in bars {
-            sz.push(b.bar_size.unwrap_or(0.0))
-          }
-          Some(sz)
+        let m = margin.unwrap_or(chart_margin(top=sc.margin_top, right=sc.margin_right, bottom=sc.margin_bottom, left=sc.margin_left))
+        let series = active_series()
+        let rows = data()
+        let stack = stack_series(series, rows, if kind == Columns { ChartStackOffset::Sign } else { stack_offset })
+        // A pie piece names both its ring and its row. Other charts
+        // share a cursor across series.
+        let count = if kind == Slices { rows.length() * series.length() } else { rows.length() }
+        let plot = new_plot(w, h, m, count, t())
+        if kind == Web || kind == Slices || kind == Rings {
+          polar_plot(plot, kind, ctx, rows, series, cfg(), stack, start_angle, end_angle, inner_radius, outer_radius)
         } else {
-          None
+          cartesian_plot(plot, kind, ctx, rows, series, cfg(), stack, layout, bar_gap.unwrap_or(sc.bar_gap), bar_category_gap_pct.unwrap_or(sc.bar_category_gap_pct), max_bar_size, progress())
         }
-        bar_chart_geometry(
-          w,
-          h,
-          data(),
-          keys,
-          m,
-          xh,
-          bar_gap=bar_gap.unwrap_or(sc.bar_gap),
-          bar_category_gap_pct=bar_category_gap_pct.unwrap_or(sc.bar_category_gap_pct),
-          bar_sizes?=sizes_opt,
-          max_bar_size?=max_bar_size,
-          progress=progress(),
-        )
-      }
+        plot
+      })
       let user_interacted = signals::signal(false)
       let dismissed = signals::signal(false)
       let key_idx = signals::signal(-1)
       // 0 = none/default, 1 = pointer, 2 = keyboard
       let active_mode = signals::signal(0)
       let pick_band = fn(px : Double, py : Double) -> Int {
-        let (_, _, cw, ch) = canvas.rect()
-        if px < 0.0 || py < 0.0 || px > cw || py > ch {
-          return -1
+        let g = scene.get()
+        if px < 0.0 || py < 0.0 || px > g.width || py > g.height { return -1 }
+        for hit in g.hits {
+          let i = hit(px, py)
+          if i >= 0 { return i }
         }
-        let g = geom()
-        if py < g.plot_y || py > g.plot_y + g.plot_h || g.band_w <= 0.0 {
-          return -1
-        }
-        let rx = px - g.plot_x
-        if rx < 0.0 || rx >= g.plot_w {
-          return -1
-        }
-        let idx = (rx / g.band_w).floor().to_int()
-        if idx >= 0 && idx < data().length() { idx } else { -1 }
+        -1
       }
       let ptr_idx = fn() -> Int {
         if !accessibility_layer && active_tooltip() is None {
           return -1
         }
-        let p = canvas.pointer_piece(pick_band)
-        if p >= 0 && p < data().length() { p } else { -1 }
+        canvas.pointer_piece(pick_band)
       }
       canvas.reacts(ptr_idx, fn(p : Int) -> Unit {
         if p >= 0 {
@@ -557,40 +418,47 @@ pub fn bar_chart_node(
           active_mode.set(0)
         }
       }, at_start=false)
+      // Pointer, keyboard and initial selection all use the same piece
+      // index. Decode the row only when looking up data.
+      let piece_count = fn() -> Int { scene.get().anchors.length() }
+      let active_piece = fn() -> Int {
+        let n = piece_count()
+        if n <= 0 || dismissed.get() { return -1 }
+        let piece = match active_mode.get() {
+          1 => ptr_idx()
+          2 => key_idx.get()
+          _ if !user_interacted.get() => match active_tooltip() {
+            Some(ts) => ts.default_index.unwrap_or(-1)
+            None => -1
+          }
+          _ => -1
+        }
+        if piece >= 0 && piece < n { piece } else { -1 }
+      }
       let active_idx = fn() -> Int {
+        let piece = active_piece()
         let n = data().length()
-        if n <= 0 || dismissed.get() {
-          return -1
-        }
-        let m = active_mode.get()
-        if m == 1 {
-          let p = ptr_idx()
-          if p >= 0 && p < n {
-            return p
-          }
-        } else if m == 2 {
-          let k = key_idx.get()
-          if k >= 0 && k < n {
-            return k
-          }
-        }
-        if !user_interacted.get() {
-          match active_tooltip() {
-            Some(ts) =>
-            match ts.default_index {
-              Some(di) if di >= 0 && di < n => return di
-              _ => ()
-            }
-            None => ()
-          }
-        }
-        -1
+        if piece < 0 || n == 0 { return -1 }
+        if kind == Slices { piece % n } else { piece }
+      }
+      let selected_series = fn() -> Array[SeriesSpec] {
+        let series = active_series()
+        let n = data().length()
+        if kind != Slices || n == 0 { return series }
+        let ring = active_piece() / n
+        if ring >= 0 && ring < series.length() { [series[ring]] } else { [] }
+      }
+      let tip_label = fn() -> String {
+        let rows = data()
+        let ai = active_idx()
+        if ai < 0 || ai >= rows.length() { return "" }
+        category_name(rows[ai], kind, layout, ctx, selected_series())
       }
       if accessibility_layer {
         shadcn_parts::focus_ring(canvas, fn() -> Bool { canvas.focus_shown() })
         canvas.reacts(fn() -> Bool { canvas.focused() }, fn(f : Bool) -> Unit {
           if f {
-            let n = data().length()
+            let n = piece_count()
             if n > 0 && active_mode.untracked() == 0 && !dismissed.untracked() {
               let start = match active_tooltip() {
                 Some(ts) =>
@@ -613,11 +481,11 @@ pub fn bar_chart_node(
         }, at_start=false)
         canvas
         .focusable(.Is(true))
-        .says(.By(fn() -> Option[view::Said] { Some(said_for_row(data(), active_idx(), active_bars(), cfg())) }))
+        .says(.By(fn() -> Option[view::Said] { Some(said_for_row(plot_title(kind), data(), active_idx(), selected_series(), cfg(), tip_label())) }))
         .on_focused_key(fn(k) -> Bool {
           match headless_core::data_step_of(k.code, k.mods) {
             Some(headless_core::DataStep::Clear) => {
-              let cur = signals::untracked(active_idx)
+              let cur = signals::untracked(active_piece)
               if cur < 0 {
                 return false
               }
@@ -628,11 +496,11 @@ pub fn bar_chart_node(
               true
             }
             Some(step) => {
-              let n = data().length()
+              let n = piece_count()
               if n <= 0 {
                 return false
               }
-              let cur = signals::untracked(active_idx)
+              let cur = signals::untracked(active_piece)
               let next = headless_core::data_walk(step, cur, n)
               if next >= 0 && next < n {
                 dismissed.set(false)
@@ -648,149 +516,23 @@ pub fn bar_chart_node(
           }
         })
       }
-      // Vector layer: cursor highlight rectangle + CartesianGrid + XAxis lines + Bars.
       canvas.shapes(fn() -> Array[paint::Shape] {
-        let g = geom()
-        let tok = t()
-        let sc = tok.scale.data.chart
-        let bars = active_bars()
-        let config = cfg()
+        let plot = scene.get()
+        let ai = active_piece()
+        if ai < 0 || ai >= plot.cursor.length() { return plot.shapes }
         let out : Array[paint::Shape] = []
-        // 1. Active cursor band highlight (`recharts-rectangle recharts-tooltip-cursor`: `fill-muted`)
-        let ai = active_idx()
-        if ai >= 0 && ai < g.band_starts.length() && g.band_w > 0.0 && g.plot_h > 0.0 {
-          let show_cursor = match active_tooltip() {
-            Some(ts) => ts.cursor
-            None => accessibility_layer
-          }
-          if show_cursor {
-            let cx = g.plot_x + g.band_starts[ai]
-            let outline = headless_core::rounded_rect(cx, g.plot_y, g.band_w, g.plot_h, (0.0, 0.0, 0.0, 0.0))
-            if outline.0.length() > 0 {
-              out.push(paint::shape_of([outline], fill=tok.palette.muted))
-            }
-          }
+        let cursor = match active_tooltip() {
+          Some(ts) => ts.cursor
+          None => accessibility_layer
         }
-        // 2. CartesianGrid (`stroke-border/50`)
-        match active_grid() {
-          Some(gr) => {
-            let grid_ink = shadcn_tokens::alpha(tok.palette.border, sc.grid_stroke_alpha)
-            if gr.horizontal && g.plot_w > 0.0 {
-              for yp in g.y_positions {
-                push_grid_line(out, g.plot_x, yp, g.plot_x + g.plot_w, yp, gr.stroke_dasharray, grid_ink, sc.grid_stroke_w)
-              }
-            }
-            if gr.vertical && g.plot_h > 0.0 {
-              for bs in g.band_starts {
-                let vx = g.plot_x + bs + g.band_w * 0.5
-                push_grid_line(out, vx, g.plot_y, vx, g.plot_y + g.plot_h, gr.stroke_dasharray, grid_ink, sc.grid_stroke_w)
-              }
-            }
-          }
-          None => ()
+        if cursor {
+          for sh in plot.cursor[ai] { out.push(sh) }
         }
-        // 3. XAxis axisLine and tickLine
-        match active_x_axis() {
-          Some(xa) => {
-            let axis_y = g.plot_y + g.plot_h
-            let axis_ink = shadcn_tokens::alpha(tok.palette.border, sc.grid_stroke_alpha)
-            if xa.axis_line && g.plot_w > 0.0 {
-              out.push(paint::shape_of([([g.plot_x, axis_y, g.plot_x + g.plot_w, axis_y], false)], stroke=axis_ink, width=sc.grid_stroke_w))
-            }
-            if xa.tick_line && g.band_w > 0.0 {
-              for bs in g.band_starts {
-                let tx = g.plot_x + bs + g.band_w * 0.5
-                out.push(paint::shape_of([([tx, axis_y, tx, axis_y + sc.tick_size], false)], stroke=axis_ink, width=sc.grid_stroke_w))
-              }
-            }
-          }
-          None => ()
-        }
-        // 4. Bars (`headless_core::rounded_rect`)
-        for br in g.bars {
-          if br.w > 0.0 && br.h > 0.0 && br.series < bars.length() {
-            let spec = bars[br.series]
-            let fill = bar_fill_color(tok, config, spec, br.series)
-            let outline = headless_core::rounded_rect(br.x, br.y, br.w, br.h, spec.radii)
-            if outline.0.length() > 0 {
-              out.push(paint::shape_of([outline], fill=fill))
-            }
-          }
-        }
+        for sh in plot.shapes { out.push(sh) }
+        for sh in plot.highlight[ai] { out.push(sh) }
         out
       })
-      // XAxis tick labels (single O(N) pass computes formatted text, widths and non-overlapping visible subset)
-      canvas.show(fn() -> Bool { active_x_axis() is Some(_) }, fn(axis_layer : view::View) -> Unit {
-        // The labels are positioned absolutely. Give their layer the plot's bounds so it
-        // survives paint culling even when its children contribute no intrinsic size.
-        axis_layer.over(true).points(false)
-        let visible_ticks = fn() -> Array[(Int, String, Double, Double)] {
-          let g = geom()
-          let rows = data()
-          let n = rows.length()
-          let out : Array[(Int, String, Double, Double)] = []
-          if n <= 0 || g.band_starts.length() <= 0 {
-            return out
-          }
-          let sc = s()
-          let weight = t().scale.weight_normal
-          let (min_gap, tick_off, margin_y, xa_opt) = match active_x_axis() {
-            Some(xa) =>
-            (
-              xa.min_tick_gap.unwrap_or(sc.min_tick_gap),
-              if xa.tick_line { sc.tick_size } else { 0.0 },
-              xa.tick_margin.unwrap_or(sc.tick_margin),
-              Some(xa),
-            )
-            None => (sc.min_tick_gap, 0.0, sc.tick_margin, None)
-          }
-          let y = g.plot_y + g.plot_h + tick_off + margin_y
-          // Preserve the last tick when labels compete for room. Work back from
-          // that edge, then emit the visible labels in reading order.
-          let mut next_left = 1.0e9
-          let kept : Array[(Int, String, Double, Double)] = []
-          for offset in 0..<n {
-            let j = n - 1 - offset
-            if j >= g.band_starts.length() {
-              continue
-            }
-            let label_j = match xa_opt {
-              Some(xa) => {
-                let raw = rows[j].text(xa.data_key)
-                match xa.tick_formatter {
-                  Some(f) => f(raw)
-                  None => raw
-                }
-              }
-              None => rows[j].label
-            }
-            let tw = ui::measure_text_width(label_j, sc.text.size, weight=weight)
-            let cx = g.plot_x + g.band_starts[j] + g.band_w * 0.5
-            let left = cx - tw * 0.5
-            let right = cx + tw * 0.5
-            if right + min_gap <= next_left {
-              next_left = left
-              kept.push((j, label_j, left, y))
-            }
-          }
-          for i in 0..<kept.length() {
-            out.push(kept[kept.length() - 1 - i])
-          }
-          out
-        }
-        axis_layer.each(visible_ticks, fn(tk : (Int, String, Double, Double)) -> String { "\{tk.0}" }, fn(tick_box : view::View, held : signals::Signal[(Int, String, Double, Double)]) -> Unit {
-          let now_step = shadcn_tokens::tokens_now(tick_box).scale.data.chart.text
-          tick_box
-          .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
-            let tk = held.get()
-            (Some(tk.2), Some(tk.3), None, None)
-          })
-          .words(fn() -> String { held.get().1 }, look=shadcn_parts::text_look(now_step, wrap=false))
-          .ink(fn() -> Int64 { t().palette.muted_foreground })
-          ()
-        })
-        ()
-      }, at_once=true)
+      plot_labels(canvas, scene)
       // Floating ChartTooltip overlay
       canvas.show(fn() -> Bool { active_tooltip() is Some(_) && active_idx() >= 0 }, fn(tip_layer : view::View) -> Unit {
         tip_layer.on_key(fn(k : view::Key) -> Bool {
@@ -805,44 +547,33 @@ pub fn bar_chart_node(
           }
         })
         tip_layer.over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
-          let g = geom()
-          let ai = active_idx()
+          let g = scene.get()
+          let ai = active_piece()
           let sc = s()
-          if ai < 0 || ai >= g.band_starts.length() {
-            return (Some(g.plot_x), Some(g.plot_y), None, None)
-          }
-          let band_mid_x = g.plot_x + g.band_starts[ai] + g.band_w * 0.5
+          if ai < 0 || ai >= g.anchors.length() { return (Some(g.left), Some(g.top), None, None) }
+          let band_mid_x = g.anchors[ai].0
           let tip_w = match tip_layer.laid_size_told() {
             Some((tw, _)) if tw > 0.0 => tw
             _ => sc.tooltip_min_w
           }
           let right_x = band_mid_x + sc.tooltip_offset
           let left_x = band_mid_x - sc.tooltip_offset - tip_w
-          let max_x = g.plot_x + g.plot_w - tip_w
-          let tx = if right_x + tip_w <= g.plot_x + g.plot_w {
+          let max_x = g.right - tip_w
+          let tx = if right_x + tip_w <= g.right {
             right_x
-          } else if left_x >= g.plot_x {
+          } else if left_x >= g.left {
             left_x
-          } else if max_x > g.plot_x {
+          } else if max_x > g.left {
             max_x
           } else {
-            g.plot_x
+            g.left
           }
-          (Some(tx), Some(g.plot_y), None, None)
+          let th = tip_layer.laid_size_told().unwrap_or((0.0, 0.0)).1
+          let ty = clamp_plot(g.anchors[ai].1, g.top, g.bottom - th)
+          (Some(tx), Some(ty), None, None)
         })
-        let tip_label = fn() -> String {
-          let rows = data()
-          let ai = active_idx()
-          if ai < 0 || ai >= rows.length() {
-            return ""
-          }
-          match active_x_axis() {
-            Some(xa) => rows[ai].text(xa.data_key)
-            None => rows[ai].label
-          }
-        }
         let tip_items = fn() -> Array[ChartItem] {
-          payload_for_row(data(), active_idx(), active_bars(), cfg())
+          payload_for_row(data(), active_idx(), selected_series(), cfg())
         }
         match signals::untracked(active_tooltip) {
           Some(ts) =>
@@ -874,75 +605,7 @@ pub fn bar_chart_node(
   })
 }
 
-/// `<BarChart data={data} accessibility_layer={true}>…</BarChart>`: Recharts' `<BarChart>`.
-pub fn BarChart(
-  parent : view::View,
-  into data~ : view::Live[Array[ChartDatum]] = .Is([]),
-  data_by? : () -> Array[ChartDatum],
-  margin? : ChartMargin,
-  bar_gap? : Double,
-  bar_category_gap_pct? : Double,
-  max_bar_size? : Double,
-  accessibility_layer~ : Bool = false,
-  animate~ : Bool = false,
-  children? : (view::View) -> Unit,
-  loc~ : String = "",
-) -> view::View {
-  let content = match children {
-    Some(f) => f
-    None => fn(_v : view::View) -> Unit { () }
-  }
-  bar_chart_node(
-    parent,
-    shadcn_parts::live_getter(data, data_by),
-    content,
-    margin?=margin,
-    bar_gap?=bar_gap,
-    bar_category_gap_pct?=bar_category_gap_pct,
-    max_bar_size?=max_bar_size,
-    accessibility_layer=accessibility_layer,
-    animate=animate,
-    loc=loc,
-  )
-}
-
-/// Register a bar series (`<Bar dataKey="desktop" fill=... radius={4} />`) in the enclosing `<BarChart>`.
-pub fn bar_node(
-  parent : view::View,
-  data_key : String,
-  fill? : ChartColor,
-  radius~ : Double = 0.0,
-  radii? : (Double, Double, Double, Double),
-  bar_size? : Double,
-  loc~ : String = "",
-) -> view::View {
-  parent.box(loc=loc, fn(node : view::View) -> Unit {
-    let corners = match radii {
-      Some(r4) => r4
-      None => (radius, radius, radius, radius)
-    }
-    match bar_chart_ctx.try_untracked(node) {
-      Some(Some(ctx)) => ctx.bars.add(node, BarSpec::{ data_key, fill, radii: corners, bar_size })
-      _ => ()
-    }
-  })
-}
-
-/// `<Bar data_key="desktop" radius={4.0} />`: Recharts' `<Bar>`. A single `radius` rounds all four corners as
-/// Recharts does; pass `radii={(4.0, 4.0, 0.0, 0.0)}` for top-only corners.
-pub fn Bar(
-  parent : view::View,
-  data_key~ : String,
-  fill? : ChartColor,
-  radius~ : Double = 0.0,
-  radii? : (Double, Double, Double, Double),
-  bar_size? : Double,
-  loc~ : String = "",
-) -> view::View {
-  bar_node(parent, data_key, fill?=fill, radius=radius, radii?=radii, bar_size?=bar_size, loc=loc)
-}
-
-/// Register a cartesian grid (`<CartesianGrid vertical={false} />`) in the enclosing `<BarChart>`.
+/// Register a cartesian grid (`<CartesianGrid vertical={false} />`) in the enclosing chart.
 pub fn cartesian_grid_node(
   parent : view::View,
   vertical~ : Bool = true,
@@ -951,7 +614,7 @@ pub fn cartesian_grid_node(
   loc~ : String = "",
 ) -> view::View {
   parent.box(loc=loc, fn(node : view::View) -> Unit {
-    match bar_chart_ctx.try_untracked(node) {
+    match plot_ctx.try_untracked(node) {
       Some(Some(ctx)) => ctx.grids.add(node, GridSpec::{ vertical, horizontal, stroke_dasharray })
       _ => ()
     }
@@ -970,7 +633,7 @@ pub fn CartesianGrid(
 }
 
 /// Register an X axis (`<XAxis data_key="month" tick_line={false} axis_line={false} tick_margin={10.0} />`) in the
-/// enclosing `<BarChart>`.
+/// enclosing chart.
 pub fn x_axis_node(
   parent : view::View,
   data_key~ : String = "",
@@ -982,7 +645,7 @@ pub fn x_axis_node(
   loc~ : String = "",
 ) -> view::View {
   parent.box(loc=loc, fn(node : view::View) -> Unit {
-    match bar_chart_ctx.try_untracked(node) {
+    match plot_ctx.try_untracked(node) {
       Some(Some(ctx)) =>
       ctx.x_axes.add(
         node,
@@ -1016,7 +679,7 @@ pub fn XAxis(
   )
 }
 
-/// Register a chart tooltip (`<ChartTooltip />`) in the enclosing `<BarChart>`.
+/// Register a chart tooltip (`<ChartTooltip />`) in the enclosing chart.
 pub fn chart_tooltip_node(
   parent : view::View,
   cursor~ : Bool = true,
@@ -1032,7 +695,7 @@ pub fn chart_tooltip_node(
   loc~ : String = "",
 ) -> view::View {
   parent.box(loc=loc, fn(node : view::View) -> Unit {
-    match bar_chart_ctx.try_untracked(node) {
+    match plot_ctx.try_untracked(node) {
       Some(Some(ctx)) =>
       ctx.tooltips.add(
         node,
@@ -1086,7 +749,7 @@ pub fn ChartTooltip(
   )
 }
 
-/// Register a chart legend (`<ChartLegend />`) in the enclosing `<BarChart>`.
+/// Register a chart legend (`<ChartLegend />`) in the enclosing chart.
 pub fn chart_legend_node(
   parent : view::View,
   vertical_align~ : ChartVerticalAlign = .Bottom,
@@ -1096,7 +759,7 @@ pub fn chart_legend_node(
   loc~ : String = "",
 ) -> view::View {
   parent.box(loc=loc, fn(node : view::View) -> Unit {
-    match bar_chart_ctx.try_untracked(node) {
+    match plot_ctx.try_untracked(node) {
       Some(Some(ctx)) => ctx.legends.add(node, LegendSpec::{ vertical_align, hide_icon, name_key, content })
       _ => ()
     }

@@ -83,7 +83,7 @@ fn label_of(config : Array[ChartSeries], key : String) -> Option[String] {
 #derive(Eq)
 pub struct ChartItem {
   key : String
-  value : Option[Double]
+  pub value : Option[Double]
   color : Option[ChartColor]
 }
 
@@ -122,6 +122,7 @@ fn char_at(s : String, c : String) -> Option[Int] {
   None
 }
 
+// @facade
 /// `v` as JavaScript's `toLocaleString()` writes it in English (`en-US`, Intl's defaults): the shortest decimal that
 /// reads back as `v`, rounded half away from zero to at most three decimals, trailing zeros dropped, its whole part
 /// grouped by threes with commas; a minus kept where `v` is below zero, −0 and what rounds to 0 included (`-0`).
@@ -409,13 +410,14 @@ pub fn chart_tooltip_content_node(
   label_key~ : String = "",
   label_formatter? : (String) -> String,
   color? : ChartColor,
+  value_formatter? : (Double) -> String,
   width? : Double,
   loc~ : String = "",
 ) -> view::View {
   parent.box(loc=loc, fn(holder : view::View) -> Unit {
     let cfg = effective_config(holder, config)
     holder.show(fn() -> Bool { items().length() > 0 }, fn(tip : view::View) -> Unit {
-      tooltip_body(tip, label, items, cfg, indicator, hide_label, hide_indicator, name_key, label_key, label_formatter, color, width)
+      tooltip_body(tip, label, items, cfg, indicator, hide_label, hide_indicator, name_key, label_key, label_formatter, color, value_formatter, width)
     }, at_once=true)
     ()
   })
@@ -433,6 +435,7 @@ fn tooltip_body(
   label_key : String,
   label_formatter : Option[(String) -> String],
   color : Option[ChartColor],
+  value_formatter : Option[(Double) -> String],
   width : Option[Double],
 ) -> Unit {
   let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(tip) }
@@ -578,7 +581,7 @@ fn tooltip_body(
           vw.shrink(0.0)
           let shown = fn() -> String {
             match now().value {
-              Some(v) => locale_number(v)
+              Some(v) => match value_formatter { Some(f) => f(v); None => locale_number(v) }
               None => ""
             }
           }
@@ -612,6 +615,7 @@ pub fn ChartTooltipContent(
   label_key~ : String = "",
   label_formatter? : (String) -> String,
   color? : ChartColor,
+  value_formatter? : (Double) -> String,
   width? : Double,
   loc~ : String = "",
 ) -> view::View {
@@ -627,6 +631,7 @@ pub fn ChartTooltipContent(
     label_key=label_key,
     label_formatter?=label_formatter,
     color?=color,
+    value_formatter?=value_formatter,
     width?=width,
     loc=loc,
   )
@@ -655,10 +660,11 @@ pub fn chart_legend_content_node(
       .row(true)
       .lines_up(Some(view::Along::Middle))
       .lies_along(view::Lies::Middle)
+      .wraps(fn() -> Option[Double] { Some(s().legend_item_gap) })
       .gap(fn() -> Double { s().legend_gap })
       .padding(fn() -> (Double, Double, Double, Double) {
         let p = s().legend_pad
-        if vertical_align == Top { (0.0, 0.0, 0.0, p) } else { (0.0, p, 0.0, 0.0) }
+        if vertical_align == .Top { (0.0, 0.0, 0.0, p) } else { (0.0, p, 0.0, 0.0) }
       })
       legend.each(items, fn(it : ChartItem) -> String { it.key }, fn(entry : view::View, held : signals::Signal[ChartItem]) -> Unit {
         let item = held.untracked()
