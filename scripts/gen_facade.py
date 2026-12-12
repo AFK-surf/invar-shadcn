@@ -40,6 +40,9 @@ pub fn tokens(v : view::View) -> shadcn_tokens::ShadcnTokens {
 
 /// Scale a theme colour's alpha for a translucent background.
 pub use shadcn_tokens::alpha
+
+/// The date type for a Calendar selection, including an initially empty signal.
+pub use headless_core::CalDate
 '''
 
 

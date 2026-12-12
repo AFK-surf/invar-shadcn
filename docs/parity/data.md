@@ -139,6 +139,10 @@ that the opening screenshot cannot show.
 
 ### Open calendars and selection
 
+The live examples read the local date. Only the captures and tests pin the clock. In the June 12 captures the
+demo selects today and Time selects the twelfth of the current month. The range calendar allows dates from
+January 1, 1900 through today. The input starts at June 1, 2025 as in the reference.
+
 The opening captures above show closed triggers. The interaction tests measure both month grids and both navigation
 buttons against the dialog or preview bounds and the viewport. At 1280×1100 and 768×900 the Range Picker opens
 424 pt wide. At 430×860 and 390×844 the 8 pt placement inset on each side leaves less than 424 pt, so it opens
@@ -147,7 +151,8 @@ An unstyled 288 pt panel keeps 10 pt of padding per side and stacks the months e
 The range preview switches from 384 pt to 576 pt when the months stack. Its 638 pt comparison stage stays 384 pt tall.
 
 The demo, Basic and Range stay open on selection. Birth date, Input and Time close. The tests select across months
-and reopen each picker, checking both the month and the selection. A range reopens at its start. Extending the initial
-January range keeps January as the start, so the test clears it before selecting June 10–15. Input retains its controlled
-month and end alignment with the reference offsets. Birth date, Input and Time omit the reference's extra
-`overflow-hidden` class. The calendar already fits the panel without clipping.
+and reopen each picker, checking both the month and the selection. A range reopens at its start or, once cleared,
+at the current month. Extending the initial January range keeps January as the start, so the test clears it before
+selecting June 10–15. Input uses the default label caption so a typed date can open a full month beyond the current
+year. It retains its controlled month and end alignment with the reference offsets. Birth date, Input and Time omit
+the reference's extra `overflow-hidden` class. The calendar already fits the panel without clipping.
