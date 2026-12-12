@@ -201,7 +201,8 @@ def render_llms(items):
         "",
         "> shadcn/ui's components for Invar, in pure Pion: shadcn's names, parts, variants and sizes, the look",
         "> ui.shadcn.com shows by default (the Nova style, the neutral theme), the behaviour of Invar's `headless`.",
-        f"> {len(done)} of {len(items)} components are implemented; the rest are listed as planned.",
+        (f"> {len(done)} of {len(items)} components are implemented; the rest are listed as planned."
+         if planned else f"> All {len(done)} components are implemented."),
         "",
         "## Using it",
         "",

@@ -9,7 +9,7 @@ size and why it stays.
 As in [`w0.md`](w0.md): `node scripts/capture_ref.mjs --slug <slug>` takes each case of `scripts/cases/forms.mjs` from
 `https://ui.shadcn.com/preview/radix/<slug>-example` (Nova, neutral, Geist, 1280 x 900 at 3x; upstream shadcn/ui
 `c666d3c`), `SHADCN_SHOTS_OUT=<dir> $PIONC run packages/shadcn_shots` draws its twin of
-`packages/shadcn_shots/src/parity_forms.pion` with Apple Metal on macOS (Geist 400 / 500 / 600 from the reference's own
+`packages/shadcn_twins/src/parity_forms.pion` with Apple Metal on macOS (Geist 400 / 500 / 600 from the reference's own
 files, lines set as a browser sets them), each twin's top left where the reference's control is in its cell
 (across where its words are laid out, `laidAt`'s x, and down where its box is drawn, `controlAt`'s y; where it has no
 words, where its box is drawn: `case_place`), and `python3 scripts/parity_report.py --wave forms --cand <dir>` compares them
@@ -36,18 +36,16 @@ NativeSelect 6, Questionnaire 6, each light and dark.
 | switch | 20 | 8.4 | 4 | `with-description` dark 2 335 px |
 | radio-group | 12 | 6.1 | 3 | `with-descriptions` dark 10 995 px |
 | slider | 12 | 0.1 | 0 | none |
-| field | 14 | 5.8 | 12 | `invalid` light 1 359 px |
-| form | 10 | 4.2 | 10 | `invalid` light 1 365 px |
+| field | 14 | 33.0 | 14 | `invalid` light 51,478 px |
+| form | 10 | 4.2 | 10 | `invalid` light 1,365 px |
 | input-group | 36 | 2.3 | 24 | `textarea-block-end` dark 1 215 px |
 | input-otp | 14 | 5.6 | 7 | `focus` dark 642 px |
 | native-select | 12 | 6.2 | 12 | `invalid` light 1 367 px |
-| questionnaire | 12 | 9.2 | 12 | `error` light 40 739 px |
+| questionnaire | 12 | 9.2 | 12 | `error` light 40,739 px |
 
-Sizes, paddings, radii, borders, grounds, inks, type sizes and weights, icons, gaps, rings, disabled looks and
-placement match. The ground, edge and ink colours sampled in each control (`pixel_compare.py`'s `colours`) are equal to
+The Field gallery has the label height difference recorded below. The ground, edge and ink colours sampled in each control (`pixel_compare.py`'s `colours`) are equal to
 the reference's in every cell read where the sampler lands on the same part (where an edge sample falls on a border in one
-picture and beside it in the other, the edge is within one device pixel, read in the sheets). The report's one `INK`
-line, the dark InputOTP `disabled` cell, is not a missing glyph: summed over each slot's 32 x 32 point box the ink is
+picture and beside it in the other, the edge is within one device pixel, read in the sheets). For the dark InputOTP `disabled` cell, summed over each slot's 32 x 32 point box the ink is
 0.96-1.00 of the reference's in all seven boxes, and the sampled ink colour is `#828282` in both. Words are set as Chrome sets them: in Geist at 14 pt, `Accept terms and conditions` (500) is 187.50 pt wide in
 Chrome's span, Core Text's line and `ui::measure_text_width` alike (187.516, 187.502, 187.502), and the switch card's
 description 443.18 pt (443.188, 443.184, 443.184); all three kern. Their ink spans the same 560 device pixels in both
@@ -55,13 +53,11 @@ pictures, and the description breaks after "turns off" in both (the line 285.45 
 round words in the switch `with-description` card are its edges one device pixel apart (a card 85.25 pt high), the
 placement row below. What remains is listed under the kept differences.
 
-Every non-zero count in the last column of the table below was traced to where its pixels lie in the reference and
-which whole-device-pixel shift of Invar's picture explains them. They are edges and words standing up to one device pixel
+Outside the Field label differences, changes include edges and words standing up to one device pixel
 apart where a box sits at a fraction of a point (a card 64.25 or 85.25 points high, a control at `.33` / `.58` / `.83`
 of a point: Chrome snaps the box's edges, Invar draws them where they fall); the corners of the 3 point `aria-invalid`
 ring, whose outer radius Chrome draws at 13.2 points round a 10 point corner and Invar at 12.8 (some 40 device pixels a
-corner); and the textarea's resize grip (kept, below). Placeholders, which are no word box of the reference's, are
-drawn in the same place to a device pixel.
+corner); and the textarea's resize grip (kept, below). Field placeholders also move with the input below a label.
 
 ## Fixed during the wave
 
@@ -119,7 +115,7 @@ drawn in the same place to a device pixel.
 | A box at a fraction of a point | 36 cells whose control's layout box is a fraction of a point wide, high or across: the native selects (laid out at `x` 56.33, 55.33, 64.33), the radio `fieldset` (227.5 wide, at 86.33) and `invalid` (291.94 wide), the radio `with-descriptions` cards (64.25 points high at 0, 72.25 and 144.5: their top and bottom edges, each a whole row across, 1 device pixel off Chrome's, 10 995 px dark and 10 837 light outside words and icons, ten such rows; the radios beside them likewise), the switch 18.39 points high (`default`, `focus`, `invalid`, the `basic` field: placed by the rule, its top edge on the reference's row and its bottom edge 1 device pixel lower, Chrome putting that edge on a whole pixel), and the `questionnaire` described choice cards (62.5 pt = 187.5 px at 3x across 512 pt = 1 536 px: Chrome alternates 189 / 186 / 189 px while Invar draws 188 / 188 / 188 px, 1–2 device pixels on 1 536 px-wide horizontal edges, amplified in `error` by the high-contrast destructive border and `aria-invalid` ring), light and dark | The rendering layer's one difference, `docs/invar-gaps.md` ("A box's painted edges are where it is laid out"): their box edges 1–2 device pixels off Chrome's, their words on them. |
 | NativeSelect's menu | No system `<select>`: pressed, it opens this library's `SelectContent` under it (`headless::selector`) | Invar has no native menu to open; listed as a proposal. The box itself is drawn as shadcn's `<select>`. |
 | The one-time code caret | Held still in the reference (`forced`); Invar's blinks as `animate-caret-blink` does (shown but from 20 % to 50 % of each second), drawn at 100 ms in | Taken where both show it. |
-| `FieldLabel` line-height on `/preview/` vs `/docs/` | 12 `/preview/` cells (`INK light checkbox/group`, `INK dark checkbox/group`, `INK light radio-group/basic`, `INK dark radio-group/basic`, `INK light radio-group/fieldset`, `INK dark radio-group/fieldset`, `INK light radio-group/disabled`, `INK dark radio-group/disabled`, `INK light radio-group/invalid`, `INK dark radio-group/invalid`, `INK light field/legend-label`, `INK dark field/legend-label`) shift vertically by 3.25 pt/row (19.25 pt vs 14 pt) | On `ui.shadcn.com/preview/`, Tailwind v4's `@apply` places `.cn-field-label`'s `leading-snug` before `Label`'s `leading-none` (14 pt), whereas `ui.shadcn.com/docs/` (the main reference) and `shadcn add field` (`tailwind-merge`) compute `leading-snug` (19.25 pt). Invar follows `/docs/` and `style-nova.css`, where all `docs-*` cells pass with 0 alarms. |
+| `FieldLabel` line-height on `/preview/` vs `/docs/` | 12 `/preview/` cells (`INK light checkbox/group`, `INK dark checkbox/group`, `INK light radio-group/basic`, `INK dark radio-group/basic`, `INK light radio-group/fieldset`, `INK dark radio-group/fieldset`, `INK light radio-group/disabled`, `INK dark radio-group/disabled`, `INK light radio-group/invalid`, `INK dark radio-group/invalid`, `INK light field/legend-label`, `INK dark field/legend-label`) reflect different label line heights (19.25 pt vs 14 pt, a 5.25 pt difference) | On `ui.shadcn.com/preview/`, Tailwind v4's `@apply` places `.cn-field-label`'s `leading-snug` before `Label`'s `leading-none` (14 pt), whereas `ui.shadcn.com/docs/` (the main reference) and `shadcn add field` (`tailwind-merge`) compute `leading-snug` (19.25 pt). Invar follows `/docs/` and `style-nova.css`, where these Field labels match the documentation. |
 | `InputOTP` `gap-2` on `/preview/` vs `/docs/` | 11 `/docs/` alarms (`INK light input-otp/docs-input-otp-separator`, `INK dark input-otp/docs-input-otp-separator`, `INK dark input-otp/docs-input-otp-disabled`, `INK light input-otp/docs-input-otp-invalid`, `INK COLOUR light input-otp/docs-input-otp-invalid`, `INK dark input-otp/docs-input-otp-invalid`, `INK COLOUR dark input-otp/docs-input-otp-invalid`, `INK light input-otp/docs-input-otp-alphanumeric`, `INK dark input-otp/docs-input-otp-alphanumeric`, `INK light input-otp/docs-input-otp-form`, `INK dark input-otp/docs-input-otp-form`) are 16 pt (1 separator) or 32 pt (2 separators) wider than `/docs/` | `style-nova.css` defines `.cn-input-otp { @apply gap-2; }` (8 pt between groups and separators), which `ui.shadcn.com/preview/` applies (all 14 `/preview/` cells pass with 0 alarms and 0 px outside-glyphs on `separators` and `disabled`), whereas `ui.shadcn.com/docs/components/radix/input-otp` omits `gap-2` on `containerClassName` (`gap: 0px`). Invar follows `style-nova.css` and `/preview/`. |
 
 ## Placed by hand
@@ -135,7 +131,7 @@ the control's left edge (the rows of its top and bottom edges, 3x), light and da
 
 ## Every cell
 
-Median RMSE over the 174 cells: 4.0.
+Median RMSE across the 184 gallery cells is 4.2.
 
 | Case | Theme | RMSE | Changed > 16 | Outside words and icons (px > 16, 3x) |
 | --- | --- | ---: | ---: | ---: |
@@ -225,20 +221,30 @@ Median RMSE over the 174 cells: 4.0.
 | `slider/range` | light | 0.0 | 0.00 % | 0 |
 | `slider/vertical` | dark | 0.1 | 0.00 % | 0 |
 | `slider/vertical` | light | 0.1 | 0.00 % | 0 |
-| `field/checkbox-right` | dark | 7.7 | 0.96 % | 8 |
-| `field/checkbox-right` | light | 7.9 | 0.96 % | 0 |
-| `field/description` | dark | 6.0 | 0.97 % | 1212 |
-| `field/description` | light | 6.0 | 0.94 % | 1111 |
-| `field/description-first` | dark | 5.0 | 0.88 % | 1175 |
-| `field/description-first` | light | 4.8 | 0.82 % | 1076 |
-| `field/horizontal-switch` | dark | 6.0 | 0.94 % | 323 |
-| `field/horizontal-switch` | light | 5.7 | 0.85 % | 152 |
-| `field/input` | dark | 4.0 | 0.38 % | 687 |
-| `field/input` | light | 4.0 | 0.35 % | 588 |
-| `field/invalid` | dark | 4.5 | 0.91 % | 1284 |
-| `field/invalid` | light | 5.1 | 0.89 % | 1359 |
-| `field/legend-label` | dark | 6.3 | 0.91 % | 24 |
-| `field/legend-label` | light | 6.3 | 0.88 % | 0 |
+| `field/checkbox-right` | dark | 30.1 | 3.16 % | 622 |
+| `field/checkbox-right` | light | 30.6 | 3.14 % | 573 |
+| `field/description` | dark | 35.2 | 9.00 % | 21006 |
+| `field/description` | light | 34.0 | 8.74 % | 19856 |
+| `field/description-first` | dark | 33.6 | 8.68 % | 21694 |
+| `field/description-first` | light | 32.3 | 8.41 % | 20554 |
+| `field/horizontal-switch` | dark | 35.7 | 5.90 % | 319 |
+| `field/horizontal-switch` | light | 34.8 | 5.83 % | 146 |
+| `field/input` | dark | 23.7 | 5.99 % | 17366 |
+| `field/input` | light | 23.2 | 5.65 % | 16217 |
+| `field/invalid` | dark | 34.1 | 16.15 % | 51464 |
+| `field/invalid` | light | 44.1 | 16.13 % | 51478 |
+| `field/legend-label` | dark | 31.9 | 3.30 % | 5090 |
+| `field/legend-label` | light | 32.5 | 3.24 % | 4779 |
+| `form/basic` | dark | 4.0 | 0.39 % | 697 |
+| `form/basic` | light | 4.0 | 0.37 % | 624 |
+| `form/description` | dark | 6.0 | 0.97 % | 1213 |
+| `form/description` | light | 6.0 | 0.95 % | 1144 |
+| `form/disabled` | dark | 3.4 | 0.47 % | 265 |
+| `form/disabled` | light | 3.2 | 0.43 % | 289 |
+| `form/focus` | dark | 4.2 | 0.45 % | 918 |
+| `form/focus` | light | 4.2 | 0.44 % | 889 |
+| `form/invalid` | dark | 4.5 | 0.90 % | 1224 |
+| `form/invalid` | light | 5.2 | 0.88 % | 1365 |
 | `input-group/basic` | dark | 1.7 | 0.28 % | 0 |
 | `input-group/basic` | light | 1.6 | 0.24 % | 0 |
 | `input-group/block-end` | dark | 3.0 | 0.34 % | 148 |
@@ -313,3 +319,82 @@ Median RMSE over the 174 cells: 4.0.
 | `questionnaire/selected` | light | 10.6 | 2.12 % | 21547 |
 | `questionnaire/standalone` | dark | 10.3 | 2.65 % | 33475 |
 | `questionnaire/standalone` | light | 10.0 | 1.99 % | 18330 |
+
+## Field, Form and Questionnaire previews
+
+On macOS at 3×, the three components cover 106 cells including gallery states and the live
+documentation previews. Median RMSE is 10.87 across them (Field 23.16, Form 26.95,
+Questionnaire 9.61). Run `scripts/parity_report.py --wave forms --slugs field,form,questionnaire`
+with the reference and candidate directories above. The gallery-only table above uses the latest measurements for these three components.
+
+The Field gallery uses 14 pt labels, while Nova on the documentation page uses 19.25 pt.
+This offsets the input and description even when the label itself is in place. The gallery input
+in the light theme has a 5.65% change above 16. The labelled progress example uses an explicit
+width so the 384 pt cap respects the parent’s centring.
+
+The questionnaire previews use a 448 pt maximum width centred on the bottom of the stage.
+The host controls stay at the top for shortcuts and controlled navigation. Previous takes the leading
+space, leaving the remaining actions at the end. The opening example now includes all three steps,
+the freeform answer and the optional multiple selection. The 12 gallery cells still exercise the
+standalone, selected, invalid, multiple, undescribed and disabled states independently.
+
+| Case | RMSE light | RMSE dark | Changed > 16 (light) |
+| --- | ---: | ---: | ---: |
+| `field/docs-field-demo` | 23.9 | 23.2 | 3.55 % |
+| `field/docs-field-input` | 6.2 | 6.3 | 0.75 % |
+| `field/docs-field-textarea` | 6.7 | 6.8 | 0.59 % |
+| `field/docs-field-select` | 8.7 | 9.1 | 0.94 % |
+| `field/docs-field-slider` | 25.9 | 24.5 | 1.78 % |
+| `field/docs-field-fieldset` | 21.1 | 20.8 | 3.04 % |
+| `field/docs-field-checkbox` | 27.8 | 27.1 | 3.06 % |
+| `field/docs-field-radio` | 10.9 | 10.3 | 0.73 % |
+| `field/docs-field-switch` | 6.0 | 5.8 | 0.24 % |
+| `field/docs-field-choice-card` | 16.5 | 16.1 | 2.28 % |
+| `field/docs-field-group` | 12.2 | 12.5 | 1.53 % |
+| `field/docs-field-responsive` | 11.5 | 11.3 | 1.03 % |
+| `form/docs-form-rhf-demo` | 34.1 | 30.3 | 5.14 % |
+| `form/docs-form-rhf-input` | 28.2 | 24.9 | 3.54 % |
+| `form/docs-form-rhf-textarea` | 26.9 | 23.9 | 3.71 % |
+| `form/docs-form-rhf-select` | 30.7 | 26.8 | 4.02 % |
+| `form/docs-form-rhf-checkbox` | 30.5 | 27.0 | 4.16 % |
+| `form/docs-form-rhf-radiogroup` | 37.4 | 33.5 | 6.09 % |
+| `form/docs-form-rhf-switch` | 33.8 | 30.3 | 4.29 % |
+| `form/docs-form-rhf-complex` | 49.0 | 42.7 | 6.99 % |
+| `form/docs-form-rhf-array` | 30.8 | 27.3 | 4.67 % |
+| `questionnaire/docs-questionnaire-demo` | 10.3 | 10.1 | 1.43 % |
+| `questionnaire/docs-questionnaire-multiple` | 6.4 | 5.9 | 0.61 % |
+| `questionnaire/docs-questionnaire-freeform` | 6.1 | 5.7 | 0.64 % |
+| `questionnaire/docs-questionnaire-skip` | 4.0 | 3.7 | 0.23 % |
+| `questionnaire/docs-questionnaire-shortcuts` | 5.5 | 5.1 | 0.44 % |
+| `questionnaire/docs-questionnaire-validation` | 9.3 | 8.3 | 1.16 % |
+| `questionnaire/docs-questionnaire-controlled` | 11.5 | 11.1 | 1.58 % |
+| `questionnaire/docs-questionnaire-resume` | 13.1 | 12.1 | 1.58 % |
+| `questionnaire/docs-questionnaire-conditional` | 9.8 | 9.2 | 0.97 % |
+| `questionnaire/docs-questionnaire-navigation-state` | 10.2 | 10.0 | 1.37 % |
+| `questionnaire/docs-questionnaire-progress` | 10.0 | 9.4 | 1.06 % |
+| `questionnaire/docs-questionnaire-animated` | 10.5 | 10.0 | 1.25 % |
+| `questionnaire/docs-questionnaire-card` | 10.9 | 9.9 | 1.51 % |
+| `questionnaire/docs-questionnaire-dialog` | 4.9 | 4.5 | 0.24 % |
+
+### React Hook Form differences kept
+
+The examples in `apps/v4/registry/new-york-v4/examples/form-rhf-*.tsx` at `c666d3cf` supply the
+fields, defaults and validation rules on `/docs/forms/react-hook-form`. That page uses 36 pt controls,
+24 pt card insets and unshaded footers. The Invar page uses the same Nova components as the rest of
+the site, with 32 pt default controls, 16 pt card insets and a bordered, muted footer. The complex
+example also has a top border on its reference footer. The different heights and gaps shift the text
+and buttons inside each centred card. A reference glyph box can therefore sample a control's ground
+or the surrounding card. The table records the minimum ink ratio and maximum colour delta (out of 255)
+in each theme, including the original demo.
+
+| Form | Ink light / dark | Colour light / dark | Alarms kept |
+| --- | ---: | ---: | --- |
+| `demo` | 0.20 / 0.20 | 255.0 / 216.0 | `INK light form/docs-form-rhf-demo`, `INK COLOUR light form/docs-form-rhf-demo`, `INK dark form/docs-form-rhf-demo`, `INK COLOUR dark form/docs-form-rhf-demo` |
+| `input` | 0.37 / 0.00 | 255.0 / 206.0 | `INK light form/docs-form-rhf-input`, `INK COLOUR light form/docs-form-rhf-input`, `INK dark form/docs-form-rhf-input`, `INK COLOUR dark form/docs-form-rhf-input` |
+| `textarea` | 0.58 / 0.58 | 255.0 / 206.0 | `INK light form/docs-form-rhf-textarea`, `INK COLOUR light form/docs-form-rhf-textarea`, `INK dark form/docs-form-rhf-textarea`, `INK COLOUR dark form/docs-form-rhf-textarea` |
+| `select` | 0.16 / 0.15 | 255.0 / 206.0 | `INK light form/docs-form-rhf-select`, `INK COLOUR light form/docs-form-rhf-select`, `INK dark form/docs-form-rhf-select`, `INK COLOUR dark form/docs-form-rhf-select` |
+| `checkbox` | 0.00 / 0.00 | 255.0 / 206.0 | `INK light form/docs-form-rhf-checkbox`, `INK COLOUR light form/docs-form-rhf-checkbox`, `INK dark form/docs-form-rhf-checkbox`, `INK COLOUR dark form/docs-form-rhf-checkbox` |
+| `radiogroup` | 0.11 / 0.11 | 255.0 / 216.0 | `INK light form/docs-form-rhf-radiogroup`, `INK COLOUR light form/docs-form-rhf-radiogroup`, `INK dark form/docs-form-rhf-radiogroup`, `INK COLOUR dark form/docs-form-rhf-radiogroup` |
+| `switch` | 0.00 / 0.00 | 255.0 / 206.0 | `INK light form/docs-form-rhf-switch`, `INK COLOUR light form/docs-form-rhf-switch`, `INK dark form/docs-form-rhf-switch`, `INK COLOUR dark form/docs-form-rhf-switch` |
+| `complex` | 0.00 / 0.00 | 229.0 / 203.0 | `INK light form/docs-form-rhf-complex`, `INK COLOUR light form/docs-form-rhf-complex`, `INK dark form/docs-form-rhf-complex`, `INK COLOUR dark form/docs-form-rhf-complex` |
+| `array` | 0.29 / 0.29 | 255.0 / 216.0 | `INK light form/docs-form-rhf-array`, `INK COLOUR light form/docs-form-rhf-array`, `INK dark form/docs-form-rhf-array`, `INK COLOUR dark form/docs-form-rhf-array` |

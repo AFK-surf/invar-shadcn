@@ -247,10 +247,10 @@ test "showcase: every entry opens a page of its own, an unknown route says there
   for s in t.semantics() {
     sc_assert(!s.label.starts_with("Previous: ") && !s.label.starts_with("Next: "), "Form: no neighbour \{s.label}")
   }
-  // A page with no sections (Toast deprecation notice) shows no table of contents
   state.route.set("toast")
   t.draw()
-  sc_assert(shadcn_parts::words_node(t, "On This Page") is None, "no table of contents on a page with no sections")
+  let toc = t.get(view::Role::Navigation, label="On This Page")
+  sc_assert(t.query(view::Role::Button, label="Installation", within=toc) is Some(_), "Toast lists the installation for Sonner")
   // as upstream's lists, the sidebar and the overview leave Form out (it has no page of its own there)
   state.route.set("")
   t.draw()
@@ -259,6 +259,7 @@ test "showcase: every entry opens a page of its own, an unknown route says there
   state.route.set("no-such-page")
   t.draw()
   sc_assert(t.query(view::Role::Heading, label="Page not found") is Some(_), "an unknown route: page not found")
+  sc_assert(shadcn_parts::words_node(t, "On This Page") is None, "no table of contents on a page with no sections")
   sc_assert(t.query(view::Role::Region, label="All Components") is None, "not the overview")
   shadcn_parts::assert_craft(t, "page not found")
   t.click(view::Role::Button, label="See all components")
@@ -468,6 +469,24 @@ test "showcase: Copy Page's tables keep their columns, a page still to come says
     Some(e) => sc_assert(pending_link(e) == "https://ui.shadcn.com/docs/forms", "Form's upstream link preserved")
     None => sc_assert(false, "form listed in catalogue")
   }
+}
+
+test "showcase: every component page has exactly one Installation section" {
+  let mut count = 0
+  for category in catalog_categories() {
+    for p in category_pages(category.0) {
+      let mut sections = 0
+      for b in p.body {
+        match b {
+          Heading("Installation") => sections = sections + 1
+          _ => ()
+        }
+      }
+      sc_assert(sections == 1, "\{p.slug}: \{sections} Installation sections")
+      count = count + 1
+    }
+  }
+  sc_assert(count == catalog_entries().length(), "checked all component pages")
 }
 
 test "showcase: the surfaces' pages, each section listed, each example live with its code, light and dark" {

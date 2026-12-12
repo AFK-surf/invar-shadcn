@@ -1,5 +1,6 @@
 // What moves on its own: the spinner's turn, the skeleton's pulse, the progress bar's fill.
 
+import "lucide"
 import "shadcn_actions"
 import "shadcn_parts"
 import "shadcn_tokens"
@@ -14,6 +15,9 @@ test "spinner_turns_once_a_second_frame_by_frame" {
         <ui::Row pad={24.0} gap={24.0}>
           <Spinner />
           <Spinner size={24.0} />
+          <Spinner size={20.0} ink={0xff2266aaL} label="Custom">
+            <lucide::Loader />
+          </Spinner>
         </ui::Row>
       </shadcn_tokens::ShadcnProvider>
     })
@@ -28,13 +32,16 @@ test "spinner_turns_once_a_second_frame_by_frame" {
       out
     }
     let s = spinners()
-    debug_assert(s.length() == 2 && s[0].w == 16.0 && s[1].w == 24.0 && s[0].tint == p.foreground, "size-4 in the foreground, size-6 said")
+    debug_assert(s.length() == 3 && s[0].w == 16.0 && s[1].w == 24.0 && s[0].tint == p.foreground, "size-4 in the foreground, size-6 said")
     debug_assert(t.drawn_by_name("Loading", role=view::Role::Status) is Some(_), "read out as a status, Loading")
+    debug_assert(s[2].w == 20.0 && s[2].tint == 0xff2266aaL, "custom child inherits size and colour")
     let mut last = s[0].turn
     let mut went = 0.0
     for _i in 0..<62 {
       t.frame(ms=16.0)
       let r = spinners()[0].turn
+      let custom = shadcn_parts::need(t, "Custom", role=view::Role::Status)
+      debug_assert((custom.turn - r).abs() < 0.001, "custom icon follows the same clock")
       let step = if r >= last { r - last } else { r + 2.0 * 3.141592653589793 - last }
       debug_assert(step > 0.0 && step < 0.11, "a steady turn, 2π a second: \{step} a frame")
       went = went + step

@@ -142,8 +142,8 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   `[dependencies]` of `packages/shadcn/pion.toml` and `packages/shadcn_twins/pion.toml` (`gen_facade.py` stops with
   what the facade's `pion.toml` lacks).
 - **Corners are shadcn's.** The concentric-corner rule belongs to Apple-style UIs; it does not apply here. A radius
-  is shadcn's value and its curve is Invar's smooth one (`paint/src/smooth.pion`), not CSS's circular arc: decided, a
-  difference kept on purpose and never listed as a gap (a circular arc would be a framework switch, upstream).
+  is shadcn's value. Invar's smooth curve is the default. Set `circular_corners` on `ShadcnProvider` for CSS-style
+  circular arcs. The default curve is an intentional difference in parity comparisons.
 - **Room and focus.** Visuals keep shadcn's sizes; a press reaches a small control from round it (Invar's press reach).
   Keyboard focus draws the ring (`shadcn_parts::focus_ring`, `focus-visible` only: never on a pointer press, always on
   a text input that has the keys).
@@ -227,8 +227,10 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   a maintainer before they merge, or the contributor is added to `PEOPLE` in that pull request).
 - Pull requests merge by rebase, so the branch's commits land as they are, with their authors: squash the branch to
   one commit before it merges, its title the commit's title, its message with no tool or model trailer.
-- `AFK-surf/invar` is pinned to one revision in `pion.toml` (`[workspace.dependencies]`) and
-  `packages/shadcn_shots/pion.toml`; bump both together and keep `PION_SHA` in CI on the Pion revision that invar
+- `AFK-surf/invar` is pinned to one revision in the root `pion.toml` and the manifests in
+  `packages/shadcn_parts/pion.toml`, `packages/shadcn_shots/pion.toml`, `packages/shadcn_showcase_app/pion.toml`
+  and `packages/shadcn_showcase_web/pion.toml`. Update all five together with the root, shots and both showcase
+  hosts' `pion.lock` files and keep `PION_SHA` in CI on the Pion revision that invar
   revision's own CI uses. The pull request that bumps it also clears what the new revision brings: each row of
   `docs/invar-gaps.md` and each test pinning a gap (`known_gap_*`, "waits for upstream") it fixes is turned round or
   taken out, with the upstream commit that fixed it (`check_hygiene.py` holds the gaps' rows to one each).

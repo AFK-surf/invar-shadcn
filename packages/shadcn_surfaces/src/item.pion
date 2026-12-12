@@ -120,12 +120,16 @@ pub fn item_node(
     let paint = fn() -> (Int64, Int64) { item_paint(t(), variant(), hovered(), focused()) }
     let ground = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().0 }, ms=shadcn_tokens::tokens_now(v).scale.surfaces.item.hover_ms)
     shadcn_parts::provide_text_ink(v, fn() -> Int64 { t().palette.foreground })
+    let column = shadcn_parts::child_of_slot(v, slot_item_columns)
+    if column {
+      v.grow(1.0).basis(Some(0.0)).min_width(Some(0.0))
+    }
     v
     .row(true)
     .wraps(fn() -> Option[Double] { Some(m().gap) })
     .lines_up(Some(view::Along::Middle))
     .fills_across(true)
-    .shrink(0.0)
+    .shrink(if column { 1.0 } else { 0.0 })
     .gap(fn() -> Double { m().gap })
     .padding(fn() -> (Double, Double, Double, Double) {
       let k = t().scale.border
@@ -167,11 +171,22 @@ pub fn item_node(
 
 /// The item's media: an icon (`Icon`: one given no size `size-4`), an image from `src` (`Image`: a square `size-10` / `8` / `6` by the
 /// item's size, `rounded-sm`, covered), or what `content` makes; a half step down at the top where the item holds a
-/// description.
-pub fn item_media_node(parent : view::View, content : (view::View) -> Unit, variant~ : ItemMediaVariant = ItemMediaVariant::Default, src~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+/// description. A full image stretches across the header and keeps its square aspect ratio.
+pub fn item_media_node(parent : view::View, content : (view::View) -> Unit, variant~ : ItemMediaVariant = ItemMediaVariant::Default, full~ : Bool = false, src~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(slot : view::View) -> Unit {
     let info = item_ctx.untracked(slot)
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(slot) }
+    if full && variant == ItemMediaVariant::Image {
+      slot.width_share(1.0).aspect(1.0).shrink(0.0)
+      .radius(fn() -> Double { t().r(t().scale.surfaces.item.image_radius) })
+      .image(fn() -> Option[(String, String, Int)] {
+        let path = src()
+        if path == "" { None } else { Some((path, "", 0)) }
+      })
+      .image_covers(true).image_fades(false)
+      content(slot)
+      return
+    }
     let described = fn() -> Bool {
       match info.descriptions {
         Some(h) => h.any()
@@ -303,8 +318,12 @@ pub fn item_footer_node(parent : view::View, content : (view::View) -> Unit, loc
 }
 
 /// Items in a column read out as a list, `gap-4` apart (`gap-2.5` where it holds small ones, `gap-2` extra small).
-pub fn item_group_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
+pub fn item_group_node(parent : view::View, content : (view::View) -> Unit, equal_columns~ : Bool = false, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(g : view::View) -> Unit {
+    if equal_columns {
+      shadcn_parts::slot(g, slot_item_columns)
+      g.row(true)
+    }
     let sm = shadcn_parts::holds(g, size_sm)
     let xs = shadcn_parts::holds(g, size_xs)
     g
@@ -364,6 +383,7 @@ pub fn Item(
 pub fn ItemMedia(
   parent : view::View,
   variant~ : ItemMediaVariant = .Default,
+  full~ : Bool = false,
   into src~ : view::Live[String] = .Is(""),
   src_by? : () -> String,
   children? : (view::View) -> Unit,
@@ -373,6 +393,7 @@ pub fn ItemMedia(
     parent,
     children_of(children),
     variant=variant,
+    full~,
     src=shadcn_parts::live_getter(src, src_by),
     loc=loc,
   )
@@ -409,8 +430,8 @@ pub fn ItemFooter(parent : view::View, children? : (view::View) -> Unit, loc~ : 
 }
 
 /// `<ItemGroup>…</ItemGroup>`.
-pub fn ItemGroup(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  item_group_node(parent, children_of(children), loc=loc)
+pub fn ItemGroup(parent : view::View, children? : (view::View) -> Unit, equal_columns~ : Bool = false, loc~ : String = "") -> view::View {
+  item_group_node(parent, children_of(children), equal_columns~, loc=loc)
 }
 
 /// `<ItemSeparator />`.

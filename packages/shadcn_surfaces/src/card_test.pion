@@ -287,3 +287,32 @@ test "CardContent cls applies aspect_square and padding and rejects unsupported 
   debug_assert(faults.length() == 1 && faults[0].contains("CardContent"), "expected 1 CardContent fault, got \{faults.length()}")
   t2.dispose()
 }
+
+test "card_content_negative_margin_cancels_the_footer_gap" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} ground mode={if dark { .Dark } else { .Light }}>
+        <ui::Col pad={24.0}>
+          <Card width={200.0}>
+            <CardContent cls={[tw::px(0.0), tw::mb(-4.0)]}>
+              <ui::Col height={64.0} />
+            </CardContent>
+            <CardFooter>
+              <shadcn_parts::Span text="Accept" />
+            </CardFooter>
+          </Card>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    let card = card_box(t, 0)
+    let mut flush = false
+    for d in t.drawn() {
+      if d.w == 200.0 && d.y == card.y + 80.0 {
+        flush = true
+      }
+    }
+    debug_assert(flush, "footer starts immediately after full bleed content")
+    shadcn_parts::assert_craft(t, "content margin")
+    t.dispose()
+  }
+}

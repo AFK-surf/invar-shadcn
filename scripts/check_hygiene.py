@@ -10,8 +10,18 @@ Sample data may use the reserved example domains (RFC 2606: example.com, example
   python3 scripts/check_hygiene.py --self-test            # the commit rules on cases that must pass and must fail
 """
 import re
+import shlex
 import subprocess
 import sys
+from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python before 3.11
+    try:
+        import tomli as tomllib
+    except ModuleNotFoundError:
+        tomllib = None
 
 PATTERNS = [
     (re.compile(r"/Users/[A-Za-z0-9_.-]+/"), "a macOS home path"),
@@ -112,8 +122,97 @@ SELF_CASES = [
 ]
 
 
+def invar_pins(value, path):
+    """Walk both manifest dependency tables and the lock's array of packages."""
+    if isinstance(value, list):
+        for n, entry in enumerate(value):
+            yield from invar_pins(entry, f"{path}[{n}]")
+    elif isinstance(value, dict):
+        if value.get("git") == "https://github.com/AFK-surf/invar.git":
+            yield path, value
+        for key, entry in value.items():
+            yield from invar_pins(entry, f"{path}.{key}")
+
+
+def pin_tables(text):
+    """Read just Pion's single-line dependency tables and lock package fields on older Python."""
+    tables = {}
+    block = {}
+    for n, line in enumerate(text.splitlines(), 1):
+        # Keep quoted values together, including any embedded commas or comment marks.
+        lexer = shlex.shlex(line, posix=True)
+        lexer.wordchars += "-."
+        words = list(lexer)
+        if not words:
+            continue
+        if words[0] == "[":
+            block = tables[n] = {}
+        elif words[1:3] == ["=", "{"]:
+            if words[-1] != "}":
+                raise ValueError(f"line {n}: unfinished inline dependency")
+            fields = tables[n] = {}
+            for i in range(3, len(words) - 1, 4):
+                if words[i + 1:i + 2] != ["="] or words[i + 3:i + 4] not in ([","], ["}"]):
+                    raise ValueError(f"line {n}: expected a dependency field")
+                if words[i] in fields:
+                    raise ValueError(f"line {n}: duplicate {words[i]}")
+                fields[words[i]] = words[i + 2]
+        elif words[0] in ("git", "ref", "rev"):
+            if len(words) != 3 or words[1] != "=" or words[0] in block:
+                raise ValueError(f"line {n}: invalid or duplicate {words[0]}")
+            block[words[0]] = words[2]
+    return tables
+
+
+def pin_faults(sources, parse=tomllib.loads if tomllib else pin_tables):
+    bad = []
+    expected = None
+    for path, text in sources:
+        try:
+            data = parse(text)
+        except ValueError as e:
+            bad.append(f"{path}: {e}")
+            continue
+        for location, pin in invar_pins(data, path):
+            rev = pin.get("rev")
+            if not isinstance(rev, str) or not re.fullmatch("[a-f0-9]{40}", rev):
+                bad.append(f"{location}: Invar needs a full revision")
+                continue
+            if expected is None:
+                expected = rev
+            if rev != expected:
+                bad.append(f"{location}: Invar rev {rev} differs from {expected}")
+            if path.endswith(".lock") and pin.get("ref") != "rev:" + rev:
+                bad.append(f"{location}: Invar lock ref disagrees with rev {rev}")
+    if expected is None:
+        bad.append("No Invar revision found")
+    return bad
+
+
 def self_test():
     wrong = []
+    rev = "a" * 40
+    git = 'git = "https://github.com/AFK-surf/invar.git"'
+    manifest = f'[workspace.dependencies]\nui = {{ {git}, rev = "{rev}" }}'
+    lock = f'[[package]]\n{git}\nref = "rev:{rev}"\nrev = "{rev}"'
+    root = ("pion.toml", manifest)
+    for path, sample, valid in [
+        ("nested/pion.toml", manifest, True),
+        ("nested/pion.toml", manifest.replace('"', "'") + " # rev = 'ignored'", True),
+        ("nested/pion.toml", f'ui = {{ subdir = "a,b#c", rev = "{rev}", {git} }}', True),
+        ("nested/pion.lock", lock + '\n[[package]]\ngit = "other"\nrev = "other"', True),
+        ("nested/pion.toml", manifest.replace(rev, "b" * 40), False),
+        ("nested/pion.lock", lock + "\n" + lock.replace(rev, "b" * 40), False),
+        ("nested/pion.lock", lock.replace("rev:" + rev, "rev:" + "b" * 40), False),
+        ("nested/pion.toml", manifest.replace("rev =", "tag ="), False),
+        ("nested/pion.lock", lock.split("ref =")[0] + f'rev = "{rev}"', False),
+        ("nested/pion.toml", manifest + f'\nother = {{ {git}, rev = "short" }}', False),
+        ("nested/pion.lock", lock + f'\nrev = "{rev}"', False),
+    ]:
+        for parse in ([tomllib.loads, pin_tables] if tomllib else [pin_tables]):
+            faults = pin_faults([root, (path, sample)], parse)
+            if valid == bool(faults):
+                wrong.append(f"{parse.__name__} pin check {path}: valid={valid}, got {faults}")
     for name, email, msg, want in SELF_CASES:
         got = commit_faults(name, email, msg)
         if len(got) != want:
@@ -124,7 +223,7 @@ def self_test():
     if wrong:
         print("\n".join(wrong), file=sys.stderr)
         return 1
-    print(f"hygiene self-test ok: {len(SELF_CASES)} commit cases, the gaps' rows")
+    print(f"hygiene self-test ok: {len(SELF_CASES)} commit cases, Invar revisions and the gaps' rows")
     return 0
 
 
@@ -154,8 +253,9 @@ def duplicate_rows(rows):
 def main():
     if "--self-test" in sys.argv:
         return self_test()
-    files = subprocess.run(["git", "ls-files"], capture_output=True, text=True, check=True).stdout.split()
-    bad = []
+    files = subprocess.run(["git", "ls-files", "-z"], capture_output=True, text=True, check=True).stdout.split("\0")[:-1]
+    bad = pin_faults((p, Path(p).read_text(encoding="utf-8")) for p in files
+                     if Path(p).name in ("pion.toml", "pion.lock"))
     for path in files:
         if "/" not in path and path not in ROOT_FILES:
             bad.append(f"{path}: a file the root does not hold (a work note? keep it out of the repository, or add it to ROOT_FILES with why)")

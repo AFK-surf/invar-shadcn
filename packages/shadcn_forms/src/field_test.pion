@@ -1,6 +1,7 @@
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -336,4 +337,37 @@ test "nested_field_group_tightens_only_as_direct_child" {
   debug_assert((direct_gap - 16.0).abs() < 0.01, "direct nested FieldGroup should use gap-4 (16pt), got \{direct_gap}")
   debug_assert((set_gap - 20.0).abs() < 0.01, "FieldGroup inside FieldSet should keep gap-5 (20pt), got \{set_gap}")
   t.dispose()
+}
+
+test "field_width_and_max_width_survive_theme_changes_and_reject_paint" {
+  let mode = signals::signal(shadcn_tokens::ShadcnMode::Light)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground mode_by=>{ mode.get() }>
+      <ui::Col pad={24.0} gap={16.0} align={.Middle}>
+        <Field cls={[tw::w_full, tw::max_w_sm]}>
+          <Input label="Bounded" />
+        </Field>
+        <Field cls={[tw::w_px(215.0)]}>
+          <Input label="Fixed" />
+        </Field>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=512.0, h=200.0)
+  for dark in [false, true, false] {
+    mode.set(if dark { .Dark } else { .Light })
+    t.frame()
+    // The TextField role belongs to the editor inside the padding. Its frame spans the field.
+    debug_assert(frame_n(t, 0).w == 384.0, "max-w-sm: \{frame_n(t, 0).w}")
+    debug_assert(frame_n(t, 1).w == 215.0, "explicit width: \{frame_n(t, 1).w}")
+    debug_assert(frame_n(t, 0).x == 64.0 && frame_n(t, 1).x == 148.5, "width respects parent alignment")
+    shadcn_parts::assert_craft(t, "bounded fields")
+  }
+  t.dispose()
+  let bad = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <Field in={root} cls={[tw::bg(tw::blue_50)]} />
+  })
+  bad.frame()
+  let faults = shadcn_parts::take_trigger_faults()
+  debug_assert(faults.length() == 1 && faults[0].contains("Field"), "unsupported Field paint")
+  bad.dispose()
 }
