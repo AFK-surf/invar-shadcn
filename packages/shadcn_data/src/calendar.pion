@@ -486,14 +486,15 @@ pub fn calendar_node(
         }
         None => root.shrink(0.0)
       }
-      root
-      .padding(fn() -> (Double, Double, Double, Double) {
+      let pad = fn() -> (Double, Double, Double, Double) {
         let p = sc().pad
         match st_cls {
           Some(s) => s.padding_over((p, p, p, p))
           None => (p, p, p, p)
         }
-      })
+      }
+      root
+      .padding(pad)
       .ground(shadcn_parts::colour_over(root, st_cls, shadcn_parts::ground_of, fn() -> Int64 {
         if transparent_bg { 0L } else { t().palette.background }
       }))
@@ -501,20 +502,30 @@ pub fn calendar_node(
       // Container holding the months row and the overlaid prev/next nav bar.
       root.box(fn(frame : view::View) -> Unit {
         frame.shrink(0.0)
-        // Months container (`relative flex flex-col md:flex-row gap-4`): stack vertically when the viewport cannot fit
-        // all months side by side, matching Nova's narrow-screen behaviour without breaking wide multi-month layouts.
+        // A wrapped flex row takes all offered width. Switch to a column when constrained so the navigation
+        // and an auto-sized panel follow the single month's width. Keep flex wrapping for other narrow parents.
         frame.box(fn(months_row : view::View) -> Unit {
           let count = core.months()
-          let cols = if show_week_number { 8.0 } else { 7.0 }
-          months_row
-          .row(fn() -> Bool {
-            if count <= 1 {
-              true
-            } else {
-              let needed = sc().pad * 2.0 + cols * cs() * count.to_double() + sc().months_gap * (count - 1).to_double()
-              ui::window_size_now().0 >= needed
+          if count > 1 {
+            frame.lined_up(Some(view::Along::Start))
+            let cols = if show_week_number { 8.0 } else { 7.0 }
+            let across = fn() -> Bool {
+              let (l, _, r, _) = pad()
+              let needed = l + r + cols * cs() * count.to_double() + sc().months_gap * (count - 1).to_double()
+              let room = shadcn_parts::available_width(root)
+              let st = st_cls.unwrap_or(tw::none)
+              let width = match st.width {
+                Some(tw::Len::Pt(w)) => w
+                Some(tw::Len::Share(k)) => room * k
+                _ => room
+              }
+              shadcn_parts::dmin(width, st.max_width.unwrap_or(width)) >= needed
             }
-          })
+            months_row.row(across).wraps(fn() -> Option[Double] { if across() { Some(sc().months_gap) } else { None } })
+          } else {
+            months_row.row(true)
+          }
+          months_row
           .shrink(0.0)
           .gap(fn() -> Double { sc().months_gap })
           .lines_up(Some(view::Along::Start))

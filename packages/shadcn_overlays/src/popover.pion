@@ -12,6 +12,7 @@ import "shadcn_actions"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -168,7 +169,7 @@ pub fn popover_anchor_node(parent : view::View, content : (view::View) -> Unit, 
 
 /// The nearest popover's content, made while it is open (and its 100 ms way out): what `content` makes, on `side` of
 /// its trigger (or anchor) `side_offset` points away (the style's 4 where none), lined up by `align` (moved
-/// `align_offset` along), `width` points wide (the style's 288 where none).
+/// `align_offset` along), `width` points wide (overriding `cls`, otherwise 288 unless styled).
 pub fn popover_content_node(
   parent : view::View,
   content : (view::View) -> Unit,
@@ -177,6 +178,7 @@ pub fn popover_content_node(
   side_offset? : Double,
   align_offset~ : Double = 0.0,
   width? : Double,
+  cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> Unit {
   let info = popover_ctx.untracked(parent)
@@ -237,22 +239,51 @@ pub fn popover_content_node(
           place.box(fn(panel : view::View) -> Unit {
             shadcn_parts::slot(panel, shadcn_parts::slot_popover_content)
             told_panel(panel, info.panel)
-            panel
-            .width(Some(
-              match width {
-                Some(w) => w
-                None => now.w
-              },
-            ))
-            .gap(fn() -> Double { sc().gap })
-            .padding(fn() -> (Double, Double, Double, Double) {
+            let said = shadcn_parts::take_cls(panel, "PopoverContent", cls, [
+              tw::Field::Width, tw::Field::MaxWidth, tw::Field::Padding, tw::Field::Margin, tw::Field::Radius,
+              tw::Field::Ground, tw::Field::Edge, tw::Field::EdgeWidth, tw::Field::Opacity,
+            ])
+            let st = said.unwrap_or(tw::none)
+            let len = match width {
+              Some(w) => tw::Len::Pt(w)
+              None => st.width.unwrap_or(tw::Len::Pt(now.w))
+            }
+            // The floating layer's containing block is the window. Its panel's own width depends on its children.
+            let room = fn() -> Double {
+              shadcn_parts::dmax(0.0, ui::window_size_now().0 - 2.0 * sc().collision_pad - st.margin_left.unwrap_or(0.0) - st.margin_right.unwrap_or(0.0))
+            }
+            let limit = fn() -> Double {
+              let w = room()
+              shadcn_parts::dmin(w, st.max_width.unwrap_or(w))
+            }
+            let panel_width = fn() -> Option[Double] {
+              match len {
+                Auto => None
+                Pt(w) => Some(w)
+                Share(k) => Some(k * room())
+              }
+            }
+            let pad = fn() -> (Double, Double, Double, Double) {
               let p = sc().pad
-              (p, p, p, p)
+              st.padding_over((p, p, p, p))
+            }
+            panel
+            .width(panel_width)
+            .max_width(fn() -> Option[Double] { Some(limit()) })
+            .gap(fn() -> Double { sc().gap })
+            .padding(pad)
+            shadcn_parts::provide_available_width(panel, fn() -> Double {
+              let cap = limit()
+              let (l, _, r, _) = pad()
+              shadcn_parts::dmin(cap, panel_width().unwrap_or(cap)) - l - r
             })
+            if said is Some(_) {
+              panel.margin((st.margin_left.unwrap_or(0.0), st.margin_top.unwrap_or(0.0), st.margin_right.unwrap_or(0.0), st.margin_bottom.unwrap_or(0.0)))
+            }
             // `shadow-md`, its larger layer.
-            popover_panel_look(panel, fn() -> shadcn_tokens::Radius { sc().radius }, fn() -> Double { sc().ring_alpha }, fn() -> shadcn_tokens::Shadow { sc().shadow[0] })
+            popover_panel_look(panel, fn() -> shadcn_tokens::Radius { sc().radius }, fn() -> Double { sc().ring_alpha }, fn() -> shadcn_tokens::Shadow { sc().shadow[0] }, style?=said)
             // `slide-in-from-<side>-2` on the way in only.
-            panel_motion(panel, shown, fn() -> Double { sc().motion.zoom }, fn() -> (Double, Double) { if entering() { slide_from(side, sc().motion.slide, shown()) } else { (0.0, 0.0) } })
+            panel_motion(panel, shown, fn() -> Double { sc().motion.zoom }, fn() -> (Double, Double) { if entering() { slide_from(side, sc().motion.slide, shown()) } else { (0.0, 0.0) } }, opacity=shadcn_parts::cls_opacity(said))
             shadcn_parts::provide_text_ink(panel, fn() -> Int64 { t().palette.popover_foreground })
             content(panel)
           })
@@ -372,10 +403,11 @@ pub fn PopoverContent(
   side_offset? : Double,
   align_offset~ : Double = 0.0,
   width? : Double,
+  cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  popover_content_node(parent, kids(children), side=side, align=align, side_offset?=side_offset, align_offset=align_offset, width?=width, loc=loc)
+  popover_content_node(parent, kids(children), side=side, align=align, side_offset?=side_offset, align_offset=align_offset, width?=width, cls?=cls, loc=loc)
   parent
 }
 

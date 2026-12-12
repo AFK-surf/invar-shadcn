@@ -1,26 +1,44 @@
 // What the category's floating panels share, said once: the popover's ground (Popover, HoverCard, the menus,
 // Combobox's list) and the way in and out every floating panel takes (those and Tooltip).
 
+import "shadcn_parts"
 import "shadcn_tokens"
+import "tw"
 import "view"
 
 /// A panel on the popover's ground (`bg-popover text-popover-foreground rounded-* ring-1 ring-foreground/10 shadow-*`):
 /// its radius step, its ring's alpha and its shadow as its style says (one shadow a node: the style's larger layer),
 /// the shadow drawn outside it alone. `bordered` while it has a `border` instead of the ring (a context menu's
 /// submenu).
-fn popover_panel_look(panel : view::View, radius : () -> shadcn_tokens::Radius, ring_alpha : () -> Double, shadow : () -> shadcn_tokens::Shadow, bordered? : () -> Bool) -> Unit {
+fn popover_panel_look(panel : view::View, radius : () -> shadcn_tokens::Radius, ring_alpha : () -> Double, shadow : () -> shadcn_tokens::Shadow, bordered? : () -> Bool, style? : tw::Style) -> Unit {
   let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(panel) }
   let ring = fn() -> (Double, Double, Int64) { (t().scale.border, 0.0, shadcn_tokens::alpha(t().palette.foreground, ring_alpha())) }
   panel
-  .radius(fn() -> Double { t().r(radius()) })
-  .ground(fn() -> Int64 { t().palette.popover })
+  .radius(fn() -> Double {
+    let r = t().r(radius())
+    match style {
+      Some(s) => s.radius_over(r)
+      None => r
+    }
+  })
+  .ground(shadcn_parts::colour_over(panel, style, shadcn_parts::ground_of, fn() -> Int64 { t().palette.popover }))
   .ink(fn() -> Int64 { t().palette.popover_foreground })
   match bordered {
     Some(b) => {
       panel.ring(fn() -> (Double, Double, Int64) { if b() { (0.0, 0.0, 0L) } else { ring() } })
       panel.edge(fn() -> (Double, Int64) { if b() { (t().scale.border, t().palette.border) } else { (0.0, 0L) } })
+      ()
     }
-    None => panel.ring(ring)
+    None => {
+      panel.ring(ring)
+      if style is Some(s) && (s.edge_width is Some(_) || s.edge is Some(_) || shadcn_parts::cls_dark_said(s, shadcn_parts::edge_of)) {
+        panel.edge(fn() -> (Double, Int64) {
+          let colour = shadcn_parts::cls_colour(panel, s, shadcn_parts::edge_of)
+          let w = s.edge_width.unwrap_or(if colour.is_some() { t().scale.border } else { 0.0 })
+          (w, colour.unwrap_or(t().palette.border))
+        })
+      }
+    }
   }
   panel
   .shadow(fn() -> (Double, Double, Int64) {
@@ -33,10 +51,10 @@ fn popover_panel_look(panel : view::View, radius : () -> shadcn_tokens::Radius, 
 /// A floating panel's way in and out (`animate-in` / `animate-out`, `fade-in-0 zoom-in-95 slide-in-from-*`): faded as
 /// one picture by `shown` (`View::group_alpha`), zoomed from `zoom` about `about` (what it goes beside), moved by
 /// `slide` (its way in only: the caller's); where motion is reduced, the fade alone.
-fn panel_motion(panel : view::View, shown : () -> Double, zoom : () -> Double, slide : () -> (Double, Double), about~ : view::Pivot = view::Pivot::FromBeside) -> Unit {
+fn panel_motion(panel : view::View, shown : () -> Double, zoom : () -> Double, slide : () -> (Double, Double), about~ : view::Pivot = view::Pivot::FromBeside, opacity~ : Double = 1.0) -> Unit {
   let reduced = fn() -> Bool { shadcn_tokens::tokens(panel).reduced_motion }
   panel
-  .group_alpha(shown)
+  .group_alpha(fn() -> Double { shown() * opacity })
   .scale(fn() -> Double { if reduced() { 1.0 } else { zoom() + (1.0 - zoom()) * shown() } }, about=about)
   .offset(fn() -> (Double, Double) { if reduced() { (0.0, 0.0) } else { slide() } })
 }
