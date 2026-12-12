@@ -43,6 +43,21 @@ pub fn card_spacing(v : view::View) -> Double {
 
 let card_takes : Array[tw::Field] = [tw::Field::Width, tw::Field::Padding]
 
+// The card and its content each consume their own horizontal padding. Never feed the measured width of an
+// intrinsically sized card back into its children.
+fn card_room(parent : view::View, v : view::View, width : tw::Len, cap : Option[Double], pad : () -> (Double, Double, Double, Double)) -> Unit {
+  shadcn_parts::provide_available_width(v, fn() -> Double {
+    let outer = shadcn_parts::available_width(parent)
+    let w = match width {
+      Auto => outer
+      Pt(x) => x
+      Share(k) => k * outer
+    }
+    let (l, _, r, _) = pad()
+    shadcn_parts::dmin(w, cap.unwrap_or(w)) - l - r
+  })
+}
+
 /// A card in `parent`, its parts made by `content`. `width` / `max_width` as said (`w-full max-w-sm`: none and 384).
 pub fn card_node(parent : view::View, content : (view::View) -> Unit, size~ : CardSize = CardSize::Default, width? : Double, max_width? : Double, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(c : view::View) -> Unit {
@@ -52,15 +67,16 @@ pub fn card_node(parent : view::View, content : (view::View) -> Unit, size~ : Ca
     card_ctx.provide_is(c, CardInfo::{ size, })
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(c) }
     let sp = fn() -> Double { card_spacing(c) }
-    c
-    .gap(sp)
-    .padding(fn() -> (Double, Double, Double, Double) {
+    let pad = fn() -> (Double, Double, Double, Double) {
       let base = (0.0, sp(), 0.0, if footed.any() { 0.0 } else { sp() })
       match said {
         Some(st) => st.padding_over(base)
         None => base
       }
-    })
+    }
+    c
+    .gap(sp)
+    .padding(pad)
     .radius(fn() -> Double { t().r(t().scale.surfaces.card.radius) })
     .ground(fn() -> Int64 { t().palette.card })
     .ink(fn() -> Int64 { t().palette.card_foreground })
@@ -71,26 +87,20 @@ pub fn card_node(parent : view::View, content : (view::View) -> Unit, size~ : Ca
     .clips(true)
     .shrink(0.0)
     .max_width(view::Live::Is(max_width))
-    match said {
-      Some(st) =>
-      match st.width {
-        Some(tw::Len::Pt(w)) => {
-          c.width(Some(w))
-          ()
-        }
-        Some(tw::Len::Share(s)) => {
-          c.width_share(s)
-          ()
-        }
-        _ => {
-          c.width(view::Live::Is(width))
-          ()
-        }
+    let len = match said.unwrap_or(tw::none).width {
+      Some(w) => w
+      None => match width {
+        Some(w) => tw::Len::Pt(w)
+        None => tw::Len::Auto
       }
-      None => {
-        c.width(view::Live::Is(width))
-        ()
-      }
+    }
+    match len {
+      Auto => c.width(None)
+      Pt(w) => c.width(w)
+      Share(k) => c.width_share(k)
+    }
+    if len != tw::Len::Auto || max_width.is_some() || said.is_some() {
+      card_room(parent, c, len, max_width, pad)
     }
     content(c)
   })
@@ -193,16 +203,17 @@ pub fn card_content_node(parent : view::View, content : (view::View) -> Unit, cl
   parent.box(loc=loc, fn(b : view::View) -> Unit {
     let said = shadcn_parts::take_cls(b, "CardContent", cls, card_content_takes)
     shadcn_parts::slot(b, shadcn_parts::slot_card_content)
-    b
-    .shrink(0.0)
-    .padding(fn() -> (Double, Double, Double, Double) {
+    let pad = fn() -> (Double, Double, Double, Double) {
       let sp = card_spacing(b)
       let base = (sp, 0.0, sp, 0.0)
       match said {
         Some(st) => st.padding_over(base)
         None => base
       }
-    })
+    }
+    b.shrink(0.0).padding(pad)
+    let style = said.unwrap_or(tw::none)
+    card_room(parent, b, style.width.unwrap_or(tw::Len::Auto), style.max_width, pad)
     match said {
       Some(st) => {
         st.apply_box(b)

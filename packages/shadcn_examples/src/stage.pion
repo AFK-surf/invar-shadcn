@@ -2,6 +2,7 @@
 // w-full justify-center items-center p-10`, or what the page's `previewClassName` makes of it): the showcase's previews
 // and the parity twins both put an example here, on the stage its page gives it.
 
+import "shadcn"
 import "view"
 
 /// Where an example sits on its stage across its height (`data-align`: centred, at the top or at the bottom).
@@ -19,11 +20,12 @@ pub struct Stage {
   pub pad : Double
   pub align : StageAlign
   pub height : Option[Double]
+  pub stacked_height : Option[Double]
   pub max_width : Option[Double]
 }
 
 /// The stage most examples have: 40 in, centred.
-pub let default_stage : Stage = Stage::{ row: false, pad: 40.0, align: Middle, height: Some(288.0), max_width: None }
+pub let default_stage : Stage = Stage::{ row: false, pad: 40.0, align: Middle, height: Some(288.0), stacked_height: None, max_width: None }
 
 /// The stage example `name` is shown on: its category's word for it (`<category>_stage`), else the default.
 pub fn stage_of(name : String) -> Stage {
@@ -40,7 +42,30 @@ pub fn stage_of(name : String) -> Stage {
 pub fn stage(parent : view::View, name : String, make : (view::View) -> view::View) -> view::View {
   let st = stage_of(name)
   parent.box(fn(s : view::View) -> Unit {
-    s.row(st.row).fills_across(true).min_width(Some(0.0)).height(st.height).padding((st.pad, st.pad, st.pad, st.pad))
+    s.row(st.row).fills_across(true).min_width(Some(0.0))
+    // Only measure the full-width stage. The card and calendar change width as the months stack.
+    let room = fn() -> Double {
+      let inner = match s.laid_size_told() {
+        Some((w, _)) => w - 2.0 * st.pad
+        None => 0.0
+      }
+      if st.max_width is Some(m) && m < inner { m } else { inner }
+    }
+    shadcn::provide_available_width(s, room)
+    match st.stacked_height {
+      Some(tall) => {
+        let stacked = fn() -> Bool {
+          let sc = shadcn::tokens(s).scale.data.calendar
+          room() < 2.0 * (sc.pad + 7.0 * sc.cell_size) + sc.months_gap
+        }
+        s.min_height(fn() -> Option[Double] { if stacked() { Some(tall) } else { st.height } })
+        .padding(fn() -> (Double, Double, Double, Double) {
+          let py = if stacked() { shadcn::tokens(s).scale.data.calendar.pad } else { st.pad }
+          (st.pad, py, st.pad, py)
+        })
+      }
+      None => s.height(st.height).padding((st.pad, st.pad, st.pad, st.pad))
+    }
     if st.align == Top {
       s.lines_up(Some(view::Along::Middle))
     } else if st.align == Bottom {

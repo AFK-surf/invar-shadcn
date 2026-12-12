@@ -1,3 +1,5 @@
+import "view"
+
 // The words and how a list of them merges: in the order written, each field the later word's, a shorthand's sides
 // each a field of their own.
 
@@ -63,4 +65,24 @@ test "typography_words_and_margins_merge_cleanly" {
   debug_assert(code.radius == Some(Corner::Radius(4.0)) && code.mono == Some(true) && code.weight == Some(600), "inline code")
   let q = merged([italic, my(6.0), ml(6.0)])
   debug_assert(q.italic == Some(true) && q.margin_top == Some(24.0) && q.margin_bottom == Some(24.0) && q.margin_left == Some(24.0), "italic and margins")
+}
+
+test "auto replaces a fixed width and measures the content" {
+  let st = merged([w(24.0), w_auto])
+  debug_assert(w_auto.fields() == [Field::Width] && st.width == Some(Len::Auto), "w-auto wins")
+  let tree = view::Tree::new(fn(root : view::View) -> Unit {
+    root.center()
+    root.box(fn(box : view::View) -> Unit {
+      st.apply_box(box)
+      box.box(fn(child : view::View) -> Unit {
+        child.width(42.0).height(24.0)
+        ()
+      })
+      ()
+    })
+    ()
+  })
+  tree.frame(300.0, 200.0)
+  debug_assert(tree.root().kids()[0].laid_size().0 == 42.0, "width follows the child")
+  tree.dispose()
 }

@@ -135,4 +135,19 @@ that the opening screenshot cannot show.
 | `chart-demo` | 20.80 / 2.41% / 28497 (1.136%) | 18.94 / 2.43% / 29245 (1.165%) | Daily bars use the configured Nova series. The card ring and text rasterization account for edge and label differences. |
 | `calendar-demo` | 24.01 / 2.17% / 16775 (0.761%) | 22.56 / 2.21% / 17095 (0.775%) | The month and year controls draw their own Nova outlines and chevrons. The selected day stays June 12 in both captures. `INK COLOUR light calendar/docs-calendar-demo` `INK COLOUR dark calendar/docs-calendar-demo` |
 | `calendar-range` | 15.61 / 1.50% / 2583 (0.117%) | 13.93 / 1.43% / 1274 (0.058%) | The two months share the card background. January 12 through February 11 is selected. The test navigates to June and checks that dates after June 12 are disabled. |
-| `date-picker-demo` | 0.94 / 0.04% / 86 (0.005%) | 0.95 / 0.04% / 118 (0.007%) | The 212 pt trigger ends with a muted chevron. The test selects a date, checks that the calendar stays open and reopens it at the selected month. |
+| `date-picker-demo` | 0.94 / 0.04% / 86 (0.005%) | 0.95 / 0.04% / 118 (0.007%) | The 212 pt trigger ends with a muted chevron. All six pickers use `PopoverContent cls={[tw::w_auto, tw::p(0.0)]}` for the open calendar, with no extra panel padding. The demo panel measures 212 pt. |
+
+### Open calendars and selection
+
+The opening captures above show closed triggers. The interaction tests measure both month grids and both navigation
+buttons against the dialog or preview bounds and the viewport. At 1280×1100 and 768×900 the Range Picker opens
+424 pt wide. At 430×860 and 390×844 the 8 pt placement inset on each side leaves less than 424 pt, so it opens
+212 pt wide with the months stacked. Invar's placement default adds this inset where Radix uses zero.
+An unstyled 288 pt panel keeps 10 pt of padding per side and stacks the months even on a wide screen.
+The range preview switches from 384 pt to 576 pt when the months stack. Its 638 pt comparison stage stays 384 pt tall.
+
+The demo, Basic and Range stay open on selection. Birth date, Input and Time close. The tests select across months
+and reopen each picker, checking both the month and the selection. A range reopens at its start. Extending the initial
+January range keeps January as the start, so the test clears it before selecting June 10–15. Input retains its controlled
+month and end alignment with the reference offsets. Birth date, Input and Time omit the reference's extra
+`overflow-hidden` class. The calendar already fits the panel without clipping.

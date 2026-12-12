@@ -22,6 +22,24 @@ pub fn dmin(a : Double, b : Double) -> Double {
   if a < b { a } else { b }
 }
 
+// A width supplied by the containing block, independent of how wide the content wants to be.
+let available_width_ctx : ui::Context[() -> Double] = ui::Context::new(
+  fn() -> () -> Double { fn() -> Double { ui::window_size_now().0 } },
+  same=fn(a, b) { physical_equal(a, b) },
+)
+
+// @facade
+/// Tell descendants how much horizontal room remains inside the container's padding.
+pub fn provide_available_width(v : view::View, width : () -> Double) -> Unit {
+  available_width_ctx.provide_is(v, width)
+}
+
+/// The nearest containing block's inner width, or the viewport if none was given.
+pub fn available_width(v : view::View) -> Double {
+  let width = available_width_ctx.get(v)
+  dmax(0.0, dmin(width(), ui::window_size_now().0))
+}
+
 /// `x` held to 0..1.
 pub fn clamp01(x : Double) -> Double {
   if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }

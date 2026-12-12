@@ -4,6 +4,7 @@ import "shadcn_forms"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -338,4 +339,57 @@ test "popover_goes_beside_its_anchor_while_it_is_there_else_its_trigger" {
   shadcn_parts::run_ms(t, 100.0)
   debug_assert((centre_x() - anchor_mid).abs() < 0.5, "the anchor back: beside it again")
   t.dispose()
+}
+
+test "popover classes size the panel within the placement inset and yield to explicit width" {
+  for dark in [false, true] {
+    for spec in [(tw::w_auto, None, 120.0), (tw::w_auto, Some(180.0), 180.0), (tw::w_px(220.0), None, 220.0), (tw::w_pct(0.5), None, 200.0), (tw::w_full, None, 320.0)] {
+      let (len, width, expected) = spec
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+        shadcn_tokens::ShadcnProvider(root, mode=if dark { .Dark } else { .Light }, ground=true, children=fn(p : view::View) -> Unit {
+          Popover(p, default_open=true, children=fn(v : view::View) -> Unit {
+            PopoverTrigger(v, label="Open")
+            PopoverContent(v, width?=width, cls=[len, tw::max_w_xs, tw::p(0.0)], children=fn(panel : view::View) -> Unit {
+              <ui::Col in={panel} width={120.0} height={36.0} />
+            })
+            ()
+          })
+          ()
+        })
+        ()
+      }, w=416.0, h=400.0, dark~)
+      shadcn_parts::run_ms(t, 200.0)
+      let (x, _, w, h) = t.get(view::Role::Dialog).rect
+      debug_assert(w == expected && h == 36.0 && x >= 8.0 && x + w <= 408.0, "wanted \{expected} by 36, got \{w} by \{h}")
+      shadcn_parts::assert_craft(t, "styled panel")
+      t.dispose()
+    }
+  }
+}
+
+test "popover panel keeps its styled edge, ground and opacity while clamping to the window" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <Popover default_open>
+          <PopoverTrigger label="Open" />
+          <PopoverContent cls={[tw::w_px(640.0), tw::rounded_none, tw::border_1, tw::border(tw::amber_900), tw::bg(tw::amber_50), tw::opacity(50.0)]}>
+            <PopoverText text="Inside" />
+          </PopoverContent>
+        </Popover>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=390.0, h=400.0, dark~)
+    shadcn_parts::run_ms(t, 200.0)
+    let mut found = false
+    for d in t.drawn() {
+      if d.ground == tw::amber_50 {
+        found = true
+        debug_assert(d.x == 8.0 && d.w == 374.0 && d.radius == 0.0 && d.edge == (1.0, tw::amber_900), "clamped panel \{d.x} \{d.w}")
+        debug_assert(shadcn_parts::group_alpha_over(t, d) == 0.5, "opacity multiplies the completed fade")
+      }
+    }
+    debug_assert(found, "panel uses the given ground")
+    shadcn_parts::assert_craft(t, "panel overrides")
+    t.dispose()
+  }
 }

@@ -421,3 +421,183 @@ test "order details and the end of the release list retain their full contents" 
     tags.dispose()
   }
 }
+
+fn reopen_picker(name : String, trigger : String, day : String, stays_open : Bool) -> Unit {
+  for dark in [false, true] {
+    let t = demo_tree(name, dark)
+    demo_click(t, trigger)
+    demo_click(t, "Go to the Next Month")
+    t.click(view::Role::GridCell, label=day)
+    settle_demo(t)
+    if stays_open {
+      debug_assert(t.get(view::Role::GridCell, label=day).selected == Some(true), name + " stays open")
+      demo_click(t, "Go to the Next Month")
+      t.key(ui::key_escape)
+      settle_demo(t)
+    }
+    debug_assert(t.all(view::Role::Grid).is_empty(), name + " closed")
+    demo_click(t, trigger)
+    debug_assert(t.get(view::Role::GridCell, label=day).selected == Some(true), name + " reopened at selection")
+    t.dispose()
+  }
+}
+
+test "basic stays open and reopens at the selected month" {
+  reopen_picker("date-picker-basic", "Pick a date", "Wednesday, July 15, 2026", true)
+}
+
+test "birth date closes and reopens at the selected month" {
+  reopen_picker("date-picker-dob", "Select date", "Wednesday, July 15, 2026", false)
+}
+
+test "date and time closes and reopens at the selected month" {
+  reopen_picker("date-picker-time", "Select date", "Wednesday, July 15, 2026", false)
+}
+
+test "date input closes and reopens at its controlled month" {
+  reopen_picker("date-picker-input", "Select date", "Tuesday, July 15, 2025", false)
+}
+
+test "range picker reopens with the start month first and both endpoints selected" {
+  for dark in [false, true] {
+    let t = demo_tree("date-picker-range", dark)
+    demo_click(t, "Date Picker Range")
+    // The default range extends from January until cleared. Click its start twice to start a fresh range.
+    for _ in 0..<2 {
+      t.click(view::Role::GridCell, label="Tuesday, January 20, 2026")
+      settle_demo(t)
+    }
+    debug_assert(t.all(view::Role::GridCell, selected=true).is_empty(), "initial range cleared")
+    for _ in 0..<4 { demo_click(t, "Go to the Next Month") }
+    let days = ["Wednesday, June 10, 2026", "Monday, June 15, 2026"]
+    for day in days {
+      t.click(view::Role::GridCell, label=day)
+      settle_demo(t)
+      debug_assert(t.get(view::Role::GridCell, label=day).selected == Some(true), day)
+    }
+    t.key(ui::key_escape)
+    settle_demo(t)
+    debug_assert(t.all(view::Role::Grid).is_empty(), "range dismissed")
+    demo_click(t, "Date Picker Range")
+    for day in days {
+      let cell = t.get(view::Role::GridCell, label=day)
+      debug_assert(cell.selected == Some(true) && cell.rect.0 < t.all(view::Role::Grid)[1].rect.0, day)
+    }
+    t.dispose()
+  }
+}
+
+fn check_months(t : ui::Tester, outer : (Double, Double, Double, Double), w : Double, h : Double, across : Bool) -> Unit {
+  let (ox, oy, ow, oh) = outer
+  let grids = t.all(view::Role::Grid)
+  debug_assert(grids.length() == 2, "two months")
+  let a = grids[0].rect
+  let b = grids[1].rect
+  let prev = t.get(view::Role::Button, label="Go to the Previous Month").rect
+  let next = t.get(view::Role::Button, label="Go to the Next Month").rect
+  for rect in [a, b, prev, next] {
+    let (x, y, rw, rh) = rect
+    debug_assert(rw > 0.0 && rh > 0.0 && x >= ox && y >= oy && x + rw <= ox + ow && y + rh <= oy + oh,
+      "at \{w}: (\{x},\{y},\{rw},\{rh}) outside (\{ox},\{oy},\{ow},\{oh})")
+    debug_assert(x >= 0.0 && y >= 0.0 && x + rw <= w && y + rh <= h, "inside viewport at \{w}")
+  }
+  let last = if across { b } else { a }
+  debug_assert(prev.0 == a.0 && next.0 + next.2 == last.0 + last.2, "at \{w}: navigation \{prev.0}..\{next.0 + next.2} should match \{a.0}..\{last.0 + last.2}")
+  if across {
+    debug_assert(b.0 >= a.0 + a.2 && a.1 == b.1, "side by side at \{w}")
+  } else {
+    debug_assert(b.1 >= a.1 + a.3 && a.0 == b.0, "stacked at \{w}")
+  }
+}
+
+test "single date picker fits its calendar with no panel padding" {
+  let t = demo_tree("date-picker-demo", false)
+  demo_click(t, "Pick a date")
+  let panel = t.get(view::Role::Dialog).rect
+  let grid = t.get(view::Role::Grid).rect
+  debug_assert(panel.2 == 212.0 && grid.0 == panel.0 + 8.0 && grid.1 == panel.1 + 8.0, "single month panel width \{panel.2}")
+  t.dispose()
+}
+
+test "range picker grids and navigation fit the floating panel and viewport" {
+  for size in [(1280.0, 1100.0), (768.0, 900.0), (430.0, 860.0), (390.0, 844.0)] {
+    let (w, h) = size
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+        stage(p, "date-picker-range", DatePickerRange)
+        ()
+      })
+      ()
+    }, w~, h~)
+    demo_click(t, "Date Picker Range")
+    let panel = t.get(view::Role::Dialog).rect
+    check_months(t, panel, w, h, w >= 440.0)
+    debug_assert(panel.2 == (if w >= 440.0 { 424.0 } else { 212.0 }), "panel width \{panel.2}")
+    debug_assert(panel.0 >= 8.0 && panel.1 >= 8.0 && panel.0 + panel.2 <= w - 8.0 && panel.1 + panel.3 <= h - 8.0, "panel in viewport")
+    if w == 430.0 {
+      for width in [440.0, 439.0, 440.0] {
+        t.resize(width, h)
+        settle_demo(t)
+        let resized = t.get(view::Role::Dialog).rect
+        check_months(t, resized, width, h, width == 440.0)
+        debug_assert(resized.2 == (if width == 440.0 { 424.0 } else { 212.0 }), "resized panel width \{resized.2}")
+      }
+    }
+    t.dispose()
+  }
+}
+
+test "range calendar grids and navigation fit the preview and viewport" {
+  for size in [(1280.0, 1100.0), (768.0, 900.0), (638.0, 480.0), (430.0, 860.0), (390.0, 844.0)] {
+    let (w, h) = size
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      shadcn::ShadcnProvider(root, ground=true, children=fn(p : view::View) -> Unit {
+        p.padding((24.0, 0.0, 24.0, 0.0))
+        stage(p, "calendar-range", CalendarRangeDemo).says(Some(view::said(view::Role::Group, label="Preview: calendar-range")))
+        ()
+      })
+      ()
+    }, w~, h~)
+    settle_demo(t)
+    let preview = t.get(view::Role::Group, label="Preview: calendar-range").rect
+    check_months(t, preview, w, h, w >= 638.0)
+    debug_assert(preview.3 == (if w >= 638.0 { 384.0 } else { 576.0 }), "stage height \{preview.3}")
+    t.dispose()
+  }
+}
+
+test "a default popover leaves ten points around a stacked two-month calendar" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn::ShadcnProvider in={root} ground>
+      <shadcn::Popover>
+        <shadcn::PopoverTrigger label="Open" />
+        <shadcn::PopoverContent>
+          <shadcn::Calendar mode={.Range} number_of_months={2} today={shadcn::cal_date(2026, 1, 1)} />
+        </shadcn::PopoverContent>
+      </shadcn::Popover>
+    </shadcn::ShadcnProvider>
+  }, w=900.0, h=960.0)
+  demo_click(t, "Open")
+  let panel = t.get(view::Role::Dialog).rect
+  check_months(t, panel, 900.0, 960.0, false)
+  let first = t.all(view::Role::Grid)[0].rect
+  debug_assert(panel.2 == 288.0 && first.0 == panel.0 + 18.0 && first.1 == panel.1 + 18.0, "default width and padding")
+  t.dispose()
+}
+
+test "range calendar respects the card limit and both layers of padding" {
+  for cap in [447.0, 448.0] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn::ShadcnProvider in={root} ground>
+        <shadcn::Card width={520.0} max_width={cap} cls={[tw::px(1.0)]}>
+          <shadcn::CardContent cls={[tw::px(2.0)]}>
+            <shadcn::Calendar number_of_months={2} today={shadcn::cal_date(2026, 1, 1)} />
+          </shadcn::CardContent>
+        </shadcn::Card>
+      </shadcn::ShadcnProvider>
+    }, w=900.0, h=960.0)
+    settle_demo(t)
+    check_months(t, t.get(view::Role::Group, label="Calendar").rect, 900.0, 960.0, cap == 448.0)
+    t.dispose()
+  }
+}

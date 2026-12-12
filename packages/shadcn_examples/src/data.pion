@@ -21,7 +21,11 @@ fn data_stage(name : String) -> Option[Stage] {
     // `h-[32rem]`
     return Some(Stage::{ ..default_stage, height: Some(512.0), max_width: Some(320.0) })
   }
-  if name == "calendar-range" || name == "calendar-demo" {
+  if name == "calendar-range" {
+    // `h-[36rem] md:h-96` when the two months need separate rows.
+    return Some(Stage::{ ..default_stage, height: Some(384.0), stacked_height: Some(576.0) })
+  }
+  if name == "calendar-demo" {
     return Some(Stage::{ ..default_stage, height: Some(384.0) })
   }
   if name == "calendar-basic"
@@ -570,7 +574,7 @@ pub fn DatePickerDemo(parent : view::View) -> view::View {
         <lucide::ChevronDown color_by=>{ if date.get().is_none() { shadcn::tokens(parent).palette.muted_foreground } else { shadcn::tokens(parent).palette.foreground } } />
       </shadcn::Button>
     </shadcn::PopoverTrigger>
-    <shadcn::PopoverContent align={.Start}>
+    <shadcn::PopoverContent align={.Start} cls={[tw::w_auto, tw::p(0.0)]}>
       <shadcn::Calendar
         mode={.Single}
         today={shadcn::cal_date(2026, 6, 12)}
@@ -1127,12 +1131,11 @@ pub fn ChartExampleLegend(parent : view::View) -> view::View {
 // @example date-picker-basic
 pub fn DatePickerBasic(parent : view::View) -> view::View {
   let date = signals::signal(if false { Some(shadcn::cal_date(2026, 6, 12)) } else { None })
-  let open = signals::signal(false)
   let id = shadcn::ControlId::new()
   <ui::Col in={parent} max_width={176.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
     <shadcn::Field>
       <shadcn::FieldLabel text="Date" for_={id} />
-      <shadcn::Popover open_by=>{ open.get() } on_open_change={fn(v : Bool) -> Unit { open.set(v) }}>
+      <shadcn::Popover>
         <shadcn::PopoverTrigger as_child>
           <shadcn::Button variant={.Outline} cls={[tw::w_full]} label="Pick a date">
             <shadcn::Span
@@ -1147,16 +1150,13 @@ pub fn DatePickerBasic(parent : view::View) -> view::View {
             <ui::Spacer />
           </shadcn::Button>
         </shadcn::PopoverTrigger>
-        <shadcn::PopoverContent align={.Start}>
+        <shadcn::PopoverContent align={.Start} cls={[tw::w_auto, tw::p(0.0)]}>
           <shadcn::Calendar
             mode={.Single}
             today={shadcn::cal_date(2026, 6, 12)}
-            default_month={shadcn::cal_date(2026, 6, 1)}
+            default_month={date.untracked().unwrap_or(shadcn::cal_date(2026, 6, 1))}
             selected={fn() { date.get() }}
-            on_selected={fn(d) {
-              date.set(d)
-              open.set(false)
-            }}
+            on_selected={fn(d) { date.set(d) }}
           />
         </shadcn::PopoverContent>
       </shadcn::Popover>
@@ -1186,12 +1186,12 @@ pub fn DatePickerRange(parent : view::View) -> view::View {
             />
           </shadcn::Button>
         </shadcn::PopoverTrigger>
-        <shadcn::PopoverContent align={.Start}>
+        <shadcn::PopoverContent align={.Start} cls={[tw::w_auto, tw::p(0.0)]}>
           <shadcn::Calendar
             mode={.Range}
             number_of_months={2}
             today={shadcn::cal_date(2026, 6, 12)}
-            default_month={shadcn::cal_date(2026, 1, 20)}
+            default_month={match range.untracked() { Some(r) => r.start None => shadcn::cal_date(2026, 1, 20) }}
             range={fn() { range.get() }}
             on_range={fn(r) { range.set(r) }}
           />
@@ -1224,12 +1224,12 @@ pub fn DatePickerDob(parent : view::View) -> view::View {
             <ui::Spacer />
           </shadcn::Button>
         </shadcn::PopoverTrigger>
-        <shadcn::PopoverContent align={.Start}>
+        <shadcn::PopoverContent align={.Start} cls={[tw::w_auto, tw::p(0.0)]}>
           <shadcn::Calendar
             mode={.Single}
             caption_layout={.Dropdown}
             today={shadcn::cal_date(2026, 6, 12)}
-            default_month={shadcn::cal_date(2026, 6, 1)}
+            default_month={date.untracked().unwrap_or(shadcn::cal_date(2026, 6, 1))}
             selected={fn() { date.get() }}
             on_selected={fn(d) {
               date.set(d)
@@ -1288,7 +1288,7 @@ pub fn DatePickerInput(parent : view::View) -> view::View {
                 <lucide::Calendar />
               </shadcn::InputGroupButton>
             </shadcn::PopoverTrigger>
-            <shadcn::PopoverContent align={.End}>
+            <shadcn::PopoverContent align={.End} align_offset={-8.0} side_offset={10.0} cls={[tw::w_auto, tw::p(0.0)]}>
               <shadcn::Calendar
                 mode={.Single}
                 caption_layout={.Dropdown}
@@ -1342,12 +1342,12 @@ pub fn DatePickerTime(parent : view::View) -> view::View {
                 <lucide::ChevronDown ref_view={shadcn::inline_end} />
               </shadcn::Button>
             </shadcn::PopoverTrigger>
-            <shadcn::PopoverContent align={.Start}>
+            <shadcn::PopoverContent align={.Start} cls={[tw::w_auto, tw::p(0.0)]}>
               <shadcn::Calendar
                 mode={.Single}
                 caption_layout={.Dropdown}
                 today={shadcn::cal_date(2026, 6, 12)}
-                default_month={shadcn::cal_date(2026, 6, 1)}
+                default_month={date.untracked().unwrap_or(shadcn::cal_date(2026, 6, 1))}
                 selected={fn() { date.get() }}
                 on_selected={fn(d) {
                   date.set(d)
