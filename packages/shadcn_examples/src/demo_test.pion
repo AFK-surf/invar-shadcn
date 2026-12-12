@@ -284,3 +284,140 @@ test "bubble reactions and the message status have accessible names" {
     }
   }
 }
+
+test "Share exposes a read-only link to the dialog page" {
+  for dark in [false, true] {
+    let t = demo_tree("dialog-close-button", dark)
+    demo_click(t, "Share")
+    let url = "https://shadcn.invar.style/?page=dialog"
+    debug_assert(t.get(view::Role::TextField, label="Link").value == url, "share route")
+    t.click(view::Role::TextField, label="Link")
+    t.type_text("x")
+    t.frame()
+    debug_assert(t.get(view::Role::TextField, label="Link").value == url, "read only")
+    t.dispose()
+  }
+}
+
+test "attachment demo cancels and removes independently of the image group" {
+  for dark in [false, true] {
+    let t = demo_tree("attachment-demo", dark)
+    for text in ["PNG · 820 KB", "JPG · 1.1 MB", "JPG · 940 KB", "sales-dashboard.pdf", "Uploading · 64%", "TypeScript · 12 KB"] {
+      debug_assert(demo_has(t, text), text)
+    }
+    demo_click(t, "Cancel upload")
+    debug_assert(!demo_has(t, "sales-dashboard.pdf") && demo_has(t, "message-renderer.tsx"), "only upload canceled")
+    demo_click(t, "Remove message-renderer.tsx")
+    debug_assert(!demo_has(t, "message-renderer.tsx") && demo_has(t, "workspace.png"), "images remain")
+    t.dispose()
+  }
+}
+
+test "marker demo includes a running status and search result" {
+  for dark in [false, true] {
+    let t = demo_tree("marker-demo", dark)
+    for text in ["Switched to a new branch", "Thinking...", "Conversation compacted", "Explored 4 files"] {
+      debug_assert(demo_has(t, text), text)
+    }
+    let _ = t.get(view::Role::Status, label="Thinking...")
+    let _ = t.get(view::Role::Status, label="Loading")
+    t.dispose()
+  }
+}
+
+test "account menu includes team and help groups and the full invitation submenu" {
+  for dark in [false, true] {
+    let t = demo_tree("dropdown-menu-demo", dark)
+    demo_click(t, "Open")
+    for label in ["Profile", "Billing", "Settings", "Team", "Invite users", "New Team", "GitHub", "Support", "Log out"] {
+      let _ = t.get(view::Role::MenuItem, label~, disabled=false)
+    }
+    let (x, y, w, h) = t.get(view::Role::MenuItem, label="API", disabled=true).rect
+    t.tap(x + w / 2.0, y + h / 2.0)
+    settle_demo(t)
+    t.click(view::Role::MenuItem, label="Invite users")
+    settle_demo(t)
+    for label in ["Email", "Message", "More..."] {
+      let _ = t.get(view::Role::MenuItem, label~)
+    }
+    t.click(view::Role::MenuItem, label="More...")
+    settle_demo(t)
+    debug_assert(t.all(view::Role::MenuItem).length() == 0, "both levels closed")
+    t.dispose()
+  }
+}
+
+test "range calendar starts in January and rejects days after today" {
+  for dark in [false, true] {
+    let t = demo_tree("calendar-range", dark)
+    let _ = t.get(view::Role::GridCell, label="Monday, January 12, 2026", selected=true)
+    let _ = t.get(view::Role::GridCell, label="Wednesday, February 11, 2026", selected=true)
+    for _ in 0..<4 { demo_click(t, "Go to the Next Month") }
+    let future = "Friday, June 26, 2026"
+    let (x, y, w, h) = t.get(view::Role::GridCell, label=future, disabled=true).rect
+    t.tap(x + w / 2.0, y + h / 2.0)
+    settle_demo(t)
+    debug_assert(t.all(view::Role::GridCell, selected=true).is_empty(), "future date ignored")
+    t.click(view::Role::GridCell, label="Wednesday, June 10, 2026")
+    settle_demo(t)
+    let _ = t.get(view::Role::GridCell, label="Wednesday, June 10, 2026", selected=true)
+    t.dispose()
+  }
+}
+
+test "date picker stays open on selection and reopens at the selected month" {
+  for dark in [false, true] {
+    let t = demo_tree("date-picker-demo", dark)
+    debug_assert(t.get(view::Role::Button, label="Pick a date").rect.2 == 212.0, "trigger width")
+    demo_click(t, "Pick a date")
+    demo_click(t, "Go to the Next Month")
+    let day = "Wednesday, July 15, 2026"
+    t.click(view::Role::GridCell, label=day)
+    settle_demo(t)
+    let _ = t.get(view::Role::GridCell, label=day, selected=true)
+    debug_assert(demo_has(t, "July 15th, 2026"), "selected date")
+    demo_click(t, "Go to the Next Month")
+    t.key(ui::key_escape)
+    settle_demo(t)
+    debug_assert(t.all(view::Role::Grid).is_empty(), "dismissed")
+    demo_click(t, "July 15th, 2026")
+    let _ = t.get(view::Role::GridCell, label=day, selected=true)
+    t.dispose()
+  }
+}
+
+test "hover preview shows the join date promptly and allows a short pointer gap" {
+  for dark in [false, true] {
+    let t = demo_tree("hover-card-demo", dark)
+    let (x, y, w, h) = t.get(view::Role::Button, label="Hover Here").rect
+    t.move_to(x + w / 2.0, y + h / 2.0)
+    t.run_for(64.0)
+    debug_assert(demo_has(t, "Joined December 2021"), "short open delay")
+    settle_demo(t)
+    t.move_to(880.0, 940.0)
+    t.run_for(64.0)
+    debug_assert(demo_has(t, "@nextjs"), "close delay")
+    t.run_for(220.0)
+    debug_assert(!demo_has(t, "Joined December 2021"), "closed after delay and fade")
+    t.dispose()
+  }
+}
+
+test "order details and the end of the release list retain their full contents" {
+  for dark in [false, true] {
+    let order = demo_tree("collapsible-demo", dark)
+    demo_click(order, "Toggle details")
+    debug_assert(demo_has(order, "100 Market St, San Francisco") && demo_has(order, "2x Studio Headphones"), "order details")
+    order.dispose()
+    let tags = demo_tree("scroll-area-demo", dark)
+    debug_assert(demo_has(tags, "v1.2.0-beta.50"), "latest tag")
+    debug_assert(tags.scroll_all_to_end() > 0, "scrollable tags")
+    settle_demo(tags)
+    let mut earliest = false
+    for d in tags.drawn() {
+      if d.words == "v1.2.0-beta.1" && d.y >= 0.0 && d.y < 288.0 { earliest = true }
+    }
+    debug_assert(earliest, "first release")
+    tags.dispose()
+  }
+}

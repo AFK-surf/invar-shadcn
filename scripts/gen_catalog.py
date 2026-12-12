@@ -335,7 +335,9 @@ def valid_parents(text):
         elif word == "}":
             if not stack:
                 return False
-            stack.pop()
+            scope, has_tag, _ = stack.pop()
+            if has_tag and scope in roots and scope not in seen:
+                return False
         elif stack:
             frame = stack[-1]
             scope = frame[0]
@@ -349,7 +351,7 @@ def valid_parents(text):
                 return False
             else:
                 seen.add(scope)
-    return outer in seen
+    return not stack and outer in seen
 
 
 def example_problems(name, block):
@@ -744,6 +746,7 @@ def self_test():
     render = "    <ui::Box children={fn(p : view::View, id : String) -> Unit { let _ = <ui::Col in={p}><ui::Box /></ui::Col> }} />"
     for case, line, faults in [
         ("render", render, 0),
+        ("missing render parent", render.replace(" in={p}", ""), 1),
         ("wrong parent", render.replace("in={p}", "in={parent}"), 1),
         ("nested", render.replace("<ui::Box />", "<ui::Box in={p} />"), 1),
         ("not a renderer", render.replace("p : view::View", "p : String"), 1),
