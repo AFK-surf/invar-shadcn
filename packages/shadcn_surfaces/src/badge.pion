@@ -8,6 +8,7 @@ import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "text"
+import "tw"
 import "view"
 
 /// shadcn's badge `variant`.
@@ -73,6 +74,7 @@ pub fn badge_node(
   on_press? : () -> Unit,
   invalid~ : () -> Bool = fn() -> Bool { false },
   content? : (view::View) -> Unit,
+  cls? : Array[tw::Style],
   as_child~ : Bool = false,
   loc~ : String = "",
 ) -> view::View {
@@ -81,7 +83,24 @@ pub fn badge_node(
   let look = fn(v : view::View, hovered : () -> Bool, focused : () -> Bool, link : Bool, holds : Bool) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
     let m = shadcn_tokens::tokens_now(v).scale.surfaces.badge
-    let paint = fn() -> BadgePaint { badge_paint(t(), variant(), hovered(), link, focused()) }
+    let said = shadcn_parts::take_cls(v, "Badge", cls, [tw::Field::Ground, tw::Field::Ink])
+    let paint = fn() -> BadgePaint {
+      let kind = variant()
+      let over = hovered()
+      let base = badge_paint(t(), kind, over, link, focused())
+      match said {
+        None => base
+        Some(st) => {
+          let hover_ink = over && (kind == BadgeVariant::Ghost || (link && kind == BadgeVariant::Outline))
+          let hover_ground = hover_ink || (over && link && kind != BadgeVariant::Link)
+          {
+            ..base,
+            ground: if hover_ground { base.ground } else { shadcn_parts::cls_colour(v, st, shadcn_parts::ground_of).unwrap_or(base.ground) },
+            ink: if hover_ink { base.ink } else { shadcn_parts::cls_colour(v, st, shadcn_parts::ink_of).unwrap_or(base.ink) },
+          }
+        }
+      }
+    }
     let ground = shadcn_parts::eases_colour(v, fn() -> Int64 { paint().ground }, ms=shadcn_tokens::tokens_now(v).scale.control_ms)
     let ink = fn() -> Int64 { paint().ink }
     // Its own icons and any part made in it that says it is one (`data-icon="inline-*"`: a Spinner, a glyph).
@@ -182,6 +201,7 @@ pub fn Badge(
   on_press? : () -> Unit,
   into invalid~ : view::Live[Bool] = .Is(false),
   invalid_by? : () -> Bool,
+  cls? : Array[tw::Style],
   as_child~ : Bool = false,
   children? : (view::View) -> Unit,
   loc~ : String = "",
@@ -197,6 +217,7 @@ pub fn Badge(
     on_press?=on_press,
     invalid=shadcn_parts::live_getter(invalid, invalid_by),
     content?=children,
+    cls?=cls,
     as_child~,
     loc=loc,
   )

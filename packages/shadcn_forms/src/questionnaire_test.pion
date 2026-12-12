@@ -1091,3 +1091,69 @@ test "questionnaire_controlled_choice_coordinates_sibling_answers_and_skip" {
   debug_assert(res9.length() == 1 && res9[0][0].values == ["two"] && res9[0][0].input == "", "re-selecting controlled radio must revoke input precedence and clear input")
   t9.dispose()
 }
+
+test "questionnaire_custom_progress_and_motion_follow_the_active_item" {
+  for reduced in [false, true] {
+    let cur = signals::signal("first")
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} ground reduced_motion={reduced}>
+        <ui::Col pad={24.0} width={420.0}>
+          <Questionnaire item_by=>{ cur.get() }>
+            <QuestionnaireProgress segmented format={fn(i : Int, n : Int) -> String { "Step \{i} / \{n}" }} />
+            <QuestionnaireItem animated name="first">
+              <QuestionnaireTitle text="First" />
+            </QuestionnaireItem>
+            <QuestionnaireItem animated name="last">
+              <QuestionnaireTitle text="Last" />
+            </QuestionnaireItem>
+          </Questionnaire>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    let p = shadcn_tokens::ShadcnTokens::new().palette
+    let filled = fn() -> Int {
+      let mut n = 0
+      for d in t.drawn() {
+        if d.h == 6.0 && d.ground == p.primary { n = n + 1 }
+      }
+      n
+    }
+    let pose = fn(title : String) -> (Double, Double) {
+      match shadcn_parts::words_node(t, title) {
+        Some(d) => (shadcn_parts::group_alpha_over(t, d), d.y)
+        None => panic("missing title " + title)
+      }
+    }
+    let (initial, baseline) = pose("First")
+    debug_assert(initial == 1.0, "the first question is fully visible on mount")
+    debug_assert(q_has_text(t, "Step 1 / 2") && filled() == 1, "one completed segment")
+    for step in ["Last", "First"] {
+      cur.set(if step == "Last" { "last" } else { "first" })
+      t.draw()
+      let (start, y) = pose(step)
+      if reduced {
+        debug_assert(start == 1.0 && y == baseline, "reduced motion settles on the first frame")
+      } else {
+        debug_assert(start == 0.0 && y == baseline + 8.0, "enter from 8pt below: \{start}, \{y - baseline}")
+        let mut alpha = start
+        let mut top = y
+        for _i in 0..<20 {
+          t.frame(ms=16.0)
+          let (a, pos) = pose(step)
+          debug_assert(a >= alpha && a - alpha <= 0.15, "fade: \{alpha} to \{a}")
+          debug_assert(pos <= top && top - pos <= 1.2, "slide: \{top} to \{pos}")
+          debug_assert((pos - baseline - 8.0 * (1.0 - a)).abs() < 0.01, "the slide follows the fade")
+          alpha = a
+          top = pos
+        }
+        debug_assert(alpha == 1.0 && top == baseline, "settles at the initial title's unshifted position")
+      }
+      if step == "Last" {
+        debug_assert(q_has_text(t, "Step 2 / 2") && filled() == 2, "progress follows the controlled item")
+      }
+    }
+    debug_assert(filled() == 1, "back updates segments")
+    shadcn_parts::assert_craft(t, "questionnaire progress")
+    t.dispose()
+  }
+}

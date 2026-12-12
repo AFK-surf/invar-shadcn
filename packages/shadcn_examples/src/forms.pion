@@ -1,5 +1,5 @@
 // The forms' documentation examples (Input, Textarea, Label, Checkbox, RadioGroup, Switch, Select, Slider,
-// InputOTP, InputGroup, Field, NativeSelect), written once in Pion-JSX.
+// InputOTP, InputGroup, Field, NativeSelect, Questionnaire, Form), written once in Pion-JSX.
 
 import "lucide"
 import "shadcn"
@@ -19,8 +19,8 @@ fn forms_stage(name : String) -> Option[Stage] {
     return Some(Stage::{ ..default_stage, pad: 32.0, align: Middle, height: Some(288.0) })
   }
   if name == "field-demo" {
-    // `h-[44rem]`
-    return Some(Stage::{ ..default_stage, pad: 40.0, align: Middle, height: Some(704.0) })
+    // `h-[800px] p-6 md:h-[850px]`
+    return Some(Stage::{ ..default_stage, pad: 24.0, align: Middle, height: Some(850.0) })
   }
   if name == "input-demo"
   || name == "input-basic"
@@ -75,10 +75,26 @@ fn forms_stage(name : String) -> Option[Stage] {
   if name == "input-group-dropdown" || name == "input-group-custom" {
     return Some(Stage::{ ..default_stage, height: Some(224.0) })
   }
-  if name == "questionnaire-demo" {
-    return Some(Stage::{ ..default_stage, pad: 24.0, align: Middle, height: Some(460.0) })
+  if name.starts_with("questionnaire-") {
+    let h = match name {
+      "questionnaire-demo" => 560.0
+      "questionnaire-card" => 560.0
+      "questionnaire-multiple" => 420.0
+      "questionnaire-freeform" => 420.0
+      "questionnaire-shortcuts" => 480.0
+      "questionnaire-navigation-state" => 480.0
+      "questionnaire-dialog" => 320.0
+      _ => 520.0
+    }
+    return Some(Stage::{ ..default_stage, pad: 32.0, align: Bottom, height: Some(h) })
   }
-  if name == "form-rhf-demo" {
+  if name == "form-rhf-complex" {
+    return Some(Stage::{ ..default_stage, height: Some(1300.0) })
+  }
+  if name == "form-rhf-select" || name == "form-rhf-switch" {
+    return Some(Stage::{ ..default_stage, height: Some(500.0) })
+  }
+  if name.starts_with("form-rhf-") {
     return Some(Stage::{ ..default_stage, pad: 40.0, align: Middle, height: Some(700.0) })
   }
   None
@@ -2221,41 +2237,54 @@ pub fn NativeSelectInvalid(parent : view::View) -> view::View {
 
 // @example questionnaire-demo
 pub fn QuestionnaireDemo(parent : view::View) -> view::View {
-  let submitted = signals::signal(false)
-  <ui::Col in={parent} width={512.0} gap={12.0}>
-    <shadcn::Questionnaire default_item="direction" shortcuts={.Letters} on_submit={fn(_ans) { submitted.set(true) }}>
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Questionnaire default_item="direction" shortcuts={.Letters} on_submit={fn(answers : Array[shadcn::QuestionnaireAnswer]) -> Unit { shadcn::toast("Agent plan saved", description="Direction: " + answers[0].values.join(", ") + answers[0].input + " · Progress signals: " + (if answers[1].values.is_empty() { "None" } else { answers[1].values.join(", ") }) + " · Timing: " + answers[2].values.join(", ")) }}>
       <shadcn::QuestionnaireProgress />
       <shadcn::QuestionnaireItem name="direction" required>
-        <shadcn::QuestionnaireTitle text="What should we prototype next?" />
-        <shadcn::QuestionnaireDescription text="Choose one direction to continue." />
+        <shadcn::QuestionnaireTitle text="What should the agent build next?" />
+        <shadcn::QuestionnaireDescription text="Choose a direction or describe another task." />
         <shadcn::QuestionnaireChoices>
-          <shadcn::QuestionnaireChoice value="delegation" label="Sub-agent delegation">
-            <shadcn::QuestionnaireChoiceDescription text="Show when work is delegated and what comes back." />
+          <shadcn::QuestionnaireChoice value="tool-calls" label="Tool call timeline">
+            <shadcn::QuestionnaireChoiceDescription text="Show what the agent ran and what came back." />
           </shadcn::QuestionnaireChoice>
-          <shadcn::QuestionnaireChoice value="questions" label="Question prompts">
-            <shadcn::QuestionnaireChoiceDescription text="Show choices while the agent waits for input." />
+          <shadcn::QuestionnaireChoice value="approvals" label="Approval checkpoints">
+            <shadcn::QuestionnaireChoiceDescription text="Ask before sensitive or destructive actions." />
           </shadcn::QuestionnaireChoice>
+          <shadcn::QuestionnaireChoice value="handoffs" label="Sub-agent handoffs">
+            <shadcn::QuestionnaireChoiceDescription text="Make delegated work and results easier to follow." />
+          </shadcn::QuestionnaireChoice>
+          <shadcn::QuestionnaireInput label="Another agent feature" placeholder="Describe another feature…" />
         </shadcn::QuestionnaireChoices>
         <shadcn::QuestionnaireError />
       </shadcn::QuestionnaireItem>
       <shadcn::QuestionnaireItem name="signals" multiple>
-        <shadcn::QuestionnaireTitle text="What should every update include?" />
-        <shadcn::QuestionnaireDescription text="Select all that apply, or add another item." />
+        <shadcn::QuestionnaireTitle text="What should every progress update include?" />
+        <shadcn::QuestionnaireDescription text="Select all that apply, or skip this question." />
         <shadcn::QuestionnaireChoices>
           <shadcn::QuestionnaireChoice value="progress" label="Progress" />
           <shadcn::QuestionnaireChoice value="decisions" label="Decisions" />
+          <shadcn::QuestionnaireChoice value="risks" label="Risks" />
+          <shadcn::QuestionnaireChoice value="next-step" label="Next step" />
         </shadcn::QuestionnaireChoices>
-        <shadcn::QuestionnaireInput label="Other update item" placeholder="Add another item..." />
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireItem name="timing" required>
+        <shadcn::QuestionnaireTitle text="When should work begin?" />
+        <shadcn::QuestionnaireDescription text="Choose when the agent should begin the work." />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="now" label="Start now" />
+          <shadcn::QuestionnaireChoice value="next-cycle" label="Next development cycle" />
+          <shadcn::QuestionnaireChoice value="backlog" label="Add it to the backlog" />
+        </shadcn::QuestionnaireChoices>
         <shadcn::QuestionnaireError />
       </shadcn::QuestionnaireItem>
       <shadcn::QuestionnaireActions>
         <shadcn::QuestionnairePrevious />
         <shadcn::QuestionnaireSkip />
         <shadcn::QuestionnaireNext label="Next" />
-        <shadcn::QuestionnaireSubmit label="Save answers" />
+        <shadcn::QuestionnaireSubmit label="Save plan" />
       </shadcn::QuestionnaireActions>
     </shadcn::Questionnaire>
-    <shadcn::Span text_by=>{ if submitted.get() { "Status: Submitted" } else { "Status: In progress" } } />
   </ui::Col>
 }
 // @end
@@ -2336,6 +2365,1095 @@ pub fn FormRhfDemo(parent : view::View) -> view::View {
       <ui::Show when={fn() -> Bool { submitted.get() != "" }} at_once>
         <shadcn::Span text_by=>{ submitted.get() } />
       </ui::Show>
+    </shadcn::CardFooter>
+  </shadcn::Card>
+}
+// @end
+
+// @example questionnaire-multiple
+pub fn QuestionnaireMultiple(parent : view::View) -> view::View {
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Questionnaire shortcuts={.Letters} on_submit={fn(answers : Array[shadcn::QuestionnaireAnswer]) -> Unit { shadcn::toast("Context selected", description="Context: " + answers[0].values.join(", ")) }}>
+      <shadcn::QuestionnaireItem name="context" multiple required>
+        <shadcn::QuestionnaireTitle text="What context should the agent inspect?" />
+        <shadcn::QuestionnaireDescription text="Select every source that may affect the implementation." />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="source" label="Relevant source files" />
+          <shadcn::QuestionnaireChoice value="tests" label="Existing tests" />
+          <shadcn::QuestionnaireChoice value="docs" label="Architecture documentation" />
+          <shadcn::QuestionnaireChoice value="history" label="Recent commit history" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireActions>
+        <shadcn::QuestionnaireSubmit label="Share context" />
+      </shadcn::QuestionnaireActions>
+    </shadcn::Questionnaire>
+  </ui::Col>
+}
+// @end
+
+// @example questionnaire-freeform
+pub fn QuestionnaireFreeform(parent : view::View) -> view::View {
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Questionnaire shortcuts={.Letters} on_submit={fn(answers : Array[shadcn::QuestionnaireAnswer]) -> Unit { shadcn::toast("Approach selected", description="Approach: " + answers[0].values.join(", ") + answers[0].input) }}>
+      <shadcn::QuestionnaireItem name="approach" required>
+        <shadcn::QuestionnaireTitle text="How should the agent approach this refactor?" />
+        <shadcn::QuestionnaireDescription text="Choose a strategy or write a more specific instruction." />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="incremental" label="Make the smallest safe change" />
+          <shadcn::QuestionnaireChoice value="module" label="Refactor one module at a time" />
+          <shadcn::QuestionnaireChoice value="rewrite" label="Replace the implementation completely" />
+          <shadcn::QuestionnaireInput label="Another refactoring approach" placeholder="Describe another approach…" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireActions>
+        <shadcn::QuestionnaireSubmit label="Use this approach" />
+      </shadcn::QuestionnaireActions>
+    </shadcn::Questionnaire>
+  </ui::Col>
+}
+// @end
+
+// @example questionnaire-skip
+pub fn QuestionnaireSkipExample(parent : view::View) -> view::View {
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Questionnaire default_item="task" on_submit={fn(answers : Array[shadcn::QuestionnaireAnswer]) -> Unit { shadcn::toast("Agent brief submitted", description="Task: " + answers[0].values.join(", ") + " · Constraints: " + (if answers[1].status == .Skipped { "Skipped" } else { answers[1].values.join(", ") + answers[1].input }) + " · Review: " + answers[2].values.join(", ")) }}>
+      <shadcn::QuestionnaireProgress />
+      <shadcn::QuestionnaireItem name="task" required>
+        <shadcn::QuestionnaireTitle text="What kind of change is this?" />
+        <shadcn::QuestionnaireDescription text="Choose the category that best describes the work." />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="feature" label="New feature" />
+          <shadcn::QuestionnaireChoice value="fix" label="Bug fix" />
+          <shadcn::QuestionnaireChoice value="refactor" label="Refactor" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireItem name="constraints">
+        <shadcn::QuestionnaireTitle text="Are there any implementation constraints?" />
+        <shadcn::QuestionnaireDescription text="Answer if needed, or intentionally skip this question." />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="no-dependencies" label="Do not add dependencies" />
+          <shadcn::QuestionnaireChoice value="no-migrations" label="Do not change the database" />
+          <shadcn::QuestionnaireChoice value="preserve-api" label="Preserve the public API" />
+          <shadcn::QuestionnaireInput label="Another implementation constraint" placeholder="Describe another constraint…" />
+        </shadcn::QuestionnaireChoices>
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireItem name="review" required>
+        <shadcn::QuestionnaireTitle text="How should the work be reviewed?" />
+        <shadcn::QuestionnaireDescription text="Choose the checks the agent should complete before handoff." />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="tests" label="Run the test suite" />
+          <shadcn::QuestionnaireChoice value="diff" label="Review the final diff" />
+          <shadcn::QuestionnaireChoice value="both" label="Tests and diff review" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireActions>
+        <shadcn::QuestionnairePrevious />
+        <shadcn::QuestionnaireSkip />
+        <shadcn::QuestionnaireNext label="Next" />
+        <shadcn::QuestionnaireSubmit label="Submit brief" />
+      </shadcn::QuestionnaireActions>
+    </shadcn::Questionnaire>
+  </ui::Col>
+}
+// @end
+
+// @example questionnaire-shortcuts
+pub fn QuestionnaireShortcuts(parent : view::View) -> view::View {
+  let mode = signals::signal("letters")
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }} grow={1.0}>
+    <ui::Row along={.End}>
+      <shadcn::NativeSelect label="Shortcut style" value_by=>{ mode.get() } on_value_change={fn(v : String) { mode.set(v) }}>
+        <shadcn::NativeSelectOption value="none" text="No shortcuts" />
+        <shadcn::NativeSelectOption value="letters" text="Letters" />
+        <shadcn::NativeSelectOption value="numbers" text="Numbers" />
+      </shadcn::NativeSelect>
+    </ui::Row>
+    <ui::Spacer />
+    <shadcn::Questionnaire shortcuts_by=>{ match mode.get() { "letters" => .Letters; "numbers" => .Numbers; _ => .Off } } on_submit={fn(answers : Array[shadcn::QuestionnaireAnswer]) -> Unit { shadcn::toast("Next action selected", description="Action: " + answers[0].values.join(", ") + " · Shortcuts: " + mode.get()) }}>
+      <shadcn::QuestionnaireItem name="action" required>
+        <shadcn::QuestionnaireTitle text="What should the agent do next?" />
+        <shadcn::QuestionnaireDescription text="Use the displayed shortcut or navigate with the keyboard." />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="inspect" label="Inspect the implementation" />
+          <shadcn::QuestionnaireChoice value="tests" label="Run the relevant tests" />
+          <shadcn::QuestionnaireChoice value="patch" label="Prepare the patch" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireActions>
+        <shadcn::QuestionnaireSubmit label="Confirm action" />
+      </shadcn::QuestionnaireActions>
+    </shadcn::Questionnaire>
+  </ui::Col>
+}
+// @end
+
+// @example questionnaire-validation
+pub fn QuestionnaireValidation(parent : view::View) -> view::View {
+  let item = signals::signal("detail")
+  let error = signals::signal("")
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Questionnaire item_by=>{ item.get() } on_item_change={fn(next : String) { item.set(next) }} on_submit={fn(answers : Array[shadcn::QuestionnaireAnswer]) -> Unit { if answers[0].values.contains("summary") && answers[1].values.contains("public") { error.set("Public answers need enough context. Choose a complete answer."); item.set("detail") } else { error.set(""); shadcn::toast("Agent response configured", description="Detail: " + answers[0].values.join(", ") + " · Audience: " + answers[1].values.join(", ")) } }}>
+      <shadcn::Card>
+        <shadcn::QuestionnaireItem name="detail" required invalid_by=>{ error.get() != "" }>
+          <shadcn::CardHeader>
+            <shadcn::QuestionnaireTitle text="How much detail should the answer include?" />
+            <shadcn::QuestionnaireDescription text="Choose the response depth." />
+            <shadcn::CardAction>
+              <shadcn::QuestionnaireProgress format={fn(cur : Int, total : Int) { cur.to_string() + " / " + total.to_string() }} />
+            </shadcn::CardAction>
+          </shadcn::CardHeader>
+          <shadcn::CardContent>
+            <shadcn::QuestionnaireChoices>
+              <shadcn::QuestionnaireChoice value="summary" label="Concise summary" on_checked_change={fn(_v : Bool) { error.set("") }} />
+              <shadcn::QuestionnaireChoice value="complete" label="Complete answer" on_checked_change={fn(_v : Bool) { error.set("") }} />
+            </shadcn::QuestionnaireChoices>
+            <shadcn::QuestionnaireError text_by=>{ error.get() } />
+          </shadcn::CardContent>
+        </shadcn::QuestionnaireItem>
+        <shadcn::QuestionnaireItem name="audience" required>
+          <shadcn::CardHeader>
+            <shadcn::QuestionnaireTitle text="Who will read the answer?" />
+            <shadcn::QuestionnaireDescription text="Public answers require complete context." />
+            <shadcn::CardAction>
+              <shadcn::QuestionnaireProgress format={fn(cur : Int, total : Int) { cur.to_string() + " / " + total.to_string() }} />
+            </shadcn::CardAction>
+          </shadcn::CardHeader>
+          <shadcn::CardContent>
+            <shadcn::QuestionnaireChoices>
+              <shadcn::QuestionnaireChoice value="team" label="My team" />
+              <shadcn::QuestionnaireChoice value="public" label="Public audience" />
+            </shadcn::QuestionnaireChoices>
+            <shadcn::QuestionnaireError />
+          </shadcn::CardContent>
+        </shadcn::QuestionnaireItem>
+        <shadcn::CardFooter column>
+          <shadcn::QuestionnaireActions>
+            <shadcn::QuestionnairePrevious />
+            <shadcn::QuestionnaireNext label="Next" />
+            <shadcn::QuestionnaireSubmit label="Validate answers" />
+          </shadcn::QuestionnaireActions>
+        </shadcn::CardFooter>
+      </shadcn::Card>
+    </shadcn::Questionnaire>
+  </ui::Col>
+}
+// @end
+
+// @example questionnaire-controlled
+pub fn QuestionnaireControlled(parent : view::View) -> view::View {
+  let item = signals::signal("scope")
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }} grow={1.0}>
+    <ui::Row along={.End}>
+      <shadcn::Span cls={[tw::text_muted_foreground]} text_by=>{ "Current checkpoint: " + (match item.get() { "scope" => "Change scope"; "checks" => "Verification"; _ => "Final output" }) } />
+    </ui::Row>
+    <ui::Spacer />
+    <shadcn::Questionnaire item_by=>{ item.get() } on_item_change={fn(next : String) { item.set(next) }} on_submit={fn(answers : Array[shadcn::QuestionnaireAnswer]) -> Unit { shadcn::toast("Agent workflow configured", description="Scope: " + answers[0].values.join(", ") + " · Verification: " + answers[1].values.join(", ") + " · Output: " + answers[2].values.join(", ")) }}>
+      <shadcn::QuestionnaireProgress />
+      <shadcn::QuestionnaireItem name="scope" required>
+        <shadcn::QuestionnaireTitle text="What may the agent change?" />
+        <shadcn::QuestionnaireDescription text="The host stores the active checkpoint while Questionnaire navigates." />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="component" label="Only the target component" />
+          <shadcn::QuestionnaireChoice value="tests" label="Component and related tests" />
+          <shadcn::QuestionnaireChoice value="feature" label="The complete feature area" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireItem name="checks" required>
+        <shadcn::QuestionnaireTitle text="Which verification level should it use?" />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="targeted" label="Targeted tests" />
+          <shadcn::QuestionnaireChoice value="package" label="Package tests and typecheck" />
+          <shadcn::QuestionnaireChoice value="full" label="Full workspace verification" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireItem name="output" required>
+        <shadcn::QuestionnaireTitle text="What should the agent return when finished?" />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="summary" label="Concise summary" />
+          <shadcn::QuestionnaireChoice value="diff" label="Summary with changed files" />
+          <shadcn::QuestionnaireChoice value="handoff" label="Detailed implementation handoff" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireActions>
+        <shadcn::QuestionnairePrevious />
+        <shadcn::QuestionnaireNext label="Next" />
+        <shadcn::QuestionnaireSubmit label="Save workflow" />
+      </shadcn::QuestionnaireActions>
+    </shadcn::Questionnaire>
+  </ui::Col>
+}
+// @end
+
+// @example questionnaire-resume
+pub fn QuestionnaireResume(parent : view::View) -> view::View {
+  let item = signals::signal("verification")
+  let migration = signals::signal("incremental")
+  let tests = signals::signal(true)
+  let types = signals::signal(true)
+  let manual = signals::signal(false)
+  let notes = ui::Field::new(text="Keep the existing public API stable.")
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Questionnaire item_by=>{ item.get() } on_item_change={fn(next : String) { item.set(next) }} on_submit={fn(answers : Array[shadcn::QuestionnaireAnswer]) -> Unit { shadcn::toast("Draft updated", description="Migration: " + answers[0].values.join(", ") + " · Verification: " + answers[1].values.join(", ") + " · Notes: " + answers[2].input) }}>
+      <shadcn::QuestionnaireProgress />
+      <shadcn::QuestionnaireItem name="change" required>
+        <shadcn::QuestionnaireTitle text="What kind of migration is this?" />
+        <shadcn::QuestionnaireDescription text="This answer was saved during the previous session." />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="incremental" label="Incremental migration" checked_by=>{ migration.get() == "incremental" } on_checked_change={fn(v : Bool) { if v { migration.set("incremental") } }} />
+          <shadcn::QuestionnaireChoice value="cutover" label="Single cutover" checked_by=>{ migration.get() == "cutover" } on_checked_change={fn(v : Bool) { if v { migration.set("cutover") } }} />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireItem name="verification" multiple required>
+        <shadcn::QuestionnaireTitle text="How should the migration be verified?" />
+        <shadcn::QuestionnaireDescription text="These checks were selected during the previous session." />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="tests" label="Run migration tests" checked_by=>{ tests.get() } on_checked_change={fn(v : Bool) { tests.set(v) }} />
+          <shadcn::QuestionnaireChoice value="typecheck" label="Run the typecheck" checked_by=>{ types.get() } on_checked_change={fn(v : Bool) { types.set(v) }} />
+          <shadcn::QuestionnaireChoice value="manual" label="Perform a manual smoke test" checked_by=>{ manual.get() } on_checked_change={fn(v : Bool) { manual.set(v) }} />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireItem name="notes">
+        <shadcn::QuestionnaireTitle text="Anything else the agent should remember?" />
+        <shadcn::QuestionnaireDescription text="This note was saved with the draft." />
+        <shadcn::QuestionnaireInput label="Saved migration note" field={notes} />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireActions>
+        <shadcn::Button variant={.Outline} label="Reset changes" on_press=>{ migration.set("incremental"); tests.set(true); types.set(true); manual.set(false); notes.set("Keep the existing public API stable."); item.set("verification"); shadcn::toast("Saved answers restored") } />
+        <shadcn::QuestionnairePrevious />
+        <shadcn::QuestionnaireNext label="Next" />
+        <shadcn::QuestionnaireSubmit label="Update draft" />
+      </shadcn::QuestionnaireActions>
+    </shadcn::Questionnaire>
+  </ui::Col>
+}
+// @end
+
+// @example questionnaire-conditional
+pub fn QuestionnaireConditional(parent : view::View) -> view::View {
+  let runtime = signals::signal("local")
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Questionnaire default_item="runtime" on_submit={fn(answers : Array[shadcn::QuestionnaireAnswer]) -> Unit { shadcn::toast("Execution plan saved", description="Runtime: " + runtime.get() + " · Environment: " + (if answers.length() == 3 { answers[1].values.join(", ") } else { "Not applicable" }) + " · Approval: " + answers[answers.length() - 1].values.join(", ")) }}>
+      <shadcn::QuestionnaireProgress />
+      <shadcn::QuestionnaireItem name="runtime" required>
+        <shadcn::QuestionnaireTitle text="Where should the agent run?" />
+        <shadcn::QuestionnaireDescription text="Cloud runs add an environment question to this flow." />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="local" label="Local workspace" checked_by=>{ runtime.get() == "local" } on_checked_change={fn(v : Bool) { if v { runtime.set("local") } }} />
+          <shadcn::QuestionnaireChoice value="cloud" label="Cloud workspace" checked_by=>{ runtime.get() == "cloud" } on_checked_change={fn(v : Bool) { if v { runtime.set("cloud") } }} />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireItem name="environment" required disabled_by=>{ runtime.get() != "cloud" }>
+        <shadcn::QuestionnaireTitle text="Which cloud environment should it use?" />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="preview" label="Preview" />
+          <shadcn::QuestionnaireChoice value="staging" label="Staging" />
+          <shadcn::QuestionnaireChoice value="isolated" label="Isolated sandbox" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireItem name="approval" required>
+        <shadcn::QuestionnaireTitle text="When should the agent request approval?" />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="writes" label="Before writing files" />
+          <shadcn::QuestionnaireChoice value="commands" label="Before running commands" />
+          <shadcn::QuestionnaireChoice value="sensitive" label="Only for sensitive actions" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireActions>
+        <shadcn::QuestionnairePrevious />
+        <shadcn::QuestionnaireNext label="Next" />
+        <shadcn::QuestionnaireSubmit label="Save execution plan" />
+      </shadcn::QuestionnaireActions>
+    </shadcn::Questionnaire>
+  </ui::Col>
+}
+// @end
+
+// @example questionnaire-navigation-state
+pub fn QuestionnaireNavigationState(parent : view::View) -> view::View {
+  let item = signals::signal("permission")
+  let permission = signals::signal(false)
+  let verification = signals::signal(false)
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Questionnaire item_by=>{ item.get() } on_item_change={fn(next : String) { item.set(next) }} on_submit={fn(answers : Array[shadcn::QuestionnaireAnswer]) -> Unit { shadcn::toast("Permissions saved", description="Permission: " + answers[0].values.join(", ") + " · Verification: " + answers[1].values.join(", ")) }}>
+      <shadcn::QuestionnaireProgress />
+      <shadcn::QuestionnaireItem name="permission" required on_status_change={fn(st : shadcn::QuestionnaireItemStatus) { permission.set(st != .Unanswered) }}>
+        <shadcn::QuestionnaireTitle text="What may the agent modify?" />
+        <shadcn::QuestionnaireDescription text="Next is intentionally disabled until an answer is selected." />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="files" label="Project files" />
+          <shadcn::QuestionnaireChoice value="tests" label="Project files and tests" />
+          <shadcn::QuestionnaireChoice value="config" label="Files, tests, and configuration" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireItem name="verification" required on_status_change={fn(st : shadcn::QuestionnaireItemStatus) { verification.set(st != .Unanswered) }}>
+        <shadcn::QuestionnaireTitle text="What must pass before completion?" />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="tests" label="Tests" />
+          <shadcn::QuestionnaireChoice value="types" label="Tests and types" />
+          <shadcn::QuestionnaireChoice value="all" label="Tests, types, and visual QA" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireActions>
+        <shadcn::QuestionnairePrevious />
+        <shadcn::QuestionnaireNext label="Next" variant={.Secondary} disabled_by=>{ !permission.get() } />
+        <shadcn::QuestionnaireSubmit label="Save permissions" disabled_by=>{ !verification.get() } />
+      </shadcn::QuestionnaireActions>
+    </shadcn::Questionnaire>
+  </ui::Col>
+}
+// @end
+
+// @example questionnaire-progress
+pub fn QuestionnaireProgressExample(parent : view::View) -> view::View {
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Questionnaire default_item="scope" on_submit={fn(answers : Array[shadcn::QuestionnaireAnswer]) -> Unit { shadcn::toast("Pull request plan ready", description="Scope: " + answers[0].values.join(", ") + " · Commits: " + answers[1].values.join(", ") + " · Tests: " + answers[2].values.join(", ") + " · Delivery: " + answers[3].values.join(", ")) }}>
+      <shadcn::QuestionnaireProgress segmented format={fn(cur : Int, total : Int) { "Checkpoint " + cur.to_string() + " of " + total.to_string() }} />
+      <shadcn::QuestionnaireItem name="scope" required>
+        <shadcn::QuestionnaireTitle text="How large is the change?" />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="small" label="Small patch" />
+          <shadcn::QuestionnaireChoice value="medium" label="Feature-sized change" />
+          <shadcn::QuestionnaireChoice value="large" label="Cross-package change" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireItem name="strategy" required>
+        <shadcn::QuestionnaireTitle text="How should commits be organized?" />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="single" label="Single commit" />
+          <shadcn::QuestionnaireChoice value="logical" label="Logical commits" />
+          <shadcn::QuestionnaireChoice value="squash" label="Squash before review" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireItem name="tests" required>
+        <shadcn::QuestionnaireTitle text="Which tests should run?" />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="targeted" label="Targeted tests" />
+          <shadcn::QuestionnaireChoice value="package" label="Package suite" />
+          <shadcn::QuestionnaireChoice value="workspace" label="Full workspace" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireItem name="delivery" required>
+        <shadcn::QuestionnaireTitle text="How should the work be delivered?" />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="patch" label="Patch only" />
+          <shadcn::QuestionnaireChoice value="commit" label="Committed locally" />
+          <shadcn::QuestionnaireChoice value="branch" label="Push a review branch" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireActions>
+        <shadcn::QuestionnairePrevious />
+        <shadcn::QuestionnaireNext label="Next" />
+        <shadcn::QuestionnaireSubmit label="Finish plan" />
+      </shadcn::QuestionnaireActions>
+    </shadcn::Questionnaire>
+  </ui::Col>
+}
+// @end
+
+// @example questionnaire-animated
+pub fn QuestionnaireAnimated(parent : view::View) -> view::View {
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Questionnaire default_item="task" on_submit={fn(answers : Array[shadcn::QuestionnaireAnswer]) -> Unit { shadcn::toast("Agent workflow saved", description="Task: " + answers[0].values.join(", ") + " · Review: " + answers[1].values.join(", ") + " · Delivery: " + answers[2].values.join(", ")) }}>
+      <shadcn::QuestionnaireProgress />
+      <shadcn::QuestionnaireItem name="task" required animated>
+        <shadcn::QuestionnaireTitle text="What should the agent do?" />
+        <shadcn::QuestionnaireDescription text="Choose the task for this run." />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="implement" label="Implement the requested change" />
+          <shadcn::QuestionnaireChoice value="debug" label="Debug the current behavior" />
+          <shadcn::QuestionnaireChoice value="review" label="Review the implementation" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireItem name="review" required animated>
+        <shadcn::QuestionnaireTitle text="How should the work be reviewed?" />
+        <shadcn::QuestionnaireDescription text="Select the verification depth." />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="targeted" label="Targeted checks" />
+          <shadcn::QuestionnaireChoice value="complete" label="Complete test suite" />
+          <shadcn::QuestionnaireChoice value="manual" label="Tests and manual QA" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireItem name="delivery" required animated>
+        <shadcn::QuestionnaireTitle text="How should the result be delivered?" />
+        <shadcn::QuestionnaireDescription text="Choose the final handoff format." />
+        <shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireChoice value="summary" label="Concise summary" />
+          <shadcn::QuestionnaireChoice value="diff" label="Summary and changed files" />
+          <shadcn::QuestionnaireChoice value="handoff" label="Detailed review handoff" />
+        </shadcn::QuestionnaireChoices>
+        <shadcn::QuestionnaireError />
+      </shadcn::QuestionnaireItem>
+      <shadcn::QuestionnaireActions>
+        <shadcn::QuestionnairePrevious />
+        <shadcn::QuestionnaireNext label="Next" />
+        <shadcn::QuestionnaireSubmit label="Save workflow" />
+      </shadcn::QuestionnaireActions>
+    </shadcn::Questionnaire>
+  </ui::Col>
+}
+// @end
+
+// @example questionnaire-card
+pub fn QuestionnaireCard(parent : view::View) -> view::View {
+  <ui::Col in={parent} max_width={448.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
+    <shadcn::Questionnaire default_item="task" shortcuts={.Numbers} on_submit={fn(answers : Array[shadcn::QuestionnaireAnswer]) -> Unit { shadcn::toast("Agent task created", description="Task: " + answers[0].values.join(", ") + " · Handoff: " + answers[1].values.join(", ")) }}>
+      <shadcn::Card>
+        <shadcn::QuestionnaireItem name="task" required>
+          <shadcn::CardHeader>
+            <shadcn::QuestionnaireTitle text="What should the agent work on?">
+              <shadcn::CardTitle text="What should the agent work on?" />
+            </shadcn::QuestionnaireTitle>
+            <shadcn::QuestionnaireDescription text="Choose the task that should be handled next.">
+              <shadcn::CardDescription text="Choose the task that should be handled next." />
+            </shadcn::QuestionnaireDescription>
+            <shadcn::CardAction>
+              <shadcn::QuestionnaireProgress />
+            </shadcn::CardAction>
+          </shadcn::CardHeader>
+          <shadcn::CardContent>
+            <shadcn::QuestionnaireChoices>
+              <shadcn::QuestionnaireChoice value="fix" label="Fix the failing tests" />
+              <shadcn::QuestionnaireChoice value="refactor" label="Refactor the data layer" />
+              <shadcn::QuestionnaireChoice value="docs" label="Update the integration guide" />
+            </shadcn::QuestionnaireChoices>
+            <shadcn::QuestionnaireError />
+          </shadcn::CardContent>
+        </shadcn::QuestionnaireItem>
+        <shadcn::QuestionnaireItem name="output" required>
+          <shadcn::CardHeader>
+            <shadcn::QuestionnaireTitle text="What should the final handoff include?">
+              <shadcn::CardTitle text="What should the final handoff include?" />
+            </shadcn::QuestionnaireTitle>
+            <shadcn::QuestionnaireDescription text="Pick the level of detail needed for review.">
+              <shadcn::CardDescription text="Pick the level of detail needed for review." />
+            </shadcn::QuestionnaireDescription>
+            <shadcn::CardAction>
+              <shadcn::QuestionnaireProgress />
+            </shadcn::CardAction>
+          </shadcn::CardHeader>
+          <shadcn::CardContent>
+            <shadcn::QuestionnaireChoices>
+              <shadcn::QuestionnaireChoice value="summary" label="Summary only" />
+              <shadcn::QuestionnaireChoice value="files" label="Summary and changed files" />
+              <shadcn::QuestionnaireChoice value="review" label="Full review handoff" />
+            </shadcn::QuestionnaireChoices>
+            <shadcn::QuestionnaireError />
+          </shadcn::CardContent>
+        </shadcn::QuestionnaireItem>
+        <shadcn::CardFooter column>
+          <shadcn::QuestionnaireActions>
+            <shadcn::QuestionnairePrevious />
+            <shadcn::QuestionnaireNext label="Next" />
+            <shadcn::QuestionnaireSubmit label="Create task" />
+          </shadcn::QuestionnaireActions>
+        </shadcn::CardFooter>
+      </shadcn::Card>
+    </shadcn::Questionnaire>
+  </ui::Col>
+}
+// @end
+
+// @example questionnaire-dialog
+pub fn QuestionnaireDialog(parent : view::View) -> view::View {
+  let open = signals::signal(false)
+  <shadcn::Dialog in={parent} open_by=>{ open.get() } on_open_change={fn(v : Bool) { open.set(v) }}>
+    <shadcn::DialogTrigger as_child>
+      <shadcn::Button label="Open clarification" variant={.Outline} />
+    </shadcn::DialogTrigger>
+    <shadcn::DialogContent>
+      <shadcn::Questionnaire default_item="scope" on_submit={fn(answers : Array[shadcn::QuestionnaireAnswer]) -> Unit { open.set(false); shadcn::toast("Clarification sent", description="Scope: " + answers[0].values.join(", ") + " · Verification: " + answers[1].values.join(", ")) }}>
+        <shadcn::QuestionnaireItem name="scope" required>
+          <shadcn::DialogHeader>
+            <shadcn::QuestionnaireProgress />
+            <shadcn::QuestionnaireTitle text="Which files are in scope?">
+              <shadcn::DialogTitle text="Which files are in scope?" />
+            </shadcn::QuestionnaireTitle>
+            <shadcn::QuestionnaireDescription text="Choose how broadly the agent can update the workspace.">
+              <shadcn::DialogDescription text="Choose how broadly the agent can update the workspace." />
+            </shadcn::QuestionnaireDescription>
+          </shadcn::DialogHeader>
+          <shadcn::QuestionnaireChoices>
+            <shadcn::QuestionnaireChoice value="component" label="Component only" />
+            <shadcn::QuestionnaireChoice value="feature" label="Complete feature directory" />
+            <shadcn::QuestionnaireChoice value="workspace" label="Any related workspace file" />
+          </shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireError />
+        </shadcn::QuestionnaireItem>
+        <shadcn::QuestionnaireItem name="tests" required>
+          <shadcn::DialogHeader>
+            <shadcn::QuestionnaireProgress />
+            <shadcn::QuestionnaireTitle text="How much verification is needed?">
+              <shadcn::DialogTitle text="How much verification is needed?" />
+            </shadcn::QuestionnaireTitle>
+            <shadcn::QuestionnaireDescription text="Choose the checks the agent should run before handoff.">
+              <shadcn::DialogDescription text="Choose the checks the agent should run before handoff." />
+            </shadcn::QuestionnaireDescription>
+          </shadcn::DialogHeader>
+          <shadcn::QuestionnaireChoices>
+            <shadcn::QuestionnaireChoice value="targeted" label="Targeted tests" />
+            <shadcn::QuestionnaireChoice value="package" label="Package tests" />
+            <shadcn::QuestionnaireChoice value="full" label="Full workspace verification" />
+          </shadcn::QuestionnaireChoices>
+          <shadcn::QuestionnaireError />
+        </shadcn::QuestionnaireItem>
+        <shadcn::DialogFooter>
+          <shadcn::DialogClose as_child>
+            <shadcn::Button label="Cancel" variant={.Outline} />
+          </shadcn::DialogClose>
+          <shadcn::QuestionnaireActions>
+            <shadcn::QuestionnairePrevious />
+            <shadcn::QuestionnaireNext label="Next" />
+            <shadcn::QuestionnaireSubmit label="Send answer" />
+          </shadcn::QuestionnaireActions>
+        </shadcn::DialogFooter>
+      </shadcn::Questionnaire>
+    </shadcn::DialogContent>
+  </shadcn::Dialog>
+}
+// @end
+
+// @example form-rhf-input
+pub fn FormRhfInput(parent : view::View) -> view::View {
+  let form = shadcn::FormState::new()
+  let id = shadcn::ControlId::new()
+  <shadcn::Card in={parent} cls={[tw::w_full]} max_width={448.0}>
+    <shadcn::CardHeader>
+      <shadcn::CardTitle text="Profile Settings" />
+      <shadcn::CardDescription text="Update your profile information below." />
+    </shadcn::CardHeader>
+    <shadcn::CardContent>
+      <shadcn::Form form={form} label="Profile Settings" on_submit={fn(values : Map[String, String]) -> Unit { shadcn::toast("You submitted the following values:", description="username: " + values.get("username").unwrap_or(""), position=.BottomRight) }}>
+        <shadcn::FieldGroup>
+          <shadcn::FormField name="username" validate={fn(v : String) -> Option[String] { let n = shadcn::FormState::char_count(v); if n < 3 { Some("Username must be at least 3 characters.") } else if n > 10 { Some("Username must be at most 10 characters.") } else if !shadcn::FormState::matches_ascii(v, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") { Some("Username can only contain letters, numbers, and underscores.") } else { None } }}>
+            <shadcn::Field invalid_by=>{ form.invalid("username") }>
+              <shadcn::FieldLabel for_={id} text="Username" />
+              <shadcn::FormItem>
+                <shadcn::FormControl>
+                  <shadcn::Input id={id} label="Username" placeholder="shadcn" />
+                </shadcn::FormControl>
+              </shadcn::FormItem>
+              <shadcn::FieldDescription text="This is your public display name. Must be between 3 and 10 characters. Must only contain letters, numbers, and underscores." />
+              <shadcn::FieldError text_by=>{ form.error("username") } />
+            </shadcn::Field>
+          </shadcn::FormField>
+        </shadcn::FieldGroup>
+      </shadcn::Form>
+    </shadcn::CardContent>
+    <shadcn::CardFooter>
+      <shadcn::Field orientation={.Horizontal}>
+        <shadcn::Button variant={.Outline} label="Reset" on_press=>{ form.reset() } />
+        <shadcn::Button label="Save" on_press=>{ form.request_submit() } />
+      </shadcn::Field>
+    </shadcn::CardFooter>
+  </shadcn::Card>
+}
+// @end
+
+// @example form-rhf-textarea
+pub fn FormRhfTextarea(parent : view::View) -> view::View {
+  let form = shadcn::FormState::new()
+  let id = shadcn::ControlId::new()
+  <shadcn::Card in={parent} cls={[tw::w_full]} max_width={448.0}>
+    <shadcn::CardHeader>
+      <shadcn::CardTitle text="Personalization" />
+      <shadcn::CardDescription text="Customize your experience by telling us more about yourself." />
+    </shadcn::CardHeader>
+    <shadcn::CardContent>
+      <shadcn::Form form={form} label="Personalization" on_submit={fn(values : Map[String, String]) -> Unit { shadcn::toast("You submitted the following values:", description="about: " + values.get("about").unwrap_or(""), position=.BottomRight) }}>
+        <shadcn::FieldGroup>
+          <shadcn::FormField name="about" validate={fn(v : String) -> Option[String] { let n = shadcn::FormState::char_count(v); if n < 10 { Some("Please provide at least 10 characters.") } else if n > 200 { Some("Please keep it under 200 characters.") } else { None } }}>
+            <shadcn::Field invalid_by=>{ form.invalid("about") }>
+              <shadcn::FieldLabel for_={id} text="More about you" />
+              <shadcn::FormItem>
+                <shadcn::FormControl>
+                  <shadcn::Textarea id={id} label="More about you" placeholder="I'm a software engineer..." min_height={120.0} />
+                </shadcn::FormControl>
+              </shadcn::FormItem>
+              <shadcn::FieldDescription text="Tell us more about yourself. This will be used to help us personalize your experience." />
+              <shadcn::FieldError text_by=>{ form.error("about") } />
+            </shadcn::Field>
+          </shadcn::FormField>
+        </shadcn::FieldGroup>
+      </shadcn::Form>
+    </shadcn::CardContent>
+    <shadcn::CardFooter>
+      <shadcn::Field orientation={.Horizontal}>
+        <shadcn::Button variant={.Outline} label="Reset" on_press=>{ form.reset() } />
+        <shadcn::Button label="Save" on_press=>{ form.request_submit() } />
+      </shadcn::Field>
+    </shadcn::CardFooter>
+  </shadcn::Card>
+}
+// @end
+
+// @example form-rhf-select
+pub fn FormRhfSelect(parent : view::View) -> view::View {
+  let form = shadcn::FormState::new()
+  <shadcn::Card in={parent} cls={[tw::w_full]} max_width={512.0}>
+    <shadcn::CardHeader>
+      <shadcn::CardTitle text="Language Preferences" />
+      <shadcn::CardDescription text="Select your preferred spoken language." />
+    </shadcn::CardHeader>
+    <shadcn::CardContent>
+      <shadcn::Form form={form} label="Language Preferences" on_submit={fn(values : Map[String, String]) -> Unit { shadcn::toast("You submitted the following values:", description="language: " + values.get("language").unwrap_or(""), position=.BottomRight) }}>
+        <shadcn::FieldGroup>
+          <shadcn::FormField name="language" validate={fn(v : String) -> Option[String] { if v == "" { Some("Please select your spoken language.") } else if v == "auto" { Some("Auto-detection is not allowed. Please select a specific language.") } else { None } }}>
+            <shadcn::Field invalid_by=>{ form.invalid("language") } orientation={.Responsive}>
+              <shadcn::FieldContent>
+                <shadcn::FieldLabel text="Spoken Language" />
+                <shadcn::FieldDescription text="For best results, select the language you speak." />
+                <shadcn::FieldError text_by=>{ form.error("language") } />
+              </shadcn::FieldContent>
+              <shadcn::Select label="Spoken Language" value_by=>{ form.value("language") } on_value_change={fn(v : String) { form.set_value("language", v) }} invalid_by=>{ form.invalid("language") }>
+                <shadcn::SelectTrigger width={120.0}>
+                  <shadcn::SelectValue placeholder="Select" />
+                </shadcn::SelectTrigger>
+                <shadcn::SelectContent position={.ItemAligned}>
+                  <shadcn::SelectItem value="auto" text="Auto" />
+                  <shadcn::SelectSeparator />
+                  <shadcn::SelectItem value="en" text="English" />
+                  <shadcn::SelectItem value="es" text="Spanish" />
+                  <shadcn::SelectItem value="fr" text="French" />
+                  <shadcn::SelectItem value="de" text="German" />
+                  <shadcn::SelectItem value="it" text="Italian" />
+                  <shadcn::SelectItem value="zh" text="Chinese" />
+                  <shadcn::SelectItem value="ja" text="Japanese" />
+                </shadcn::SelectContent>
+              </shadcn::Select>
+            </shadcn::Field>
+          </shadcn::FormField>
+        </shadcn::FieldGroup>
+      </shadcn::Form>
+    </shadcn::CardContent>
+    <shadcn::CardFooter>
+      <shadcn::Field orientation={.Horizontal}>
+        <shadcn::Button variant={.Outline} label="Reset" on_press=>{ form.reset() } />
+        <shadcn::Button label="Save" on_press=>{ form.request_submit() } />
+      </shadcn::Field>
+    </shadcn::CardFooter>
+  </shadcn::Card>
+}
+// @end
+
+// @example form-rhf-checkbox
+pub fn FormRhfCheckbox(parent : view::View) -> view::View {
+  let form = shadcn::FormState::new()
+  <shadcn::Card in={parent} cls={[tw::w_full]} max_width={448.0}>
+    <shadcn::CardHeader>
+      <shadcn::CardTitle text="Notifications" />
+      <shadcn::CardDescription text="Manage your notification preferences." />
+    </shadcn::CardHeader>
+    <shadcn::CardContent>
+      <shadcn::Form form={form} label="Notifications" on_submit={fn(values : Map[String, String]) -> Unit { shadcn::toast("You submitted the following values:", description="responses: " + values.get("responses").unwrap_or("") + "\n" + "tasks: " + values.get("tasks").unwrap_or(""), position=.BottomRight) }}>
+        <shadcn::FieldGroup>
+          <shadcn::FormField name="responses" default_value="true">
+            <shadcn::FieldSet>
+              <shadcn::FieldLegend variant={.Label} text="Responses" />
+              <shadcn::FieldDescription text="Get notified for requests that take time, like research or image generation." />
+              <shadcn::FieldGroup checkbox_group>
+                <shadcn::Field orientation={.Horizontal}>
+                  <shadcn::Checkbox disabled checked_by=>{ form.value("responses") == "true" } label="Push notifications" />
+                  <shadcn::FieldLabel font_normal text="Push notifications" />
+                </shadcn::Field>
+              </shadcn::FieldGroup>
+            </shadcn::FieldSet>
+          </shadcn::FormField>
+          <shadcn::FieldSeparator />
+          <shadcn::FormField name="tasks" validate={fn(v : String) -> Option[String] { if v == "" { Some("Please select at least one notification type.") } else if view::array_any(v.split(","), fn(x : String) -> Bool { x != "push" && x != "email" }) { Some("Invalid notification type selected.") } else { None } }}>
+            <shadcn::FieldGroup>
+              <shadcn::FieldSet>
+                <shadcn::FieldLegend variant={.Label} text="Tasks" />
+                <shadcn::FieldDescription text="Get notified when tasks you've created have updates." />
+                <shadcn::FieldGroup checkbox_group>
+                  <shadcn::Field invalid_by=>{ form.invalid("tasks") } orientation={.Horizontal}>
+                    <shadcn::Checkbox label="Push notifications" checked_by=>{ form.value("tasks").split(",").contains("push") } on_checked_change={fn(on : Bool) { form.set_choice("tasks", "push", on) }} invalid_by=>{ form.invalid("tasks") } />
+                    <shadcn::FieldLabel font_normal text="Push notifications" />
+                  </shadcn::Field>
+                  <shadcn::Field invalid_by=>{ form.invalid("tasks") } orientation={.Horizontal}>
+                    <shadcn::Checkbox label="Email notifications" checked_by=>{ form.value("tasks").split(",").contains("email") } on_checked_change={fn(on : Bool) { form.set_choice("tasks", "email", on) }} invalid_by=>{ form.invalid("tasks") } />
+                    <shadcn::FieldLabel font_normal text="Email notifications" />
+                  </shadcn::Field>
+                </shadcn::FieldGroup>
+                <shadcn::FieldError text_by=>{ form.error("tasks") } />
+              </shadcn::FieldSet>
+            </shadcn::FieldGroup>
+          </shadcn::FormField>
+        </shadcn::FieldGroup>
+      </shadcn::Form>
+    </shadcn::CardContent>
+    <shadcn::CardFooter>
+      <shadcn::Field orientation={.Horizontal}>
+        <shadcn::Button variant={.Outline} label="Reset" on_press=>{ form.reset() } />
+        <shadcn::Button label="Save" on_press=>{ form.request_submit() } />
+      </shadcn::Field>
+    </shadcn::CardFooter>
+  </shadcn::Card>
+}
+// @end
+
+// @example form-rhf-radiogroup
+pub fn FormRhfRadioGroup(parent : view::View) -> view::View {
+  let form = shadcn::FormState::new()
+  <shadcn::Card in={parent} cls={[tw::w_full]} max_width={448.0}>
+    <shadcn::CardHeader>
+      <shadcn::CardTitle text="Subscription Plan" />
+      <shadcn::CardDescription text="See pricing and features for each plan." />
+    </shadcn::CardHeader>
+    <shadcn::CardContent>
+      <shadcn::Form form={form} label="Subscription Plan" on_submit={fn(values : Map[String, String]) -> Unit { shadcn::toast("You submitted the following values:", description="plan: " + values.get("plan").unwrap_or(""), position=.BottomRight) }}>
+        <shadcn::FieldGroup>
+          <shadcn::FormField name="plan" validate={fn(v : String) -> Option[String] { if v == "" { Some("You must select a subscription plan to continue.") } else { None } }}>
+            <shadcn::FieldSet>
+              <shadcn::FieldLegend text="Plan" />
+              <shadcn::FieldDescription text="You can upgrade or downgrade your plan at any time." />
+              <shadcn::RadioGroup label="Plan" value_by=>{ form.value("plan") } on_value_change={fn(v : String) { form.set_value("plan", v) }}>
+                <shadcn::FieldLabel>
+                  <shadcn::Field invalid_by=>{ form.invalid("plan") } orientation={.Horizontal}>
+                    <shadcn::FieldContent>
+                      <shadcn::FieldTitle text="Starter (100K tokens/month)" />
+                      <shadcn::FieldDescription text="For everyday use with basic features." />
+                    </shadcn::FieldContent>
+                    <shadcn::RadioGroupItem label="Starter (100K tokens/month)" value="starter" invalid_by=>{ form.invalid("plan") } />
+                  </shadcn::Field>
+                </shadcn::FieldLabel>
+                <shadcn::FieldLabel>
+                  <shadcn::Field invalid_by=>{ form.invalid("plan") } orientation={.Horizontal}>
+                    <shadcn::FieldContent>
+                      <shadcn::FieldTitle text="Pro (1M tokens/month)" />
+                      <shadcn::FieldDescription text="For advanced AI usage with more features." />
+                    </shadcn::FieldContent>
+                    <shadcn::RadioGroupItem label="Pro (1M tokens/month)" value="pro" invalid_by=>{ form.invalid("plan") } />
+                  </shadcn::Field>
+                </shadcn::FieldLabel>
+                <shadcn::FieldLabel>
+                  <shadcn::Field invalid_by=>{ form.invalid("plan") } orientation={.Horizontal}>
+                    <shadcn::FieldContent>
+                      <shadcn::FieldTitle text="Enterprise (Unlimited tokens)" />
+                      <shadcn::FieldDescription text="For large teams and heavy usage." />
+                    </shadcn::FieldContent>
+                    <shadcn::RadioGroupItem label="Enterprise (Unlimited tokens)" value="enterprise" invalid_by=>{ form.invalid("plan") } />
+                  </shadcn::Field>
+                </shadcn::FieldLabel>
+              </shadcn::RadioGroup>
+              <shadcn::FieldError text_by=>{ form.error("plan") } />
+            </shadcn::FieldSet>
+          </shadcn::FormField>
+        </shadcn::FieldGroup>
+      </shadcn::Form>
+    </shadcn::CardContent>
+    <shadcn::CardFooter>
+      <shadcn::Field orientation={.Horizontal}>
+        <shadcn::Button variant={.Outline} label="Reset" on_press=>{ form.reset() } />
+        <shadcn::Button label="Save" on_press=>{ form.request_submit() } />
+      </shadcn::Field>
+    </shadcn::CardFooter>
+  </shadcn::Card>
+}
+// @end
+
+// @example form-rhf-switch
+pub fn FormRhfSwitch(parent : view::View) -> view::View {
+  let form = shadcn::FormState::new()
+  <shadcn::Card in={parent} cls={[tw::w_full]} max_width={448.0}>
+    <shadcn::CardHeader>
+      <shadcn::CardTitle text="Security Settings" />
+      <shadcn::CardDescription text="Manage your account security preferences." />
+    </shadcn::CardHeader>
+    <shadcn::CardContent>
+      <shadcn::Form form={form} label="Security Settings" on_submit={fn(values : Map[String, String]) -> Unit { shadcn::toast("You submitted the following values:", description="twoFactor: " + values.get("twoFactor").unwrap_or(""), position=.BottomRight) }}>
+        <shadcn::FieldGroup>
+          <shadcn::FormField name="twoFactor" default_value="false" validate={fn(v : String) -> Option[String] { if v == "true" { None } else { Some("It is highly recommended to enable two-factor authentication.") } }}>
+            <shadcn::Field invalid_by=>{ form.invalid("twoFactor") } orientation={.Horizontal}>
+              <shadcn::FieldContent>
+                <shadcn::FieldLabel text="Multi-factor authentication" />
+                <shadcn::FieldDescription text="Enable multi-factor authentication to secure your account." />
+                <shadcn::FieldError text_by=>{ form.error("twoFactor") } />
+              </shadcn::FieldContent>
+              <shadcn::Switch label="Multi-factor authentication" checked_by=>{ form.value("twoFactor") == "true" } on_checked_change={fn(v : Bool) { form.set_value("twoFactor", if v { "true" } else { "false" }) }} invalid_by=>{ form.invalid("twoFactor") } />
+            </shadcn::Field>
+          </shadcn::FormField>
+        </shadcn::FieldGroup>
+      </shadcn::Form>
+    </shadcn::CardContent>
+    <shadcn::CardFooter>
+      <shadcn::Field orientation={.Horizontal}>
+        <shadcn::Button variant={.Outline} label="Reset" on_press=>{ form.reset() } />
+        <shadcn::Button label="Save" on_press=>{ form.request_submit() } />
+      </shadcn::Field>
+    </shadcn::CardFooter>
+  </shadcn::Card>
+}
+// @end
+
+// @example form-rhf-complex
+pub fn FormRhfComplex(parent : view::View) -> view::View {
+  let form = shadcn::FormState::new()
+  <shadcn::Card in={parent} cls={[tw::w_full]} max_width={384.0}>
+    <shadcn::CardHeader border>
+      <shadcn::CardTitle text="You're almost there!" />
+      <shadcn::CardDescription text="Choose your subscription plan and billing period." />
+    </shadcn::CardHeader>
+    <shadcn::CardContent>
+      <shadcn::Form form={form} label="You're almost there!" on_submit={fn(values : Map[String, String]) -> Unit { shadcn::toast("You submitted the following values:", description="plan: " + values.get("plan").unwrap_or("") + "\n" + "billingPeriod: " + values.get("billingPeriod").unwrap_or("") + "\n" + "addons: " + values.get("addons").unwrap_or("") + "\n" + "emailNotifications: " + values.get("emailNotifications").unwrap_or(""), position=.BottomRight) }}>
+        <shadcn::FieldGroup>
+          <shadcn::FormField name="plan" default_value="basic" validate={fn(v : String) -> Option[String] { if v == "" { Some("Please select a subscription plan") } else if v != "basic" && v != "pro" { Some("Invalid plan selection. Please choose Basic or Pro") } else { None } }}>
+            <shadcn::FieldSet>
+              <shadcn::FieldLegend variant={.Label} text="Subscription Plan" />
+              <shadcn::FieldDescription text="Choose your subscription plan." />
+              <shadcn::RadioGroup label="Plan" value_by=>{ form.value("plan") } on_value_change={fn(v : String) { form.set_value("plan", v) }}>
+                <shadcn::FieldLabel>
+                  <shadcn::Field invalid_by=>{ form.invalid("plan") } orientation={.Horizontal}>
+                    <shadcn::FieldContent>
+                      <shadcn::FieldTitle text="Basic" />
+                      <shadcn::FieldDescription text="For individuals and small teams" />
+                    </shadcn::FieldContent>
+                    <shadcn::RadioGroupItem label="Basic" value="basic" invalid_by=>{ form.invalid("plan") } />
+                  </shadcn::Field>
+                </shadcn::FieldLabel>
+                <shadcn::FieldLabel>
+                  <shadcn::Field invalid_by=>{ form.invalid("plan") } orientation={.Horizontal}>
+                    <shadcn::FieldContent>
+                      <shadcn::FieldTitle text="Pro" />
+                      <shadcn::FieldDescription text="For businesses with higher demands" />
+                    </shadcn::FieldContent>
+                    <shadcn::RadioGroupItem label="Pro" value="pro" invalid_by=>{ form.invalid("plan") } />
+                  </shadcn::Field>
+                </shadcn::FieldLabel>
+              </shadcn::RadioGroup>
+              <shadcn::FieldError text_by=>{ form.error("plan") } />
+            </shadcn::FieldSet>
+          </shadcn::FormField>
+          <shadcn::FieldSeparator />
+          <shadcn::FormField name="billingPeriod" validate={fn(v : String) -> Option[String] { if v == "" { Some("Please select a billing period") } else { None } }}>
+            <shadcn::Field invalid_by=>{ form.invalid("billingPeriod") }>
+              <shadcn::FieldLabel text="Billing Period" />
+              <shadcn::Select label="Billing Period" value_by=>{ form.value("billingPeriod") } on_value_change={fn(v : String) { form.set_value("billingPeriod", v) }} invalid_by=>{ form.invalid("billingPeriod") }>
+                <shadcn::SelectTrigger>
+                  <shadcn::SelectValue placeholder="Select" />
+                </shadcn::SelectTrigger>
+                <shadcn::SelectContent>
+                  <shadcn::SelectItem value="monthly" text="Monthly" />
+                  <shadcn::SelectItem value="yearly" text="Yearly" />
+                </shadcn::SelectContent>
+              </shadcn::Select>
+              <shadcn::FieldDescription text="Choose how often you want to be billed." />
+              <shadcn::FieldError text_by=>{ form.error("billingPeriod") } />
+            </shadcn::Field>
+          </shadcn::FormField>
+          <shadcn::FieldSeparator />
+          <shadcn::FormField name="addons" validate={fn(v : String) -> Option[String] { if v == "" { Some("Please select at least one add-on") } else if v.split(",").length() > 3 { Some("You can select up to 3 add-ons") } else if view::array_any(v.split(","), fn(x : String) -> Bool { !["analytics", "backup", "support"].contains(x) }) { Some("You selected an invalid add-on") } else { None } }}>
+            <shadcn::FieldSet>
+              <shadcn::FieldLegend text="Add-ons" />
+              <shadcn::FieldDescription text="Select additional features you'd like to include." />
+              <shadcn::FieldGroup checkbox_group>
+                <shadcn::Field invalid_by=>{ form.invalid("addons") } orientation={.Horizontal}>
+                  <shadcn::Checkbox label="Analytics" checked_by=>{ form.value("addons").split(",").contains("analytics") } on_checked_change={fn(on : Bool) { form.set_choice("addons", "analytics", on) }} invalid_by=>{ form.invalid("addons") } />
+                  <shadcn::FieldContent>
+                    <shadcn::FieldLabel text="Analytics" />
+                    <shadcn::FieldDescription text="Advanced analytics and reporting" />
+                  </shadcn::FieldContent>
+                </shadcn::Field>
+                <shadcn::Field invalid_by=>{ form.invalid("addons") } orientation={.Horizontal}>
+                  <shadcn::Checkbox label="Backup" checked_by=>{ form.value("addons").split(",").contains("backup") } on_checked_change={fn(on : Bool) { form.set_choice("addons", "backup", on) }} invalid_by=>{ form.invalid("addons") } />
+                  <shadcn::FieldContent>
+                    <shadcn::FieldLabel text="Backup" />
+                    <shadcn::FieldDescription text="Automated daily backups" />
+                  </shadcn::FieldContent>
+                </shadcn::Field>
+                <shadcn::Field invalid_by=>{ form.invalid("addons") } orientation={.Horizontal}>
+                  <shadcn::Checkbox label="Priority Support" checked_by=>{ form.value("addons").split(",").contains("support") } on_checked_change={fn(on : Bool) { form.set_choice("addons", "support", on) }} invalid_by=>{ form.invalid("addons") } />
+                  <shadcn::FieldContent>
+                    <shadcn::FieldLabel text="Priority Support" />
+                    <shadcn::FieldDescription text="24/7 premium customer support" />
+                  </shadcn::FieldContent>
+                </shadcn::Field>
+              </shadcn::FieldGroup>
+              <shadcn::FieldError text_by=>{ form.error("addons") } />
+            </shadcn::FieldSet>
+          </shadcn::FormField>
+          <shadcn::FieldSeparator />
+          <shadcn::FormField name="emailNotifications" default_value="false">
+            <shadcn::Field invalid_by=>{ form.invalid("emailNotifications") } orientation={.Horizontal}>
+              <shadcn::FieldContent>
+                <shadcn::FieldLabel text="Email Notifications" />
+                <shadcn::FieldDescription text="Receive email updates about your subscription" />
+              </shadcn::FieldContent>
+              <shadcn::Switch label="Email Notifications" checked_by=>{ form.value("emailNotifications") == "true" } on_checked_change={fn(v : Bool) { form.set_value("emailNotifications", if v { "true" } else { "false" }) }} invalid_by=>{ form.invalid("emailNotifications") } />
+            </shadcn::Field>
+          </shadcn::FormField>
+        </shadcn::FieldGroup>
+      </shadcn::Form>
+    </shadcn::CardContent>
+    <shadcn::CardFooter column>
+      <shadcn::Field>
+        <shadcn::Button full label="Save Preferences" on_press=>{ form.request_submit() } />
+        <shadcn::Button full variant={.Outline} label="Reset" on_press=>{ form.reset() } />
+      </shadcn::Field>
+    </shadcn::CardFooter>
+  </shadcn::Card>
+}
+// @end
+
+// @example form-rhf-array
+pub fn FormRhfArray(parent : view::View) -> view::View {
+  let count = signals::signal(2)
+  let form = shadcn::FormState::new()
+  <shadcn::Card in={parent} cls={[tw::w_full]} max_width={448.0}>
+    <shadcn::CardHeader border>
+      <shadcn::CardTitle text="Contact Emails" />
+      <shadcn::CardDescription text="Manage your contact email addresses." />
+    </shadcn::CardHeader>
+    <shadcn::CardContent>
+      <shadcn::Form form={form} label="Contact Emails" on_submit={fn(values : Map[String, String]) -> Unit { shadcn::toast("You submitted the following values:", description=(if values.contains("emails.0.address") { "Email 1: " + values.get("emails.0.address").unwrap_or("") } else { "" }) + (if values.contains("emails.1.address") { "\nEmail 2: " + values.get("emails.1.address").unwrap_or("") } else { "" }) + (if values.contains("emails.2.address") { "\nEmail 3: " + values.get("emails.2.address").unwrap_or("") } else { "" }) + (if values.contains("emails.3.address") { "\nEmail 4: " + values.get("emails.3.address").unwrap_or("") } else { "" }) + (if values.contains("emails.4.address") { "\nEmail 5: " + values.get("emails.4.address").unwrap_or("") } else { "" }), position=.BottomRight) }}>
+        <shadcn::FieldSet>
+          <shadcn::FieldLegend variant={.Label} text="Email Addresses" />
+          <shadcn::FieldDescription text="Add up to 5 email addresses where we can contact you." />
+          <shadcn::FieldGroup gap={4.0}>
+            <shadcn::FormField name="emails.0.address" validate={fn(v : String) -> Option[String] { if shadcn::FormState::is_contact_email(v) { None } else { Some("Enter a valid email address.") } }}>
+              <shadcn::Field invalid_by=>{ form.invalid("emails.0.address") } orientation={.Horizontal}>
+                <shadcn::FieldContent>
+                  <shadcn::FormItem>
+                    <shadcn::FormControl>
+                      <shadcn::InputGroup>
+                        <shadcn::InputGroupInput label="Email 1" placeholder="name@example.com" />
+                        <ui::Show when=>{ count.get() > 1 } at_once contents>
+                          <shadcn::InputGroupAddon align={.InlineEnd}>
+                            <shadcn::InputGroupButton variant={.Ghost} size={.IconXs} label="Remove email 1" on_press=>{ form.remove_at(["emails.0.address", "emails.1.address", "emails.2.address", "emails.3.address", "emails.4.address"], 0); count.set(count.get() - 1) }>
+                              <lucide::X />
+                            </shadcn::InputGroupButton>
+                          </shadcn::InputGroupAddon>
+                        </ui::Show>
+                      </shadcn::InputGroup>
+                    </shadcn::FormControl>
+                  </shadcn::FormItem>
+                  <shadcn::FieldError text_by=>{ form.error("emails.0.address") } />
+                </shadcn::FieldContent>
+              </shadcn::Field>
+            </shadcn::FormField>
+            <ui::Show when=>{ count.get() > 1 } at_once contents>
+              <shadcn::FormField name="emails.1.address" validate={fn(v : String) -> Option[String] { if shadcn::FormState::is_contact_email(v) { None } else { Some("Enter a valid email address.") } }}>
+                <shadcn::Field invalid_by=>{ form.invalid("emails.1.address") } orientation={.Horizontal}>
+                  <shadcn::FieldContent>
+                    <shadcn::FormItem>
+                      <shadcn::FormControl>
+                        <shadcn::InputGroup>
+                          <shadcn::InputGroupInput label="Email 2" placeholder="name@example.com" />
+                          <ui::Show when=>{ count.get() > 1 } at_once contents>
+                            <shadcn::InputGroupAddon align={.InlineEnd}>
+                              <shadcn::InputGroupButton variant={.Ghost} size={.IconXs} label="Remove email 2" on_press=>{ form.remove_at(["emails.0.address", "emails.1.address", "emails.2.address", "emails.3.address", "emails.4.address"], 1); count.set(count.get() - 1) }>
+                                <lucide::X />
+                              </shadcn::InputGroupButton>
+                            </shadcn::InputGroupAddon>
+                          </ui::Show>
+                        </shadcn::InputGroup>
+                      </shadcn::FormControl>
+                    </shadcn::FormItem>
+                    <shadcn::FieldError text_by=>{ form.error("emails.1.address") } />
+                  </shadcn::FieldContent>
+                </shadcn::Field>
+              </shadcn::FormField>
+            </ui::Show>
+            <ui::Show when=>{ count.get() > 2 } at_once contents>
+              <shadcn::FormField name="emails.2.address" validate={fn(v : String) -> Option[String] { if shadcn::FormState::is_contact_email(v) { None } else { Some("Enter a valid email address.") } }}>
+                <shadcn::Field invalid_by=>{ form.invalid("emails.2.address") } orientation={.Horizontal}>
+                  <shadcn::FieldContent>
+                    <shadcn::FormItem>
+                      <shadcn::FormControl>
+                        <shadcn::InputGroup>
+                          <shadcn::InputGroupInput label="Email 3" placeholder="name@example.com" />
+                          <ui::Show when=>{ count.get() > 1 } at_once contents>
+                            <shadcn::InputGroupAddon align={.InlineEnd}>
+                              <shadcn::InputGroupButton variant={.Ghost} size={.IconXs} label="Remove email 3" on_press=>{ form.remove_at(["emails.0.address", "emails.1.address", "emails.2.address", "emails.3.address", "emails.4.address"], 2); count.set(count.get() - 1) }>
+                                <lucide::X />
+                              </shadcn::InputGroupButton>
+                            </shadcn::InputGroupAddon>
+                          </ui::Show>
+                        </shadcn::InputGroup>
+                      </shadcn::FormControl>
+                    </shadcn::FormItem>
+                    <shadcn::FieldError text_by=>{ form.error("emails.2.address") } />
+                  </shadcn::FieldContent>
+                </shadcn::Field>
+              </shadcn::FormField>
+            </ui::Show>
+            <ui::Show when=>{ count.get() > 3 } at_once contents>
+              <shadcn::FormField name="emails.3.address" validate={fn(v : String) -> Option[String] { if shadcn::FormState::is_contact_email(v) { None } else { Some("Enter a valid email address.") } }}>
+                <shadcn::Field invalid_by=>{ form.invalid("emails.3.address") } orientation={.Horizontal}>
+                  <shadcn::FieldContent>
+                    <shadcn::FormItem>
+                      <shadcn::FormControl>
+                        <shadcn::InputGroup>
+                          <shadcn::InputGroupInput label="Email 4" placeholder="name@example.com" />
+                          <ui::Show when=>{ count.get() > 1 } at_once contents>
+                            <shadcn::InputGroupAddon align={.InlineEnd}>
+                              <shadcn::InputGroupButton variant={.Ghost} size={.IconXs} label="Remove email 4" on_press=>{ form.remove_at(["emails.0.address", "emails.1.address", "emails.2.address", "emails.3.address", "emails.4.address"], 3); count.set(count.get() - 1) }>
+                                <lucide::X />
+                              </shadcn::InputGroupButton>
+                            </shadcn::InputGroupAddon>
+                          </ui::Show>
+                        </shadcn::InputGroup>
+                      </shadcn::FormControl>
+                    </shadcn::FormItem>
+                    <shadcn::FieldError text_by=>{ form.error("emails.3.address") } />
+                  </shadcn::FieldContent>
+                </shadcn::Field>
+              </shadcn::FormField>
+            </ui::Show>
+            <ui::Show when=>{ count.get() > 4 } at_once contents>
+              <shadcn::FormField name="emails.4.address" validate={fn(v : String) -> Option[String] { if shadcn::FormState::is_contact_email(v) { None } else { Some("Enter a valid email address.") } }}>
+                <shadcn::Field invalid_by=>{ form.invalid("emails.4.address") } orientation={.Horizontal}>
+                  <shadcn::FieldContent>
+                    <shadcn::FormItem>
+                      <shadcn::FormControl>
+                        <shadcn::InputGroup>
+                          <shadcn::InputGroupInput label="Email 5" placeholder="name@example.com" />
+                          <ui::Show when=>{ count.get() > 1 } at_once contents>
+                            <shadcn::InputGroupAddon align={.InlineEnd}>
+                              <shadcn::InputGroupButton variant={.Ghost} size={.IconXs} label="Remove email 5" on_press=>{ form.remove_at(["emails.0.address", "emails.1.address", "emails.2.address", "emails.3.address", "emails.4.address"], 4); count.set(count.get() - 1) }>
+                                <lucide::X />
+                              </shadcn::InputGroupButton>
+                            </shadcn::InputGroupAddon>
+                          </ui::Show>
+                        </shadcn::InputGroup>
+                      </shadcn::FormControl>
+                    </shadcn::FormItem>
+                    <shadcn::FieldError text_by=>{ form.error("emails.4.address") } />
+                  </shadcn::FieldContent>
+                </shadcn::Field>
+              </shadcn::FormField>
+            </ui::Show>
+            <shadcn::Button label="Add Email Address" full variant={.Outline} size={.Sm} on_press=>{ count.set(count.get() + 1) } disabled_by=>{ count.get() >= 5 } />
+          </shadcn::FieldGroup>
+        </shadcn::FieldSet>
+      </shadcn::Form>
+    </shadcn::CardContent>
+    <shadcn::CardFooter>
+      <shadcn::Field orientation={.Horizontal}>
+        <shadcn::Button variant={.Outline} label="Reset" on_press=>{ form.reset(); count.set(2) } />
+        <shadcn::Button label="Save" on_press=>{ form.request_submit() } />
+      </shadcn::Field>
     </shadcn::CardFooter>
   </shadcn::Card>
 }

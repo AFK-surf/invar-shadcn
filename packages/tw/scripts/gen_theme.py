@@ -59,6 +59,8 @@ THEME = [
     ("container_md", "container-md", "length"),
     ("container_lg", "container-lg", "length"),
     ("ratio_video", "aspect-video", "ratio"),
+    *[(f"{color}_{shade}", f"color-{color}-{shade}", "colour")
+      for color in ("blue", "green", "sky", "purple", "red") for shade in (50, 300, 700, 950)],
     ("amber_50", "color-amber-50", "colour"),
     ("amber_200", "color-amber-200", "colour"),
     ("amber_900", "color-amber-900", "colour"),

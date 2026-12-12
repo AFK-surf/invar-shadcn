@@ -512,9 +512,8 @@ Each surfaces page's previews (`/docs/components/radix/<slug>`) are the main ref
 tag as `apps/v4/examples/radix/<name>.tsx` writes it, drawn on the preview's stage (638 pt wide, the stage's height)
 beside the page's stage as the browser draws it (`docs-<name>` cases), in the site's own theme
 (`shadcn_examples::docs_tokens`). `parity_report.py` compares them with the gallery's cells: the wave is every case
-`scripts/cases/surfaces.mjs` defines and every example its pages draw (`docs.order` less `docs.skip`). Not drawn, each
-said on its page where it stands: the right-to-left examples (no right-to-left layout yet) and `spinner-custom` (a
-spinner drawn by another icon, a class name).
+`scripts/cases/surfaces.mjs` defines and every example its pages draw (`docs.order` less `docs.skip`). The right-to-left
+examples still await right-to-left layout. `spinner-custom` spins a Lucide Loader supplied as a child.
 
 | Case | RMSE light | RMSE dark | Changed > 16 (light) |
 | --- | ---: | ---: | ---: |
@@ -525,10 +524,10 @@ spinner drawn by another icon, a class name).
 | `alert/docs-alert-colors` | 8.7 | 8.9 | 1.28 % |
 | `badge/docs-badge-demo` | 2.3 | 2.0 | 0.14 % |
 | `badge/docs-badge-variants` | 7.5 | 6.6 | 0.41 % |
-| `badge/docs-badge-icon` | 3.8 | 3.6 | 0.11 % |
-| `badge/docs-badge-spinner` | 2.9 | 2.5 | 0.11 % |
-| `badge/docs-badge-link` | 2.8 | 2.4 | 0.04 % |
-| `badge/docs-badge-colors` | 35.3 | 27.8 | 2.27 % |
+| `badge/docs-badge-icon` | 3.7 | 3.6 | 0.11 % |
+| `badge/docs-badge-spinner` | 2.8 | 2.4 | 0.11 % |
+| `badge/docs-badge-link` | 2.9 | 2.4 | 0.04 % |
+| `badge/docs-badge-colors` | 3.9 | 3.7 | 0.18 % |
 | `avatar/docs-avatar-demo` | 8.9 | 5.7 | 1.21 % |
 | `avatar/docs-avatar-basic` | 4.3 | 3.2 | 0.43 % |
 | `avatar/docs-avatar-badge` | 3.8 | 4.4 | 0.25 % |
@@ -548,38 +547,39 @@ spinner drawn by another icon, a class name).
 | `skeleton/docs-skeleton-text` | 0.4 | 1.4 | 0.00 % |
 | `skeleton/docs-skeleton-form` | 1.0 | 1.4 | 0.00 % |
 | `skeleton/docs-skeleton-table` | 0.7 | 2.1 | 0.00 % |
-| `spinner/docs-spinner-demo` | 5.9 | 5.2 | 0.20 % |
-| `spinner/docs-spinner-size` | 7.2 | 7.1 | 0.17 % |
-| `spinner/docs-spinner-button` | 1.8 | 2.2 | 0.12 % |
-| `spinner/docs-spinner-badge` | 7.8 | 7.0 | 0.37 % |
-| `spinner/docs-spinner-input-group` | 2.9 | 3.3 | 0.32 % |
-| `spinner/docs-spinner-empty` | 8.4 | 8.0 | 0.68 % |
+| `spinner/docs-spinner-demo` | 5.8 | 5.3 | 0.20 % |
+| `spinner/docs-spinner-custom` | 4.8 | 4.7 | 0.05 % |
+| `spinner/docs-spinner-size` | 7.2 | 6.8 | 0.19 % |
+| `spinner/docs-spinner-button` | 2.0 | 2.2 | 0.13 % |
+| `spinner/docs-spinner-badge` | 7.9 | 6.9 | 0.37 % |
+| `spinner/docs-spinner-input-group` | 2.9 | 3.3 | 0.33 % |
+| `spinner/docs-spinner-empty` | 8.1 | 8.0 | 0.68 % |
 | `kbd/docs-kbd-demo` | 4.4 | 4.4 | 0.17 % |
 | `kbd/docs-kbd-group` | 7.3 | 7.8 | 0.52 % |
 | `kbd/docs-kbd-button` | 3.8 | 3.5 | 0.16 % |
 | `kbd/docs-kbd-tooltip` | 1.9 | 1.7 | 0.06 % |
 | `kbd/docs-kbd-input-group` | 3.6 | 3.8 | 0.37 % |
 | `empty/docs-empty-demo` | 14.5 | 14.6 | 1.48 % |
-| `empty/docs-empty-outline` | 6.4 | 6.1 | 1.17 % |
-| `empty/docs-empty-background` | 21.6 | 22.0 | 1.79 % |
+| `empty/docs-empty-outline` | 6.4 | 6.6 | 1.17 % |
+| `empty/docs-empty-background` | 11.7 | 11.7 | 1.04 % |
 | `empty/docs-empty-avatar` | 32.9 | 29.4 | 3.43 % |
 | `empty/docs-empty-avatar-group` | 39.6 | 33.1 | 4.33 % |
-| `empty/docs-empty-input-group` | 7.7 | 8.0 | 0.74 % |
-| `item/docs-item-demo` | 7.0 | 6.6 | 0.46 % |
-| `item/docs-item-variant` | 8.7 | 8.6 | 1.00 % |
-| `item/docs-item-size` | 8.2 | 8.0 | 1.14 % |
+| `empty/docs-empty-input-group` | 7.7 | 8.0 | 0.73 % |
+| `item/docs-item-demo` | 7.0 | 6.7 | 0.46 % |
+| `item/docs-item-variant` | 8.8 | 8.7 | 0.99 % |
+| `item/docs-item-size` | 8.1 | 8.0 | 1.01 % |
 | `item/docs-item-icon` | 6.9 | 6.8 | 0.71 % |
-| `item/docs-item-avatar` | 30.9 | 25.3 | 4.12 % |
-| `item/docs-item-image` | 18.2 | 18.4 | 4.70 % |
-| `item/docs-item-group` | 32.1 | 27.4 | 4.48 % |
-| `item/docs-item-header` | 104.7 | 24.2 | 26.82 % |
+| `item/docs-item-avatar` | 31.9 | 27.0 | 4.39 % |
+| `item/docs-item-image` | 17.5 | 17.7 | 4.70 % |
+| `item/docs-item-group` | 31.0 | 29.6 | 4.31 % |
+| `item/docs-item-header` | 58.2 | 57.9 | 28.45 % |
 | `item/docs-item-link` | 9.1 | 8.9 | 0.96 % |
 | `item/docs-item-dropdown` | 7.2 | 6.5 | 0.23 % |
 | `aspect-ratio/docs-aspect-ratio-demo` | 51.8 | 90.4 | 45.14 % |
 | `aspect-ratio/docs-aspect-ratio-square` | 36.1 | 61.1 | 20.06 % |
 | `aspect-ratio/docs-aspect-ratio-portrait` | 33.3 | 58.0 | 18.59 % |
 | `progress/docs-progress-demo` | 13.9 | 11.8 | 0.30 % |
-| `progress/docs-progress-label` | 23.1 | 20.8 | 0.99 % |
+| `progress/docs-progress-label` | 16.1 | 14.5 | 0.55 % |
 | `progress/docs-progress-controlled` | 9.5 | 8.2 | 0.15 % |
 | `typography/docs-typography-demo` | 41.7 | 39.8 | 4.79 % |
 | `typography/docs-typography-h1` | 46.7 | 44.6 | 4.04 % |
@@ -606,16 +606,18 @@ the badge's slot taken out). `badge-spinner` and `spinner-badge` were 6-19 px wi
 In `empty-input-group`, the field now respects both `sm:w-3/4` and its column’s alignment. The 638 pt preview
 shows a 288 pt field with 48 pt on each side inside the 384 pt content column.
 
-Differences kept, all of them an example's own class names (`className`) on components that do not take `cls` yet
-(`Alert`, `Span`, `Button`, and `Skeleton` examples now apply their `cls`): the example is drawn as the components draw
-it (AGENTS.md, section 4) until those components take `cls`.
+The 3× Metal run for Badge, Progress, Empty, Item and Spinner covers 338 cells with median RMSE 9.33.
+The standalone badge link now sits in a centred flex row. Badge colours use theme-specific fills and ink,
+the progress label caps its field at 384 pt with a spacer before the value, the empty state uses a muted wash at
+30% opacity and a 320 pt description, and each item header fills one of three equal tracks with a square image.
 
 | What | Cells | Measured | The class |
 | --- | --- | --- | --- |
-| Custom colours | `badge-colors`, `avatar-demo` (the badge's green) | `INK COLOUR` 123-255 of 255; the grounds blue, green, sky, purple, red here neutral | `bg-blue-50 text-blue-700 ...`, `bg-green-600` on `Badge` / `AvatarBadge`. Report alarms kept: `INK COLOUR light badge/docs-badge-colors`, `INK COLOUR dark badge/docs-badge-colors`. |
+| Custom colours | `avatar-demo` | The badge over the avatar still uses the theme colour. | `bg-green-600` on `AvatarBadge`. |
 | Pictures in grey | every avatar, item and aspect-ratio picture (`avatar-*`, `empty-avatar*`, `item-avatar`, `item-group`, `item-image`, `aspect-ratio-demo`, `aspect-ratio-square`, `aspect-ratio-portrait`) | RMSE up to 9 on avatars/items, 33-90 on aspect-ratio (full-colour gradient filling its ratio box vs greyscale / `dark:brightness-20`) | `grayscale` (`dark:brightness-20 rounded-lg` on aspect-ratio) on `Avatar` / `AvatarImage` / `AvatarGroup` / `img`. |
-| Sizes and widths | `empty-avatar` and `empty-avatar-group` (`size-12` avatars, here `size-8`: RMSE 33-40), `item-avatar` (`size-10` avatar, `-space-x-2` group), `progress-label` (`max-w-sm` field and the value's `ml-auto`: here the stage's width, the value beside its label, `INK` 0.00), `empty-background` (`bg-muted/30` ground, `max-w-xs` description: one line here, `INK` 0.38-0.47), `item-group` (`max-w-sm` group, here the stage's width: `INK` 0.00 likewise), `item-header` (`grid grid-cols-3` and `aspect-square w-full` pictures: a row of 128×128 pictures here, `INK` 0.00 and `INK COLOUR` 83-217 where the shifted pictures cross the reference's word boxes) | as said | The example's own layout classes on a component. Report alarms kept: `INK light empty/docs-empty-background`, `INK dark empty/docs-empty-background`, `INK COLOUR dark empty/docs-empty-background`, `INK light item/docs-item-group`, `INK dark item/docs-item-group`, `INK light item/docs-item-header`, `INK dark item/docs-item-header`, `INK COLOUR light item/docs-item-header`, `INK COLOUR dark item/docs-item-header`, `INK light progress/docs-progress-label`, `INK dark progress/docs-progress-label`. |
+| Sizes and widths | `empty-avatar` and `empty-avatar-group` (`size-12` avatars, here `size-8`), `item-avatar` (`size-10` avatar, `-space-x-2` group), `item-group` (`max-w-sm` group, here the stage's width) | Avatar RMSE 33-40, group minimum ink 0.00 | Report alarms kept for the group width: `INK light item/docs-item-group`, `INK dark item/docs-item-group`. |
 | Addresses | `item-group` | `example.com` addresses against upstream's `vercel.com` ones (each of three) | The repository holds no real address (`check_hygiene.py`): the example's are written on `example.com`. |
 | Spinners' angle | `spinner-*`, `badge-spinner` | the arc's start | Each spinner turns; the two pictures are taken at different moments (as `button-spinner`). |
-| Balanced lines | `empty-demo`, `empty-outline` | "…yet. / Get started…" against "…yet. Get / started…" | Invar's balance, above. |
+| Balanced lines | `empty-demo`, `empty-outline`, `empty-background` | The first two wrap before or after "Get". In the notification example Chrome breaks after "will" and Invar after "New" (RMSE 11.7 in both themes). | The notification example requests `text-pretty`. EmptyDescription balances the two lines within 320 pt. |
+| Item header artwork | `item-header` | RMSE 58.2 light and 57.9 dark with the same three square image frames and the same text positions. | The site ships three local gradient assets in place of the reference photos. The comparison retains the full images. |
 | Typography table borders & zebra | `typography-table`, `typography-demo` (all 28 Typography cells captured at 638 × 288 pt / 1914 × 864 px 3x from `ui.shadcn.com/view/new-york-v4/<name>`, with `typography-demo` at natural `h-auto` height matching `[&_.preview]:h-auto!` and `apps/v4/examples/radix/*.tsx`) | `INK` 0.08–0.20, `INK COLOUR` 48–131 of 255 | Both examples use `shadcn::Table` (horizontal row dividers, no per-cell vertical `border` or `even:bg-muted` zebra ground) instead of raw HTML `<table>`. Report alarms kept: `INK light typography/docs-typography-table`, `INK COLOUR light typography/docs-typography-table`, `INK dark typography/docs-typography-table`, `INK COLOUR dark typography/docs-typography-table`, `INK light typography/docs-typography-demo`, `INK COLOUR light typography/docs-typography-demo`, `INK dark typography/docs-typography-demo`, `INK COLOUR dark typography/docs-typography-demo`. |

@@ -127,6 +127,39 @@ pub fn FormState::char_count(s : String) -> Int {
   n
 }
 
+/// Test each byte against a caller's ASCII allowlist, for identifiers such as a username.
+pub fn FormState::matches_ascii(value : String, allowed : String) -> Bool {
+  for i in 0..<value.length() {
+    let code = value.code_unit_at(i)
+    let mut found = false
+    for j in 0..<allowed.length() {
+      if code < 128 && code == allowed.code_unit_at(j) {
+        found = true
+        break
+      }
+    }
+    if !found {
+      return false
+    }
+  }
+  true
+}
+
+/// The contact-address form also requires a dotted domain with a letter suffix and a dot-separated local part.
+pub fn FormState::is_contact_email(s : String) -> Bool {
+  if !FormState::is_valid_email(s) {
+    return false
+  }
+  let address = s.split("@")
+  let name = address[0]
+  let domain = address[1].split(".")
+  let suffix = domain[domain.length() - 1]
+  let letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  domain.length() >= 2 && suffix.length() >= 2 && FormState::matches_ascii(suffix, letters) &&
+  !name.starts_with(".") && !name.ends_with(".") && !name.contains("..") &&
+  FormState::matches_ascii(name, letters + "0123456789_+.'-")
+}
+
 /// Whether `s` is a valid HTML single-address email (`<input type="email">` WHATWG spec).
 pub fn FormState::is_valid_email(s : String) -> Bool {
   let parts = s.split("@")
@@ -1416,4 +1449,40 @@ pub fn FormMessage(
   loc~ : String = "",
 ) -> view::View {
   form_message_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+}
+
+/// Toggle a comma-free choice ID in a checkbox group's string value. Keep click order and validate the group once.
+pub fn FormState::set_choice(self : FormState, name : String, id : String, checked : Bool) -> Unit {
+  let selected : Array[String] = []
+  for old in self.value_untracked(name).split(",") {
+    if old != "" && old != id {
+      selected.push(old)
+    }
+  }
+  if checked {
+    selected.push(id)
+  }
+  self.set_value(name, selected.join(","), touch=true)
+}
+
+/// Remove one entry of a list of mounted fields and move later answers up. The caller unmounts the last row.
+pub fn FormState::remove_at(self : FormState, names : Array[String], index : Int) -> Unit {
+  if index < 0 || index >= names.length() {
+    return
+  }
+  signals::batch(fn() -> Unit {
+    for i in index..<names.length() {
+      let last = i + 1 == names.length()
+      let next = if last { "" } else { self.value_untracked(names[i + 1]) }
+      self.set_value(names[i], next, validate=false)
+      self.clear_error(names[i])
+      if !last {
+        let err = self.error_untracked(names[i + 1])
+        if err != "" {
+          self.set_error(names[i], err)
+        }
+      }
+      self.touched_signal(names[i]).set(!last && self.is_touched(names[i + 1]))
+    }
+  })
 }

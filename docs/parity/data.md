@@ -98,3 +98,28 @@ All 8 `data-table` cells (`basic`, `selected`, `empty`, `docs-data-table-demo`, 
 | `data-table/empty` | light | 14.98 | 1.48 % | 18 |
 | `data-table/docs-data-table-demo` | dark | 17.86 | 1.61 % | 801 |
 | `data-table/docs-data-table-demo` | light | 18.98 | 1.60 % | 615 |
+
+## Chart walkthrough previews
+
+The 3× Metal comparison for `--wave data --slugs chart` covers 18 cells with median RMSE 7.71.
+The light legend was recaptured after all twelve bars settled. The other cells reuse the complete
+reference captures from the same documentation page and gallery. The five walkthrough
+examples sit inside Steps. Their preview is 589 pt wide after the step indent and rule. With 40 pt
+padding on each side, ChartContainer uses its 16:9 ratio at 509 pt wide with a 200 pt minimum height.
+The opening chart keeps the separate difference recorded above. It shows a six-month comparison
+with a tooltip here, while the live page opens with an interactive daily chart. The legend text in
+the walkthrough sits about 5 pt lower in Invar.
+
+| Case | RMSE light | RMSE dark | Changed > 16 (light) |
+| --- | ---: | ---: | ---: |
+| `chart/docs-chart-demo` | 73.3 | 78.3 | 28.59 % |
+| `chart/docs-chart-example` | 6.5 | 7.8 | 0.40 % |
+| `chart/docs-chart-example-grid` | 3.5 | 4.0 | 0.20 % |
+| `chart/docs-chart-example-axis` | 7.5 | 6.4 | 0.49 % |
+| `chart/docs-chart-example-tooltip` | 6.2 | 4.1 | 0.34 % |
+| `chart/docs-chart-example-legend` | 14.6 | 14.1 | 1.01 % |
+
+The interactive `chart-example-tooltip` and the hovered bar are both measured. The separate
+`chart-tooltip` illustration remains pending. In `apps/v4/examples/radix/chart-tooltip.tsx` at
+`c666d3cf`, lines 13–32, 46–65 and 96–115 draw annotation arrows in SVG. Lines 121–213 lay out
+static samples and labels. This illustration needs inline vector annotations and has no parity cell.

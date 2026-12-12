@@ -823,3 +823,31 @@ test "form: orthogonal error sources preserve manual server error across cross-f
   debug_assert(form2.error("n") == "Bad value", "second bad value still validated after equal validate=false write")
   t2.dispose()
 }
+
+test "form_choices_and_array_removal_keep_values_touch_and_errors_together" {
+  debug_assert(FormState::is_contact_email("first.last+tag@example.com"), "contact email")
+  for invalid in ["a@host", "a..b@example.com", "a@example.12", ".b@example.com", "a@b.c"] {
+    debug_assert(!FormState::is_contact_email(invalid), "invalid contact")
+  }
+  debug_assert(FormState::matches_ascii("a0-", "ab01-") && !FormState::matches_ascii("α", "ab01-"), "ASCII identifier")
+  let f = FormState::new()
+  f.set_choice("addons", "a", true)
+  f.set_choice("addons", "b", true)
+  f.set_choice("addons", "b", true)
+  debug_assert(f.value("addons") == "a,b" && f.is_touched("addons"), "ordered distinct IDs")
+  f.set_choice("addons", "a", false)
+  debug_assert(f.value("addons") == "b", "remove one")
+  f.set_value("0", "first")
+  f.set_value("1", "second", touch=true)
+  f.set_error("1", "Check this address")
+  f.set_value("2", "third")
+  f.remove_at(["0", "1", "2"], 0)
+  debug_assert(f.value("0") == "second" && f.is_touched("0") && f.error("0") == "Check this address", "second becomes first")
+  debug_assert(f.value("1") == "third" && !f.is_touched("1") && !f.invalid("1"), "third becomes second")
+  debug_assert(f.value("2") == "" && !f.is_touched("2"), "vacated slot cleared")
+  f.remove_at(["0", "1"], -1)
+  f.remove_at(["0", "1"], 2)
+  debug_assert(f.value("0") == "second" && f.value("1") == "third", "out of range ignored")
+  f.reset()
+  debug_assert(f.value("addons") == "" && !f.invalid("0"), "reset")
+}

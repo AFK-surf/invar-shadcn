@@ -17,7 +17,6 @@ test "surfaces_image_examples_have_visible_area" {
     ("aspect-ratio-demo", 384.0, 216.0, 1),
     ("aspect-ratio-square", 192.0, 192.0, 1),
     ("aspect-ratio-portrait", 160.0, 160.0 * 16.0 / 9.0, 1),
-    ("item-header", 128.0, 128.0, 3),
   ]
   for entry in checks {
     let (name, want_w, want_h, want_count) = entry
@@ -45,7 +44,7 @@ test "surfaces_image_examples_have_visible_area" {
     debug_assert(matched == want_count, "\{name}: matched \{matched}/\{want_count} (\{want_w}x\{want_h});\{dims}")
     t.dispose()
   }
-  debug_assert(visible == 6, "all six images visible: \{visible}\{dims}")
+  debug_assert(visible == 3, "all three images visible: \{visible}\{dims}")
 }
 
 test "item_dropdown_supports_typeahead_by_first_letter" {
@@ -429,28 +428,27 @@ test "remaining_examples_interactive_and_accessible" {
   }
   t3.dispose()
 
-  // 4. QuestionnaireDemo: step 1 choice -> Next -> step 2 named TextField -> Submit
+  // 4. QuestionnaireDemo: named freeform input, required direction, multiple signals and required timing
   let t4 = ui::Tester::tree(fn(root : view::View) -> Unit {
     <shadcn::ShadcnProvider in={root}>
       <QuestionnaireDemo />
     </shadcn::ShadcnProvider>
   }, w=600.0, h=520.0)
-  t4.click(view::Role::Radio, label="Sub-agent delegation")
+  debug_assert(t4.query(view::Role::TextField, label="Another agent feature") is Some(_), "step 1 accepts freeform input")
+  t4.click(view::Role::Radio, label="Tool call timeline")
   t4.frame()
   t4.click(view::Role::Button, label="Next")
   t4.frame()
-  debug_assert(t4.query(view::Role::TextField, label="Other update item") is Some(_), "QuestionnaireDemo step 2 input is named")
   t4.click(view::Role::Checkbox, label="Progress")
+  t4.click(view::Role::Checkbox, label="Risks")
   t4.frame()
-  t4.click(view::Role::Button, label="Save answers")
+  t4.click(view::Role::Button, label="Next")
   t4.frame()
-  let mut saw_submitted = false
-  for d in t4.drawn() {
-    if d.words == "Status: Submitted" {
-      saw_submitted = true
-    }
-  }
-  debug_assert(saw_submitted, "QuestionnaireDemo updates status on submit")
+  t4.click(view::Role::Radio, label="Start now")
+  t4.frame()
+  debug_assert(t4.query(view::Role::Button, label="Save plan") is Some(_), "last step submits the plan")
+  t4.click(view::Role::Button, label="Save plan")
+  t4.frame()
   t4.dispose()
 
   // 5. FormRhfDemo: Unicode char counting (not UTF-8 bytes), visible submission readout, and Reset
@@ -3893,4 +3891,192 @@ test "data-pending: all 17 promoted previews fit 300pt/638pt stages and direct-m
     "resize 800->760 preserved month & switched to 40pt: before=\{before_lbl} after=\{after_lbl} w=\{cw760}",
   )
   tcd800.dispose()
+}
+
+test "item_header_images_fill_equal_tracks_at_each_width" {
+  for w in [360.0, 640.0] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <ItemHeaderDemo in={root} />
+    }, w=w, h=480.0)
+    let track = ((if w > 576.0 { 576.0 } else { w }) - 32.0) / 3.0
+    let mut images = 0
+    for d in t.drawn() {
+      if d.image is Some(_) {
+        debug_assert(approx_eq(d.w, track - 26.0) && approx_eq(d.h, d.w), "square in track: \{d.w} by \{d.h}, track \{track}")
+        images = images + 1
+      }
+    }
+    debug_assert(images == 3, "all three header images")
+    t.dispose()
+  }
+}
+
+test "rhf_labels_focus_their_nested_form_controls" {
+  for label in ["Username", "More about you"] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      if label == "Username" {
+        <FormRhfInput in={root} />
+      } else {
+        <FormRhfTextarea in={root} />
+      }
+      ()
+    }, w=520.0, h=600.0)
+    let field = t.get(view::Role::TextField, label=label)
+    debug_assert(t.focused() is None, "the field starts unfocused")
+    t.click(view::Role::Text, label=label)
+    t.draw()
+    let focused = match t.focused() {
+      Some(node) => node.id == field.id
+      None => false
+    }
+    debug_assert(focused, "clicking the label focuses " + label)
+    t.dispose()
+  }
+}
+
+test "rhf_examples_validate_reset_and_resize_the_email_list" {
+  let input = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <FormRhfInput in={root} />
+  }, w=520.0, h=600.0)
+  let invalid = fn() -> Bool {
+    for d in input.drawn() {
+      if d.words.contains("at least 3 characters") { return true }
+    }
+    false
+  }
+  input.click(view::Role::Button, label="Save")
+  input.frame()
+  debug_assert(invalid(), "empty username fails")
+  input.click(view::Role::TextField, label="Username")
+  input.type_text("alex")
+  input.frame()
+  debug_assert(!invalid(), "editing revalidates")
+  input.click(view::Role::Button, label="Reset")
+  input.frame()
+  debug_assert(!invalid(), "reset clears validation")
+  input.dispose()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <FormRhfArray in={root} />
+  }, w=520.0, h=760.0)
+  debug_assert(t.all(view::Role::TextField).length() == 2, "two addresses at first")
+  t.click(view::Role::Button, label="Remove email 1")
+  t.frame()
+  debug_assert(t.all(view::Role::TextField).length() == 1 && t.query(view::Role::Button, label="Remove email 1") is None, "one required row")
+  for _i in 0..<4 {
+    t.click(view::Role::Button, label="Add Email Address")
+    t.frame()
+  }
+  debug_assert(t.all(view::Role::TextField).length() == 5, "adds rows to the limit")
+  t.click(view::Role::Button, label="Reset")
+  t.frame()
+  debug_assert(t.all(view::Role::TextField).length() == 2, "reset returns to two rows")
+  t.dispose()
+}
+
+test "questionnaire_validation_returns_to_detail_with_an_error" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <QuestionnaireValidation in={root} />
+  }, w=600.0, h=600.0)
+  t.click(view::Role::Radio, label="Concise summary")
+  t.frame()
+  t.click(view::Role::Button, label="Next")
+  t.frame()
+  t.click(view::Role::Radio, label="Public audience")
+  t.frame()
+  t.click(view::Role::Button, label="Validate answers")
+  t.frame()
+  let error = fn() -> Bool {
+    for d in t.drawn() {
+      if d.words.contains("Public answers need enough context") { return true }
+    }
+    false
+  }
+  debug_assert(error(), "incompatible answers return to first item")
+  t.click(view::Role::Radio, label="Complete answer")
+  t.frame()
+  debug_assert(!error(), "changing the detail clears the error")
+  t.dispose()
+}
+
+test "card_spacing_toggles_resize_the_mounted_card" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <CardSpacing in={root} />
+  }, w=520.0, h=720.0)
+  let title_x = fn() -> Double {
+    for d in t.drawn() {
+      if d.words == "Login to your account" { return d.x }
+    }
+    -1.0
+  }
+  let start = title_x()
+  debug_assert(start >= 0.0, "card title")
+  for option in [("20px", 4.0), ("24px", 8.0), ("32px", 16.0), ("16px", 0.0)] {
+    t.click(view::Role::Button, label=option.0)
+    t.frame()
+    debug_assert(approx_eq(title_x() - start, option.1), "title follows the selected spacing")
+  }
+  t.dispose()
+}
+
+test "a_standalone_link_badge_is_centred_on_its_preview_stage" {
+  for w in [300.0, 638.0] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      stage(root, "badge-link", BadgeAsLink)
+      ()
+    }, w=w, h=288.0)
+    let mut seen = false
+    for d in t.drawn() {
+      if d.h == 20.0 && d.ground != 0L {
+        debug_assert(approx_eq(d.x + d.w * 0.5, w * 0.5) && d.w < 150.0, "centred fit-content badge at \{w}")
+        seen = true
+      }
+    }
+    debug_assert(seen, "badge visible")
+    t.dispose()
+  }
+}
+
+test "questionnaire_choices_fill_the_centred_column_up_to_max_w_md" {
+  for width in [388.0, 638.0] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      stage(root, "questionnaire-multiple", QuestionnaireMultiple)
+      ()
+    }, w=width, h=420.0)
+    let w = if width < 512.0 { width - 64.0 } else { 448.0 }
+    let mut count = 0
+    for d in t.drawn() {
+      if approx_eq(d.w, w) && d.edge.0 == 1.0 {
+        debug_assert(approx_eq(d.x, (width - w) * 0.5), "centred choices")
+        count = count + 1
+      }
+    }
+    debug_assert(count == 4, "four choices across the full column: \{count}")
+    t.dispose()
+  }
+}
+
+test "chart_walkthrough_uses_the_available_width_and_aspect_video_with_a_floor" {
+  for name in ["chart-example", "chart-example-grid", "chart-example-axis", "chart-example-tooltip", "chart-example-legend"] {
+    let make = match example_make(name) {
+      Some(f) => f
+      None => panic("missing chart example")
+    }
+    for width in [300.0, 589.0] {
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+        stage(root, name, make)
+        ()
+      }, w=width, h=320.0)
+      t.frame()
+      let w = width - 80.0
+      let h = if width == 300.0 { 200.0 } else { w * 9.0 / 16.0 }
+      let mut seen = false
+      for d in t.drawn() {
+        if approx_eq(d.w, w) && approx_eq(d.h, h) {
+          seen = true
+        }
+      }
+      debug_assert(seen, "\{name}: chart measures \{w} by \{h}")
+      t.dispose()
+    }
+  }
 }

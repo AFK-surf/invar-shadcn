@@ -23,7 +23,7 @@
 // Cases come from scripts/shadcn_cases.mjs. The reference's typefaces (Geist 400 / 500 / 600, Geist Mono 400) are the
 // files in packages/shadcn_showcase/fonts, which the parity cells (packages/shadcn_shots) and the site both load.
 
-import { mkdirSync, existsSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, existsSync, writeFileSync, readFileSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -345,6 +345,25 @@ async function runDocsCase(page, slug, theme, name, docs, n) {
   await page.eval(`(() => { ${target}.scrollIntoView({ block: 'center' }); return true; })()`);
   await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
   await sleep(400);
+  // Recharts lays out the legend before animating the two series. A loaded grid alone is an empty reference.
+  if (name.startsWith('chart-example')) {
+    await page.eval(`new Promise((resolve, reject) => {
+      const chart = ${target};
+      const bars = () => [...chart.querySelectorAll('.recharts-bar-rectangle path')];
+      const timeout = setTimeout(() => { observer.disconnect(); reject(new Error('chart bars did not settle')); }, 10000);
+      let settled;
+      const changed = () => {
+        clearTimeout(settled);
+        const paths = bars();
+        if (paths.length === 12 && paths.every(p => p.getBBox().height > 0)) {
+          settled = setTimeout(() => { observer.disconnect(); clearTimeout(timeout); resolve(true); }, 250);
+        }
+      };
+      const observer = new MutationObserver(changed);
+      observer.observe(chart, { subtree: true, childList: true, attributes: true, attributeFilter: ['d'] });
+      changed();
+    })`);
+  }
   const metrics = await page.eval(`(() => window.__metrics(${target}))()`);
   const rect = await page.eval(`(() => {
     const e = ${target};
@@ -369,7 +388,7 @@ function pageUrl(example) {
   return `https://ui.shadcn.com/preview/radix/${example}?${QUERY}`;
 }
 
-async function load(page, example, theme) {
+async function load(page, example, theme, retries = 2) {
   await page.goto(pageUrl(example));
   await page.eval('document.fonts.ready.then(() => true)');
   const isDocs = example.startsWith('/');
@@ -377,6 +396,10 @@ async function load(page, example, theme) {
   await page.eval(`new Promise((r) => { const t0 = performance.now(); const tick = () => document.querySelector('${waitSel}') || performance.now() - t0 > 10000 ? r(true) : requestAnimationFrame(tick); tick(); })`);
   await sleep(700);
   const ok = await page.eval(`({ style: document.body.className, dark: document.documentElement.classList.contains('dark'), font: getComputedStyle(document.body).fontFamily })`);
+  if (!ok.style && retries > 0 && !(await page.eval(`!!document.querySelector('${waitSel}')`))) {
+    process.stderr.write(`  ${example} ${theme}: empty page, reloading (${retries} left)\n`);
+    return load(page, example, theme, retries - 1);
+  }
   if ((!isDocs && !/style-nova/.test(ok.style)) || ok.dark !== (theme === 'dark')) {
     throw new Error(`${example} ${theme}: the page is not Nova ${theme} (body "${ok.style}", dark ${ok.dark})`);
   }
@@ -389,7 +412,7 @@ async function captureTheme(slug, theme, outDir, opts) {
   if (!spec) throw new Error(`no cases for ${slug} in scripts/shadcn_cases.mjs`);
   mkdirSync(outDir, { recursive: true });
   const metricsPath = join(outDir, 'metrics.json');
-  const previous = existsSync(metricsPath) ? JSON.parse(readFileSync(metricsPath, 'utf8')).cases || {} : {};
+  const previous = opts.previous || {};
   const clock = opts.clock || spec.clock || null;
   const timezone = opts.timezone || spec.timezone || (clock ? 'UTC' : null);
   const page = await launch({ width: 1280, height: 900, scale: SCALE });
@@ -400,9 +423,15 @@ async function captureTheme(slug, theme, outDir, opts) {
     const info = spec.example ? await load(page, spec.example, theme) : { style: 'docs', dark: theme === 'dark' };
     const docs = spec.docs || { order: [], skip: [] };
     const dUrl = docs.viewBase || docs.url || docsUrl(slug);
-    const out = { slug, theme, url: spec.example ? pageUrl(spec.example) : dUrl, page: info, ...(clock ? { clock, timezone } : {}), capturedAt: new Date().toISOString(), cases: opts.only ? { ...previous } : {} };
+    const out = { slug, theme, url: spec.example ? pageUrl(spec.example) : dUrl, page: info, ...(clock ? { clock, timezone } : {}), capturedAt: new Date().toISOString(), cases: { ...previous } };
+    // Publish a case only after its PNG and any image assets have been written.
+    const checkpoint = () => {
+      const tmp = metricsPath + '.' + process.pid + '.tmp';
+      writeFileSync(tmp, JSON.stringify(out, null, 2));
+      renameSync(tmp, metricsPath);
+    };
     for (const { name, index, id } of docsCases(docs)) {
-      if (opts.only && id !== opts.only) continue;
+      if (opts.only ? id !== opts.only : previous[id]) continue;
       try {
         const { png, metrics, images } = await runDocsCase(page, slug, theme, name, docs, index);
         writeFileSync(join(outDir, `${id}.png`), png);
@@ -414,9 +443,10 @@ async function captureTheme(slug, theme, outDir, opts) {
         out.cases[id] = { error: String(e.message || e) };
         process.stderr.write(`  ${slug}/${theme}/${id}: FAILED ${e.message}\n`);
       }
+      checkpoint();
     }
     for (const c of spec.cases) {
-      if (opts.only && c.id !== opts.only) continue;
+      if (opts.only ? c.id !== opts.only : previous[c.id]) continue;
       await load(page, spec.example, theme);
       try {
         const { png, metrics, images } = await runCase(page, c);
@@ -429,8 +459,8 @@ async function captureTheme(slug, theme, outDir, opts) {
         out.cases[c.id] = { error: String(e.message || e) };
         process.stderr.write(`  ${slug}/${theme}/${c.id}: FAILED ${e.message}\n`);
       }
+      checkpoint();
     }
-    writeFileSync(metricsPath, JSON.stringify(out, null, 2));
     return out;
   } finally {
     await page.close();
@@ -510,12 +540,27 @@ async function main() {
   const results = [];
   for (const theme of themes) {
     const dir = a.out ? join(a.out, a.slug, theme) : join(ROOT, a.slug, theme);
-    if (!a.force && !a.only && existsSync(join(dir, 'metrics.json'))) {
-      process.stderr.write(`${a.slug} ${theme}: cached at ${dir} (--force to take it again)\n`);
-      results.push({ theme, dir, cached: true });
-      continue;
+    const previous = {};
+    const spec = CASES[a.slug];
+    const path = join(dir, 'metrics.json');
+    if (spec && (!a.force || a.only) && existsSync(path)) {
+      const cached = JSON.parse(readFileSync(path, 'utf8'));
+      const all = [...docsCases(spec.docs || { order: [], skip: [] }), ...spec.cases];
+      for (const { id } of all) {
+        const cell = cached.cases?.[id];
+        if (cached.slug === a.slug && cached.theme === theme && cell && !cell.error &&
+            existsSync(join(dir, id + '.png')) &&
+            (cell.images || []).every((_, n) => existsSync(join(dir, 'img', id + '-' + n + '.png')))) {
+          previous[id] = cell;
+        }
+      }
+      if (!a.only && Object.keys(previous).length === all.length) {
+        process.stderr.write(`${a.slug} ${theme}: cached at ${dir} (--force to take it again)\n`);
+        results.push({ theme, dir, cached: true });
+        continue;
+      }
     }
-    const out = await captureTheme(a.slug, theme, dir, { only: a.only });
+    const out = await captureTheme(a.slug, theme, dir, { only: a.only, previous });
     const failed = Object.entries(out.cases).filter(([, v]) => v.error).map(([k]) => k);
     results.push({ theme, dir, cases: Object.keys(out.cases).length, failed });
   }

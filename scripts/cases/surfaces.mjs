@@ -174,7 +174,7 @@ export const CASES = {
     example: 'card-example',
     docs: {
       order: ['card-demo', 'card-small', 'card-spacing', 'card-edge-to-edge', 'card-image', 'card-rtl'],
-      skip: ['card-spacing', 'card-edge-to-edge', 'card-rtl'],
+      skip: ['card-rtl'],
     },
     cases: cardCases,
   },
@@ -223,7 +223,7 @@ export const CASES = {
     example: 'spinner-example',
     docs: {
       order: ['spinner-demo', 'spinner-custom', 'spinner-size', 'spinner-button', 'spinner-badge', 'spinner-input-group', 'spinner-empty', 'spinner-rtl'],
-      skip: ['spinner-custom', 'spinner-rtl'],
+      skip: ['spinner-rtl'],
     },
     cases: spinnerCases,
   },

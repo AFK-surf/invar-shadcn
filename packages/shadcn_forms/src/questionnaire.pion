@@ -7,6 +7,7 @@
 
 import "headless"
 import "lucide"
+import "motion"
 import "shadcn_actions"
 import "shadcn_parts"
 import "shadcn_tokens"
@@ -406,7 +407,7 @@ pub fn questionnaire_node(
 }
 
 /// Progress indicator (`Question {current} of {total}`, `text-xs font-medium text-muted-foreground tabular-nums`).
-pub fn questionnaire_progress_node(parent : view::View, content? : (view::View, Int, Int) -> Unit, loc~ : String = "") -> view::View {
+pub fn questionnaire_progress_node(parent : view::View, segmented~ : Bool = false, format? : (Int, Int) -> String, content? : (view::View, Int, Int) -> Unit, loc~ : String = "") -> view::View {
   let root = q_root_ctx.untracked(parent)
   parent.box(loc=loc, fn(v : view::View) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
@@ -424,7 +425,14 @@ pub fn questionnaire_progress_node(parent : view::View, content? : (view::View, 
     }
     let text = fn() -> String {
       let n = nums()
-      if n.tot > 0 { "Question \{n.cur} of \{n.tot}" } else { "" }
+      if n.tot == 0 {
+        ""
+      } else {
+        match format {
+          Some(show) => show(n.cur, n.tot)
+          None => "Question \{n.cur} of \{n.tot}"
+        }
+      }
     }
     v
     .shrink(0.0)
@@ -439,6 +447,22 @@ pub fn questionnaire_progress_node(parent : view::View, content? : (view::View, 
     })
     shadcn_parts::provide_text_ink(v, fn() -> Int64 { t().palette.muted_foreground })
     shadcn_parts::provide_text_style(v, fn() -> shadcn_tokens::TextStep { s().progress_text }, shadcn_tokens::tokens_now(v).scale.weight_medium)
+    if segmented {
+      v.fills_across(true).gap(fn() -> Double { s().track_mb })
+      v.pick(fn() -> Int { nums().tot }, fn(host : view::View, count : Int) -> Unit {
+        host.box(fn(row : view::View) -> Unit {
+          row.row(true).fills_across(true).gap(fn() -> Double { s().track_gap })
+          for i in 0..<count {
+            row.box(fn(track : view::View) -> Unit {
+              track.grow(1.0).basis(Some(0.0))
+              .height(fn() -> Option[Double] { Some(s().track_height) })
+              .radius(fn() -> Double { s().track_height * 0.5 })
+              .ground(fn() -> Int64 { if i < nums().cur { t().palette.primary } else { t().palette.muted } })
+            })
+          }
+        })
+      }, at_once=true)
+    }
     match content {
       Some(make) => {
         v.pick(nums, fn(host : view::View, n : QProgressNums) -> Unit {
@@ -467,6 +491,7 @@ pub fn questionnaire_item_node(
   parent : view::View,
   name : String,
   content : (view::View) -> Unit,
+  animated~ : Bool = false,
   multiple~ : () -> Bool = fn() -> Bool { false },
   required~ : () -> Bool = fn() -> Bool { false },
   disabled~ : () -> Bool = fn() -> Bool { false },
@@ -764,6 +789,22 @@ pub fn questionnaire_item_node(
         Some(view::said(view::Role::Group, label=lbl))
       }
     })
+    if animated {
+      let way = motion::NodeWay::new(1.0)
+      v.reacts(active, at_start=false, fn(on : Bool) -> Unit {
+        let tk = shadcn_tokens::tokens_now(v)
+        if on && !tk.reduced_motion {
+          way.put(0.0)
+          way.go(v, 1.0, motion::tween_to(duration=tk.scale.forms.questionnaire.enter_ms, ease=shadcn_tokens::ease_css))
+        } else {
+          way.put(1.0)
+        }
+      })
+      let phase = fn() -> Double {
+        if shadcn_tokens::tokens(v).reduced_motion { 1.0 } else { shadcn_parts::clamp01(way.shown(v)) }
+      }
+      v.group_alpha(phase).offset(fn() -> (Double, Double) { (0.0, q_scale(v).enter_y * (1.0 - phase())) })
+    }
     v.reacts(active, at_start=false, fn(on : Bool) -> Unit {
       if on {
         match root {
@@ -1418,6 +1459,7 @@ pub fn questionnaire_actions_node(parent : view::View, content : (view::View) ->
     .row(true)
     .fills_across(true)
     .min_width(Some(0.0))
+    .lies_along(view::Lies::End)
     .min_height(fn() -> Option[Double] { Some(s().actions_min_h) })
     .lines_up(Some(view::Along::Middle))
     .gap(fn() -> Double { s().actions_gap })
@@ -1447,7 +1489,7 @@ fn q_nav_button(
   }
   parent.box(loc=loc, fn(slot : view::View) -> Unit {
     if push_right {
-      slot.row(true).grow(1.0).shrink(1.0).min_width(Some(0.0)).lies_along(view::Lies::Start)
+      slot.order(-1).row(true).grow(1.0).shrink(1.0).min_width(Some(0.0)).lies_along(view::Lies::Start)
     } else {
       slot.shrink(0.0).laid_nowhere(fn() -> Bool { !visible() })
     }
@@ -1642,14 +1684,15 @@ pub fn Questionnaire(
 }
 
 /// `<QuestionnaireProgress />`
-pub fn QuestionnaireProgress(parent : view::View, children? : (view::View, Int, Int) -> Unit, loc~ : String = "") -> view::View {
-  questionnaire_progress_node(parent, content?=children, loc~)
+pub fn QuestionnaireProgress(parent : view::View, segmented~ : Bool = false, format? : (Int, Int) -> String, children? : (view::View, Int, Int) -> Unit, loc~ : String = "") -> view::View {
+  questionnaire_progress_node(parent, segmented~, format?=format, content?=children, loc~)
 }
 
 /// `<QuestionnaireItem name="direction" required>…</QuestionnaireItem>`
 pub fn QuestionnaireItem(
   parent : view::View,
   name~ : String = "",
+  animated~ : Bool = false,
   into multiple~ : view::Live[Bool] = .Is(false),
   multiple_by? : () -> Bool,
   into required~ : view::Live[Bool] = .Is(false),
@@ -1670,6 +1713,7 @@ pub fn QuestionnaireItem(
     parent,
     name,
     q_children(children),
+    animated~,
     multiple=shadcn_parts::live_getter(multiple, multiple_by),
     required=shadcn_parts::live_getter(required, required_by),
     disabled=shadcn_parts::live_getter(disabled, disabled_by),

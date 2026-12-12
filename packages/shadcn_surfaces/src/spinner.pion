@@ -10,7 +10,7 @@ import "view"
 /// A spinner in `parent`, `size` points across (the style's `size-4` unless said; in a badge its icons' `size-3`), in `ink` (what holds it says, unless
 /// given); `label` is what it is read out as; `data_icon` the side of a part's words it stands at (shadcn's
 /// `data-icon="inline-start"`: a Button or Badge holding it tightens its padding there).
-pub fn spinner_node(parent : view::View, size? : Double, ink? : () -> Int64, label~ : () -> String = fn() -> String { "Loading" }, data_icon? : shadcn_parts::IconSide, loc~ : String = "") -> view::View {
+pub fn spinner_node(parent : view::View, size? : Double, ink? : () -> Int64, label~ : () -> String = fn() -> String { "Loading" }, data_icon? : shadcn_parts::IconSide, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
   let colour = match ink {
     Some(f) => f
     None => shadcn_parts::text_ink(parent)
@@ -29,7 +29,15 @@ pub fn spinner_node(parent : view::View, size? : Double, ink? : () -> Int64, lab
       }
     }
     b.shrink(0.0)
-    icon = Some(lucide::LoaderCircle(b, size=side, color_by=colour, loc=loc))
+    match content {
+      Some(draw) => {
+        b.width(Some(side)).height(Some(side)).center()
+        lucide::provide_size(b, fn() -> Double { side })
+        lucide::provide_ink(b, colour)
+        draw(b)
+      }
+      None => icon = Some(lucide::LoaderCircle(b, size=side, color_by=colour, loc=loc))
+    }
   })
   let spin = match icon {
     Some(i) => i
@@ -48,11 +56,11 @@ pub fn spinner_node(parent : view::View, size? : Double, ink? : () -> Int64, lab
 }
 
 /// `<Spinner />`, `<Spinner size={24.0} />`; in a button's words: `<Spinner data_icon={.Start} />`.
-pub fn Spinner(parent : view::View, size? : Double, ink? : Int64, ink_by? : () -> Int64, into label~ : view::Live[String] = .Is("Loading"), label_by? : () -> String, data_icon? : shadcn_parts::IconSide, loc~ : String = "") -> view::View {
+pub fn Spinner(parent : view::View, size? : Double, ink? : Int64, ink_by? : () -> Int64, into label~ : view::Live[String] = .Is("Loading"), label_by? : () -> String, data_icon? : shadcn_parts::IconSide, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
   let colour = match (ink_by, ink) {
     (Some(f), _) => Some(f)
     (None, Some(c)) => Some(fn() -> Int64 { c })
     (None, None) => None
   }
-  spinner_node(parent, size?=size, ink?=colour, label=shadcn_parts::live_getter(label, label_by), data_icon?=data_icon, loc=loc)
+  spinner_node(parent, size?=size, ink?=colour, label=shadcn_parts::live_getter(label, label_by), data_icon?=data_icon, content?=children, loc=loc)
 }

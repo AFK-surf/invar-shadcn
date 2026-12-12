@@ -4,16 +4,18 @@
 
 import "view"
 
-/// Where an example sits on its stage across its height (`data-align`: centred, or at the top).
+/// Where an example sits on its stage across its height (`data-align`: centred, at the top or at the bottom).
 #derive(Eq)
 pub enum StageAlign {
   Middle
   Top
+  Bottom
 }
 
 /// A stage: how far in from its edges an example sits (`p-10`: 40; `p-6`: 24), where across its height, and any
 /// container max-width the page's `previewClassName` puts around the example.
 pub struct Stage {
+  pub row : Bool
   pub pad : Double
   pub align : StageAlign
   pub height : Option[Double]
@@ -21,7 +23,7 @@ pub struct Stage {
 }
 
 /// The stage most examples have: 40 in, centred.
-pub let default_stage : Stage = Stage::{ pad: 40.0, align: Middle, height: Some(288.0), max_width: None }
+pub let default_stage : Stage = Stage::{ row: false, pad: 40.0, align: Middle, height: Some(288.0), max_width: None }
 
 /// The stage example `name` is shown on: its category's word for it (`<category>_stage`), else the default.
 pub fn stage_of(name : String) -> Stage {
@@ -38,9 +40,11 @@ pub fn stage_of(name : String) -> Stage {
 pub fn stage(parent : view::View, name : String, make : (view::View) -> view::View) -> view::View {
   let st = stage_of(name)
   parent.box(fn(s : view::View) -> Unit {
-    s.fills_across(true).min_width(Some(0.0)).height(st.height).padding((st.pad, st.pad, st.pad, st.pad))
+    s.row(st.row).fills_across(true).min_width(Some(0.0)).height(st.height).padding((st.pad, st.pad, st.pad, st.pad))
     if st.align == Top {
       s.lines_up(Some(view::Along::Middle))
+    } else if st.align == Bottom {
+      s.lines_up(Some(view::Along::Middle)).lies_along(view::Lies::End)
     } else {
       s.center()
     }
