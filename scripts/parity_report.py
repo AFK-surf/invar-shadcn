@@ -147,6 +147,7 @@ def overview(ref_root, cand_root, out_dir, wave, slug, theme):
             if cell[pick] is not None:
                 img.blit(cell[pick], pad + px, top + head + py + label)
     path = os.path.join(out_dir, f"{wave}-overview-{slug}-{theme}.png")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     img.save(path)
     return path
 
@@ -222,7 +223,7 @@ def defined_cases():
     return json.loads(out.stdout)
 
 
-ALARM = re.compile(r"`(INK(?: COLOUR)?) (light|dark) ([a-z0-9-]+/[a-z0-9-]+)`")
+ALARM = re.compile(r"`(INK(?: COLOUR)?) (light|dark) ([a-z0-9-]+(?:/[a-z0-9-]+)+)`")
 
 
 def kept_alarms(doc):
@@ -358,6 +359,7 @@ def main(argv=None, expected=None, doc=None):
                 img.blit(tri, 0, y + bar)
                 y += tri.h + bar
             path = os.path.join(a.out, a.wave, f"{slug}-{theme}.png")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
             img.save(path)
             sheet_rows.append(img)
         if sheet_rows:
@@ -411,10 +413,10 @@ def main(argv=None, expected=None, doc=None):
     # A whole wave's run also checks every kept alarm's component is one of the wave's (a component taken out or
     # renamed leaves its alarms behind); a run of some components (--slugs) looks at those alone.
     whole = not a.slugs
-    stale = sorted(f"{k} {t} {c}" + ("" if (t, c) in defined else " (no such case)" if c.split("/")[0] in slugs else " (no such component in the wave)")
+    stale = sorted(f"{k} {t} {c}" + ("" if (t, c) in defined else " (no such case)" if c.rsplit("/", 1)[0] in slugs else " (no such component in the wave)")
                    for k, t, c in kept
                    if t in themes and (k, t, c) not in fired
-                   and (c.split("/")[0] in slugs or whole)
+                   and (c.rsplit("/", 1)[0] in slugs or whole)
                    and ((t, c) in compared or (t, c) not in defined))
     for m in missing:
         print("MISSING", m)

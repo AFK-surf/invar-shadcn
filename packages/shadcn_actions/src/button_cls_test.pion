@@ -350,3 +350,32 @@ test "buttons follow the column alignment unless given a width" {
   shadcn_parts::assert_craft(t, "button column")
   t.dispose()
 }
+
+test "expanded and pressed colours compose on one trigger" {
+  for dark in [false, true] {
+    let open = signals::signal(true)
+    let pressed = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} align={.Start}>
+          <OpenerTrigger open={open} children={fn(p : view::View) -> Unit {
+            // Exercise both paint layers without giving the disclosure a second semantic role.
+            let label = fn() -> String { "Folder" }
+            let look = button_look(p, fn() -> ButtonVariant { .Ghost }, .Default, fn() -> Bool { false }, false,
+              words=label, pressed=fn() -> Bool { pressed.get() },
+              expanded_cls=[tw::bg(tw::blue_700), tw::text(0xFFFFFFFFL)], pressed_cls=[tw::bg(tw::amber_900)])
+            shadcn_parts::pressable(p, label, fn() -> Unit { () }, look)
+          }} />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    for on in [false, true, false] {
+      pressed.set(on)
+      shadcn_parts::run_ms(t, 300.0)
+      debug_assert(fill_in(t, shadcn_parts::need(t, "Folder")).0 == (if on { tw::amber_900 } else { tw::blue_700 }), "pressed colour over expanded ground")
+      debug_assert(words_of(t, "Folder").ink == 0xFFFFFFFFL, "expanded ink remains")
+      shadcn_parts::assert_craft(t, "expanded and pressed")
+    }
+    t.dispose()
+  }
+}

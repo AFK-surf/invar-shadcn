@@ -15,7 +15,6 @@
 //   toc         w-(--sidebar-width) px-8, "On This Page" text-xs medium muted h-6, its links text-[0.8rem] muted
 
 import "lucide"
-import "motion"
 import "shadcn"
 import "shadcn_examples"
 import "shadcn_parts"
@@ -256,10 +255,10 @@ fn ModeIcon(parent : view::View) -> view::View {
   }, size=18.0)
 }
 
-fn SearchPages(parent : view::View, state~ : ShowcaseState) -> view::View {
-  shadcn::CommandGroup(parent, heading="Components", children=fn(group : view::View) -> Unit {
-    for entry in catalog_entries() {
-      <shadcn::CommandItem in={group} text={entry.name} keywords={[entry.slug]} on_select={fn(_) { state.go(entry.slug) }} />
+fn SearchPages(parent : view::View, state~ : ShowcaseState, heading~ : String, entries~ : Array[ShowcaseEntry]) -> view::View {
+  shadcn::CommandGroup(parent, heading=heading, children=fn(group : view::View) -> Unit {
+    for entry in entries {
+      <shadcn::CommandItem in={group} text={entry.name} keywords={[entry.slug, heading]} on_select={fn(_) { state.go(entry.slug) }} />
     }
   })
 }
@@ -281,7 +280,9 @@ fn search_dialog(parent : view::View, state : ShowcaseState) -> Unit {
           <shadcn::CommandItem text="Overview" on_select={fn(_) { state.go("") }} />
           <shadcn::CommandItem text="Toggle theme" on_select={fn(_) { state.toggle_theme() }} />
         </shadcn::CommandGroup>
-        <SearchPages state={state} />
+        <SearchPages state={state} heading="Components" entries={catalog_entries()} />
+        <SearchPages state={state} heading="AI Elements" entries={guide_entries("ai_elements")} />
+        <SearchPages state={state} heading="Utils" entries={guide_entries("utils")} />
       </shadcn::CommandList>
     </shadcn::Command>
   </shadcn::CommandDialog>
@@ -292,20 +293,8 @@ fn MobileLinks(parent : view::View, state~ : ShowcaseState) -> view::View {
   let viewport = ui::scroll_box(parent, fn(list : view::View) -> Unit {
     list.fills_across(true).padding((0.0, 0.0, 0.0, 24.0))
     let links : Array[(String, view::View)] = []
-    list.box(fn(row : view::View) -> Unit {
-      row.fills_across(true).padding((8.0, 0.0, 8.0, 0.0))
-      side_link(row, state, "Overview", "", true, links)
-    })
-    let entries = catalog_entries()
-    for category in catalog_categories() {
-      side_group(list, category.1, 0.0, fn(group) {
-        for entry in entries {
-          if entry.category == category.0 {
-            side_link(group, state, entry.name, entry.slug, true, links)
-          }
-        }
-      })
-    }
+    side_group(list, "Sections", 0.0, fn(g) { side_link(g, state, "Overview", "", true, links) })
+    documentation_links(list, state, links, catalog_entries())
   })
   // Give the sheet's initial focus to the viewport. The first link can scroll out of sight.
   viewport.focusable(true, keys=0).focus_ring_theme().says(Some(view::said(view::Role::Navigation, label="Components")))
@@ -426,30 +415,6 @@ fn side_group(parent : view::View, label : String, top : Double, body : (view::V
   })
 }
 
-/// CSS's `ease-in-out`, what shadcn's `scroll-fade` reveals its edges by.
-let ease_in_out : (Double) -> Double = motion::cubic_bezier(0.42, 0.0, 0.58, 1.0)
-
-/// shadcn's `scroll-fade` on `vp`, the box that scrolls by `scroll` (its tailwind.css): what it holds faded out over
-/// `min(12%, 40px)` at an edge it goes on past (every box here is over 333 tall: 40), the top's fade coming in over the
-/// first 96 scrolled and the foot's going over the last 96, by `ease-in-out`; none where nothing goes past.
-fn scroll_fade(vp : view::View, scroll : view::Scroll) -> Unit {
-  vp.fades(fn() -> (Double, Double, Double, Double) {
-    let (top, foot) = scroll_fade_edges(scroll.drawn_now(), scroll.most())
-    (0.0, top, 0.0, foot)
-  })
-}
-
-/// How far `scroll-fade` fades a box's top and foot, scrolled `x` of the `most` it can go.
-pub fn scroll_fade_edges(x : Double, most : Double) -> (Double, Double) {
-  if most <= 0.0 {
-    return (0.0, 0.0)
-  }
-  let size = 40.0
-  let reveal = 96.0
-  let clamp = fn(v : Double) -> Double { if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v } }
-  (size * ease_in_out(clamp(x / reveal)), size * (1.0 - ease_in_out(clamp((x - (most - reveal)) / reveal))))
-}
-
 /// The sidebar's link of `route` brought into the middle of `vp` (its scrolling box) where it is not all in view, once
 /// all is laid out (the docs' `getActiveItem`: the page's own link; the overview's, Components); left where it is if it is.
 fn side_keep_shown(vp : view::View, links : Array[(String, view::View)], route : String) -> Unit {
@@ -471,6 +436,21 @@ fn side_keep_shown(vp : view::View, links : Array[(String, view::View)], route :
   }
 }
 
+fn documentation_links(list : view::View, state : ShowcaseState, links : Array[(String, view::View)], components : Array[ShowcaseEntry]) -> Unit {
+  side_group(list, "Components", 0.0, fn(g) {
+    for e in components {
+      side_link(g, state, e.name, e.slug, true, links)
+    }
+  })
+  for group in guide_groups() {
+    side_group(list, group.1, 0.0, fn(g) {
+      for guide in guide_entries(group.0) {
+        side_link(g, state, guide.name, guide.slug, true, links)
+      }
+    })
+  }
+}
+
 fn docs_sidebar(parent : view::View, state : ShowcaseState) -> Unit {
   parent.box(fn(s : view::View) -> Unit {
     // (the docs' Sidebar: `sticky top-[calc(var(--header-height)+0.6rem)] h-[calc(100svh-10rem)] overflow-hidden`, then
@@ -488,13 +468,9 @@ fn docs_sidebar(parent : view::View, state : ShowcaseState) -> Unit {
       // (the docs leave 56.6 from their last Sections link's words to the Components label's, measured on their
       // Components page: 8.9 more than the group's classes add up to here)
       list.box(fn(gap : view::View) -> Unit { gap.height(Some(8.9)) })
-      side_group(list, "Components", 0.0, fn(g) {
-        for e in listed_entries() {
-          side_link(g, state, e.name, e.slug, true, links)
-        }
-      })
+      documentation_links(list, state, links, listed_entries())
     })
-    scroll_fade(side_box, scroll)
+    shadcn::scroll_fade(side_box, scroll)
     // (as the site opens on a component's page the list opens at its Components group, its label 46.7 under the
     // sidebar's top as the docs' Button page shows it as it loads, the Sections group's last link left in the top's fade
     // as theirs is. Then, as the docs' sidebar does (docs-sidebar.tsx), a route reached keeps the list where it is, and
@@ -678,7 +654,7 @@ fn pending_link(e : ShowcaseEntry) -> String {
 
 /// The pages written before and after `slug`, in the sidebar's order (None: none).
 fn neighbours(slug : String) -> (Option[ShowcaseEntry], Option[ShowcaseEntry]) {
-  let open = listed_entries()
+  let open = navigation_entries()
   let mut at = -1
   for i, e in open {
     if e.slug == slug {
@@ -1059,7 +1035,7 @@ fn toc(parent : view::View, state : ShowcaseState) -> Unit {
     })
     toc_box.shrink(1.0).min_height(Some(0.0))
     // (`scroll-fade`, as the docs' table of contents)
-    scroll_fade(toc_box, toc_scroll)
+    shadcn::scroll_fade(toc_box, toc_scroll)
     // what this is: a replica, with the original a press away, where the docs keep their own card (OpenInV0Cta:
     // rounded-2xl bg-surface p-6 text-sm, gap-2; its title text-base leading-tight semibold; an outline sm button mt-2)
     t.box(fn(card : view::View) -> Unit {
@@ -1124,7 +1100,13 @@ fn content(parent : view::View, state : ShowcaseState) -> Unit {
 let showcase_nav_ctx : ui::Context[(String) -> Unit] = ui::Context::new(fn() -> (String) -> Unit { fn(_s : String) -> Unit { () } })
 
 pub fn showcase_page(parent : view::View, state : ShowcaseState) -> view::View {
-  showcase_nav_ctx.provide_is(parent, fn(slug : String) -> Unit { state.go(slug) })
+  showcase_nav_ctx.provide_is(parent, fn(slug : String) -> Unit {
+    if slug.starts_with("https://") {
+      ui::open_url(slug)
+    } else if !slug.starts_with("#") {
+      state.go(slug)
+    }
+  })
   // (the documentation site's own theme: shadcn_examples::docs_tokens)
   shadcn_tokens::ShadcnProvider(parent, tokens_by=fn() { shadcn_examples::docs_tokens(state.dark.get()) }, ground=true, children=fn(
     root : view::View,

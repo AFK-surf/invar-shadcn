@@ -41,6 +41,8 @@ EXAMPLES_SRC = os.path.join(ROOT, "packages", "shadcn_examples", "src")
 EXAMPLES_GEN = os.path.join(EXAMPLES_SRC, "examples_gen.pion")
 # The categories, in the showcase's navigation order (each a package `shadcn_<category>`).
 CATEGORIES = ["actions", "forms", "surfaces", "overlays", "navigation", "chat", "data"]
+DOC_GROUPS = ["ai_elements", "utils"]
+DOC_CATEGORIES = CATEGORIES + DOC_GROUPS
 TITLES = {
     "actions": "Actions",
     "forms": "Forms",
@@ -280,13 +282,13 @@ def pages_written():
     out = set()
     for c in docs_present():
         text = open(os.path.join(SHOWCASE_SRC, f"docs_{c}.pion"), encoding="utf-8").read()
-        out |= set(re.findall(r'slug: "([a-z0-9-]+)"', text))
+        out |= set(re.findall(r'slug: "([a-z0-9/-]+)"', text))
     return out
 
 
 def docs_present():
     out = []
-    for c in CATEGORIES:
+    for c in DOC_CATEGORIES:
         if os.path.exists(os.path.join(SHOWCASE_SRC, f"docs_{c}.pion")):
             out.append(c)
     return out
@@ -419,7 +421,7 @@ def example_sources():
     out = []
     problems = []
     names = set()
-    for c in CATEGORIES:
+    for c in DOC_CATEGORIES:
         path = os.path.join(EXAMPLES_SRC, f"{c}.pion")
         if not os.path.exists(path):
             continue
@@ -444,7 +446,7 @@ EXAMPLE_REF = re.compile(r'example\(\s*"([a-z0-9-]+)"')
 # An example's function named where it is shown or drawn, not its name: the one registry (examples_gen.pion) bypassed
 EXAMPLE_FN = re.compile(r"shadcn_examples::([A-Z][A-Za-z0-9]*)\b")
 # The examples a category's parity twins draw: the names its `<category>_docs()` lists
-TWIN_NAMES = re.compile(r"fn [a-z]+_docs\(\) -> Array\[[^\n]*\] \{(.*?)\n\}", re.S)
+TWIN_NAMES = re.compile(r"fn [a-z_]+_docs\(\) -> Array\[[^\n]*\] \{(.*?)\n\}", re.S)
 
 
 def binding_problems(where, text, examples, functions):
@@ -470,7 +472,7 @@ def twin_pairs(text):
     m = TWIN_NAMES.search(text)
     if not m:
         return []
-    pairs = re.findall(r'\(\s*"([a-z0-9-]+)"\s*,\s*"([a-z0-9-]+)"\s*\)', m.group(1))
+    pairs = re.findall(r'\(\s*"([a-z0-9/-]+)"\s*,\s*"([a-z0-9-]+)"\s*\)', m.group(1))
     if pairs:
         return pairs
     names = re.findall(r'"([a-z0-9-]+)"', m.group(1))
@@ -487,7 +489,7 @@ def page_examples(text):
     # Split into top-level function bodies so each `<slug>_page()` (or `pages_<cat>()`) pairs its own slug & examples.
     parts = re.split(r"(?m)^(?:pub )?fn ", text)
     for part in parts[1:]:
-        slugs = re.findall(r'slug:\s*"([a-z0-9-]+)"', part)
+        slugs = re.findall(r'slug:\s*"([a-z0-9/-]+)"', part)
         if not slugs:
             continue
         if len(slugs) == 1:
@@ -496,7 +498,7 @@ def page_examples(text):
                 out.append((slug, name))
         else:
             for block in part.split("DocPage::{")[1:]:
-                sm = re.search(r'slug:\s*"([a-z0-9-]+)"', block)
+                sm = re.search(r'slug:\s*"([a-z0-9/-]+)"', block)
                 if not sm:
                     continue
                 for name in EXAMPLE_REF.findall(block):
@@ -1017,7 +1019,7 @@ def main():
         errors += page_problems(os.path.relpath(path, ROOT), text, items, examples)
         errors += binding_problems(os.path.relpath(path, ROOT), text, examples, functions)
     cases_docs = read_cases_docs()
-    for c in CATEGORIES:
+    for c in DOC_CATEGORIES:
         path = os.path.join(SHOTS_SRC, f"parity_{c}.pion")
         twins = []
         if os.path.exists(path):

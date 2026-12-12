@@ -1,0 +1,25 @@
+export const WAVES = {"ai_elements": ["ai-elements/chain-of-thought", "ai-elements/chat", "ai-elements/checkpoint", "ai-elements/confirmation", "ai-elements/context", "ai-elements/file-tree", "ai-elements/inline-citation", "ai-elements/message", "ai-elements/model-selector", "ai-elements/plan", "ai-elements/prompt-input", "ai-elements/queue", "ai-elements/reasoning", "ai-elements/sources", "ai-elements/stack-trace", "ai-elements/subagent", "ai-elements/suggestion", "ai-elements/task", "ai-elements/terminal", "ai-elements/test-results", "ai-elements/tool"]};
+
+export const CASES = {
+  "ai-elements/chain-of-thought": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/chain-of-thought", "order": ["chain-of-thought-demo"], "skip": []}, "cases": []},
+  "ai-elements/chat": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/chat", "order": ["chat-demo"], "skip": []}, "cases": []},
+  "ai-elements/checkpoint": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/checkpoint", "order": ["checkpoint-demo"], "skip": []}, "cases": []},
+  "ai-elements/confirmation": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/confirmation", "order": ["confirmation-demo"], "skip": []}, "cases": []},
+  "ai-elements/context": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/context", "order": ["context-demo"], "skip": []}, "cases": []},
+  "ai-elements/file-tree": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/file-tree", "order": ["file-tree-demo"], "skip": []}, "cases": []},
+  "ai-elements/inline-citation": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/inline-citation", "order": ["inline-citation-demo"], "skip": []}, "cases": []},
+  "ai-elements/message": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/message", "order": ["message-pattern"], "skip": []}, "cases": []},
+  "ai-elements/model-selector": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/model-selector", "order": ["model-selector-demo"], "skip": []}, "cases": []},
+  "ai-elements/plan": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/plan", "order": ["plan-demo", "plan-description"], "skip": []}, "cases": []},
+  "ai-elements/prompt-input": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/prompt-input", "order": ["prompt-input-demo"], "skip": []}, "cases": []},
+  "ai-elements/queue": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/queue", "order": ["queue-demo", "queue-descriptions"], "skip": []}, "cases": []},
+  "ai-elements/reasoning": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/reasoning", "order": ["reasoning-demo", "reasoning-duration"], "skip": []}, "cases": []},
+  "ai-elements/sources": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/sources", "order": ["sources-demo"], "skip": []}, "cases": []},
+  "ai-elements/stack-trace": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/stack-trace", "order": ["stack-trace-demo", "stack-trace-frames"], "skip": []}, "cases": []},
+  "ai-elements/subagent": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/subagent", "order": ["subagent-demo", "subagent-running", "subagent-details"], "skip": []}, "cases": []},
+  "ai-elements/suggestion": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/suggestion", "order": ["suggestion-demo"], "skip": []}, "cases": []},
+  "ai-elements/task": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/task", "order": ["task-demo"], "skip": []}, "cases": []},
+  "ai-elements/terminal": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/terminal", "order": ["terminal-demo", "terminal-error"], "skip": []}, "cases": []},
+  "ai-elements/test-results": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/test-results", "order": ["test-results-demo", "test-results-suites"], "skip": []}, "cases": []},
+  "ai-elements/tool": {"docs": {"url": "https://ui.shadcn.com/docs/ai-elements/radix/tool", "order": ["tool-demo", "tool-states", "tool-sheet", "tool-approval"], "skip": []}, "cases": []},
+};

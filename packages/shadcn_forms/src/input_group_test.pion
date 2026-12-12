@@ -328,3 +328,27 @@ test "an explicit input group width respects its column's alignment" {
   shadcn_parts::assert_craft(t, "three-quarter input")
   t.dispose()
 }
+
+test "composer surface and edge follow cls until focus" {
+  for dark in [false, true] {
+    let mode : shadcn_tokens::ShadcnMode = if dark { .Dark } else { .Light }
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={mode} ground>
+        <ui::Col pad={24.0} width={400.0}>
+          <InputGroup cls={[tw::bg_muted, tw::border(tw::blue_700)]}>
+            <InputGroupInput label="Draft" />
+          </InputGroup>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    let p = shadcn_tokens::ShadcnTokens::new(mode~).palette
+    let g = group_n(t, 0)
+    debug_assert(g.ground == p.muted && g.edge.1 == tw::blue_700, "composer paint")
+    shadcn_parts::assert_craft(t, "composer")
+    t.click(view::Role::TextField, label="Draft")
+    shadcn_parts::run_ms(t, 240.0)
+    debug_assert(group_n(t, 0).edge.1 == p.ring, "focus wins")
+    shadcn_parts::assert_craft(t, "focused composer")
+    t.dispose()
+  }
+}

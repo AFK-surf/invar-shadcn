@@ -19,8 +19,10 @@ import { CASES as overlays } from './cases/overlays.mjs';
 import { CASES as navigation } from './cases/navigation.mjs';
 import { CASES as data } from './cases/data.mjs';
 import { CASES as chat } from './cases/chat.mjs';
+import { CASES as aiElements } from './cases/ai_elements.mjs';
+import { CASES as utils } from './cases/utils.mjs';
 
-export const CASES = { ...actions, ...forms, ...surfaces, ...overlays, ...navigation, ...data, ...chat };
+export const CASES = { ...actions, ...forms, ...surfaces, ...overlays, ...navigation, ...data, ...chat, ...aiElements, ...utils };
 
 // Repeated previews share source but have distinct page positions and parity images.
 export function docsCases(docs) {

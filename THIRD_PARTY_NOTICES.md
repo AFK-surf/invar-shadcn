@@ -7,6 +7,8 @@ The component measures, colours, motion and the names of components, parts and v
 `apps/v4/registry/styles/style-nova.css`, `apps/v4/registry/themes.ts`, and `@shadcn/react/questionnaire`). The theme's CSS variables are kept verbatim in
 `scripts/upstream/*.css` and converted to sRGB by `scripts/gen_tokens.py`. The message and sidebar examples use the portraits from
 `apps/v4/public/avatars/{02,10}.png` and `apps/v4/public/avatars/shadcn.jpg` at `c666d3cf`.
+The AI Elements and utility pages adapt `apps/v4/content/docs/ai-elements/radix`, `apps/v4/content/docs/utils`,
+`apps/v4/examples/radix` and the scroll masks in `packages/shadcn/src/tailwind.css` at the same revision.
 
 ```
 MIT License

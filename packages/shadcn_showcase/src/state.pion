@@ -138,9 +138,34 @@ fn lower(s : String) -> String {
 /// The category that lists every one.
 pub let all_category : String = "all"
 
+/// Guides share the documentation navigation but do not add components to the catalogue.
+fn guide_groups() -> Array[(String, String)] {
+  [("ai_elements", "AI Elements"), ("utils", "Utils")]
+}
+
+fn guide_entries(key : String) -> Array[ShowcaseEntry] {
+  let result : Array[ShowcaseEntry] = []
+  for p in category_pages(key) {
+    let path = p.slug.replace("ai-elements/", "ai-elements/radix/")
+    result.push(entry(p.slug, p.title, key, "", "", "https://ui.shadcn.com/docs/" + path, p.description, "", true, true))
+  }
+  result
+}
+
+fn navigation_entries() -> Array[ShowcaseEntry] {
+  let out = listed_entries()
+  for g in guide_groups() {
+    for e in guide_entries(g.0) {
+      out.push(e)
+    }
+  }
+  out
+}
+
 /// The page of `slug` (None: none written yet, its category not merged).
 pub fn page_of(slug : String) -> Option[DocPage] {
-  for c in catalog_categories() {
+  let categories = if slug.starts_with("ai-elements/") || slug.starts_with("utils/") { guide_groups() } else { catalog_categories() }
+  for c in categories {
     for p in category_pages(c.0) {
       if p.slug == slug {
         return Some(p)
@@ -163,7 +188,8 @@ pub fn listed_entries() -> Array[ShowcaseEntry] {
 
 /// The entry of `slug` (None: no such component).
 pub fn entry_of(slug : String) -> Option[ShowcaseEntry] {
-  for e in catalog_entries() {
+  let entries = if slug.starts_with("ai-elements/") { guide_entries("ai_elements") } else if slug.starts_with("utils/") { guide_entries("utils") } else { catalog_entries() }
+  for e in entries {
     if e.slug == slug {
       return Some(e)
     }

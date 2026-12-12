@@ -1,0 +1,155 @@
+import "shadcn"
+import "ui"
+import "view"
+
+fn guide_tree(name : String) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) -> Unit {
+    shadcn::ShadcnProvider(root, children=fn(parent : view::View) -> Unit {
+      match example_make(name) {
+        Some(make) => {
+          stage(parent, name, make)
+          ()
+        }
+        None => panic(name)
+      }
+    })
+    ()
+  }, w=638.0, h=1000.0, begun=fn() { ui::set_web_lines(true) })
+}
+
+fn guide_words(t : ui::Tester, text : String) -> Bool {
+  for w in t.words() {
+    if w.0.contains(text) {
+      return true
+    }
+  }
+  false
+}
+
+test "every guide example builds on its own stage" {
+  let mut count = 0
+  for name in example_names() {
+    if ai_elements_stage(name) is Some(_) || utils_stage(name) is Some(_) {
+      let t = guide_tree(name)
+      debug_assert(t.drawn().length() > 0 && !t.words().is_empty(), name)
+      t.dispose()
+      count = count + 1
+    }
+  }
+  debug_assert(count == 38, "guide previews: \{count}")
+}
+
+test "file tree collapses and reveals the app files" {
+  let t = guide_tree("file-tree-demo")
+  for expanded in [true, false, true] {
+    debug_assert((t.query(view::Role::Button, label="layout.tsx") is Some(_)) == expanded, "expanded: \{expanded}")
+    t.click(view::Role::Button, label="app")
+    t.frame(ms=350.0)
+  }
+  t.dispose()
+}
+
+test "model selector changes the trigger with the selection" {
+  let t = guide_tree("model-selector-demo")
+  t.click(view::Role::Button, label="Model: Kestrel 4")
+  t.frame(ms=240.0)
+  t.click(view::Role::MenuItemRadio, label="Lark Pro")
+  t.frame(ms=240.0)
+  debug_assert(t.query(view::Role::Button, label="Model: Lark Pro") is Some(_), "selected model")
+  t.dispose()
+}
+
+test "prompt takes files, removes one and submits a multiline message" {
+  let t = guide_tree("prompt-input-demo")
+  t.picks([("notes.txt", "one".to_bytes()), ("data.csv", "two".to_bytes())])
+  t.click(view::Role::Button, label="Attach files")
+  t.frame()
+  t.click(view::Role::Button, label="Remove notes.txt")
+  t.frame()
+  debug_assert(!guide_words(t, "notes.txt") && guide_words(t, "data.csv"), "second attachment retained")
+  t.click(view::Role::TextField, label="Message")
+  t.type_text("Check")
+  t.key(ui::key_code_enter, mods=ui::mod_shift_key)
+  t.type_text("this")
+  t.frame()
+  debug_assert(t.get(view::Role::TextField, label="Message").value == "Check\nthis", "shift-enter")
+  t.key(ui::key_code_enter)
+  t.frame()
+  debug_assert(t.get(view::Role::TextField, label="Message").value == "" && !guide_words(t, "data.csv"), "enter clears the draft")
+  t.dispose()
+}
+
+test "confirmation shows the outcome of either decision" {
+  for action in ["Approve", "Deny"] {
+    let t = guide_tree("confirmation-demo")
+    t.click(view::Role::Button, label="Send message")
+    t.frame(ms=1100.0)
+    t.click(view::Role::Button, label=action)
+    t.frame(ms=700.0)
+    debug_assert(guide_words(t, if action == "Approve" { "Removed" } else { "left the dist" }), action)
+    t.dispose()
+  }
+}
+
+test "tool sheet opens the selected file" {
+  let t = guide_tree("tool-sheet")
+  t.click(view::Role::Button, label="Send message")
+  t.frame(ms=1000.0)
+  t.click(view::Role::Button, label="Read package.json")
+  t.frame(ms=350.0)
+  debug_assert(t.query(view::Role::Dialog) is Some(_) && guide_words(t, "9 lines"), "file details")
+  t.dispose()
+}
+
+test "chat sends, advances to the next draft and resets the thread" {
+  let t = guide_tree("chat-demo")
+  t.click(view::Role::Button, label="Send")
+  t.frame()
+  debug_assert(!guide_words(t, "What should we build?") && guide_words(t, "dark mode toggle"), "user message")
+  t.frame(ms=1100.0)
+  debug_assert(guide_words(t, "Running rg"), "tool starts")
+  t.frame(ms=800.0)
+  debug_assert(guide_words(t, "Ran rg"), "tool finished")
+  t.frame(ms=1200.0)
+  debug_assert(t.get(view::Role::TextField, label="Message").value.contains("system setting"), "next draft")
+  t.click(view::Role::TextField, label="Message")
+  t.key(ui::key_code_enter)
+  t.frame(ms=3100.0)
+  debug_assert(t.get(view::Role::TextField, label="Message").value.contains("Run the build"), "second turn by keyboard")
+  t.click(view::Role::Button, label="Reset conversation")
+  t.frame()
+  debug_assert(guide_words(t, "What should we build?"), "reset")
+  t.dispose()
+}
+
+test "file tree indentation keeps the right edge at every depth" {
+  let t = guide_tree("file-tree-demo")
+  let (left, _, width, _) = t.get(view::Role::Button, label="components").rect
+  for pair in [("layout.tsx", 16.0), ("ui", 16.0), ("button.tsx", 32.0), ("login-form.tsx", 16.0)] {
+    let (name, indent) = pair
+    let (x, _, w, _) = t.get(view::Role::Button, label=name).rect
+    debug_assert(x == left + indent && x + w == left + width, name + " aligns at the right")
+  }
+  t.dispose()
+}
+
+test "replay honours manual reasoning disclosure until the next replay" {
+  let t = guide_tree("reasoning-demo")
+  for manual in [true, false] {
+    t.click(view::Role::Button, label="Replay")
+    t.frame(ms=300.0)
+    debug_assert(t.get(view::Role::Button, has="Thinking").expanded == Some(true), "opens on replay")
+    if manual {
+      t.click(view::Role::Button, has="Thinking")
+      t.frame(ms=300.0)
+      debug_assert(t.get(view::Role::Button, has="Thinking").expanded == Some(false), "manual collapse")
+      t.click(view::Role::Button, has="Thinking")
+      t.frame(ms=300.0)
+      debug_assert(t.get(view::Role::Button, has="Thinking").expanded == Some(true), "manual expansion")
+    }
+    t.frame(ms=5100.0)
+    t.frame(ms=300.0)
+    debug_assert(t.get(view::Role::Button, has="Thought for 5s").expanded == Some(manual), "only untouched reasoning closes on completion")
+  }
+  t.dispose()
+}

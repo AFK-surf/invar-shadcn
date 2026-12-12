@@ -1,0 +1,78 @@
+// scroll-fade, from shadcn's tailwind.css. The mask belongs to the viewport, inside its border.
+import "motion"
+import "ui"
+import "view"
+
+#derive(Eq)
+pub enum FadeEdge {
+  Vertical
+  Horizontal
+  Top
+  Bottom
+  Left
+  Right
+  None
+}
+
+let fade_ease : (Double) -> Double = motion::cubic_bezier(0.42, 0.0, 0.58, 1.0)
+
+fn reveal_fraction(distance : Double) -> Double {
+  if distance <= 0.0 { 0.0 } else if distance >= 96.0 { 1.0 } else { fade_ease(distance / 96.0) }
+}
+
+// @facade
+/// Mask depths in left, top, right, bottom order. Reveal over 96 points independently of the depth.
+pub fn scroll_fade_edges(x : Double, most : Double, extent : Double, side~ : FadeEdge = .Vertical, size? : Double) -> (Double, Double, Double, Double) {
+  let depth = size.unwrap_or(if extent * 0.12 < 40.0 { extent * 0.12 } else { 40.0 })
+  if most <= 0.0 || depth <= 0.0 || extent <= 0.0 {
+    return (0.0, 0.0, 0.0, 0.0)
+  }
+  let start = depth * reveal_fraction(x)
+  let end = depth * reveal_fraction(most - x)
+  match side {
+    Vertical => (0.0, start, 0.0, end)
+    Horizontal => (start, 0.0, end, 0.0)
+    Top => (0.0, start, 0.0, 0.0)
+    Bottom => (0.0, 0.0, 0.0, end)
+    Left => (start, 0.0, 0.0, 0.0)
+    Right => (0.0, 0.0, end, 0.0)
+    None => (0.0, 0.0, 0.0, 0.0)
+  }
+}
+
+// @facade
+/// Apply scroll-fade to an existing viewport, following its size and the scroll's drawn position.
+pub fn scroll_fade(vp : view::View, scroll : view::Scroll, side? : FadeEdge, size? : Double) -> Unit {
+  let across = scroll.is_across()
+  let edge = side.unwrap_or(if across { FadeEdge::Horizontal } else { FadeEdge::Vertical })
+  vp.fades(fn() -> (Double, Double, Double, Double) {
+    let extent = match vp.laid_size_told() {
+      Some((w, h)) => if across { w } else { h }
+      None => 0.0
+    }
+    scroll_fade_edges(scroll.drawn_now(), scroll.most(), extent, side=edge, size?=size)
+  })
+}
+
+/// A scrollbar-free viewport in a bounded box, for the utility's JSX form.
+pub fn scroll_fade_node(parent : view::View, children : (view::View) -> Unit, side~ : FadeEdge = .Vertical, size? : Double, loc~ : String = "") -> view::View {
+  let across = side == .Horizontal || side == .Left || side == .Right
+  let scroll = if across { view::Scroll::across() } else { view::Scroll::new() }
+  let vp = if across {
+    ui::scroll_row(parent, children, scroll~, bar=false, loc~)
+  } else {
+    ui::scroll_box(parent, children, scroll~, bar=false, loc~)
+  }
+  scroll_fade(vp, scroll, side~, size?=size)
+  vp
+}
+
+pub fn ScrollFade(
+  parent : view::View,
+  side~ : FadeEdge = .Vertical,
+  size? : Double,
+  children~ : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  scroll_fade_node(parent, children, side~, size?=size, loc~)
+}

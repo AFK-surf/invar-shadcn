@@ -86,3 +86,44 @@ test "textarea_grows_with_its_words_focus_and_disabled" {
   shadcn_parts::assert_craft(t, "textarea disabled")
   t.dispose()
 }
+
+test "textarea and input group textarea submit on Enter and keep Shift Enter for a new line" {
+  for dark in [false, true] {
+    let sent : Array[String] = []
+    let submit = fn(value : String) -> Unit { sent.push(value) }
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} width={400.0} gap={16.0}>
+          <Textarea label="Plain" on_submit={submit} />
+          <InputGroup>
+            <InputGroupTextarea label="Grouped" on_submit={submit} />
+          </InputGroup>
+          <InputGroup>
+            <InputGroupTextarea label="Notes" />
+          </InputGroup>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    for i, label in ["Plain", "Grouped"] {
+      t.click(view::Role::TextField, label~)
+      t.type_text(label)
+      t.key(ui::key_code_enter, mods=ui::mod_shift_key)
+      t.type_text("second")
+      t.frame()
+      debug_assert(sent.length() == i, "no submission on shift-enter")
+      t.key(ui::key_code_enter)
+      t.frame()
+      debug_assert(sent.length() == i + 1 && sent[i] == label + "\nsecond", "one multiline submission")
+      debug_assert(t.get(view::Role::TextField, label~).value == sent[i], "no extra newline or implicit reset")
+      shadcn_parts::assert_craft(t, label)
+    }
+    t.click(view::Role::TextField, label="Notes")
+    t.type_text("a")
+    t.key(ui::key_code_enter)
+    t.type_text("b")
+    t.frame()
+    debug_assert(t.get(view::Role::TextField, label="Notes").value == "a\nb" && sent.length() == 2, "default remains multiline")
+    shadcn_parts::assert_craft(t, "ordinary textarea")
+    t.dispose()
+  }
+}

@@ -487,8 +487,44 @@ pub fn AttachmentAction(
 }
 
 /// `<AttachmentGroup><Attachment>…</Attachment>…</AttachmentGroup>`.
-pub fn AttachmentGroup(parent : view::View, cls? : Array[tw::Style], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  attachment_group_node(parent, kids(children), cls?=cls, loc~)
+pub fn AttachmentGroup(
+  parent : view::View,
+  items~ : Array[String] = [],
+  items_by? : () -> Array[String],
+  row? : (view::View, String, Int) -> Unit,
+  cls? : Array[tw::Style],
+  children? : (view::View) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  let content = kids(children)
+  attachment_group_node(parent, fn(group : view::View) -> Unit {
+    content(group)
+    if row is Some(render) {
+      // Pair each file with its position. Two picks of the same name can be removed separately.
+      group.each_of(fn() -> Array[(Int, String)] {
+        let entries : Array[(Int, String)] = []
+        let names = match items_by { Some(get) => get() None => items }
+        for i, name in names {
+          entries.push((i, name))
+        }
+        entries
+      }, fn(p : view::View, pair : (Int, String)) -> Unit { render(p, pair.1, pair.0) }, contents=true)
+    }
+  }, cls?=cls, loc~)
+}
+
+// @facade
+/// Ask the system for attachments by name only. Leave the contents with the host.
+pub fn pick_attachment_names(on_name : (String) -> Unit) -> Unit {
+  ui::pick(.Files, hold=true, by_path=true, on_got=fn(files) {
+    for file in files {
+      if file.held > 0 {
+        ui::picked_release(file.held)
+      }
+      on_name(file.name)
+    }
+  })
+  ()
 }
 
 /// `<AttachmentTrigger label="Preview report.pdf" on_press=>{ open() }/>`, a link: `<AttachmentTrigger label="Open
