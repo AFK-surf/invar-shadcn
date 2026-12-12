@@ -21,3 +21,14 @@ import { CASES as data } from './cases/data.mjs';
 import { CASES as chat } from './cases/chat.mjs';
 
 export const CASES = { ...actions, ...forms, ...surfaces, ...overlays, ...navigation, ...data, ...chat };
+
+// Repeated previews share source but have distinct page positions and parity images.
+export function docsCases(docs) {
+  const counts = new Map();
+  return docs.order.flatMap((name, index) => {
+    if (docs.skip.includes(name)) return [];
+    const n = (counts.get(name) || 0) + 1;
+    counts.set(name, n);
+    return [{ name, index, id: `docs-${name}` + (n > 1 ? `-${n}` : '') }];
+  });
+}

@@ -21,6 +21,13 @@ As in [`w0.md`](w0.md#method), with this category's cases (`scripts/cases/overla
 - **Compare.** `python3 scripts/parity_report.py --wave overlays --cand <dir>`; the people's sheets with `--overview`
   (`overlays-overview-<slug>-<theme>.png`, the reference above Invar, at most 5000 px wide).
 
+## Hover Card previews
+
+The opening example and Basic both use the same “Hover Here” trigger. Capture them separately as
+`docs-hover-card-demo` and `docs-hover-card-demo-2` so that a missing copy fails the comparison.
+At 638 × 320 pt, each closed preview has RMSE 1.75 light and 1.50 dark, with 0.038% of pixels differing
+by more than 16 in each theme. The four open cases exercise the sides separately.
+
 ## Behaviour (unit tests, `packages/shadcn_overlays/src/*_test.pion`)
 
 Each component is opened, moved through and closed the ways its Radix, cmdk, vaul or sonner original is: by the

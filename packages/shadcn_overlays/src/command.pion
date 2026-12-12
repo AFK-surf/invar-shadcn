@@ -37,13 +37,16 @@ struct CommandInfo {
   query : signals::Signal[String]
   choices : shadcn_parts::Registry[CommandChoice]
   selected : signals::Signal[Option[Int]]
+  rows : signals::Computed[Array[headless::CmdkEntry[Int]]]
+  places : signals::KeyedList[Int, (Int, Int, Bool)]
+  lit : (Int) -> Bool
+  mounted : Map[Int, view::View]
   next : signals::Ref[Int]
   should_filter : Bool
-  loops : Bool
   label : () -> String
-  combo : signals::Ref[Option[headless::Combobox[Int]]]
+  combo : headless::Combobox[Int]
   /// Chooses the highlighted choice (Enter in the field).
-  choose : signals::Ref[() -> Unit]
+  choose : () -> Unit
   in_dialog : Bool
 }
 
@@ -64,60 +67,23 @@ let command_dialog_ctx : ui::Context[Bool] = ui::Context::new(fn() -> Bool { fal
 /// The rows the search leaves now, cmdk's (`headless::cmdk_filter`, its choices in the tree's order): the best match
 /// first, each group by its best; every choice in the order written where nothing is written or the palette does not
 /// filter.
-fn command_rows(info : CommandInfo) -> Array[headless::CmdkEntry[Int]] {
+fn command_rows(choices : shadcn_parts::Registry[CommandChoice], query : String) -> Array[headless::CmdkEntry[Int]] {
   let items : Array[headless::CmdkItem[Int]] = []
-  for c in info.choices.in_order() {
+  for c in choices.in_order() {
     items.push(headless::cmdk_item(c.id, c.value, keywords=c.keywords, group=c.group, disabled=(c.disabled)()))
   }
-  headless::cmdk_filter(items, if info.should_filter { info.query.get() } else { "" })
+  headless::cmdk_filter(items, query)
 }
 
-/// The choices left, in the order cmdk shows them (what the keys go along).
-fn shown_keys(info : CommandInfo) -> Array[Int] {
-  headless::cmdk_keys(command_rows(info))
-}
-
-fn shown_choices(info : CommandInfo) -> Array[CommandChoice] {
-  let keys = shown_keys(info)
-  let out : Array[CommandChoice] = []
-  for c in info.choices.in_order() {
-    if keys.contains(c.id) {
-      out.push(c)
-    }
-  }
-  out
-}
-
-fn is_shown(info : CommandInfo, id : Int) -> Bool {
-  shown_keys(info).contains(id)
-}
-
-/// Whether the palette orders what is left by the search (something written, and it filters): cmdk sorts then alone,
-/// and leaves every part where it is written otherwise.
 fn sorting(info : CommandInfo) -> Bool {
   info.should_filter && info.query.get().trim() != ""
-}
-
-/// Where a choice is laid out among those left (its flex order, `View::order`: its place in cmdk's rows; 0 while the
-/// palette does not sort: as written), and where a group is (its heading's place).
-fn command_place(info : CommandInfo, id : Int) -> Int {
-  if !sorting(info) {
-    return 0
-  }
-  let keys = shown_keys(info)
-  for i in 0..<keys.length() {
-    if keys[i] == id {
-      return i
-    }
-  }
-  keys.length()
 }
 
 fn command_group_place(info : CommandInfo, key : String) -> Int {
   if !sorting(info) {
     return 0
   }
-  let rows = command_rows(info)
+  let rows = info.rows.get()
   for i in 0..<rows.length() {
     match rows[i] {
       Heading(n) if n == key => return i
@@ -144,19 +110,31 @@ pub fn command_node(
   let in_dialog = command_dialog_ctx.untracked(parent)
   parent.box(loc=loc, fn(root : view::View) -> Unit {
     let said = shadcn_parts::take_cls(root, "Command", cls, command_takes)
-    let info = CommandInfo::{
-      query: signals::signal(""),
-      choices: shadcn_parts::Registry::new(),
-      selected: signals::signal(None),
-      next: signals::ref_new(0),
-      should_filter,
-      loops: loop,
-      label,
-      combo: signals::ref_new(None),
-      choose: signals::ref_new(fn() -> Unit { () }),
-      in_dialog,
-    }
-    command_ctx.provide_is(root, Some(info))
+    // Filter once for the whole palette. Each row follows only its own position and disabled state;
+    // moving the highlight wakes the two affected rows.
+    let choices : shadcn_parts::Registry[CommandChoice] = shadcn_parts::Registry::new()
+    let query = signals::signal("")
+    let rows = signals::computed_ref(fn(last : Option[Array[headless::CmdkEntry[Int]]]) {
+      // Keep the last matches in place while the whole palette leaves.
+      if root.leaving() {
+        return last.unwrap_or([])
+      }
+      command_rows(choices, if should_filter { query.get() } else { "" })
+    })
+    root.owns(fn() { rows.dispose() })
+    let places = root.keyed_by(fn() {
+      let sorted = should_filter && query.get().trim() != ""
+      let out : Array[(Int, Int, Bool)] = []
+      for row in rows.get() {
+        match row {
+          Item(item, _) => out.push((item.key, if sorted { out.length() } else { 0 }, item.disabled))
+          _ => ()
+        }
+      }
+      out
+    }, fn(item) { item.0 })
+    let selected : signals::Signal[Option[Int]] = signals::signal(None)
+    let mounted : Map[Int, view::View] = Map::new()
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(root) }
     let s = fn() -> shadcn_tokens::CommandScale { t().scale.overlays.command }
     let edge_w = match said {
@@ -200,40 +178,57 @@ pub fn command_node(
       None => ()
     }
     shadcn_parts::provide_text_ink(root, fn() -> Int64 { t().palette.popover_foreground })
-    let keys = fn() -> Array[Int] { shown_keys(info) }
+    let keys = fn() -> Array[Int] { places.keys() }
     let choose = fn(k : Int) -> Unit {
-      for c in info.choices.items() {
+      for c in choices.items() {
         if c.id == k && !(c.disabled)() {
           (c.on_select)(c.value)
         }
       }
     }
     // (what is written changed: the highlight on the first left; cmdk's)
-    root.reacts(fn() -> String { info.query.get() }, fn(_q : String) -> Unit { info.selected.set(None) }, at_start=false)
+    root.reacts(fn() -> String { query.get() }, fn(_q : String) -> Unit { selected.set(None) }, at_start=false)
     headless::combobox(
       root,
       label,
       keys,
-      fn() -> Option[Int] { info.selected.get() },
-      fn(k : Option[Int]) -> Unit { info.selected.set(k) },
+      fn() -> Option[Int] { selected.get() },
+      fn(k : Option[Int]) -> Unit { selected.set(k) },
       choose,
       fn(_v : view::View, cb : headless::Combobox[Int]) -> Unit {
-        info.combo.v = Some(cb)
-        info.choose.v = fn() -> Unit {
+        let choose_active = fn() -> Unit {
           match cb.active() {
             Some(k) => choose(k)
             None => ()
           }
         }
+        command_ctx.provide_is(root, Some(CommandInfo::{
+          query,
+          choices,
+          selected,
+          rows,
+          places,
+          lit: root.selected(fn() { cb.active() }),
+          mounted,
+          next: signals::ref_new(0),
+          should_filter,
+          label,
+          combo: cb,
+          choose: choose_active,
+          in_dialog,
+        }))
       },
       key_disabled=fn(k : Int) -> Bool {
-        let mut off = false
-        for c in info.choices.items() {
-          if c.id == k {
-            off = (c.disabled)()
-          }
+        match places.get(k) {
+          Some(item) => item.2
+          None => true
         }
-        off
+      },
+      moved=fn(k : Int) {
+        match mounted.get(k) {
+          Some(row) => row.tree.show_in_sight(row.id())
+          None => ()
+        }
       },
       wraps=loop,
       field=true,
@@ -296,7 +291,7 @@ pub fn command_input_node(parent : view::View, placeholder~ : () -> String = fn(
           line_by=fn() -> Double { step().line },
           // (Enter in the field chooses the highlighted choice: the field takes the key before the palette does)
           enter_sends=true,
-          submitted=fn(_q : String) -> Unit { (info.choose.v)() },
+          submitted=fn(_q : String) -> Unit { (info.choose)() },
           colors_by=fn() -> (Int64, Int64, Int64) {
             let p = t().palette
             (p.foreground, p.muted_foreground, p.foreground)
@@ -322,15 +317,16 @@ pub fn command_list_node(parent : view::View, content : (view::View) -> Unit, lo
 /// A choice's row: `gap-2 rounded-sm px-2 py-1.5 text-sm` (`rounded-lg` in a dialog), on `bg-muted` while highlighted,
 /// half its opacity disabled; what it holds, then its check where it is checked and holds no shortcut.
 fn command_row(parent : view::View, info : CommandInfo, c : CommandChoice) -> Unit {
-  guard info.combo.v is Some(cb) else { return }
-  cb.option(
+  info.combo.option(
     parent,
     fn() -> Int { c.id },
     fn() -> String { c.value },
     fn(v : view::View, _o : headless::ComboOption) -> Unit {
       let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
       let s = fn() -> shadcn_tokens::CommandScale { t().scale.overlays.command }
-      let lit = fn() -> Bool { cb.active() == Some(c.id) }
+      info.mounted.set(c.id, v)
+      v.owns(fn() { info.mounted.remove(c.id) })
+      let lit = fn() -> Bool { (info.lit)(c.id) }
       v
       .row(true)
       .lines_up(Some(view::Along::Middle))
@@ -383,7 +379,7 @@ pub fn command_empty_node(parent : view::View, content : (view::View) -> Unit, l
     // (only while something is written: as the palette is made its choices say themselves after it, and it would show
     // for a frame)
     // (and not while the palette goes out: its choices, going with it, are no longer counted)
-    holder.show(fn() -> Bool { !holder.leaving() && info.query.get().trim() != "" && shown_choices(info).is_empty() }, fn(e : view::View) -> Unit {
+    holder.show(fn() -> Bool { !holder.leaving() && info.query.get().trim() != "" && info.places.keys().is_empty() }, fn(e : view::View) -> Unit {
       let s = fn() -> shadcn_tokens::CommandScale { shadcn_tokens::scale(e).overlays.command }
       e
       .shrink(0.0)
@@ -415,9 +411,8 @@ pub fn command_group_node(parent : view::View, content : (view::View) -> Unit, h
       if !info.should_filter || info.query.get().trim() == "" || g.leaving() {
         return true
       }
-      let ids = mine.items()
-      for c in shown_choices(info) {
-        if ids.contains(c.id) {
+      for id in mine.items() {
+        if info.places.get(id) is Some(_) {
           return true
         }
       }
@@ -498,17 +493,17 @@ pub fn command_item_node(
   parent.box(loc=loc, fn(holder : view::View) -> Unit {
     // (laid out where cmdk shows it among those left: the best match first; drawn, read out and gone to by Tab as
     // written, the keys going in cmdk's order themselves)
-    holder.shrink(0.0).order(fn() -> Int { command_place(info, id) })
+    holder.shrink(0.0).order(fn() -> Int { match info.places.get(id) { Some(item) => item.1, None => 0 } })
     info.choices.add(holder, c)
     match group {
       Some((_, g)) => g.add(holder, id)
       None => ()
     }
     // (going out with the palette, it stays drawn as it was)
-    holder.show(fn() -> Bool { holder.leaving() || is_shown(info, id) }, fn(slot : view::View) -> Unit {
+    holder.show(fn() -> Bool { info.places.get(id) is Some(_) }, fn(slot : view::View) -> Unit {
       slot.shrink(0.0)
       command_row(slot, info, c)
-    })
+    }, at_once=true)
   })
 }
 

@@ -420,3 +420,28 @@ test "scroll_area_horizontal_bar_shown_and_hidden" {
   shadcn_parts::assert_craft(t, "scroll area bar shown again")
   t.dispose()
 }
+
+test "custom cell spans keep their natural width in a narrow table" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root} width={180.0}>
+      <Table>
+        <TableBody>
+          <TableRow>
+            <TableCell>
+              <shadcn_parts::Span text="These words stay on one line in the cell" />
+            </TableCell>
+            <TableCell text="Last" />
+          </TableRow>
+        </TableBody>
+      </Table>
+    </ui::Col>
+  })
+  shadcn_parts::run_ms(t, 100.0)
+  let x = shadcn_parts::need(t, "Last", role=view::Role::Cell).x
+  debug_assert(x > 180.0, "the first column keeps its intrinsic width")
+  t.wheel_with(80.0, 15.0, 160.0, 0.0, 0)
+  shadcn_parts::run_ms(t, 550.0)
+  debug_assert(shadcn_parts::need(t, "Last", role=view::Role::Cell).x < x, "custom content scrolls across")
+  shadcn_parts::assert_craft(t, "narrow table with custom content")
+  t.dispose()
+}

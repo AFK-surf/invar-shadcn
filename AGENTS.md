@@ -71,8 +71,8 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   drawn (a leaf there: a fault). The leaf is the control and keeps its role (a Button a button, a Link a link): triggers
   said `as_child` in one another hand it their slots as it is made, its own `on_press` first and then theirs from the
   innermost out, a key to its own handling and then their `on_key`, a context press to their `on_menu`, read out
-  `expanded` / `controls` (a button made a disclosure; a link or a toggle cannot say it yet: a fault), `haspopup` (not
-  nudged as it is pressed; not read out yet: docs/invar-gaps.md), disabled as any slot says. One judgement decides
+  `expanded` / `controls` (a disclosure on a button, added with `View::says_over` on a link or toggle in place of
+  `pressed`), `haspopup` (no press nudge), disabled as any slot says. One judgement decides
   whether the slots hold the leaf (`Leaf::live`: there, not on its way out, its chain clear of a second leaf): a press,
   a key, a context press, `disabled`, `expanded` and what is attached all go by it. An owner never touches the leaf: it
   says all of that on the slot and reads the leaf through it (`node()`: an anchor, read as it is used; `hovered()`,

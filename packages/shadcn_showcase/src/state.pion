@@ -1,9 +1,13 @@
 // The showcase's state and the catalogue it shows: its entries (catalog_gen.pion, generated from
 // catalog/components.json), the category shown, the search and the theme.
 
+import "hostapi"
 import "shadcn_examples"
 import "signals"
+import "ui"
+import "url"
 import "view"
+import "webpage"
 
 /// One component of the catalogue as the showcase lists it.
 #derive(Eq)
@@ -89,6 +93,8 @@ pub struct DocPage {
 pub struct ShowcaseState {
   pub route : signals::Signal[String]
   pub dark : signals::Signal[Bool]
+  pub search_open : signals::Signal[Bool]
+  pub menu_open : signals::Signal[Bool]
   pub code_open : signals::Keyed[String]
   /// The route shown, keyed: what a sidebar link reads, told only as it is or stops being the page shown.
   pub shown : signals::Keyed[String]
@@ -102,7 +108,7 @@ pub struct ShowcaseState {
 
 /// A state showing `route` (the overview by default), dark or light.
 pub fn ShowcaseState::new(route~ : String = "", dark~ : Bool = false) -> ShowcaseState {
-  ShowcaseState::{ route: signals::signal(route), dark: signals::signal(dark), code_open: signals::keyed(), shown: signals::keyed(), scroll: view::Scroll::list(), active: signals::keyed(), heads: [] }
+  ShowcaseState::{ route: signals::signal(route), dark: signals::signal(dark), search_open: signals::signal(false), menu_open: signals::signal(false), code_open: signals::keyed(), shown: signals::keyed(), scroll: view::Scroll::list(), active: signals::keyed(), heads: [] }
 }
 
 /// `s` in lower case (ASCII), for a search that ignores case.
@@ -163,4 +169,67 @@ pub fn entry_of(slug : String) -> Option[ShowcaseEntry] {
     }
   }
   None
+}
+
+pub fn dark_param(value : String) -> Bool {
+  value == "1" || value == "true" || value == "dark"
+}
+
+fn ShowcaseState::close_menus(self : ShowcaseState) -> Unit {
+  self.search_open.set(false)
+  self.menu_open.set(false)
+}
+
+fn ShowcaseState::address(self : ShowcaseState) -> String {
+  // Keep the host's deployment path and query (including the Wasm override) across navigation.
+  let (path, query, hash) = match url::Url::parse("https://example.com" + webpage::location()) {
+    Ok(page) => (page.pathname(), page.query_params(), page.hash())
+    Err(_) => ("/", url::QueryParams::parse(""), "")
+  }
+  query.delete("page")
+  query.delete("dark")
+  let route = self.route.get()
+  if route != "" {
+    query.set("page", route)
+  }
+  if self.dark.get() {
+    query.set("dark", "1")
+  }
+  let suffix = query.to_string()
+  path + (if suffix == "" { "" } else { "?" + suffix }) + hash
+}
+
+/// Only user actions write history. Restoring a location, including the initial one, never pushes it.
+fn ShowcaseState::go(self : ShowcaseState, route : String) -> Unit {
+  self.close_menus()
+  if self.route.get() != route {
+    self.route.set(route)
+    webpage::history_push(self.address())
+  }
+}
+
+fn ShowcaseState::toggle_theme(self : ShowcaseState) -> Unit {
+  self.close_menus()
+  self.dark.toggle()
+  webpage::history_replace(self.address())
+}
+
+fn ShowcaseState::listen(self : ShowcaseState, root : view::View) -> Unit {
+  root.reacts(fn() { self.route.get() }, fn(slug : String) {
+    self.shown.set([slug])
+    webpage::set_title(match entry_of(slug) {
+      Some(e) => e.name + " - Invar shadcn"
+      None => "Invar shadcn"
+    })
+  })
+  ui::on_message(webpage::history_channel, fn(json, _) {
+    guard hostapi::json_parse(json) is Some(hostapi::JsonValue::JObject(fields)) else { return }
+    guard fields.get("location") is Some(hostapi::JsonValue::JString(location)) else { return }
+    // Browser locations are path, query and fragment, with no origin.
+    guard url::Url::parse("https://example.com" + location) is Ok(page) else { return }
+    let params = page.query_params()
+    self.close_menus()
+    self.route.set(params.get("page").unwrap_or(""))
+    self.dark.set(dark_param(params.get("dark").unwrap_or("")))
+  })
 }

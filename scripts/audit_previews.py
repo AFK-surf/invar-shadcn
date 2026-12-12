@@ -6,10 +6,12 @@
 For each of the 68 entries in catalog/components.json, compares the `<ComponentPreview name="...">`
 list from upstream `apps/v4/content/docs/components/radix/<slug>.mdx` (and `react-hook-form.mdx` for
 `form`) against the examples marked in `packages/shadcn_examples/src/*.pion`, the pages in
-`packages/shadcn_showcase/src/docs_*.pion`, and `docs.skip` in `scripts/cases/*.mjs`.
+`packages/shadcn_showcase/src/docs_*.pion`, and explicit dependencies listed below.
+A reference capture skip alone says nothing about whether a preview can be implemented.
 Standard library only.
 """
 import argparse
+from collections import Counter
 import json
 import os
 import re
@@ -26,15 +28,30 @@ PREVIEW_RE = re.compile(r"<ComponentPreview\b([^>]*)/?>", re.S)
 NAME_RE = re.compile(r'\bname="([a-z0-9-]+)"')
 EXAMPLE_MARK_RE = re.compile(r"^// @example ([a-z0-9-]+)$", re.M)
 
-CASES_DOCS_JS = """
-import(process.argv[1]).then((m) => {
-  const out = {};
-  for (const [slug, def] of Object.entries(m.CASES)) {
-    if (def.docs) out[slug] = { order: def.docs.order || [], skip: def.docs.skip || [] };
-  }
-  process.stdout.write(JSON.stringify(out));
-});
-"""
+# Only upstream dependencies documented on the corresponding pages. A missing
+# local example (including chart-tooltip's callouts) is work left to do.
+BLOCKED = {
+    "calendar-hijri": "Calendar needs a non-Gregorian calendar system.",
+    "date-picker-natural-language": "Date Picker needs a natural-language date parser.",
+    "input-file": "Input needs a native file picker.",
+    "slider-multiple": "The range slider supports only two thumbs.",
+}
+
+
+def classify(previews, shown, marked):
+    available = Counter(name for name in shown if name in marked)
+    impl, rtl, blocked, remaining = [], [], [], []
+    for name in previews:
+        if available[name]:
+            available[name] -= 1
+            impl.append(name)
+        elif name.endswith("-rtl"):
+            rtl.append(name)
+        elif name in BLOCKED:
+            blocked.append(name)
+        else:
+            remaining.append(name)
+    return impl, rtl, blocked, remaining
 
 
 def read_upstream_mdx(upstream_repo, ref, slug):
@@ -96,6 +113,12 @@ def self_test():
             failed_repo = True
         assert failed_repo, "invalid upstream repo must fail closed"
 
+    demo = "hover-card-demo"
+    assert classify([demo, demo], [demo], {demo}) == ([demo], [], [], [demo])
+    assert classify([demo, demo], [demo, demo], {demo}) == ([demo, demo], [], [], [])
+    # A skip for capture (card-spacing) and an unskipped, unmarked example both remain.
+    assert classify(["card-spacing", "new", "input-file", "card-rtl"], ["new"], set()) == (
+        [], ["card-rtl"], ["input-file"], ["card-spacing", "new"])
     print("audit_previews self-test ok")
 
 
@@ -117,14 +140,6 @@ def read_local_examples():
             txt = open(os.path.join(EXAMPLES_DIR, fn), encoding="utf-8").read()
             marked |= set(EXAMPLE_MARK_RE.findall(txt))
     return marked
-
-
-def read_cases_docs():
-    url = "file://" + os.path.join(ROOT, "scripts", "shadcn_cases.mjs")
-    out = subprocess.run(["node", "-e", CASES_DOCS_JS, url], capture_output=True, text=True)
-    if out.returncode != 0:
-        raise SystemExit(f"audit_previews: cannot read scripts/cases: {out.stderr.strip()}")
-    return json.loads(out.stdout)
 
 
 def read_page_shown_examples():
@@ -164,7 +179,6 @@ def main():
     items = json.load(open(CATALOG_SRC, encoding="utf-8"))["components"]
     local_marked = read_local_examples()
     page_shown = read_page_shown_examples()
-    cases_docs = read_cases_docs()
 
     rev = subprocess.run(
         ["git", "-C", args.upstream, "rev-parse", "--short=8", args.ref],
@@ -176,7 +190,8 @@ def main():
     rows = []
     tot_up = 0
     tot_impl = 0
-    tot_pending = 0
+    tot_rtl = 0
+    tot_blocked = 0
     tot_rem = 0
 
     for e in items:
@@ -184,36 +199,32 @@ def main():
         cat = e["category"]
         mdx, _ = read_upstream_mdx(args.upstream, args.ref, slug)
         up_list = extract_upstream_previews(mdx)
-        shown = set(page_shown.get(slug, []))
-        skip = set((cases_docs.get(slug) or {}).get("skip") or [])
-
-        impl = [n for n in up_list if n in shown and n in local_marked]
-        # Pending due to explicit framework gap / skip (e.g. *-rtl, or listed in cases docs.skip)
-        pending = [n for n in up_list if n not in impl and (n in skip or n.endswith("-rtl"))]
-        rem = [n for n in up_list if n not in impl and n not in pending]
-
+        impl, rtl, blocked, rem = classify(up_list, page_shown.get(slug, []), local_marked)
         tot_up += len(up_list)
         tot_impl += len(impl)
-        tot_pending += len(pending)
+        tot_rtl += len(rtl)
+        tot_blocked += len(blocked)
         tot_rem += len(rem)
-
-        rows.append((slug, cat, len(up_list), len(impl), len(pending), len(rem), rem, pending))
+        rows.append((slug, cat, len(up_list), len(impl), len(rtl), blocked, rem))
 
     lines = [
         f"# Upstream Preview Audit ({len(rows)} components, upstream `{rev}`)",
         "",
         f"- Total upstream `<ComponentPreview>`: **{tot_up}**",
         f"- Implemented (live on page + marked in `shadcn_examples`): **{tot_impl}**",
-        f"- Explicit Pending / framework gap (e.g. `*-rtl` or `docs.skip`): **{tot_pending}**",
+        f"- RTL: **{tot_rtl}**",
+        f"- Blocked by upstream dependencies: **{tot_blocked}**",
         f"- Remaining actionable previews: **{tot_rem}**",
         "",
-        "| # | Slug | Category | Upstream | Implemented | Pending (Gap) | Remaining | Remaining List |",
-        "|---:|---|---|---:|---:|---:|---:|---|",
+        "| # | Slug | Category | Upstream | Implemented | RTL | Blocked | Remaining | Remaining List |",
+        "|---:|---|---|---:|---:|---:|---:|---:|---|",
     ]
-    for idx, (slug, cat, u, im, pe, rm, rem_list, _pend_list) in enumerate(rows, 1):
-        rem_str = ", ".join(f"`{x}`" for x in rem_list) if rem_list else "—"
-        lines.append(f"| {idx} | `{slug}` | `{cat}` | {u} | {im} | {pe} | {rm} | {rem_str} |")
-    lines.append(f"| — | **TOTAL** | **68** | **{tot_up}** | **{tot_impl}** | **{tot_pending}** | **{tot_rem}** | |")
+    for idx, (slug, cat, u, im, rtl, blocked, rem) in enumerate(rows, 1):
+        names = ", ".join(f"`{x}`" for x in rem) or "—"
+        lines.append(f"| {idx} | `{slug}` | `{cat}` | {u} | {im} | {rtl} | {len(blocked)} | {len(rem)} | {names} |")
+    lines.append(f"| — | **TOTAL** | **{len(rows)}** | **{tot_up}** | **{tot_impl}** | **{tot_rtl}** | **{tot_blocked}** | **{tot_rem}** | |")
+    for name in sorted({n for row in rows for n in row[5]}):
+        lines.append(f"\n- `{name}` {BLOCKED[name]}")
 
     report = "\n".join(lines) + "\n"
     if args.md:

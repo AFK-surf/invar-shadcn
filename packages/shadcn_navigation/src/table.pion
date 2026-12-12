@@ -455,6 +455,10 @@ fn cell_node(parent : view::View, head : Bool, text : Option[() -> String], cont
     .height(fn() -> Option[Double] { if head { Some(s.head_h) } else { None } })
     .padding(fn() -> (Double, Double, Double, Double) { (pad.0, pad.1, pad_r(), pad.1) })
     // What it holds, at its own width (`whitespace-nowrap`): the column's content width.
+    let labels : Option[shadcn_parts::Registry[() -> String]] = match content {
+      Some(_) => Some(shadcn_parts::Registry::new())
+      None => None
+    }
     let held = c.box(fn(h : view::View) -> Unit {
       h.row(true).shrink(0.0).lines_up(Some(view::Along::Middle))
       if text is Some(f) {
@@ -463,6 +467,9 @@ fn cell_node(parent : view::View, head : Bool, text : Option[() -> String], cont
           ()
         }, at_once=true)
       }
+      if labels is Some(sink) {
+        shadcn_parts::provide_words_sink(h, sink)
+      }
       match content {
         Some(make) => make(h)
         None => ()
@@ -470,9 +477,19 @@ fn cell_node(parent : view::View, head : Bool, text : Option[() -> String], cont
     })
     // (its words measured at once; what else it holds as it is laid out)
     let content_w = fn() -> Double {
-      let words = match text {
+      let mut words = match text {
         Some(f) => shadcn_parts::text_w(f(), s.text, weight=weight())
         None => 0.0
+      }
+      // A custom cell's Span can wrap at the column's last width. Give the column at least
+      // the natural width of each label so that width never feeds back into its measurement.
+      if labels is Some(sink) {
+        for label in sink.items() {
+          let natural = shadcn_parts::text_w(label(), s.text, weight=weight())
+          if natural > words {
+            words = natural
+          }
+        }
       }
       let laid = match held.laid_size_told() {
         Some((w, _)) => w

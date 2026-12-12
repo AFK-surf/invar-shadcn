@@ -311,12 +311,12 @@ a difference of the component: Invar draws a box where it is laid out, Chrome on
 | `kbd/samp` | dark | 7.3 | 1.29 % | 308 |
 | `kbd/samp` | light | 7.0 | 0.47 % | 0 |
 | `empty/basic` | dark | 14.7 | 1.50 % | 0 |
-| `empty/basic` | light | 14.3 | 1.45 % | 0 |
-| `empty/icon` | dark | 13.6 | 1.59 % | 7810 |
-| `empty/icon` | light | 12.8 | 1.56 % | 7864 |
-| `empty/in-card` | dark | 14.7 | 1.50 % | 44 |
+| `empty/basic` | light | 14.3 | 1.46 % | 0 |
+| `empty/icon` | dark | 13.8 | 1.89 % | 15107 |
+| `empty/icon` | light | 12.8 | 1.63 % | 9642 |
+| `empty/in-card` | dark | 14.7 | 1.50 % | 52 |
 | `empty/in-card` | light | 14.3 | 1.46 % | 0 |
-| `empty/muted` | dark | 8.5 | 0.75 % | 2616 |
+| `empty/muted` | dark | 8.5 | 0.75 % | 2647 |
 | `empty/muted` | light | 9.5 | 0.65 % | 0 |
 | `item/default-actions` | dark | 17.4 | 3.39 % | 0 |
 | `item/default-actions` | light | 17.6 | 3.29 % | 0 |
@@ -562,9 +562,9 @@ spinner drawn by another icon, a class name).
 | `empty/docs-empty-demo` | 14.5 | 14.6 | 1.48 % |
 | `empty/docs-empty-outline` | 6.4 | 6.1 | 1.17 % |
 | `empty/docs-empty-background` | 21.6 | 22.0 | 1.79 % |
-| `empty/docs-empty-avatar` | 32.6 | 28.9 | 3.44 % |
-| `empty/docs-empty-avatar-group` | 39.5 | 32.7 | 4.24 % |
-| `empty/docs-empty-input-group` | 10.5 | 11.0 | 1.20 % |
+| `empty/docs-empty-avatar` | 32.9 | 29.4 | 3.43 % |
+| `empty/docs-empty-avatar-group` | 39.6 | 33.1 | 4.33 % |
+| `empty/docs-empty-input-group` | 7.7 | 8.0 | 0.74 % |
 | `item/docs-item-demo` | 7.0 | 6.6 | 0.46 % |
 | `item/docs-item-variant` | 8.7 | 8.6 | 1.00 % |
 | `item/docs-item-size` | 8.2 | 8.0 | 1.14 % |
@@ -603,6 +603,9 @@ spinner asks, as it is made, whether its parent is a badge (`child_of_slot(paren
 `spinner_in_a_button_takes_its_ink_and_tightens_its_padding` and `spinner_size_in_badge_is_direct_child_only` (red with
 the badge's slot taken out). `badge-spinner` and `spinner-badge` were 6-19 px wider each.
 
+In `empty-input-group`, the field now respects both `sm:w-3/4` and its column’s alignment. The 638 pt preview
+shows a 288 pt field with 48 pt on each side inside the 384 pt content column.
+
 Differences kept, all of them an example's own class names (`className`) on components that do not take `cls` yet
 (`Alert`, `Span`, `Button`, and `Skeleton` examples now apply their `cls`): the example is drawn as the components draw
 it (AGENTS.md, section 4) until those components take `cls`.
@@ -611,7 +614,7 @@ it (AGENTS.md, section 4) until those components take `cls`.
 | --- | --- | --- | --- |
 | Custom colours | `badge-colors`, `avatar-demo` (the badge's green) | `INK COLOUR` 123-255 of 255; the grounds blue, green, sky, purple, red here neutral | `bg-blue-50 text-blue-700 ...`, `bg-green-600` on `Badge` / `AvatarBadge`. Report alarms kept: `INK COLOUR light badge/docs-badge-colors`, `INK COLOUR dark badge/docs-badge-colors`. |
 | Pictures in grey | every avatar, item and aspect-ratio picture (`avatar-*`, `empty-avatar*`, `item-avatar`, `item-group`, `item-image`, `aspect-ratio-demo`, `aspect-ratio-square`, `aspect-ratio-portrait`) | RMSE up to 9 on avatars/items, 33-90 on aspect-ratio (full-colour gradient filling its ratio box vs greyscale / `dark:brightness-20`) | `grayscale` (`dark:brightness-20 rounded-lg` on aspect-ratio) on `Avatar` / `AvatarImage` / `AvatarGroup` / `img`. |
-| Sizes and widths | `empty-avatar` and `empty-avatar-group` (`size-12` avatars, here `size-8`: RMSE 33-40), `item-avatar` (`size-10` avatar, `-space-x-2` group), `progress-label` (`max-w-sm` field and the value's `ml-auto`: here the stage's width, the value beside its label, `INK` 0.00), `empty-background` (`bg-muted/30` ground, `max-w-xs` description: one line here, `INK` 0.39-0.47), `empty-input-group` (`sm:w-3/4` input group, here the content's width: `INK` 0.00 as its words sit elsewhere), `item-group` (`max-w-sm` group, here the stage's width: `INK` 0.00 likewise), `item-header` (`grid grid-cols-3` and `aspect-square w-full` pictures: a row of 128×128 pictures here, `INK` 0.00 and `INK COLOUR` 83-217 where the shifted pictures cross the reference's word boxes) | as said | The example's own layout classes on a component. Report alarms kept: `INK light empty/docs-empty-background`, `INK dark empty/docs-empty-background`, `INK COLOUR dark empty/docs-empty-background`, `INK light empty/docs-empty-input-group`, `INK dark empty/docs-empty-input-group`, `INK light item/docs-item-group`, `INK dark item/docs-item-group`, `INK light item/docs-item-header`, `INK dark item/docs-item-header`, `INK COLOUR light item/docs-item-header`, `INK COLOUR dark item/docs-item-header`, `INK light progress/docs-progress-label`, `INK dark progress/docs-progress-label`. |
+| Sizes and widths | `empty-avatar` and `empty-avatar-group` (`size-12` avatars, here `size-8`: RMSE 33-40), `item-avatar` (`size-10` avatar, `-space-x-2` group), `progress-label` (`max-w-sm` field and the value's `ml-auto`: here the stage's width, the value beside its label, `INK` 0.00), `empty-background` (`bg-muted/30` ground, `max-w-xs` description: one line here, `INK` 0.38-0.47), `item-group` (`max-w-sm` group, here the stage's width: `INK` 0.00 likewise), `item-header` (`grid grid-cols-3` and `aspect-square w-full` pictures: a row of 128×128 pictures here, `INK` 0.00 and `INK COLOUR` 83-217 where the shifted pictures cross the reference's word boxes) | as said | The example's own layout classes on a component. Report alarms kept: `INK light empty/docs-empty-background`, `INK dark empty/docs-empty-background`, `INK COLOUR dark empty/docs-empty-background`, `INK light item/docs-item-group`, `INK dark item/docs-item-group`, `INK light item/docs-item-header`, `INK dark item/docs-item-header`, `INK COLOUR light item/docs-item-header`, `INK COLOUR dark item/docs-item-header`, `INK light progress/docs-progress-label`, `INK dark progress/docs-progress-label`. |
 | Addresses | `item-group` | `example.com` addresses against upstream's `vercel.com` ones (each of three) | The repository holds no real address (`check_hygiene.py`): the example's are written on `example.com`. |
 | Spinners' angle | `spinner-*`, `badge-spinner` | the arc's start | Each spinner turns; the two pictures are taken at different moments (as `button-spinner`). |
 | Balanced lines | `empty-demo`, `empty-outline` | "…yet. / Get started…" against "…yet. Get / started…" | Invar's balance, above. |

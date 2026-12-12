@@ -289,8 +289,8 @@ export const CASES = {
   'hover-card': {
     example: 'hover-card-example',
     docs: {
-      order: ['hover-card-demo', 'hover-card-basic', 'hover-card-sides', 'hover-card-rtl'],
-      skip: ['hover-card-basic', 'hover-card-rtl'],
+      order: ['hover-card-demo', 'hover-card-demo', 'hover-card-sides', 'hover-card-rtl'],
+      skip: ['hover-card-rtl'],
     },
     cases: hoverCardCases,
   },

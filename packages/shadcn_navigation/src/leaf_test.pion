@@ -1,5 +1,5 @@
 // A breadcrumb's link is a leaf: in a trigger said `as_child` (a tooltip's), it stays a link (its role, its `href`,
-// Enter following it), one control; round a trigger saying `expanded`, it cannot say it yet: a fault.
+// Enter following it), one control; a disclosure adds its state to the link.
 
 import "shadcn_parts"
 import "signals"
@@ -43,15 +43,14 @@ test "a_tooltip_trigger_round_a_breadcrumb_link_leaves_it_a_link" {
   t.dispose()
 }
 
-test "a_link_round_which_a_trigger_says_expanded_is_a_fault" {
+test "a_breadcrumb_link_keeps_its_role_as_a_disclosure" {
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     shadcn_parts::trigger_node(root, shadcn_parts::TriggerSlot::new(expanded=fn() -> Bool { true }), fn(host : view::View) -> Unit {
       breadcrumb_link_node(host, fn() -> String { "Docs" }, fn() -> Unit { () })
     }, as_child=true)
   })
   t.frame()
-  let told = view::array_any(shadcn_parts::take_trigger_faults(), fn(f : String) -> Bool { f.contains("hold a Button there") })
-  debug_assert(told, "told, with what to do")
-  debug_assert(t.get(view::Role::Link, label="Docs").expanded is None, "a link still, saying nothing of it")
+  debug_assert(t.get(view::Role::Link, label="Docs").expanded == Some(true), "link reads the disclosure state")
+  shadcn_parts::assert_craft(t, "breadcrumb disclosure")
   t.dispose()
 }

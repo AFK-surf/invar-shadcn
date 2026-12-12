@@ -29,3 +29,43 @@ test "what_is_attached_to_a_leaf_lets_go_of_it_from_its_first_frame_on_the_way_o
   run_ms(t, 400.0)
   t.dispose()
 }
+
+test "link_disclosure_adds_the_innermost_popup_and_live_controls" {
+  for kind in [view::SaidPopup::Dialog, .Listbox, .Menu, .Grid, .Tree, .True] {
+    let open = signals::signal(false)
+    let target : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      let panel = root.box(fn(b : view::View) -> Unit { b.says(Some(view::said(.Group, label="Panel"))) })
+      target.v = Some(panel)
+      let slot = TriggerSlot::new(
+        expanded=fn() { open.get() },
+        controls=fn() -> Option[view::NodeId] { if open.get() { Some(panel.id()) } else { None } },
+        haspopup=kind,
+      )
+      trigger_node(root, TriggerSlot::new(haspopup=.Menu), fn(outer : view::View) -> Unit {
+        trigger_node(outer, slot, fn(host : view::View) -> Unit {
+          <Link in={host} label="Details" href="/details" on_press=>{ open.set(true) } />
+        }, as_child=true)
+      }, as_child=true)
+    })
+    t.set_a11y(true)
+    t.frame()
+    debug_assert(t.get(view::Role::Link, label="Details").expanded == Some(false), "link starts collapsed")
+    debug_assert(t.a11y_dump().contains("haspopup=" + kind.to_string()), "inner popup: " + t.a11y_dump())
+    t.click(view::Role::Link, label="Details")
+    t.frame()
+    debug_assert(t.get(view::Role::Link, label="Details").expanded == Some(true), "link follows the slot")
+    let link = need(t, "Details", role=view::Role::Link)
+    let connected = match target.v {
+      Some(panel) =>
+      match panel.tree.said_of(link.id) {
+        Some(s) => s.controls == Some(panel.id())
+        None => false
+      }
+      None => false
+    }
+    debug_assert(connected, "link controls the panel")
+    assert_craft(t, "link disclosure")
+    t.dispose()
+  }
+}
