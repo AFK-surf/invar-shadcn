@@ -310,9 +310,11 @@ EXAMPLE_HEAD = re.compile(
 )
 
 # The statements an example may make before its root tag: its state, as upstream's `useState` / `useEffect` come
-# before its `return` (a signal, a value derived from one, a timer on the tree's clock). Nothing else: a view is a tag.
+# before its `return` (a signal, a value derived from one, a timer or date on the tree's clock).
 STATE_STATEMENT = re.compile(
-    r"^(let [a-z_][a-z0-9_]* = (?:signals::(signal|computed)|shadcn::FormState::new|shadcn::ControlId::new|ui::Field::new)\(|let \([a-z_][a-z0-9_]*, [a-z_][a-z0-9_]*\) = shadcn::data_table_models\(|ui::(after|after_active)\(parent, )"
+    r"^(let [a-z_][a-z0-9_]* = shadcn::today_local\(\)(?:\.year)?$|"
+    r"let [a-z_][a-z0-9_]* : signals::Signal\[[\w:,\[\] ]+\] = signals::signal\(|"
+    r"let [a-z_][a-z0-9_]* = (?:signals::(signal|computed)|shadcn::FormState::new|shadcn::ControlId::new|ui::Field::new)\(|let \([a-z_][a-z0-9_]*, [a-z_][a-z0-9_]*\) = shadcn::data_table_models\(|ui::(after|after_active)\(parent, )"
 )
 
 
@@ -375,7 +377,7 @@ def example_problems(name, block):
         if t.strip() == ")":
             continue
         if not STATE_STATEMENT.match(t):
-            out.append(f"{name}: `{t.strip()[:40]}` before the root tag: only state (a signal, a timer) comes before it")
+            out.append(f"{name}: `{t.strip()[:40]}` before the root tag: only state (a signal, a timer, a date) comes before it")
     if any(l.strip() == "()" for l in block):
         out.append(f"{name}: a closing `()`: the function ends with its tag")
     return out
@@ -739,6 +741,12 @@ def self_test():
         "}",
     ]
     expect("a well-formed example", example_problems("good", good), 0)
+    typed = "  let date : signals::Signal[Option[shadcn::CalDate]] = "
+    expect("typed signal", example_problems("date", good[:1] + [typed + "signals::signal(None)"] + good[2:]), 0)
+    expect("unrelated initializer", example_problems("date", good[:1] + [typed + "other(None)"] + good[2:]))
+    for expr, faults in [("shadcn::today_local()", 0), ("shadcn::today_local().year", 0),
+                         ("shadcn::today_local().other()", 1), ("other::today_local()", 1)]:
+        expect(expr, example_problems("date", good[:1] + ["  let today = " + expr] + good[2:]), faults)
     for call in ("shadcn::Button", "ui::Col", "lucide::Plus"):
         expect("direct view call", example_problems("call", good[:3] + [f"    {call}(parent)"] + good[4:]))
     expect("quoted call", example_problems("quote", good[:3] + ['    <shadcn::Span text="ui::Col(" /> // ui::Box('] + good[4:]), 0)

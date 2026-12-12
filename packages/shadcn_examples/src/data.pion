@@ -526,13 +526,11 @@ pub fn CarouselPlugin(parent : view::View) -> view::View {
 
 // @example calendar-demo
 pub fn CalendarDemo(parent : view::View) -> view::View {
-  let selected = signals::signal(Some(shadcn::cal_date(2026, 6, 12)))
+  let selected = signals::signal(Some(shadcn::today_local()))
   <shadcn::Calendar
     in={parent}
     mode={.Single}
     caption_layout={.Dropdown}
-    today={shadcn::cal_date(2026, 6, 12)}
-    default_month={shadcn::cal_date(2026, 6, 1)}
     selected={fn() { selected.get() }}
     on_selected={fn(d) { selected.set(d) }}
     cls={[tw::rounded_lg, tw::border_1, tw::border_border]} />
@@ -541,17 +539,17 @@ pub fn CalendarDemo(parent : view::View) -> view::View {
 
 // @example calendar-range
 pub fn CalendarRangeDemo(parent : view::View) -> view::View {
-  let range = signals::signal(Some(shadcn::date_range(shadcn::cal_date(2026, 1, 12), shadcn::cal_date(2026, 2, 11))))
+  let today = shadcn::today_local()
+  let range = signals::signal(Some(shadcn::date_range(shadcn::cal_date(today.year, 1, 12), shadcn::cal_date(today.year, 2, 11))))
   <shadcn::Card in={parent} cls={[tw::p(0.0)]}>
     <shadcn::CardContent cls={[tw::p(0.0)]}>
       <shadcn::Calendar
         mode={.Range}
         number_of_months={2}
-        today={shadcn::cal_date(2026, 6, 12)}
-        default_month={shadcn::cal_date(2026, 1, 12)}
+        default_month={shadcn::cal_date(today.year, 1, 12)}
         range={fn() { range.get() }}
         on_range={fn(r) { range.set(r) }}
-        is_disabled={fn(d) -> Bool { d.year < 1900 || d.compare(shadcn::cal_date(2026, 6, 12)) > 0 }}
+        is_disabled={fn(d) -> Bool { d.year < 1900 || d.compare(shadcn::today_local()) > 0 }}
       />
     </shadcn::CardContent>
   </shadcn::Card>
@@ -560,7 +558,7 @@ pub fn CalendarRangeDemo(parent : view::View) -> view::View {
 
 // @example date-picker-demo
 pub fn DatePickerDemo(parent : view::View) -> view::View {
-  let date = signals::signal(if false { Some(shadcn::cal_date(2026, 6, 12)) } else { None })
+  let date : signals::Signal[Option[shadcn::CalDate]] = signals::signal(None)
   <shadcn::Popover in={parent}>
     <shadcn::PopoverTrigger as_child>
       <shadcn::Button variant={.Outline} cls={[tw::w_px(212.0)]}>
@@ -577,8 +575,6 @@ pub fn DatePickerDemo(parent : view::View) -> view::View {
     <shadcn::PopoverContent align={.Start} cls={[tw::w_auto, tw::p(0.0)]}>
       <shadcn::Calendar
         mode={.Single}
-        today={shadcn::cal_date(2026, 6, 12)}
-        default_month={date.untracked().unwrap_or(shadcn::cal_date(2026, 6, 1))}
         selected={fn() { date.get() }}
         on_selected={fn(d) { date.set(d) }}
       />
@@ -676,29 +672,19 @@ pub fn ChartDemo(parent : view::View) -> view::View {
 
 // @example calendar-basic
 pub fn CalendarBasic(parent : view::View) -> view::View {
-  let selected = signals::signal(if false { Some(shadcn::cal_date(2026, 6, 12)) } else { None })
   <shadcn::Calendar
     in={parent}
     mode={.Single}
-    today={shadcn::cal_date(2026, 6, 12)}
-    default_month={shadcn::cal_date(2026, 6, 1)}
-    selected={fn() { selected.get() }}
-    on_selected={fn(d) { selected.set(d) }}
     cls={[tw::rounded_lg, tw::border_1, tw::border_border]} />
 }
 // @end
 
 // @example calendar-caption
 pub fn CalendarCaption(parent : view::View) -> view::View {
-  let selected = signals::signal(if false { Some(shadcn::cal_date(2026, 6, 12)) } else { None })
   <shadcn::Calendar
     in={parent}
     mode={.Single}
     caption_layout={.Dropdown}
-    today={shadcn::cal_date(2026, 6, 12)}
-    default_month={shadcn::cal_date(2026, 6, 1)}
-    selected={fn() { selected.get() }}
-    on_selected={fn(d) { selected.set(d) }}
     cls={[tw::rounded_lg, tw::border_1, tw::border_border]} />
 }
 // @end
@@ -782,7 +768,8 @@ pub fn CalendarPresets(parent : view::View) -> view::View {
 
 // @example calendar-time
 pub fn CalendarTime(parent : view::View) -> view::View {
-  let date = signals::signal(Some(shadcn::cal_date(2026, 6, 12)))
+  let today = shadcn::today_local()
+  let date = signals::signal(Some(shadcn::cal_date(today.year, today.month, 12)))
   let start_id = shadcn::ControlId::new()
   let end_id = shadcn::ControlId::new()
   let start_field = ui::Field::new(text="10:30:00")
@@ -793,8 +780,6 @@ pub fn CalendarTime(parent : view::View) -> view::View {
     <shadcn::CardContent>
       <shadcn::Calendar
         mode={.Single}
-        today={shadcn::cal_date(2026, 6, 12)}
-        default_month={shadcn::cal_date(2026, 6, 1)}
         selected={fn() { date.get() }}
         on_selected={fn(d) { date.set(d) }}
         cls={[tw::p(0.0)]}
@@ -872,17 +857,17 @@ pub fn CalendarTime(parent : view::View) -> view::View {
 
 // @example calendar-booked-dates
 pub fn CalendarBookedDates(parent : view::View) -> view::View {
-  let date = signals::signal(Some(shadcn::cal_date(2026, 2, 3)))
+  let year = shadcn::today_local().year
+  let date = signals::signal(Some(shadcn::cal_date(year, 2, 3)))
   <shadcn::Card in={parent} cls={[tw::p(0.0)]}>
     <shadcn::CardContent cls={[tw::p(0.0)]}>
       <shadcn::Calendar
         mode={.Single}
-        today={shadcn::cal_date(2026, 6, 12)}
-        default_month={shadcn::cal_date(2026, 2, 3)}
+        default_month={shadcn::cal_date(year, 2, 3)}
         selected={fn() { date.get() }}
         on_selected={fn(d) { date.set(d) }}
-        is_disabled={fn(d) -> Bool { d.year == 2026 && d.month == 2 && d.day >= 12 && d.day <= 26 }}
-        modifiers={[shadcn::calendar_modifier("booked", fn(d) -> Bool { d.year == 2026 && d.month == 2 && d.day >= 12 && d.day <= 26 }, line_through=true)]}
+        is_disabled={fn(d) -> Bool { d.year == year && d.month == 2 && d.day >= 12 && d.day <= 26 }}
+        modifiers={[shadcn::calendar_modifier("booked", fn(d) -> Bool { d.year == year && d.month == 2 && d.day >= 12 && d.day <= 26 }, line_through=true)]}
       />
     </shadcn::CardContent>
   </shadcn::Card>
@@ -891,8 +876,9 @@ pub fn CalendarBookedDates(parent : view::View) -> view::View {
 
 // @example calendar-custom-days
 pub fn CalendarCustomDays(parent : view::View) -> view::View {
-  let range = signals::signal(Some(shadcn::date_range(shadcn::cal_date(2026, 12, 8), shadcn::cal_date(2026, 12, 18))))
-  let month = signals::signal(shadcn::cal_date(2026, 12, 1))
+  let year = shadcn::today_local().year
+  let range = signals::signal(Some(shadcn::date_range(shadcn::cal_date(year, 12, 8), shadcn::cal_date(year, 12, 18))))
+  let month = signals::signal(shadcn::cal_date(year, 12, 1))
   let is_md = signals::computed(fn(_p) -> Bool { ui::window_size_now().0 >= 768.0 })
   <shadcn::Card in={parent} cls={[tw::p(0.0)]}>
     <shadcn::CardContent cls={[tw::p(0.0)]}>
@@ -903,7 +889,6 @@ pub fn CalendarCustomDays(parent : view::View) -> view::View {
           caption_layout={.Dropdown}
           month_format={.Long}
           cell_size={48.0}
-          today={shadcn::cal_date(2026, 6, 12)}
           month={fn() { month.get() }}
           on_month={fn(m) { month.set(m) }}
           range={fn() { range.get() }}
@@ -926,7 +911,6 @@ pub fn CalendarCustomDays(parent : view::View) -> view::View {
           caption_layout={.Dropdown}
           month_format={.Long}
           cell_size={40.0}
-          today={shadcn::cal_date(2026, 6, 12)}
           month={fn() { month.get() }}
           on_month={fn(m) { month.set(m) }}
           range={fn() { range.get() }}
@@ -949,13 +933,13 @@ pub fn CalendarCustomDays(parent : view::View) -> view::View {
 
 // @example calendar-week-numbers
 pub fn CalendarWeekNumbers(parent : view::View) -> view::View {
-  let date = signals::signal(Some(shadcn::cal_date(2026, 2, 3)))
+  let year = shadcn::today_local().year
+  let date = signals::signal(Some(shadcn::cal_date(year, 2, 3)))
   <shadcn::Card in={parent} cls={[tw::p(0.0)]}>
     <shadcn::CardContent cls={[tw::p(0.0)]}>
       <shadcn::Calendar
         mode={.Single}
-        today={shadcn::cal_date(2026, 6, 12)}
-        default_month={shadcn::cal_date(2026, 2, 3)}
+        default_month={shadcn::cal_date(year, 2, 3)}
         selected={fn() { date.get() }}
         on_selected={fn(d) { date.set(d) }}
         show_week_number
@@ -1130,7 +1114,7 @@ pub fn ChartExampleLegend(parent : view::View) -> view::View {
 
 // @example date-picker-basic
 pub fn DatePickerBasic(parent : view::View) -> view::View {
-  let date = signals::signal(if false { Some(shadcn::cal_date(2026, 6, 12)) } else { None })
+  let date : signals::Signal[Option[shadcn::CalDate]] = signals::signal(None)
   let id = shadcn::ControlId::new()
   <ui::Col in={parent} max_width={176.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
     <shadcn::Field>
@@ -1153,8 +1137,6 @@ pub fn DatePickerBasic(parent : view::View) -> view::View {
         <shadcn::PopoverContent align={.Start} cls={[tw::w_auto, tw::p(0.0)]}>
           <shadcn::Calendar
             mode={.Single}
-            today={shadcn::cal_date(2026, 6, 12)}
-            default_month={date.untracked().unwrap_or(shadcn::cal_date(2026, 6, 1))}
             selected={fn() { date.get() }}
             on_selected={fn(d) { date.set(d) }}
           />
@@ -1167,7 +1149,8 @@ pub fn DatePickerBasic(parent : view::View) -> view::View {
 
 // @example date-picker-range
 pub fn DatePickerRange(parent : view::View) -> view::View {
-  let range = signals::signal(Some(shadcn::date_range(shadcn::cal_date(2026, 1, 20), shadcn::cal_date(2026, 2, 9))))
+  let year = shadcn::today_local().year
+  let range = signals::signal(Some(shadcn::date_range(shadcn::cal_date(year, 1, 20), shadcn::cal_date(year, 2, 9))))
   <ui::Col in={parent} max_width={240.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
     <shadcn::Field>
       <shadcn::FieldLabel text="Date Picker Range" />
@@ -1190,8 +1173,6 @@ pub fn DatePickerRange(parent : view::View) -> view::View {
           <shadcn::Calendar
             mode={.Range}
             number_of_months={2}
-            today={shadcn::cal_date(2026, 6, 12)}
-            default_month={match range.untracked() { Some(r) => r.start None => shadcn::cal_date(2026, 1, 20) }}
             range={fn() { range.get() }}
             on_range={fn(r) { range.set(r) }}
           />
@@ -1205,7 +1186,7 @@ pub fn DatePickerRange(parent : view::View) -> view::View {
 // @example date-picker-dob
 pub fn DatePickerDob(parent : view::View) -> view::View {
   let open = signals::signal(false)
-  let date = signals::signal(if false { Some(shadcn::cal_date(2026, 6, 12)) } else { None })
+  let date : signals::Signal[Option[shadcn::CalDate]] = signals::signal(None)
   <ui::Col in={parent} max_width={176.0} ref_view={fn(v : view::View) -> Unit { v.width_share(1.0); () }}>
     <shadcn::Field>
       <shadcn::FieldLabel text="Date of birth" />
@@ -1228,8 +1209,6 @@ pub fn DatePickerDob(parent : view::View) -> view::View {
           <shadcn::Calendar
             mode={.Single}
             caption_layout={.Dropdown}
-            today={shadcn::cal_date(2026, 6, 12)}
-            default_month={date.untracked().unwrap_or(shadcn::cal_date(2026, 6, 1))}
             selected={fn() { date.get() }}
             on_selected={fn(d) {
               date.set(d)
@@ -1291,8 +1270,6 @@ pub fn DatePickerInput(parent : view::View) -> view::View {
             <shadcn::PopoverContent align={.End} align_offset={-8.0} side_offset={10.0} cls={[tw::w_auto, tw::p(0.0)]}>
               <shadcn::Calendar
                 mode={.Single}
-                caption_layout={.Dropdown}
-                today={shadcn::cal_date(2026, 6, 12)}
                 month={fn() { month.get() }}
                 on_month={fn(m) { month.set(m) }}
                 selected={fn() { date.get() }}
@@ -1317,7 +1294,7 @@ pub fn DatePickerInput(parent : view::View) -> view::View {
 // @example date-picker-time
 pub fn DatePickerTime(parent : view::View) -> view::View {
   let open = signals::signal(false)
-  let date = signals::signal(if false { Some(shadcn::cal_date(2026, 6, 12)) } else { None })
+  let date : signals::Signal[Option[shadcn::CalDate]] = signals::signal(None)
   let time_id = shadcn::ControlId::new()
   let time_field = ui::Field::new(text="10:30:00")
   let time_valid = signals::signal("10:30:00")
@@ -1346,8 +1323,6 @@ pub fn DatePickerTime(parent : view::View) -> view::View {
               <shadcn::Calendar
                 mode={.Single}
                 caption_layout={.Dropdown}
-                today={shadcn::cal_date(2026, 6, 12)}
-                default_month={date.untracked().unwrap_or(shadcn::cal_date(2026, 6, 1))}
                 selected={fn() { date.get() }}
                 on_selected={fn(d) {
                   date.set(d)

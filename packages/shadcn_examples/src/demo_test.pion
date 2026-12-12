@@ -3,8 +3,8 @@ import "signals"
 import "ui"
 import "view"
 
-fn demo_tree(name : String, dark : Bool, navigate~ : (String) -> Unit = fn(_s) { () }) -> ui::Tester {
-  ui::Tester::tree(fn(root : view::View) -> Unit {
+fn demo_tree(name : String, dark : Bool, wall? : Double, navigate~ : (String) -> Unit = fn(_s) { () }) -> ui::Tester {
+  let tree = fn(root : view::View) -> Unit {
     shadcn::ShadcnProvider(root, ground=true, mode=if dark { .Dark } else { .Light }, children=fn(p : view::View) -> Unit {
       match example_make_nav(name, navigate) {
         Some(make) => { let _ = make(p) }
@@ -12,7 +12,23 @@ fn demo_tree(name : String, dark : Bool, navigate~ : (String) -> Unit = fn(_s) {
       }
     })
     ()
-  }, w=900.0, h=960.0, dark~)
+  }
+  match wall {
+    Some(ms) => date_tree(tree, w=900.0, h=960.0, dark~, wall=ms)
+    None => ui::Tester::tree(tree, w=900.0, h=960.0, dark~)
+  }
+}
+
+// The example reads the wall clock as it mounts, before the first input.
+fn date_tree(tree : (view::View) -> Unit, w~ : Double, h~ : Double, dark~ : Bool = false, wall~ : Double = 1781265600000.0) -> ui::Tester {
+  let ready = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.show(fn() { ready.get() }, tree, at_once=true, contents=true)
+  }, w~, h~, dark~)
+  t.set_wall(wall)
+  ready.set(true)
+  t.frame()
+  t
 }
 
 fn settle_demo(t : ui::Tester) -> Unit {
@@ -349,7 +365,7 @@ test "account menu includes team and help groups and the full invitation submenu
 
 test "range calendar starts in January and rejects days after today" {
   for dark in [false, true] {
-    let t = demo_tree("calendar-range", dark)
+    let t = demo_tree("calendar-range", dark, wall=1781265600000.0)
     let _ = t.get(view::Role::GridCell, label="Monday, January 12, 2026", selected=true)
     let _ = t.get(view::Role::GridCell, label="Wednesday, February 11, 2026", selected=true)
     for _ in 0..<4 { demo_click(t, "Go to the Next Month") }
@@ -367,7 +383,7 @@ test "range calendar starts in January and rejects days after today" {
 
 test "date picker stays open on selection and reopens at the selected month" {
   for dark in [false, true] {
-    let t = demo_tree("date-picker-demo", dark)
+    let t = demo_tree("date-picker-demo", dark, wall=1781265600000.0)
     debug_assert(t.get(view::Role::Button, label="Pick a date").rect.2 == 212.0, "trigger width")
     demo_click(t, "Pick a date")
     demo_click(t, "Go to the Next Month")
@@ -424,7 +440,7 @@ test "order details and the end of the release list retain their full contents" 
 
 fn reopen_picker(name : String, trigger : String, day : String, stays_open : Bool) -> Unit {
   for dark in [false, true] {
-    let t = demo_tree(name, dark)
+    let t = demo_tree(name, dark, wall=1781265600000.0)
     demo_click(t, trigger)
     demo_click(t, "Go to the Next Month")
     t.click(view::Role::GridCell, label=day)
@@ -458,9 +474,149 @@ test "date input closes and reopens at its controlled month" {
   reopen_picker("date-picker-input", "Select date", "Tuesday, July 15, 2025", false)
 }
 
+fn future_input(input : String, year : Int, month : Int, day : Int, caption : String, previous : String, next : String) -> Unit {
+  let date = shadcn::cal_date(year, month, day)
+  for dark in [false, true] {
+    let t = demo_tree("date-picker-input", dark, wall=1781265600000.0)
+    t.click(view::Role::TextField, label="Subscription Date")
+    t.key(12) // Select all.
+    t.type_text(input)
+    t.frame()
+    t.key(ui::key_code_down)
+    settle_demo(t)
+    debug_assert(t.get(view::Role::Grid).label == caption, caption)
+    // Adjacent months can contribute extra cells. Count only the requested dates.
+    let mut count = 0
+    for n in 1..<32 {
+      if t.query(view::Role::GridCell, label=shadcn::cal_date(year, month, n).spoken_en()) is Some(_) {
+        count = count + 1
+      }
+    }
+    debug_assert(count == 31, "\{caption}: \{count}/31 days, \{t.all(view::Role::GridCell).length()} total cells")
+    debug_assert(t.get(view::Role::GridCell, label=date.spoken_en()).selected == Some(true), "typed date selected")
+    for target in [("Previous", previous), ("Next", caption), ("Next", next), ("Previous", caption)] {
+      demo_click(t, "Go to the " + target.0 + " Month")
+      debug_assert(t.get(view::Role::Grid).label == target.1, target.1)
+    }
+    let other = date.add_days(1)
+    t.click(view::Role::GridCell, label=other.spoken_en())
+    settle_demo(t)
+    debug_assert(t.all(view::Role::Grid).is_empty(), "selection dismisses calendar")
+    debug_assert(t.get(view::Role::TextField, label="Subscription Date").value == shadcn::format_date(other, fmt=.Long), "date written back")
+    t.dispose()
+  }
+}
+
+test "date input opens the first month beyond the current year" {
+  future_input("January 15, 2027", 2027, 1, 15, "January 2027", "December 2026", "February 2027")
+}
+
+test "date input opens a full month several years ahead" {
+  future_input("July 12, 2030", 2030, 7, 12, "July 2030", "June 2030", "August 2030")
+}
+
+test "empty single date pickers open on the local day" {
+  for today in [shadcn::cal_date(2026, 12, 12), shadcn::cal_date(2028, 3, 15)] {
+    let wall = today.to_epoch_days().to_double() * 86400000.0 + 43200000.0
+    for dark in [false, true] {
+      for name in ["date-picker-demo", "date-picker-basic", "date-picker-dob", "date-picker-time"] {
+        let t = demo_tree(name, dark, wall~)
+        let dropdown = name == "date-picker-dob" || name == "date-picker-time"
+        demo_click(t, if dropdown { "Select date" } else { "Pick a date" })
+        debug_assert(t.query(view::Role::GridCell, label="Today, " + today.spoken_en()) is Some(_), name)
+        debug_assert(t.all(view::Role::GridCell, selected=true).is_empty(), name)
+        debug_assert(t.all(view::Role::Combobox).length() == (if dropdown { 2 } else { 0 }), name)
+        t.dispose()
+      }
+    }
+  }
+}
+
+test "calendar examples use the local day, month and year" {
+  for today in [shadcn::cal_date(2026, 12, 12), shadcn::cal_date(2028, 3, 15)] {
+    let wall = today.to_epoch_days().to_double() * 86400000.0 + 43200000.0
+    let year = today.year
+    let label = "Today, " + today.spoken_en()
+    for dark in [false, true] {
+      for name in ["calendar-demo", "calendar-basic", "calendar-caption", "calendar-time"] {
+        let t = demo_tree(name, dark, wall~)
+        let day = t.get(view::Role::GridCell, label~)
+        if name == "calendar-demo" {
+          debug_assert(day.selected == Some(true), "today selected")
+        } else if name == "calendar-time" {
+          let twelfth = shadcn::cal_date(year, today.month, 12)
+          let selected = if today.day == 12 { label } else { twelfth.spoken_en() }
+          debug_assert(t.get(view::Role::GridCell, label=selected).selected == Some(true), "current month, day 12")
+        } else {
+          debug_assert(t.all(view::Role::GridCell, selected=true).is_empty(), "initially empty")
+          t.click(view::Role::GridCell, label~)
+          t.frame()
+          debug_assert(t.get(view::Role::GridCell, label~).selected == Some(true), name)
+        }
+        t.dispose()
+      }
+      for name in ["calendar-booked-dates", "calendar-week-numbers", "calendar-custom-days"] {
+        let t = demo_tree(name, dark, wall~)
+        if name == "calendar-custom-days" {
+          for day in [8, 18] {
+            debug_assert(t.get(view::Role::GridCell, label=shadcn::cal_date(year, 12, day).spoken_en()).selected == Some(true), name)
+          }
+        } else {
+          debug_assert(t.get(view::Role::GridCell, label=shadcn::cal_date(year, 2, 3).spoken_en()).selected == Some(true), name)
+          if name == "calendar-booked-dates" {
+            debug_assert(t.get(view::Role::GridCell, label=shadcn::cal_date(year, 2, 15).spoken_en()).disabled, "booked this year")
+          }
+        }
+        t.dispose()
+      }
+    }
+  }
+}
+
+test "range calendar allows today and disables tomorrow in the current year" {
+  for today in [shadcn::cal_date(2026, 12, 12), shadcn::cal_date(2028, 3, 15)] {
+    let wall = today.to_epoch_days().to_double() * 86400000.0 + 43200000.0
+    for dark in [false, true] {
+      let t = demo_tree("calendar-range", dark, wall~)
+      for d in [shadcn::cal_date(today.year, 1, 12), shadcn::cal_date(today.year, 2, 11)] {
+        debug_assert(t.get(view::Role::GridCell, label=d.spoken_en()).selected == Some(true), "initial range")
+      }
+      for _ in 2..<today.month { demo_click(t, "Go to the Next Month") }
+      debug_assert(!t.get(view::Role::GridCell, label="Today, " + today.spoken_en()).disabled, "today enabled")
+      debug_assert(t.get(view::Role::GridCell, label=today.add_days(1).spoken_en()).disabled, "tomorrow disabled")
+      t.dispose()
+    }
+  }
+}
+
+test "cleared range picker reopens at the local month" {
+  for pair in [(shadcn::cal_date(2026, 12, 12), "December 2026"), (shadcn::cal_date(2028, 3, 15), "March 2028")] {
+    let (today, caption) = pair
+    let wall = today.to_epoch_days().to_double() * 86400000.0 + 43200000.0
+    for dark in [false, true] {
+      let t = demo_tree("date-picker-range", dark, wall~)
+      demo_click(t, "Date Picker Range")
+      let start = shadcn::cal_date(today.year, 1, 20).spoken_en()
+      debug_assert(t.get(view::Role::GridCell, label=start).selected == Some(true), "initial start")
+      debug_assert(t.get(view::Role::GridCell, label=shadcn::cal_date(today.year, 2, 9).spoken_en()).selected == Some(true), "initial end")
+      for _ in 0..<2 {
+        t.click(view::Role::GridCell, label=start)
+        settle_demo(t)
+      }
+      debug_assert(t.all(view::Role::GridCell, selected=true).is_empty(), "initial range cleared")
+      t.key(ui::key_escape)
+      settle_demo(t)
+      demo_click(t, "Date Picker Range")
+      let first = t.all(view::Role::Grid)[0].label
+      debug_assert(first == caption, "empty range opened at \{first}, expected \{caption}")
+      t.dispose()
+    }
+  }
+}
+
 test "range picker reopens with the start month first and both endpoints selected" {
   for dark in [false, true] {
-    let t = demo_tree("date-picker-range", dark)
+    let t = demo_tree("date-picker-range", dark, wall=1781265600000.0)
     demo_click(t, "Date Picker Range")
     // The default range extends from January until cleared. Click its start twice to start a fresh range.
     for _ in 0..<2 {
