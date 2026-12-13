@@ -1,0 +1,134 @@
+import "lucide"
+import "shadcn"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+fn dashboard_sidebar(side : view::View, state : DashboardState, section : signals::Signal[String]) -> Unit {
+  let documents = ["Data Library", "Reports", "Word Assistant"]
+  let hidden : signals::Signal[Array[String]] = signals::signal([])
+  let active = side.selected(fn() { Some(section.get()) })
+  <shadcn::SidebarHeader in={side}>
+    <shadcn::SidebarMenu>
+      <shadcn::SidebarMenuItem>
+        <shadcn::SidebarMenuButton label="Acme Inc." on_press=>{ section.set("Documents") }>
+          <lucide::Command size={20.0} />
+          <ui::Text text="Acme Inc." size={16.0} weight={600} />
+        </shadcn::SidebarMenuButton>
+      </shadcn::SidebarMenuItem>
+    </shadcn::SidebarMenu>
+  </shadcn::SidebarHeader>
+  <shadcn::SidebarContent in={side} children={fn(c : view::View) -> Unit {
+    c.min_height_share(1.0)
+    <shadcn::SidebarGroup in={c}>
+      <shadcn::SidebarGroupContent>
+        <ui::Col gap={8.0} fills_across>
+          <ui::Row gap={8.0} align={.Middle} fills_across>
+            <ui::Box fill>
+              <shadcn::Button full label="Quick Create" on_press=>{ state.add() }>
+                <lucide::CirclePlus />
+                <shadcn::Span text="Quick Create" />
+                <ui::Spacer />
+              </shadcn::Button>
+            </ui::Box>
+            <shadcn::Button size={.Icon} label="Inbox" variant={.Outline} on_press=>{ section.set("Inbox") }><lucide::Mail /></shadcn::Button>
+          </ui::Row>
+          <shadcn::SidebarMenu children={fn(menu : view::View) -> Unit {
+            for name in ["Dashboard", "Lifecycle", "Analytics", "Projects", "Team"] {
+              <shadcn::SidebarMenuItem in={menu}>
+                <shadcn::SidebarMenuButton label={name} tooltip={name} is_active_by=>{ active(name) } on_press=>{ section.set(name) }
+                  children={fn(button : view::View) -> Unit { block_icon(button, name); <shadcn::Span in={button} text={name} /> }} />
+              </shadcn::SidebarMenuItem>
+            }
+          }} />
+        </ui::Col>
+      </shadcn::SidebarGroupContent>
+    </shadcn::SidebarGroup>
+    <shadcn::SidebarGroup in={c}>
+      <shadcn::SidebarGroupLabel text="Documents" />
+      <shadcn::SidebarMenu children={fn(menu : view::View) -> Unit {
+        for name in documents {
+          <ui::Show in={menu} at_once contents when=>{ !hidden.get().contains(name) }>
+            <shadcn::SidebarMenuItem>
+              <shadcn::SidebarMenuButton label={name} is_active_by=>{ active(name) } on_press=>{ section.set(name) }
+                children={fn(button : view::View) -> Unit {
+                  if name == "Word Assistant" { lucide::File(button); () } else { block_icon(button, name) }
+                  <shadcn::Span in={button} text={name} />
+                }} />
+              <shadcn::DropdownMenu>
+                <shadcn::DropdownMenuTrigger as_child>
+                  <shadcn::SidebarMenuAction label={"More for " + name} show_on_hover><lucide::Ellipsis /></shadcn::SidebarMenuAction>
+                </shadcn::DropdownMenuTrigger>
+                <shadcn::DropdownMenuContent align={.Start} width={128.0}>
+                  <shadcn::DropdownMenuItem text="Open" on_select=>{ section.set(name) }><lucide::Folder /><shadcn::Span text="Open" /></shadcn::DropdownMenuItem>
+                  <shadcn::DropdownMenuItem text="Share" on_select=>{ ui::clipboard_set(name); shadcn::toast("Copied to clipboard") }>
+                    <lucide::Share /><shadcn::Span text="Share" />
+                  </shadcn::DropdownMenuItem>
+                  <shadcn::DropdownMenuSeparator />
+                  <shadcn::DropdownMenuItem text="Delete" variant={.Destructive} on_select=>{
+                    let names = hidden.get().copy()
+                    names.push(name)
+                    hidden.set(names)
+                    if section.get() == name { section.set("Documents") }
+                  }><lucide::Trash2 /><shadcn::Span text="Delete" /></shadcn::DropdownMenuItem>
+                </shadcn::DropdownMenuContent>
+              </shadcn::DropdownMenu>
+            </shadcn::SidebarMenuItem>
+          </ui::Show>
+        }
+        <shadcn::SidebarMenuItem in={menu}>
+          <shadcn::DropdownMenu>
+            <shadcn::DropdownMenuTrigger as_child>
+              <shadcn::SidebarMenuButton label="More"><lucide::Ellipsis /><shadcn::Span text="More" cls={[tw::text_muted_foreground]} /></shadcn::SidebarMenuButton>
+            </shadcn::DropdownMenuTrigger>
+            <shadcn::DropdownMenuContent align={.Start} children={fn(list : view::View) -> Unit {
+              for name in documents {
+                <shadcn::DropdownMenuItem in={list} text={name} disabled_by=>{ hidden.get().contains(name) } on_select=>{ section.set(name) } />
+              }
+            }} />
+          </shadcn::DropdownMenu>
+        </shadcn::SidebarMenuItem>
+      }} />
+    </shadcn::SidebarGroup>
+    <ui::Box in={c} grow={1.0} />
+    block_menu(c, "", ["Settings", "Get Help", "Search"], section)
+  }} />
+  let signed_in = signals::signal(true)
+  side.pick(fn() { signed_in.get() }, fn(slot : view::View, logged : Bool) -> Unit {
+    slot.fills_across(true)
+    if logged {
+      <shadcn::SidebarFooter in={slot}>
+        <shadcn::SidebarMenu>
+          <shadcn::SidebarMenuItem>
+            <shadcn::DropdownMenu>
+              <shadcn::DropdownMenuTrigger as_child>
+                <shadcn::SidebarMenuButton size={.Lg} label="Lin">
+                  <shadcn::Avatar><shadcn::AvatarFallback text="LN" /></shadcn::Avatar>
+                  <ui::Col grow={1.0}>
+                    <ui::Text text="Lin" weight={500} />
+                    <ui::Text text="lin@example.com" size={12.0} color_by=>{ shadcn::tokens(slot).palette.muted_foreground } />
+                  </ui::Col>
+                  <ui::Box height={40.0} pad_y={2.0}><lucide::EllipsisVertical /></ui::Box>
+                </shadcn::SidebarMenuButton>
+              </shadcn::DropdownMenuTrigger>
+              <shadcn::DropdownMenuContent align={.End} width={256.0}>
+                <shadcn::DropdownMenuLabel text="Lin" />
+                <shadcn::DropdownMenuSeparator />
+                <shadcn::DropdownMenuItem text="Account" on_select=>{ section.set("Account") }><lucide::CircleUserRound /><shadcn::Span text="Account" /></shadcn::DropdownMenuItem>
+                <shadcn::DropdownMenuItem text="Billing" on_select=>{ section.set("Billing") }><lucide::CreditCard /><shadcn::Span text="Billing" /></shadcn::DropdownMenuItem>
+                <shadcn::DropdownMenuItem text="Notifications" on_select=>{ section.set("Notifications") }><lucide::Bell /><shadcn::Span text="Notifications" /></shadcn::DropdownMenuItem>
+                <shadcn::DropdownMenuSeparator />
+                <shadcn::DropdownMenuItem text="Log out" on_select=>{ signed_in.set(false); section.set("Documents") }><lucide::LogOut /><shadcn::Span text="Log out" /></shadcn::DropdownMenuItem>
+              </shadcn::DropdownMenuContent>
+            </shadcn::DropdownMenu>
+          </shadcn::SidebarMenuItem>
+        </shadcn::SidebarMenu>
+      </shadcn::SidebarFooter>
+      ()
+    } else {
+      <shadcn::SidebarFooter in={slot}><shadcn::Button label="Log in" on_press=>{ signed_in.set(true) } /></shadcn::SidebarFooter>
+      ()
+    }
+  }, at_once=true)
+}

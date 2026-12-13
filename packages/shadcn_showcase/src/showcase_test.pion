@@ -317,26 +317,45 @@ test "showcase: the sidebar fades its edges as scroll-fade does, nothing legible
 /// words drawn (none of the code, which scrolls across in its own block).
 fn sc_past_right(t : ui::Tester, w : Double) -> Array[String] {
   let out : Array[String] = []
+  let tables : Array[(Double, Double, Double, Double)] = []
   for s in t.semantics() {
-    if s.rect.2 > 0.0 && s.rect.0 + s.rect.2 > w + 0.5 {
-      out.push("\{s.label} to \{s.rect.0 + s.rect.2}")
+    if s.role == view::Role::Table {
+      tables.push(s.rect)
     }
   }
-  // (a code block scrolls across: what it holds past its edge is scrolled to, not past the window)
-  let code : Array[(Double, Double, Double, Double)] = []
   for s in t.semantics() {
-    if s.label == "Code" {
-      code.push(s.rect)
+    if s.rect.2 > 0.0 && s.rect.0 + s.rect.2 > w + 0.5 {
+      let clip = t.seen_bounds_of(s)
+      if clip.2 > clip.0 && clip.2 > w + 0.5 {
+        out.push("\{s.label} to \{s.rect.0 + s.rect.2}")
+      } else if clip.2 <= clip.0 && s.role != view::Role::Table {
+        let mut in_table = false
+        for r in tables {
+          if s.rect.1 >= r.1 - 0.5 && s.rect.1 + s.rect.3 <= r.1 + r.3 + 0.5 && s.rect.0 >= r.0 - 0.5 {
+            in_table = true
+          }
+        }
+        if !in_table {
+          out.push("\{s.label} to \{s.rect.0 + s.rect.2}")
+        }
+      }
+    }
+  }
+  // (a code block or table scrolls across: what it holds past its edge is scrolled to, not past the window)
+  let across : Array[(Double, Double, Double, Double)] = []
+  for s in t.semantics() {
+    if s.label == "Code" || s.role == view::Role::Table {
+      across.push(s.rect)
     }
   }
   for d in t.words() {
-    let mut in_code = false
-    for r in code {
+    let mut in_across = false
+    for r in across {
       if d.2 >= r.1 && d.2 < r.1 + r.3 && d.1 >= r.0 {
-        in_code = true
+        in_across = true
       }
     }
-    if !in_code && d.3 > 0.0 && d.1 + d.3 > w + 0.5 {
+    if !in_across && d.3 > 0.0 && d.1 + d.3 > w + 0.5 {
       out.push("\"\{d.0}\" to \{d.1 + d.3}")
     }
   }

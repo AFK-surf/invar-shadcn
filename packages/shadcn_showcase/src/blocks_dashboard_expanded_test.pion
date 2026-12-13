@@ -1,0 +1,88 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+// Match the row against its own action trigger, including when the table scrolls horizontally.
+fn dashboard_expanded(t : ui::Tester, dark : Bool, index : Int, step : String) -> Unit {
+  shadcn_parts::run_ms(t, 240.0)
+  let hover = shadcn_tokens::alpha(site_tokens(dark).palette.muted, 0.5)
+  let menus = t.all(.Button, label="Open menu")
+  let mut found = 0
+  for d in t.drawn() {
+    if d.w > 700.0 && d.h == 49.0 && d.ground == hover {
+      found = found + 1
+      debug_assert(index >= 0, step + " left a row lit")
+      let rect = menus[index].rect
+      debug_assert(rect.1 > d.y && rect.1 + rect.3 < d.y + d.h, step + " lit a different row")
+    }
+  }
+  debug_assert(found == (if index >= 0 { 1 } else { 0 }), step + " row count")
+  shadcn_parts::assert_craft(t, step)
+}
+
+test "Dashboard expanded menu follows its row across pages and column scrolling" {
+  for width in [1440.0, 390.0] {
+    let state = ShowcaseState::new(route="blocks/dashboard-01")
+    let t = dashboard_test_tree(state, width)
+    let menu = fn() { t.all(.Button, label="Open menu")[0] }
+    if width == 390.0 {
+      t.wheel_with(220.0, menu().rect.1 + 10.0, 1150.0, 0.0, 0)
+      shadcn_parts::run_ms(t, 450.0)
+    }
+    dashboard_tap(t, menu())
+    shadcn_parts::run_ms(t, 220.0)
+    let copy = t.get(.MenuItem, label="Make a copy").rect
+    t.move_to(copy.0 + 12.0, copy.1 + 10.0)
+    dashboard_expanded(t, false, 0, "action menu")
+    state.toggle_theme()
+    dashboard_expanded(t, true, 0, "dark action menu")
+    t.key(ui::key_escape)
+    t.leave()
+    dashboard_expanded(t, true, -1, "Escape")
+    t.click(.Button, label="Go to next page")
+    t.leave()
+    dashboard_expanded(t, true, -1, "next page")
+    if width == 1440.0 {
+      dashboard_choose(t, "Rows per page", "50")
+      t.leave()
+      dashboard_expanded(t, true, -1, "page size")
+      debug_assert(t.all(.Button, label="Open menu").length() == 50, "fifty rows")
+      t.wheel(740.0, 820.0, -3600.0)
+      shadcn_parts::run_ms(t, 460.0)
+      let box = menu().rect
+      let clip = t.seen_bounds_of(menu())
+      debug_assert(box.1 >= clip.1 && box.1 + box.3 <= clip.3, "menu y=\{box.1} h=\{box.3} clip=\{clip.1}..\{clip.3}")
+      dashboard_tap(t, menu())
+      shadcn_parts::run_ms(t, 220.0)
+      debug_assert(menu().expanded == Some(true), "first menu did not open at \{box.0},\{box.1}")
+      t.leave()
+      dashboard_expanded(t, true, 0, "first of fifty")
+      t.tap(4.0, 4.0)
+      t.leave()
+      dashboard_expanded(t, true, -1, "outside press")
+    }
+    t.dispose()
+  }
+}
+
+test "Dashboard expanded Reviewer stays on the Select row" {
+  let t = dashboard_test_tree(ShowcaseState::new(route="blocks/dashboard-01", dark=true), 1440.0)
+  let reviewer = fn() { t.all(.Combobox, label="Reviewer")[0] }
+  dashboard_tap(t, reviewer())
+  shadcn_parts::run_ms(t, 220.0)
+  let option = t.get(.Option, label="Sam").rect
+  t.move_to(option.0 + 12.0, option.1 + 10.0)
+  debug_assert(reviewer().expanded == Some(true), "Reviewer opened")
+  dashboard_expanded(t, true, 7, "Reviewer list")
+  t.click(.Option, label="Sam")
+  t.leave()
+  dashboard_expanded(t, true, -1, "Reviewer assigned")
+  dashboard_tap(t, t.all(.Button, label="Open menu")[1])
+  t.leave()
+  dashboard_expanded(t, true, 1, "second action menu")
+  t.key(ui::key_escape)
+  t.leave()
+  dashboard_expanded(t, true, -1, "action menu closed")
+  t.dispose()
+}

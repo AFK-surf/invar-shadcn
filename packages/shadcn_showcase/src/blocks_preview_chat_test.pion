@@ -1,0 +1,433 @@
+import "shadcn_parts"
+import "ui"
+import "view"
+
+test "Preview chats: the initial prompts, keyboard submit and stop" {
+  let t = blocks_tree(ShowcaseState::new(route="blocks/preview-03"), 1440.0)
+  let field = "Simple chat message"
+  let send = "Send to Simple chat"
+  sc_assert(t.get(view::Role::TextField, label=field).value == "Write me a haiku about centering a div and how it's done.", "first prompt")
+  shadcn_parts::assert_craft(t, "before typing")
+  t.click(view::Role::TextField, label=field)
+  t.key(ui::key_of_char('a'), mods=ui::mod_cmd)
+  t.type_text("   ")
+  t.frame()
+  sc_assert(t.get(view::Role::Button, label=send).disabled, "no blank sends")
+  t.key(ui::key_enter)
+  sc_assert(!sc_words(t, "Thinking...").0, "no blank keyboard submission")
+  t.type_text("Hello")
+  t.key(ui::key_enter)
+  t.frame()
+  sc_assert(t.get(view::Role::Button, label=send).disabled && sc_words(t, "Thinking...").0, "submitted")
+  shadcn_parts::assert_craft(t, "waiting for the reply")
+  t.type_text("Next")
+  t.key(ui::key_enter)
+  sc_assert(t.get(view::Role::TextField, label=field).value == "Next", "busy keeps typed draft")
+  t.frame(ms=3100.0)
+  t.frame()
+  t.click(view::Role::Button, label="Stop Simple chat")
+  t.frame(ms=1200.0)
+  sc_assert(!t.get(view::Role::Button, label=send).disabled && !sc_words(t, "margin: 0 auto").0, "stopped")
+  shadcn_parts::assert_craft(t, "stopped stream")
+  t.dispose()
+}
+
+fn chat_contains(t : ui::Tester, s : String) -> Bool {
+  for w in t.words() { if w.0.contains(s) { return true } }
+  false
+}
+
+test "Preview chats: drafts, clocks and controls survive reflow" {
+  let state = ShowcaseState::new(route="blocks/preview-03")
+  let t = blocks_tree(state, 1440.0)
+  let field = "Simple chat message"
+  let send = "Send to Simple chat"
+  t.click(view::Role::Button, label=send)
+  t.type_text("Keep this")
+  t.key(ui::key_enter, mods=ui::mod_shift_key)
+  t.type_text("draft")
+  for w in [1279.0, 1280.0, 768.0, 390.0, 320.0, 1440.0] {
+    t.resize(w, 900.0)
+    for _ in 0..<2 {
+      state.toggle_theme()
+      t.frame()
+      sc_assert(t.get(view::Role::TextField, label=field).value == "Keep this\ndraft", "draft at \{w}")
+      sc_assert(sc_words(t, "Thinking...").0, "waiting at \{w}")
+      sc_assert(sc_past_right(t, w).is_empty(), "width \{w}")
+      shadcn_parts::assert_craft(t, "pending at \{w}")
+    }
+  }
+  t.frame(ms=3050.0)
+  t.resize(320.0, 900.0)
+  t.frame(ms=100.0)
+  let answer = fn() -> String {
+    for words in t.words() { if words.0.starts_with("One box") { return words.0 } }
+    ""
+  }
+  sc_assert(answer() != "", "reply ticking")
+  t.click(view::Role::Button, label="Stop Simple chat")
+  t.frame()
+  let partial = answer()
+  sc_assert(partial != "" && !partial.contains("offset"), "stopped mid-answer")
+  t.frame(ms=2000.0)
+  sc_assert(answer() == partial, "stopped after resize")
+  t.click(view::Role::TextField, label=field)
+  t.key(ui::key_of_char('a'), mods=ui::mod_cmd)
+  let mut long = ""
+  for _ in 0..<36 { long += "One more line\n" }
+  let y = t.get(view::Role::Button, label="Start over: Simple chat").rect.1
+  t.clipboard_gives(long)
+  t.key(ui::key_of_char('v'), mods=ui::mod_cmd)
+  t.frame()
+  sc_assert(t.get(view::Role::TextField, label=field).value == long, "pasted draft")
+  shadcn_parts::assert_craft(t, "wrapped draft")
+  t.click(view::Role::Button, label="Add to Simple chat")
+  shadcn_parts::run_ms(t, 240.0)
+  t.click(view::Role::MenuItem, label="Add Photos and Files")
+  shadcn_parts::run_ms(t, 240.0)
+  sc_assert(!sc_words(t, "Add Photos and Files").0, "menu dismissed after selection")
+  sc_assert(t.get(view::Role::TextField, label=field).value == long, "the menu leaves long drafts in place")
+  t.click(view::Role::Button, label=send)
+  t.frame()
+  sc_assert(t.get(view::Role::TextField, label=field).value == "", "long text submitted")
+  sc_assert(t.focused() is Some(current) && current.label == field, "focus returned after menu and send")
+  let restart = t.get(view::Role::Button, label="Start over: Simple chat")
+  // known_gap (docs/invar-gaps.md): nested scrolls_window + ListPlace::bring scrolls the outer scroll_box on a 36-line send.
+  sc_assert(restart.rect.1 < 0.0 && y > 0.0 && y < 890.0, "known_gap outer scroll offset at \{restart.rect.1}")
+  t.wheel(16.0, 200.0, -800.0)
+  shadcn_parts::run_ms(t, 450.0)
+  let restart_back = t.get(view::Role::Button, label="Start over: Simple chat")
+  sc_assert((restart_back.rect.1 - y).abs() < 0.5, "restart reachable after scrolling back at \{restart_back.rect.1}")
+  sc_assert(t.query(view::Role::Button, label="Scroll to end", disabled=false) is Some(_), "long turn can scroll")
+  t.click(view::Role::Button, label="Start over: Simple chat")
+  t.frame()
+  sc_assert(t.query(view::Role::Button, label="Scroll to end", disabled=false) is None, "reset disables scroll to end")
+  sc_assert(t.get(view::Role::TextField, label=field).value.starts_with("Write me a haiku"), "reset restores the prompt")
+  shadcn_parts::run_ms(t, 400.0)
+  t.frame(ms=4000.0)
+  sc_assert(!chat_contains(t, "One box") && !chat_contains(t, "preview block"), "reset cancels pending reply")
+  shadcn_parts::assert_craft(t, "reset")
+  state.toggle_theme()
+  t.frame()
+  t.click(view::Role::TextField, label=field)
+  t.key(ui::key_of_char('a'), mods=ui::mod_cmd)
+  t.clipboard_gives(long)
+  t.key(ui::key_of_char('v'), mods=ui::mod_cmd)
+  t.key(ui::key_enter)
+  shadcn_parts::run_ms(t, 300.0)
+  sc_assert(t.query(view::Role::Button, label="Scroll to end", disabled=false) is Some(_), "new turn can scroll")
+  t.click(view::Role::Button, label="Start over: Simple chat")
+  shadcn_parts::run_ms(t, 450.0)
+  sc_assert(t.query(view::Role::Button, label="Scroll to end", disabled=false) is None, "second reset")
+  shadcn_parts::assert_craft(t, "second reset")
+  t.dispose()
+}
+
+test "Preview chats: group events and route lifetime" {
+  let state = ShowcaseState::new(route="blocks/preview-03", dark=true)
+  let t = blocks_tree(state, 1440.0)
+  let send = "Send to Group chat"
+  t.click(view::Role::Button, label=send)
+  t.frame(ms=2010.0)
+  sc_assert(sc_words(t, "Stella joined the chat").0 && sc_words(t, "Posting as Stella.").0, "new participant")
+  t.frame(ms=2010.0)
+  sc_assert(sc_words(t, "Stella is typing...").0, "typing")
+  shadcn_parts::assert_craft(t, "typing")
+  t.click(view::Role::Button, label=send)
+  t.frame()
+  sc_assert(!sc_words(t, "Stella is typing...").0 && sc_words(t, "Posting as Marcus.").0, "posted")
+  t.click(view::Role::Button, label="Start over: Group chat")
+  t.frame(ms=4100.0)
+  sc_assert(!chat_contains(t, "Marcus") && sc_words(t, "Posting as You.").0, "group reset")
+  t.click(view::Role::Button, label=send)
+  t.click(view::Role::Button, label="Send to Reasoning")
+  t.frame(ms=1200.0)
+  state.go("blocks/preview-02")
+  t.frame()
+  state.go("blocks/preview-03")
+  t.frame(ms=4400.0)
+  sc_assert(!chat_contains(t, "Stella") && t.get(view::Role::TextField, label="Reasoning message").value.starts_with("Explain why"), "fresh page")
+  shadcn_parts::assert_craft(t, "remounted")
+  t.dispose()
+}
+
+test "Preview chats: streamed reasoning and attachments" {
+  let t = blocks_tree(ShowcaseState::new(route="blocks/preview-03"), 1440.0)
+  t.click(view::Role::Button, label="Send to Files")
+  shadcn_parts::run_ms(t, 350.0)
+  sc_assert(sc_words(t, "research-brief.pdf").0 && sc_words(t, "workspace.png").0, "input files")
+  shadcn_parts::assert_craft(t, "sent files")
+  t.click(view::Role::Button, label="Send to Reasoning")
+  shadcn_parts::run_ms(t, 1400.0)
+  sc_assert(chat_contains(t, "The user is"), "first reasoning part")
+  shadcn_parts::assert_craft(t, "streaming")
+  shadcn_parts::run_ms(t, 2000.0)
+  t.wheel(1220.0, 430.0, 10000.0)
+  shadcn_parts::run_ms(t, 350.0)
+  sc_assert(chat_contains(t, "file-review-notes.pdf") && chat_contains(t, "annotated-workspace.png"), "review files")
+  shadcn_parts::assert_craft(t, "review files")
+  for w in [320.0, 390.0, 768.0, 1440.0] {
+    t.resize(w, 2800.0)
+    t.frame()
+    sc_assert(sc_past_right(t, w).is_empty(), "attachments fit at \{w}")
+    shadcn_parts::run_ms(t, 350.0)
+    shadcn_parts::assert_craft(t, "attachments and trace at \{w}")
+  }
+  shadcn_parts::run_ms(t, 11000.0)
+  sc_assert(t.get(view::Role::TextField, label="Reasoning message").value == "What should I fix first?", "next reasoning turn")
+  shadcn_parts::assert_craft(t, "reasoned")
+  t.dispose()
+}
+
+// At the very end of a fade, the menu remains in the tree for a frame
+// after its surface leaves the scene. Ignore the card underneath it.
+fn chat_menu_alpha(t : ui::Tester) -> Double {
+  let scene = t.scene()
+  for d in t.drawn() {
+    if d.ring.0 != 1.0 || d.radius != 10.0 || d.shadow.0 <= 0.0 || d.h < 180.0 { continue }
+    for i in 0..<scene.ninst {
+      let at = i * ui::inst_size
+      if (scene.inst[at].to_double() - d.x).abs() < 1.5 && (scene.inst[at + 2].to_double() - d.w).abs() < 1.0 &&
+      (scene.inst[at + 3].to_double() - d.h).abs() < 1.0 && scene.inst[at + 5].to_double() < 14.0 {
+        return shadcn_parts::group_alpha_over(t, d)
+      }
+    }
+  }
+  0.0
+}
+
+fn chat_menu_motion(t : ui::Tester, opening : Bool) -> Unit {
+  let mut last = if opening { 0.0 } else { 1.0 }
+  let mut mid = 0
+  for _ in 0..<15 {
+    t.frame(ms=16.0)
+    let opacity = chat_menu_alpha(t)
+    sc_assert((opacity - last).abs() < 0.85, "menu jump \{last} to \{opacity}")
+    if opacity > 0.01 && opacity < 0.99 { mid += 1 }
+    last = opacity
+  }
+  sc_assert(mid > 1 && (if opening { last > 0.99 } else { last < 0.01 }), "menu fade")
+}
+
+test "Preview chats: the Add menu and its submenu" {
+  for dark in [false, true] {
+    let t = blocks_tree(ShowcaseState::new(route="blocks/preview-03", dark~), if dark { 320.0 } else { 1440.0 })
+    let add = "Add to Simple chat"
+    let field = "Simple chat message"
+    let draft = t.get(view::Role::TextField, label=field).value
+    t.click(view::Role::Button, label=add)
+    chat_menu_motion(t, true)
+    shadcn_parts::assert_craft(t, "menu")
+    t.key(ui::key_code_end)
+    t.key(ui::key_code_right)
+    shadcn_parts::run_ms(t, 220.0)
+    sc_assert(sc_words(t, "Create Tasks").0, "more actions")
+    shadcn_parts::assert_craft(t, "more")
+    t.click(view::Role::MenuItem, label="Agent Mode")
+    chat_menu_motion(t, false)
+    sc_assert(!sc_words(t, "Add Sources").0 && t.get(view::Role::TextField, label=field).value == draft, "dismissal leaves the draft alone")
+    t.click(view::Role::Button, label=add)
+    shadcn_parts::run_ms(t, 240.0)
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 240.0)
+    sc_assert(!sc_words(t, "Add Photos and Files").0, "escaped")
+    shadcn_parts::assert_craft(t, "closed")
+    t.dispose()
+  }
+}
+
+test "Preview panels retain their forms when the grid changes" {
+  let state = ShowcaseState::new(route="blocks/preview-01")
+  let t = blocks_tree(state, 1440.0)
+  t.click(view::Role::TextField, label="Email")
+  t.type_text("review")
+  t.click(view::Role::Button, label="Send invitation")
+  t.click(view::Role::Switch, label="Weekly reports")
+  t.click(view::Role::TextField, label="Feedback")
+  t.type_text("Clear and simple.")
+  for w in [1079.0, 1080.0, 768.0] {
+    t.resize(w, 1800.0)
+    t.frame()
+    sc_assert(t.get(view::Role::TextField, label="Feedback").value == "Clear and simple.", "feedback at \{w}")
+  }
+  sc_assert(t.get(view::Role::TextField, label="Email").value == "review" && sc_words(t, "Enter a valid email address.").0, "invite and validation")
+  sc_assert(t.get(view::Role::Switch, label="Weekly reports").check == Some(view::Check::On), "preference")
+  shadcn_parts::assert_craft(t, "forms after reflow")
+  state.go("blocks/preview-02")
+  t.resize(1440.0, 1360.0)
+  t.frame()
+  t.click(view::Role::Tab, label="Bank")
+  t.click(view::Role::Button, label="When are payouts sent?")
+  t.click(view::Role::Slider, label="Minimum payout")
+  t.key(ui::key_code_end)
+  shadcn_parts::run_ms(t, 350.0)
+  t.resize(390.0, 3000.0)
+  t.frame()
+  sc_assert(sc_words(t, "Checking account").0 && sc_words(t, "Payouts are scheduled every Friday.").0, "method and question")
+  sc_assert(sc_words(t, "$500").0, "threshold")
+  shadcn_parts::assert_craft(t, "finance after reflow")
+  t.dispose()
+}
+
+// The scroller's button rises through the bottom of the viewport. Check
+// the target under the moving centre, then press the actual two controls.
+test "Preview chats: Files hit testing while the end button moves" {
+  for delay in [0, 5, 22] {
+    let t = blocks_tree(ShowcaseState::new(route="blocks/preview-03", dark=delay == 5), 1440.0)
+    t.click(view::Role::Button, label="Send to Files")
+    let mut first = ui::PressTarget::Nothing
+    for frame in 0..<(delay + 1) {
+      t.frame(ms=if frame == 0 { 0.0 } else { 16.0 })
+      let photo = shadcn_parts::need(t, "Open workspace.png")
+      let px = photo.x + photo.w / 2.0
+      let py = photo.y + photo.h / 2.0
+      let under = t.press_target_at(px, py)
+      sc_assert(under == ui::PressTarget::TreePressed(photo.id.at), "photo at \{frame}: \{under.to_string()}")
+      let down = t.get(view::Role::Button, label="Scroll to end", disabled=false)
+      let r = down.rect
+      let x = r.0 + r.2 / 2.0
+      let y = r.1 + r.3 / 2.0
+      let hit = t.press_target_at(x, y)
+      if frame == 0 { first = hit }
+      sc_assert(hit is ui::PressTarget::TreePressed(_) && hit != under && hit == first, "end at \{frame}: \{hit.to_string()}")
+      if frame == delay { t.tap(x, y) }
+    }
+    shadcn_parts::run_ms(t, 350.0)
+    sc_assert(t.query(view::Role::Dialog) is None && t.query(view::Role::Button, label="Scroll to end", disabled=false) is None, "end only")
+    shadcn_parts::assert_craft(t, "end reached")
+    t.wheel(1230.0, 390.0, -800.0)
+    shadcn_parts::run_ms(t, 350.0)
+    t.click(view::Role::Button, label="Open workspace.png")
+    shadcn_parts::run_ms(t, 300.0)
+    sc_assert(t.query(view::Role::Dialog) is Some(_), "image opened")
+    shadcn_parts::assert_craft(t, "local photo")
+    t.key(ui::key_escape)
+    shadcn_parts::run_ms(t, 300.0)
+    sc_assert(t.query(view::Role::Dialog) is None, "image closed")
+    t.dispose()
+  }
+}
+
+test "Preview chats: the code tab keeps playback, refresh starts a new preview" {
+  let state = ShowcaseState::new(route="blocks/preview")
+  let t = ui::Tester::tree(fn(root : view::View) { showcase_page(root, state) },
+    w=1440.0, h=4200.0, begun=fn() { ui::set_web_lines(true) })
+  let card = fn() { t.get(view::Role::Group, label="preview-03") }
+  let field = "Reasoning message"
+  t.click(view::Role::Button, label="Send to Reasoning", within=card())
+  let mut draft = "My next question"
+  for _ in 0..<36 { draft += "\nWhat can I measure?" }
+  t.clipboard_gives(draft)
+  t.key(ui::key_of_char('v'), mods=ui::mod_cmd)
+  t.frame()
+  t.click(view::Role::Tab, label="Code", within=card())
+  t.frame()
+  sc_assert(t.query(view::Role::TextField, label=field) is None, "hidden composer")
+  t.frame(ms=1600.0)
+  t.click(view::Role::Tab, label="Preview", within=card())
+  t.frame(ms=150.0)
+  sc_assert(t.get(view::Role::TextField, label=field).value == draft && chat_contains(t, "The user is"), "reply under Code")
+  for w in [1345.0, 1346.0, 1023.0, 1024.0, 1440.0] {
+    t.resize(w, 5200.0)
+    t.frame(ms=64.0)
+    sc_assert(t.get(view::Role::TextField, label=field).value == draft, "pending draft at \{w}")
+    sc_assert(t.query(view::Role::Button, label="Stop Reasoning") is Some(_), "still streaming at \{w}")
+  }
+  for device in ["Tablet", "Mobile", "Desktop"] {
+    t.click(view::Role::Button, label=device, within=card())
+    t.frame(ms=160.0)
+    sc_assert(t.get(view::Role::TextField, label=field).value == draft, "draft in " + device)
+  }
+  t.click(view::Role::Button, label="Stop Reasoning", within=card())
+  t.frame()
+  sc_assert(t.get(view::Role::TextField, label=field).value == draft, "kept next question")
+  t.click(view::Role::Button, label="Send to Reasoning", within=card())
+  t.frame()
+  t.click(view::Role::Button, label="Refresh Preview", within=card())
+  t.frame(ms=2500.0)
+  sc_assert(t.get(view::Role::TextField, label=field).value.starts_with("Explain why") && !chat_contains(t, "The user is"), "new preview")
+  shadcn_parts::assert_craft(t, "fresh viewer")
+  t.dispose()
+}
+
+test "Preview chats: full group sequence, long answer and reset" {
+  let t = blocks_tree(ShowcaseState::new(route="blocks/preview-03"), 1440.0)
+  for sender in ["You", "Stella", "Marcus", "You", "Aleena", "Aleena", "You"] {
+    sc_assert(sc_words(t, "Posting as " + sender + ".").0, "sender " + sender)
+    t.click(view::Role::Button, label="Send to Group chat")
+    t.frame(ms=160.0)
+  }
+  shadcn_parts::run_ms(t, 2750.0)
+  t.wheel(525.0, 390.0, 8000.0)
+  shadcn_parts::run_ms(t, 450.0)
+  sc_assert(chat_contains(t, "Who brings what") && chat_contains(t, "• "), "formatted potluck list")
+  shadcn_parts::assert_craft(t, "group answer")
+  t.click(view::Role::Button, label="Stop Group chat")
+  t.frame(ms=4500.0)
+  t.wheel(525.0, 390.0, 8000.0)
+  shadcn_parts::run_ms(t, 350.0)
+  sc_assert(!chat_contains(t, "vegetarian-only") && chat_contains(t, "• "), "stop leaves the partial list")
+  t.click(view::Role::Button, label="Start over: Group chat")
+  t.frame(ms=500.0)
+  sc_assert(!chat_contains(t, "• ") && sc_words(t, "Posting as You.").0, "reset clears group thread")
+  shadcn_parts::assert_craft(t, "group ready again")
+  t.dispose()
+}
+
+test "Preview chats: a reply finishes without taking focus from another draft" {
+  let t = blocks_tree(ShowcaseState::new(route="blocks/preview-03"), 1440.0)
+  t.click(view::Role::Button, label="Send to Simple chat")
+  let field = "Files message"
+  t.click(view::Role::TextField, label=field)
+  t.key(ui::key_of_char('a'), mods=ui::mod_cmd)
+  t.type_text("My")
+  t.frame(ms=3010.0)
+  shadcn_parts::run_ms(t, 1050.0)
+  sc_assert(t.get(view::Role::TextField, label="Simple chat message").value.starts_with("Is this conversation"), "reply finished")
+  sc_assert(t.focused() is Some(current) && current.label == field, "files still has focus")
+  t.type_text(" notes")
+  t.frame()
+  sc_assert(t.get(view::Role::TextField, label=field).value == "My notes", "continued typing")
+  shadcn_parts::assert_craft(t, "second draft")
+  t.dispose()
+}
+
+test "Preview chats: complete group reply formats each visible fragment" {
+  let t = blocks_tree(ShowcaseState::new(route="blocks/preview-03"), 1440.0)
+  t.click(view::Role::TextField, label="Group chat message")
+  t.key(ui::key_of_char('a'), mods=ui::mod_cmd)
+  t.type_text("Please plan the menu.")
+  t.key(ui::key_enter)
+  shadcn_parts::run_ms(t, 1100.0)
+  let mut partial = false
+  let mut strong = false
+  for frame in 0..<40 {
+    t.frame(ms=16.0)
+    sc_assert(chat_contains(t, "Here's"), "reply stays visible at frame \{frame}")
+    if chat_contains(t, "**Saturday") { partial = true }
+    let mut styled = false
+    for d in t.drawn() {
+      for r in d.runs {
+        if r.text == "Saturday potluck" && r.weight == 600 { styled = true }
+      }
+    }
+    sc_assert(!strong || styled, "closed emphasis stays formatted at frame \{frame}")
+    strong = styled
+  }
+  sc_assert(partial && strong, "literal prefix followed by semibold text")
+  shadcn_parts::run_ms(t, 6200.0)
+  t.wheel(525.0, 390.0, 8000.0)
+  shadcn_parts::run_ms(t, 400.0)
+  sc_assert(chat_contains(t, "vegetarian-only") && t.query(view::Role::Button, label="Stop Group chat") is None, "completed")
+  let mut guests = false
+  let mut aside = false
+  for d in t.drawn() {
+    for r in d.runs {
+      if r.text == "6 guests" && r.weight == 600 { guests = true }
+      if r.text == "(or risotto for vegetarians)" && r.italic { aside = true }
+    }
+  }
+  sc_assert(guests && aside, "formatted menu and close")
+  shadcn_parts::assert_craft(t, "complete group reply")
+  t.dispose()
+}

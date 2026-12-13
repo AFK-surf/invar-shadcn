@@ -5,77 +5,98 @@ import "signals"
 import "ui"
 import "view"
 
-// What a person changes in a preview (a draft, the payout, the day, a
-// conversation's turns) belongs to its viewer, not to the column it is drawn
-// in: the columns and the viewer's inner scroll are made again as the width
-// changes, the state is kept until the viewer refreshes.
-struct PreviewState {
-  fields : Map[String, ui::Field]
-  notes : Map[String, signals::Signal[String]]
-  amounts : Map[String, signals::Signal[Double]]
-  days : Map[String, signals::Signal[Option[shadcn::CalDate]]]
-  turns : Map[String, signals::Signal[Array[String]]]
-  messages : Map[String, Array[(String, String)]]
-}
-
-fn PreviewState::new() -> PreviewState {
-  PreviewState::{ fields: Map::new(), notes: Map::new(), amounts: Map::new(), days: Map::new(), turns: Map::new(), messages: Map::new() }
-}
-
-fn kept[T](held : Map[String, T], key : String, make : () -> T) -> T {
-  match held.get(key) {
-    Some(v) => v
-    None => {
-      let v = make()
-      held.set(key, v)
-      v
-    }
-  }
-}
-
-// One state for every layout of preview `n`, made again only by a new builder.
-fn preview_builder(n : Int) -> (view::View) -> Unit {
-  let state = PreviewState::new()
-  fn(stage : view::View) -> Unit { preview_block(stage, n, state~) }
-}
-
-fn preview_columns(n : Int, w : Double) -> Int {
-  if n == 3 && w >= 1280.0 { 4 } else if n != 3 && w >= 1080.0 { 3 } else if w >= 720.0 { 2 } else { 1 }
-}
-
-// The widest grid of preview `n` fits the viewer's height; narrower ones
-// scroll inside it on a desktop.
-fn preview_wide(n : Int, w : Double) -> Bool {
-  preview_columns(n, w) == (if n == 3 { 4 } else { 3 })
-}
-
 // Reflow the registry's wide capture grids into columns inside the selected viewport.
-fn preview_block(parent : view::View, n : Int, state? : PreviewState) -> Unit {
-  let state = state.unwrap_or(PreviewState::new())
+fn preview_block(parent : view::View, n : Int) -> Unit {
+  let make = preview_builder(parent, n)
+  make(parent)
+}
+
+fn preview_wide(n : Int, w : Double) -> Bool {
+  if n == 3 { w >= 1280.0 } else { w >= 1080.0 }
+}
+
+fn preview_builder(owner : view::View, n : Int) -> (view::View) -> Unit {
   let panels = match n {
     1 => ["Invite team", "Visitors", "Preferences", "Monthly activity", "Feedback", "Traffic sources", "Contributors", "Usage", "Book appointment"]
     2 => ["Savings targets", "Upcoming payments", "Spending", "Recent transactions", "Payout threshold", "Payment method", "Payment questions", "Linked accounts", "Account access"]
     _ => ["Simple chat", "Group chat", "Reasoning", "Files"]
   }
-  parent.ground(fn() { shadcn_tokens::palette(parent).muted })
-  parent.pick(fn() { preview_columns(n, shadcn::available_width(parent)) }, fn(grid : view::View, count : Int) -> Unit {
-    let pad = if count == 1 { 12.0 } else { 24.0 }
-    grid.row(true).fills_across(true).padding((pad, pad, pad, pad)).gap(pad)
-    for i in 0..<count {
-      grid.box(fn(col : view::View) -> Unit {
-        col.grow(1.0).basis(0.0).min_width(0.0).gap(pad)
-        shadcn::provide_available_width(col, fn() { (shadcn::available_width(parent) - pad) / count.to_double() - pad })
-        for j, title in panels {
-          if j % count == i {
-            if n == 3 { preview_chat(col, title, state) } else { preview_panel(col, title, state) }
-          }
-        }
-      })
+  // A new column count remounts the cards, but it is still the same preview.
+  let cards : Array[(view::View) -> Unit] = []
+  if n == 3 {
+    for title in panels {
+      let chat = PreviewChat::new(title, owner)
+      cards.push(fn(col : view::View) -> Unit { preview_chat(col, chat) })
     }
-  }, at_once=true)
+  } else {
+    let form = PreviewForm::new()
+    for title in panels {
+      let series = signals::signal("")
+      cards.push(fn(col : view::View) -> Unit { preview_panel(col, title, form, series) })
+    }
+  }
+  fn(parent : view::View) -> Unit {
+    parent.ground(fn() {
+      let tk = shadcn_tokens::tokens(parent)
+      if n == 3 && tk.dark() { tk.palette.background } else { tk.palette.muted }
+    })
+    parent.pick(fn() {
+      let w = shadcn::available_width(parent)
+      if preview_wide(n, w) { if n == 3 { 4 } else { 3 } } else if w >= 720.0 { 2 } else { 1 }
+    }, fn(grid : view::View, count : Int) -> Unit {
+      let pad = if count == 1 { 12.0 } else { 24.0 }
+      grid.row(true).fills_across(true).padding((pad, pad, pad, pad)).gap(pad)
+      for i in 0..<count {
+        grid.box(fn(col : view::View) -> Unit {
+          col.grow(1.0).basis(0.0).min_width(0.0).gap(pad)
+          shadcn::provide_available_width(col, fn() { (shadcn::available_width(parent) - pad) / count.to_double() - pad })
+          for j, mount in cards {
+            if j % count == i { mount(col) }
+          }
+        })
+      }
+    }, at_once=true)
+  }
 }
 
-fn preview_panel(parent : view::View, title : String, state : PreviewState) -> Unit {
+struct PreviewForm {
+  email : ui::Field
+  invitation : signals::Signal[String]
+  notes : ui::Field
+  receipt : signals::Signal[String]
+  notifications : signals::Signal[Bool]
+  reports : signals::Signal[Bool]
+  updates : signals::Signal[Bool]
+  alerts : signals::Signal[Bool]
+  day : signals::Signal[Option[shadcn::CalDate]]
+  month : signals::Signal[shadcn::CalDate]
+  amount : signals::Signal[Double]
+  method : signals::Signal[String]
+  questions : signals::Signal[Array[String]]
+}
+
+fn PreviewForm::new() -> PreviewForm {
+  let today = shadcn::today_local()
+  PreviewForm::{
+    email: ui::Field::new(), invitation: signals::signal(""),
+    notes: ui::Field::new(), receipt: signals::signal(""),
+    notifications: signals::signal(true), reports: signals::signal(false),
+    updates: signals::signal(true), alerts: signals::signal(true),
+    day: signals::signal(Some(today)), month: signals::signal(today),
+    amount: signals::signal(250.0), method: signals::signal("card"), questions: signals::signal([]),
+  }
+}
+
+fn preview_switch(parent : view::View, label : String, on : signals::Signal[Bool]) -> Unit {
+  <ui::Row in={parent} fills_across gap={8.0} align={.Middle}>
+    <shadcn::Span text={label} />
+    <ui::Spacer />
+    <shadcn::Switch label={label} checked_by=>{ on.get() } on_checked_change={fn(v) { on.set(v) }} />
+  </ui::Row>
+  ()
+}
+
+fn preview_panel(parent : view::View, title : String, form : PreviewForm, series : signals::Signal[String]) -> Unit {
   shadcn::Card(parent, children=fn(c : view::View) -> Unit {
     shadcn::CardHeader(c, children=fn(h : view::View) -> Unit {
       shadcn::CardTitle(h, text=title)
@@ -85,20 +106,20 @@ fn preview_panel(parent : view::View, title : String, state : PreviewState) -> U
     shadcn::CardContent(c, children=fn(body : view::View) -> Unit {
       body.gap(14.0)
       match title {
-        "Visitors" => gallery_plot(body, "charts/line", chart_examples("charts/line")[4], signals::signal(""))
-        "Monthly activity" => gallery_plot(body, "charts/bar", chart_examples("charts/bar")[3], signals::signal(""))
-        "Traffic sources" => gallery_plot(body, "charts/pie", chart_examples("charts/pie")[0], signals::signal(""))
-        "Usage" => gallery_plot(body, "charts/radial", chart_examples("charts/radial")[3], signals::signal(""))
+        "Visitors" => gallery_plot(body, "charts/line", chart_examples("charts/line")[4], series)
+        "Monthly activity" => gallery_plot(body, "charts/bar", chart_examples("charts/bar")[3], series)
+        "Traffic sources" => gallery_plot(body, "charts/pie", chart_examples("charts/pie")[0], series)
+        "Usage" => gallery_plot(body, "charts/radial", chart_examples("charts/radial")[3], series)
         "Preferences" => {
-          preference(body, "Email notifications", true)
-          preference(body, "Weekly reports", false)
+          preview_switch(body, "Email notifications", form.notifications)
+          preview_switch(body, "Weekly reports", form.reports)
           shadcn::Separator(body)
-          preference(body, "Product updates", true)
+          preview_switch(body, "Product updates", form.updates)
         }
         "Invite team" | "Feedback" => {
           let invite = title == "Invite team"
-          let field = kept(state.fields, title, fn() { ui::Field::new() })
-          let feedback = kept(state.notes, title, fn() { signals::signal("") })
+          let field = if invite { form.email } else { form.notes }
+          let feedback = if invite { form.invitation } else { form.receipt }
           let submit = fn() -> Unit {
             let value = field.text().trim()
             if invite && !value.contains("@") { feedback.set("Enter a valid email address."); return }
@@ -154,8 +175,9 @@ fn preview_panel(parent : view::View, title : String, state : PreviewState) -> U
           ()
         }
         "Book appointment" => {
-          let day = kept(state.days, title, fn() { signals::signal(Some(shadcn::today_local())) })
-          shadcn::Calendar(body, selected=fn() { day.get() }, on_selected=fn(v) { day.set(v) })
+          let day = form.day
+          shadcn::Calendar(body, selected=fn() { day.get() }, on_selected=fn(v) { day.set(v) },
+            month=fn() { form.month.get() }, on_month=fn(m) { form.month.set(m) })
           ()
         }
         "Savings targets" => {
@@ -178,7 +200,7 @@ fn preview_panel(parent : view::View, title : String, state : PreviewState) -> U
           ()
         }
         "Payout threshold" => {
-          let amount = kept(state.amounts, title, fn() { signals::signal(250.0) })
+          let amount = form.amount
           say(body, fn() { "$" + amount.get().to_int().to_string() }, 24.0, 30.0, weight=600)
           shadcn::Slider(body, label="Minimum payout", min=50.0, max=500.0, step=50.0,
             value_by=fn() { [amount.get()] }, on_value_change=fn(v) { amount.set(v[0]) })
@@ -186,7 +208,7 @@ fn preview_panel(parent : view::View, title : String, state : PreviewState) -> U
           ()
         }
         "Payment questions" => {
-          <shadcn::Accordion in={body} collapsible>
+          <shadcn::Accordion in={body} collapsible value_by=>{ form.questions.get() } on_value_change={fn(q) { form.questions.set(q) }}>
             <shadcn::AccordionItem value="schedule">
               <shadcn::AccordionTrigger label="When are payouts sent?" />
               <shadcn::AccordionContent text="Payouts are scheduled every Friday." />
@@ -216,10 +238,10 @@ fn preview_panel(parent : view::View, title : String, state : PreviewState) -> U
             <shadcn::Badge text="Complete" variant={.Secondary} />
           </ui::Row>
           shadcn::Separator(body)
-          preference(body, "Sign-in alerts", true)
+          preview_switch(body, "Sign-in alerts", form.alerts)
         }
         _ => {
-          <shadcn::Tabs in={body} default_value="card">
+          <shadcn::Tabs in={body} value_by=>{ form.method.get() } on_value_change={fn(m) { form.method.set(m) }}>
             <shadcn::TabsList label="Method">
               <shadcn::TabsTrigger value="card" label="Card" />
               <shadcn::TabsTrigger value="bank" label="Bank" />
@@ -232,115 +254,4 @@ fn preview_panel(parent : view::View, title : String, state : PreviewState) -> U
       }
     })
   }).fills_across(true)
-}
-
-// The same compositions as the AI Elements guides. Each conversation owns
-// its viewport, immutable turns and draft, including when the text repeats.
-fn preview_chat(parent : view::View, title : String, state : PreviewState) -> Unit {
-  let (description, initial) = match title {
-    "Group chat" => ("Lin, Sam and you", [
-      ("You", "Can we review the release notes?"), ("Lin", "I added the screenshots."),
-      ("Sam", "The copy is ready too."), ("You", "Great, I’ll share the draft."),
-    ])
-    "Reasoning" => ("Visitor analytics", [
-      ("You", "Which day had the most visitors?"),
-      ("Assistant", "Friday led the week with 842 visitors, 96 more than Thursday."),
-    ])
-    "Files" => ("Document summary", [
-      ("You", "Summarize this document."),
-      ("Assistant", "The team will test the new sidebar on small screens before Friday’s review."),
-    ])
-    _ => ("Design review", [
-      ("You", "Help me plan a design review."), ("Assistant", "Start with the main flow, then cover the open questions."),
-      ("You", "How long should it take?"), ("Assistant", "Allow 20 minutes for the walkthrough and 10 for feedback."),
-    ])
-  }
-  let messages = kept(state.messages, title, fn() { initial })
-  let turns = kept(state.turns, title, fn() {
-    let ids : Array[String] = []
-    for i, _ in messages { ids.push(i.to_string()) }
-    signals::signal(ids)
-  })
-  let draft = kept(state.fields, title, fn() { ui::Field::new() })
-  let send = fn() -> Unit {
-    if draft.text().trim() == "" { return }
-    let next = turns.get().copy()
-    next.push(messages.length().to_string())
-    messages.push(("You", draft.text()))
-    turns.set(next)
-    draft.set("")
-  }
-  <shadcn::Card in={parent}>
-    <shadcn::CardHeader>
-      <shadcn::CardTitle text={title} />
-      <shadcn::CardDescription text={description} />
-    </shadcn::CardHeader>
-    <shadcn::CardContent>
-      <shadcn::MessageScrollerProvider auto_scroll>
-        <ui::Col height={360.0} fills_across>
-          <ui::Col fill>
-            <shadcn::MessageScroller>
-              <shadcn::MessageScrollerViewport>
-                <shadcn::MessageScrollerContent messages_by=>{ turns.get() } row={fn(slot : view::View, id : String) -> Unit {
-                  let i = id.to_int().unwrap_or(0)
-                  let (author, text) = messages[i]
-                  let mine = author == "You"
-                  <shadcn::MessageScrollerItem in={slot} message_id={id}>
-                    <shadcn::Message align={if mine { .End } else { .Start }}>
-                      <shadcn::MessageContent>
-                        <ui::Col gap={8.0} fills_across>
-                          if title == "Files" && i == 0 {
-                            <shadcn::Attachment size={.Sm}>
-                              <shadcn::AttachmentMedia><lucide::FileText /></shadcn::AttachmentMedia>
-                              <shadcn::AttachmentContent><shadcn::AttachmentTitle text="Review notes.pdf" /></shadcn::AttachmentContent>
-                            </shadcn::Attachment>
-                          }
-                          if title == "Reasoning" && i == 1 {
-                            <shadcn::Trace>
-                              <shadcn::TraceCollapsible default_open>
-                                <shadcn::TraceCollapsibleTrigger>
-                                  <shadcn::TraceLine><shadcn::TraceTitle text="Compared daily totals" /></shadcn::TraceLine>
-                                </shadcn::TraceCollapsibleTrigger>
-                                <shadcn::TraceCollapsibleContent>
-                                  <shadcn::TraceLine>
-                                    <shadcn::TraceIcon><lucide::Table /></shadcn::TraceIcon>
-                                    <shadcn::TraceTitle text="Read visitors.csv" />
-                                  </shadcn::TraceLine>
-                                  <shadcn::TraceLine><shadcn::TraceTitle text="Sorted seven days" /></shadcn::TraceLine>
-                                </shadcn::TraceCollapsibleContent>
-                              </shadcn::TraceCollapsible>
-                            </shadcn::Trace>
-                          }
-                          if title == "Group chat" && !mine {
-                            <shadcn::Span text={author} />
-                          }
-                          <shadcn::Bubble align={if mine { .End } else { .Start }} variant={if mine { .Default } else { .Muted }}>
-                            <shadcn::BubbleContent text={text} />
-                          </shadcn::Bubble>
-                        </ui::Col>
-                      </shadcn::MessageContent>
-                    </shadcn::Message>
-                  </shadcn::MessageScrollerItem>
-                }} />
-              </shadcn::MessageScrollerViewport>
-              <shadcn::MessageScrollerButton />
-            </shadcn::MessageScroller>
-          </ui::Col>
-        </ui::Col>
-      </shadcn::MessageScrollerProvider>
-    </shadcn::CardContent>
-    <shadcn::CardFooter column>
-      <shadcn::InputGroup>
-        <ui::Col grow={1.0} basis={0.0} min_width={0.0}>
-          <shadcn::InputGroupTextarea field={draft} label={title + " message"} placeholder="Ask a question..." min_height={52.0} on_submit={fn(_) { send() }} />
-          <ui::Row pad={8.0} fills_across>
-            <shadcn::InputGroupButton push label={"Send to " + title} size={.IconSm} variant={.Default} round on_press={send}>
-              <lucide::ArrowUp />
-            </shadcn::InputGroupButton>
-          </ui::Row>
-        </ui::Col>
-      </shadcn::InputGroup>
-    </shadcn::CardFooter>
-  </shadcn::Card>
-  ()
 }

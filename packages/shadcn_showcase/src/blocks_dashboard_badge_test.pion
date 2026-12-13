@@ -1,0 +1,60 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+// Read the badge itself, distinct from its cell or the button with the same words in the Header column.
+fn dashboard_badge(t : ui::Tester, text : String) -> (view::Drawn, view::Drawn) {
+  let drawn = t.drawn()
+  for w in drawn {
+    if w.words != text || w.words_look.size != 12.0 { continue }
+    for b in drawn {
+      if b.h == 20.0 && b.radius == 10.0 && b.x <= w.x && b.x + b.w >= w.x + w.w && b.y <= w.y && b.y + b.h >= w.y + w.h {
+        return (b, w)
+      }
+    }
+  }
+  panic("missing badge " + text)
+}
+
+fn check_dashboard_badges(t : ui::Tester, dark : Bool, wide : Bool) -> Unit {
+  let tk = site_tokens(dark)
+  let p = tk.palette
+  for label in ["Cover page", "Table of contents", "In Process", "Done"] {
+    let (b, w) = dashboard_badge(t, label)
+    let icon = label == "Done" || label == "In Process"
+    let start = if icon { 23.0 } else { 7.0 }
+    let width = shadcn_parts::text_w(label, tk.scale.text_xs, weight=500)
+    sc_assert((w.w - width).abs() < 0.6 && w.h == 16.0 && w.words_look.weight == 500, label + " complete on one line")
+    sc_assert((w.x - b.x - start).abs() < 0.01 && (b.w - w.w - start - 7.0).abs() < 0.01, "\{label} box \{b.w}, text \{w.w}, inset \{w.x - b.x}")
+    sc_assert(w.ink == p.muted_foreground && b.ground == 0L && b.edge == (1.0, p.border), label + " outline")
+  }
+  if wide {
+    for label in ["3", "2"] {
+      let (b, w) = dashboard_badge(t, label)
+      sc_assert(b.w == 20.0 && w.x + w.w / 2.0 == b.x + 10.0 && w.words_look.weight == 500, label + " centered count")
+      sc_assert(b.ground == shadcn_tokens::alpha(p.muted_foreground, 0.3) && w.ink == p.secondary_foreground, label + " counter colours")
+    }
+  } else {
+    sc_assert(t.query(.Tab, label="Past Performance").is_none(), "phone uses a selector")
+  }
+}
+
+test "Dashboard badges fit on the first frame and after switching tabs" {
+  for wide in [false, true] {
+    for dark in [false, true] {
+      let t = dashboard_test_tree(ShowcaseState::new(route="blocks/dashboard-01", dark~), if wide { 1440.0 } else { 390.0 })
+      t.frame()
+      check_dashboard_badges(t, dark, wide)
+      shadcn_parts::assert_craft(t, "Dashboard badges")
+      for tab in ["Past Performance", "Outline"] {
+        if wide { t.click(.Tab, label=tab) } else { dashboard_choose(t, "View", tab) }
+        t.frame()
+        sc_assert(t.query(.TabPanel, label=tab).is_some(), tab)
+        if tab == "Outline" { check_dashboard_badges(t, dark, wide) }
+        shadcn_parts::assert_craft(t, tab)
+      }
+      t.dispose()
+    }
+  }
+}

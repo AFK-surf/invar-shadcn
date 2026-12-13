@@ -265,3 +265,42 @@ test "a_message_scroller_prepended_history_preserves_reader_position" {
   debug_assert(after >= 0.0 && after < 200.0, "existing m0 must stay in viewport after prepending history: before=\{before}, after=\{after}, m20=\{y_of(t, "m20")}")
   t.dispose()
 }
+
+test "message_scroller clearing a turn disables both directions" {
+  for dark in [false, true] {
+    let msgs = signals::signal(ids(20))
+    let got : signals::Ref[Option[MessageScrollerState]] = signals::ref_new(None)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col width={320.0} height={240.0}>
+          <MessageScrollerProvider default_scroll_position={.Start}>
+            <MessageScroller>
+              <MessageScrollerViewport>
+                <MessageScrollerContent
+                  messages_by=>{ msgs.get() }
+                  row={fn(v : view::View, id : String) -> Unit {
+                    let _ = MessageScrollerItem(v, message_id=id, children=fn(c : view::View) -> Unit {
+                      let _ = shadcn_parts::Span(c, text=id)
+                    })
+                  }}
+                />
+              </MessageScrollerViewport>
+              <MessageScrollerButton direction={.Start} />
+              <MessageScrollerButton direction={.End} />
+              <ui::Box ref_view={fn(v : view::View) -> Unit { got.v = message_scroller_of(v) }} />
+            </MessageScroller>
+          </MessageScrollerProvider>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=360.0, h=300.0)
+    t.frame(ms=100.0)
+    guard got.v is Some(st) else { panic("no scroller state") }
+    debug_assert(st.can_scroll_end(), "scroll to end enabled with 20 messages")
+    msgs.set([])
+    shadcn_parts::run_ms(t, 450.0)
+    debug_assert(!st.can_scroll_start() && !st.can_scroll_end(), "clearing messages disables both directions")
+    debug_assert(t.query(view::Role::Button, label="Scroll to end", disabled=false) is None, "end button disabled")
+    shadcn_parts::assert_craft(t, "empty message scroller")
+    t.dispose()
+  }
+}

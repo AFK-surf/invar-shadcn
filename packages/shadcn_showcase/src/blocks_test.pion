@@ -84,7 +84,10 @@ test "Blocks viewer width, navigation and back" {
       for role in [view::Role::Button, view::Role::TextField, view::Role::Slider] {
         for s in t.all(role, within=panel) {
           if s.rect.2 > 0.0 {
-            sc_assert(s.rect.0 >= r.0 - 0.5 && s.rect.0 + s.rect.2 <= r.0 + r.2 + 0.5, b.name + " " + spec.0 + " " + s.label)
+            let clip = t.seen_bounds_of(s)
+            if clip.2 > clip.0 {
+              sc_assert(clip.0 >= r.0 - 0.5 && clip.2 <= r.0 + r.2 + 0.5, b.name + " " + spec.0 + " " + s.label)
+            }
           }
         }
       }
@@ -159,20 +162,67 @@ test "Blocks mobile drawer marks each category, including the alias" {
   t.dispose()
 }
 
+fn dashboard_test_tree(state : ShowcaseState, w : Double) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) { showcase_page(root, state) },
+    w=w, h=1800.0, begun=fn() { ui::set_web_lines(true) })
+}
+
+fn dashboard_tap(t : ui::Tester, node : ui::SemNode) -> Unit {
+  let r = node.rect
+  t.tap(r.0 + r.2 * 0.5, r.1 + r.3 * 0.5)
+}
+
+fn dashboard_choose(t : ui::Tester, label : String, option : String) -> Unit {
+  dashboard_tap(t, t.get(view::Role::Combobox, label=label))
+  shadcn_parts::run_ms(t, 220.0)
+  t.click(view::Role::Option, label=option)
+  shadcn_parts::run_ms(t, 220.0)
+}
+
+fn dashboard_column(t : ui::Tester, name : String) -> Unit {
+  t.click(view::Role::Button, label="Columns")
+  shadcn_parts::run_ms(t, 220.0)
+  t.click(view::Role::MenuItemCheckbox, label=name)
+  shadcn_parts::run_ms(t, 220.0)
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 220.0)
+}
+
+test "Blocks dashboard settles without layout loop at narrow desktop widths and 1000pt gallery height" {
+  for w in [1320.0, 1334.0, 1350.0] {
+    for dark in [false, true] {
+      let t = blocks_tree(ShowcaseState::new(route="blocks/dashboard-01", dark~), w)
+      t.frame()
+      shadcn_parts::assert_craft(t, "dashboard standalone \{w} \{dark}")
+      t.dispose()
+    }
+  }
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) { showcase_page(root, ShowcaseState::new(route="blocks/dashboard", dark~)) },
+      w=1440.0, h=1660.0, begun=fn() { ui::set_web_lines(true) })
+    t.frame()
+    let area = t.get(view::Role::Group, label="dashboard-01 viewport").rect
+    sc_assert((area.3 - 998.0).abs() < 0.5, "dashboard gallery stage height \{area.3}")
+    shadcn_parts::assert_craft(t, "dashboard gallery 1000 \{dark}")
+    t.dispose()
+  }
+}
+
 test "Blocks dashboard range, filter and pagination" {
-  let t = blocks_tree(ShowcaseState::new(route="blocks/dashboard-01"), 1440.0)
+  let t = dashboard_test_tree(ShowcaseState::new(route="blocks/dashboard-01"), 1440.0)
   for days in ["Last 7 days", "Last 30 days", "Last 3 months"] {
     t.click(view::Role::Button, label=days)
     t.frame()
-    sc_assert(sc_words(t, "Total for the " + lower(days)).0, days)
+    sc_assert(t.get(view::Role::Button, label=days).pressed == Some(true), days)
   }
-  t.click(view::Role::Button, label="Next")
+  dashboard_tap(t, t.get(view::Role::Button, label="Go to next page"))
   t.frame()
-  sc_assert(sc_words(t, "Page 2 of 4").0 && sc_words(t, "Capabilities").0, "next document page")
+  sc_assert(sc_words(t, "Page 2 of 7").0 && sc_words(t, "Adaptive Communication Protocols").0, "next document page")
+  dashboard_column(t, "Filter")
   t.click(view::Role::TextField, label="Filter documents")
   t.type_text("cover")
   t.frame()
-  sc_assert(sc_words(t, "Cover page").0 && !sc_words(t, "Capabilities").0 && sc_words(t, "Page 1 of 1").0, "filter resets pagination")
+  sc_assert(sc_words(t, "Cover page").0 && !sc_words(t, "Adaptive Communication Protocols").0 && sc_words(t, "Page 1 of 1").0, "filter resets pagination")
   shadcn_parts::assert_craft(t, "filtered dashboard")
   t.dispose()
 }
@@ -378,11 +428,12 @@ test "Blocks finance cards and four conversations have distinct content" {
   sc_assert(sc_words(t, "Rent").0 && sc_words(t, "$121.70").0, "payments and spending summary")
   state.go("blocks/preview-03")
   t.frame()
-  for name in ["Simple chat", "Group chat", "Reasoning", "Files"] {
+  for name in ["Simple Chat", "Group Chat", "Reasoning", "Files"] {
     sc_assert(sc_words(t, name).0, name + " conversation")
   }
   sc_assert(!sc_words(t, "Preferences").0 && t.all(view::Role::TextField).length() == 4, "four composers")
   t.click(view::Role::TextField, label="Simple chat message")
+  t.key(ui::key_of_char('a'), mods=ui::mod_cmd)
   t.type_text("Thanks!")
   t.click(view::Role::Button, label="Send to Simple chat")
   shadcn_parts::run_ms(t, 360.0)

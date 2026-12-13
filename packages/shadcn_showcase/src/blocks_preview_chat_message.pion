@@ -1,0 +1,103 @@
+import "lucide"
+import "shadcn"
+import "tw"
+import "ui"
+import "view"
+
+fn ChatMessage(parent : view::View, row~ : ChatRow, group~ : Bool) -> view::View {
+  match row {
+    Thinking =>
+    <shadcn::Marker in={parent} status label="Thinking...">
+      <shadcn::MarkerIcon><shadcn::Spinner /></shadcn::MarkerIcon>
+      <shadcn::MarkerContent text="Thinking..." />
+    </shadcn::Marker>
+    GroupNotice(text, typing) =>
+    <shadcn::Marker in={parent} status={typing} label={text} variant={if typing { .Default } else { .Separator }}>
+      <shadcn::MarkerContent text={text} />
+    </shadcn::Marker>
+    Post(sender, text, files) => {
+      let mine = sender == "You"
+      <shadcn::Message in={parent} align={if mine { .End } else { .Start }}>
+        <shadcn::MessageContent>
+          if !mine { <shadcn::MessageHeader text={sender} /> }
+          if files { <ChatFiles annotated={false} /> }
+          <shadcn::Bubble align={if mine { .End } else { .Start }} variant={if group && mine { .Tinted } else { .Default }}>
+            <shadcn::BubbleContent text={text} />
+          </shadcn::Bubble>
+        </shadcn::MessageContent>
+      </shadcn::Message>
+    }
+    Reply(reply) => {
+      let answer = reply.line.answer
+      let count = reply.parts[reply.line.trace.length()]
+      <shadcn::Message in={parent}>
+        <shadcn::MessageContent>
+          if group { <shadcn::MessageHeader text="Chat" /> }
+          <ui::Show when=>{ reply.files.get() } at_once contents>
+            <ChatFiles annotated />
+          </ui::Show>
+          if !reply.line.trace.is_empty() {
+            <ui::Col fills_across gap={8.0} children={fn(p : view::View) -> Unit {
+              for index, body in reply.line.trace {
+                let length = reply.parts[index]
+                <ui::Show in={p} when=>{ length.get() > 0 } at_once contents>
+                  <shadcn::Shimmer text_by=>{ body.slice(0, length.get()) } cls={[tw::w_full]} />
+                </ui::Show>
+              }
+            }} />
+          }
+          <ui::Show when=>{ count.get() > 0 } at_once contents>
+            <shadcn::Bubble variant={.Ghost}>
+              <shadcn::BubbleContent>
+                <shadcn::MarkdownProse text_by=>{ answer.slice(0, count.get()) } />
+              </shadcn::BubbleContent>
+            </shadcn::Bubble>
+          </ui::Show>
+        </shadcn::MessageContent>
+      </shadcn::Message>
+    }
+  }
+}
+
+fn ChatFiles(parent : view::View, annotated~ : Bool) -> view::View {
+  let src = if annotated { "assets/annotated-workspace.jpg" } else { "assets/workspace.jpg" }
+  let name = if annotated { "annotated-workspace.png" } else { "workspace.png" }
+  let pdf = if annotated { "file-review-notes.pdf" } else { "research-brief.pdf" }
+  <ui::Col in={parent} gap={8.0} fills_across align={if annotated { .Start } else { .End }}>
+    <shadcn::Attachment orientation={.Vertical} cls={[tw::w_full, { ..tw::none, max_width: Some(288.0) }]}>
+      <ChatPhoto src={src} />
+      <shadcn::AttachmentContent>
+        <ui::Row fills_across align={.Middle} gap={8.0}>
+          <ui::Box width={28.0} height={28.0} rigid>
+            <shadcn::AttachmentMedia><lucide::Image /></shadcn::AttachmentMedia>
+          </ui::Box>
+          <ui::Col fill><shadcn::AttachmentTitle text={name} /></ui::Col>
+          <shadcn::Badge variant={.Outline} text="PNG" />
+        </ui::Row>
+      </shadcn::AttachmentContent>
+      <shadcn::Dialog>
+        <shadcn::DialogTrigger as_child>
+          <shadcn::AttachmentTrigger label={"Open " + name} />
+        </shadcn::DialogTrigger>
+        <shadcn::DialogContent>
+          <shadcn::DialogHeader><shadcn::DialogTitle text={name} /></shadcn::DialogHeader>
+          <ui::Image src={src} height={240.0} contain />
+        </shadcn::DialogContent>
+      </shadcn::Dialog>
+    </shadcn::Attachment>
+    <shadcn::Attachment cls={[tw::w_full, tw::max_w_xs]}>
+      <shadcn::AttachmentMedia><lucide::FileText /></shadcn::AttachmentMedia>
+      <shadcn::AttachmentContent>
+        <shadcn::AttachmentTitle text={pdf} />
+        <shadcn::AttachmentDescription text="application/pdf" />
+      </shadcn::AttachmentContent>
+    </shadcn::Attachment>
+  </ui::Col>
+}
+
+fn ChatPhoto(parent : view::View, src~ : String) -> view::View {
+  let media = <shadcn::AttachmentMedia in={parent} variant={.Image}>
+    <ui::Box over clip ref_view={fn(v : view::View) -> Unit { v.image(Some((src, "", 0))).image_covers(true).image_fades(false); () }} />
+  </shadcn::AttachmentMedia>
+  media.aspect(4.0 / 3.0)
+}

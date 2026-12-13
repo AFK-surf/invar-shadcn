@@ -1,0 +1,104 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+// The actual Input, located by its editable line, not by the cell's position in the table.
+fn dashboard_input_frame(t : ui::Tester, name : String, index : Int) -> view::Drawn {
+  let (x, y, w, h) = t.all(view::Role::TextField, label=name)[index].rect
+  for b in t.drawn() {
+    if b.h == 32.0 && b.w == 64.0 && b.x + 11.0 == x && b.y + 6.0 == y && b.radius == 10.0 {
+      sc_assert(w == 42.0 && h == 20.0, name + " editable line")
+      return b
+    }
+  }
+  panic("missing " + name + " frame at \{x},\{y} (\{w} x \{h})")
+}
+
+test "Dashboard input surfaces track pointer and keys in both columns" {
+  let state = ShowcaseState::new(route="blocks/dashboard-01")
+  let t = dashboard_test_tree(state, 1440.0)
+  for name in ["Target", "Limit"] {
+    let cell = fn() { t.all(view::Role::TextField, label=name)[0] }
+    let frame = fn() { dashboard_input_frame(t, name, 0) }
+    let rest = frame()
+    sc_assert(cell().value == (if name == "Target" { "18" } else { "5" }), name + " accessible value")
+    sc_assert(rest.ground == 0L && rest.edge == (1.0, 0L), name + " transparent at rest")
+    t.move_to(rest.x + 2.0, rest.y + 3.0)
+    t.frame()
+    for dark in [false, true] {
+      if dark { state.toggle_theme(); t.frame() }
+      let p = site_tokens(dark).palette
+      sc_assert(frame().ground == shadcn_tokens::alpha(p.input, 0.3) && frame().edge == (1.0, 0L), name + " hover padding")
+      t.move_to(rest.x + 32.0, rest.y + 16.0)
+      t.frame()
+      sc_assert(frame().ground == shadcn_tokens::alpha(p.input, 0.3) && t.cursor() == view::Cursor::IBeam, name + " hover text")
+      shadcn_parts::assert_craft(t, name + " hover")
+    }
+    dashboard_tap(t, cell())
+    for dark in [true, false] {
+      if !dark { state.toggle_theme(); t.frame() }
+      let p = site_tokens(dark).palette
+      let fill = if dark { shadcn_tokens::alpha(p.input, 0.3) } else { p.background }
+      sc_assert(cell().focused && frame().ground == fill && frame().edge == (1.0, 0L), name + " focus over hover")
+      sc_assert(shadcn_parts::ring_on(t, frame()) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))), name + " ring")
+      t.leave()
+      t.frame()
+      sc_assert(frame().ground == fill, name + " focus away from pointer")
+      shadcn_parts::assert_craft(t, name + " focused")
+      t.move_to(rest.x + 32.0, rest.y + 16.0)
+      t.frame()
+    }
+    t.leave()
+    dashboard_tap(t, t.all(view::Role::Button, label="Drag to reorder")[0])
+    t.frame()
+    sc_assert(!cell().focused && frame().ground == 0L && frame().edge == (1.0, 0L) && shadcn_parts::ring_on(t, frame()).is_none(), name + " after blur")
+    shadcn_parts::assert_craft(t, name + " blurred")
+  }
+  t.dispose()
+}
+
+test "Dashboard input edits follow the document through filtering and reorder" {
+  let state = ShowcaseState::new(route="blocks/dashboard-01", dark=true)
+  let t = dashboard_test_tree(state, 1440.0)
+  let target = fn(i : Int) { t.all(view::Role::TextField, label="Target")[i] }
+  let limit = fn(i : Int) { t.all(view::Role::TextField, label="Limit")[i] }
+  dashboard_tap(t, target(0))
+  t.key(ui::key_code_select_all)
+  t.type_text("37")
+  dashboard_tap(t, limit(0))
+  t.key(ui::key_code_select_all)
+  t.type_text("13")
+  let handle = fn() { t.all(view::Role::Button, label="Drag to reorder")[0] }
+  dashboard_tap(t, handle())
+  t.key(ui::key_space)
+  t.key(ui::key_code_down)
+  t.key(ui::key_code_enter)
+  t.leave()
+  t.frame()
+  sc_assert(target(0).value == "29" && limit(0).value == "24" && target(1).value == "37" && limit(1).value == "13", "blur edits move with Cover page")
+  for name in ["Target", "Limit"] {
+    for i in [0, 1] {
+      let b = dashboard_input_frame(t, name, i)
+      sc_assert(b.edge == (1.0, 0L) && b.ground == 0L && shadcn_parts::ring_on(t, b).is_none(), "no stale paint after reorder " + name)
+    }
+  }
+  shadcn_parts::assert_craft(t, "after moving edited row")
+  dashboard_column(t, "Filter")
+  t.click(.TextField, label="Filter documents")
+  // Remove the edited row first. A keyed reorder alone can keep unsaved text alive in its Field.
+  t.type_text("table of contents")
+  t.frame()
+  sc_assert(t.all(.TextField, label="Target").length() == 1 && target(0).value == "29", "edited row removed")
+  t.key(ui::key_code_select_all)
+  t.type_text("cover page")
+  t.frame()
+  sc_assert(t.all(.TextField, label="Target").length() == 1 && target(0).value == "37" && limit(0).value == "13", "blur saved both fields")
+  let b = dashboard_input_frame(t, "Limit", 0)
+  t.move_to(b.x + 2.0, b.y + 12.0)
+  t.frame()
+  sc_assert(dashboard_input_frame(t, "Limit", 0).ground == shadcn_tokens::alpha(site_tokens(true).palette.input, 0.3), "filtered hover")
+  sc_assert(dashboard_input_frame(t, "Target", 0).ground == 0L, "other column stays clear")
+  shadcn_parts::assert_craft(t, "filtered inputs")
+  t.dispose()
+}
