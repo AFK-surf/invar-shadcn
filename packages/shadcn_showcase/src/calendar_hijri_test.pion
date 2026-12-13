@@ -1,0 +1,61 @@
+// Behavioral, Persian/Jalali formatting, RTL, Vazirmatn lazy-load and craft tests for `calendar-hijri`.
+
+import "hostapi"
+import "shadcn_examples"
+import "shadcn_parts"
+import "ui"
+import "view"
+
+test "calendar_hijri_persian_month_nav_select_rtl_font_and_theme_craft" {
+  let state = ShowcaseState::new(route="calendar")
+  let t = sc_tree(state)
+  let preview = fn() { t.get(.Group, label="Preview: calendar-hijri") }
+
+  // June 12, 2025 is 22 Khordad 1404 in the Persian (Jalali) calendar.
+  sc_assert(shadcn_examples::preview_language("calendar-hijri") == Some("fa"), "calendar-hijri declares fa preview language")
+  sc_assert(t.get(.Grid, within=preview()).label == "خرداد ۱۴۰۴", "initial Persian month caption is Khordad 1404")
+
+  // Verify RTL weekday order: Saturday (شنبه, first day of Persian week) sits to the right of Friday (جمعه).
+  let sat = t.get(.ColumnHeader, label="شنبه", within=preview()).rect
+  let fri = t.get(.ColumnHeader, label="جمعه", within=preview()).rect
+  sc_assert(sat.0 > fri.0, "RTL places Saturday to the right of Friday")
+
+  // Verify initial selected day (22 Khordad 1404) is marked selected.
+  let day22 = t.get(.GridCell, label="پنج‌شنبه ۲۲-ام خرداد ۱۴۰۴", within=preview())
+  sc_assert(day22.selected == Some(true), "initial 22 Khordad 1404 is selected")
+
+  // Scroll preview into view, select 25 Khordad 1404, verify selection moves.
+  t.wheel(720.0, 520.0, day22.rect.1 - 360.0)
+  shadcn_parts::run_ms(t, 600.0)
+  let day25 = t.get(.GridCell, label="یک‌شنبه ۲۵-ام خرداد ۱۴۰۴", within=preview())
+  t.tap(day25.rect.0 + day25.rect.2 * 0.5, day25.rect.1 + day25.rect.3 * 0.5)
+  t.frame()
+  sc_assert(
+    t.get(.GridCell, label="یک‌شنبه ۲۵-ام خرداد ۱۴۰۴", within=preview()).selected == Some(true),
+    "clicking 25 Khordad 1404 selects it",
+  )
+
+  // Navigate to next Persian month (Tir 1404) and back to Khordad 1404.
+  let next_btn = t.get(.Button, label="Go to the Next Month", within=preview()).rect
+  t.tap(next_btn.0 + next_btn.2 * 0.5, next_btn.1 + next_btn.3 * 0.5)
+  t.frame()
+  sc_assert(t.get(.Grid, within=preview()).label == "تیر ۱۴۰۴", "next month is Tir 1404")
+
+  let prev_btn = t.get(.Button, label="Go to the Previous Month", within=preview()).rect
+  t.tap(prev_btn.0 + prev_btn.2 * 0.5, prev_btn.1 + prev_btn.3 * 0.5)
+  t.frame()
+  sc_assert(t.get(.Grid, within=preview()).label == "خرداد ۱۴۰۴", "previous month returns to Khordad 1404")
+
+  // Verify Vazirmatn lazy font loads on demand for fa.
+  let fa_face = hostapi::face_try + 2
+  sc_assert(shadcn_examples::load_language_font("../shadcn_showcase/fonts", "fa"), "load fa Vazirmatn font")
+  sc_assert(ui::face_given(fa_face), "Vazirmatn face registered in fa slot")
+
+  // Light & dark assert_craft via toggle_theme().
+  shadcn_parts::assert_craft(t, "calendar-hijri light")
+  state.toggle_theme()
+  shadcn_parts::run_ms(t, 300.0)
+  sc_assert(t.get(.Grid, within=preview()).label == "خرداد ۱۴۰۴", "theme toggle preserves Persian calendar state")
+  shadcn_parts::assert_craft(t, "calendar-hijri dark")
+  t.dispose()
+}

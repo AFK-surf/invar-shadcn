@@ -295,7 +295,8 @@ pub fn calendar_node(
   show_week_number~ : Bool = false,
   iso_week~ : Bool = false,
   fixed_weeks~ : Bool = false,
-  week_start~ : Int = 0,
+  calendar~ : headless_core::CalendarSystem = .Gregorian,
+  week_start? : Int,
   start_month? : headless_core::CalDate,
   end_month? : headless_core::CalDate,
   min_date? : headless_core::CalDate,
@@ -308,6 +309,7 @@ pub fn calendar_node(
   cell_size? : Double,
   modifiers~ : Array[CalendarModifier] = [],
   day_button? : (view::View, CalendarDayInfo) -> Unit,
+  day_button_cls? : Array[tw::Style],
   disabled~ : () -> Bool = fn() -> Bool { false },
   cls? : Array[tw::Style],
   loc~ : String = "",
@@ -342,11 +344,11 @@ pub fn calendar_node(
   }
   let eff_start_month = match start_month {
     Some(d) => Some(d)
-    None => if caption_layout == .Dropdown { Some(headless_core::CalDate::new(today_val.year - 100, 1, 1)) } else { None }
+    None => if caption_layout == .Dropdown { Some(calendar.month_start(calendar.parts(today_val).0 - 100, 1)) } else { None }
   }
   let eff_end_month = match end_month {
     Some(d) => Some(d)
-    None => if caption_layout == .Dropdown { Some(headless_core::CalDate::new(today_val.year, 12, 31)) } else { None }
+    None => if caption_layout == .Dropdown { Some(calendar.month_start(calendar.parts(today_val).0 + 1, 1).add_days(-1)) } else { None }
   }
   let (eff_selected, eff_on_selected) : (Option[() -> Option[headless_core::CalDate]], Option[(Option[headless_core::CalDate]) -> Unit]) = match (selected, on_selected) {
     (Some(g), Some(s)) => (Some(g), Some(s))
@@ -390,6 +392,7 @@ pub fn calendar_node(
     (None, Some(cb)) => {
       let init_core = headless_core::CalendarCore::new(
         initial,
+        calendar~,
         months=number_of_months,
         start_month?=eff_start_month,
         end_month?=eff_end_month,
@@ -397,7 +400,7 @@ pub fn calendar_node(
         max_date?=max_date,
       )
       let (y, m) = signals::untracked(fn() -> (Int, Int) { init_core.view_month() })
-      let sig : signals::Signal[headless_core::CalDate] = signals::signal(headless_core::CalDate::new(y, m, 1))
+      let sig : signals::Signal[headless_core::CalDate] = signals::signal(calendar.month_start(y, m))
       (Some(fn() -> headless_core::CalDate { sig.get() }), Some(fn(m : headless_core::CalDate) -> Unit {
         sig.set(m)
         cb(m)
@@ -414,7 +417,8 @@ pub fn calendar_node(
     initial,
     mode~,
     today=today_val,
-    week_start~,
+    calendar~,
+    week_start?=week_start,
     fixed_weeks~,
     min_date?=min_date,
     max_date?=max_date,
@@ -451,6 +455,13 @@ pub fn calendar_node(
         }
       }
       let radius = fn() -> Double { t().r(sc().cell_radius) }
+      let day_style = shadcn_parts::take_cls(root, "CalendarDayButton", day_button_cls, [tw::Field::EdgeWidth, tw::Field::Radius])
+      let day_radius = shadcn_parts::cls_radius(root, day_style, radius).to_getter()
+      let day_edge = match day_style {
+        Some(style) => style.edge_width
+        None => None
+      }
+      let day_border = shadcn_parts::dmax(0.0, day_edge.unwrap_or(0.0))
       let st_cls = shadcn_parts::take_cls(root, "Calendar", cls, [
         tw::Field::Width,
         tw::Field::Height,
@@ -531,6 +542,10 @@ pub fn calendar_node(
           .gap(fn() -> Double { sc().months_gap })
           .lines_up(Some(view::Along::Start))
           for offset in 0..<count {
+            let caption = fn() -> String {
+              let (y, m) = core.shown_month(offset)
+              calendar_month(calendar, m, locale()) + " " + calendar_number(y, calendar)
+            }
             cal.grid(months_row, offset, fn(month_box : view::View, grid : headless::CalendarGrid) -> Unit {
               month_box.shrink(0.0).gap(fn() -> Double { sc().month_gap })
               // Month caption (`flex h-(--cell-size) w-full items-center justify-center px-(--cell-size)`).
@@ -549,10 +564,7 @@ pub fn calendar_node(
                   Label =>
                   shadcn_parts::words(
                     cap,
-                    fn() -> String {
-                      let (y, m) = grid.month()
-                      "\{month_label(m, locale())} \{y}"
-                    },
+                    caption,
                     fn() -> shadcn_tokens::TextStep { sc().caption_text },
                     fn() -> Int64 { t().palette.foreground },
                     weight=500,
@@ -569,8 +581,8 @@ pub fn calendar_node(
                       fn(k : String) -> String {
                         let m = parse_int_ascii(k)
                         match month_format {
-                          Short => month_label(m, locale(), short=true)
-                          Long => month_label(m, locale())
+                          Short => calendar_month(calendar, m, locale(), short=true)
+                          Long => calendar_month(calendar, m, locale())
                         }
                       },
                       fn(k : String) -> Bool {
@@ -590,8 +602,9 @@ pub fn calendar_node(
                       fn(k : String) -> Unit {
                         let (y, _) = grid.month()
                         let m = parse_int_ascii(k)
-                        let target = headless_core::CalDate::new(y, m, 1).add_months(-offset)
-                        core.go_to_month(target.year, target.month)
+                        let target = calendar.add_months(calendar.month_start(y, m), -offset)
+                        let (year, month, _) = calendar.parts(target)
+                        core.go_to_month(year, month)
                       },
                       disabled,
                     )
@@ -607,7 +620,7 @@ pub fn calendar_node(
                         }
                         out
                       },
-                      fn(k : String) -> String { k },
+                      fn(k : String) -> String { calendar_digits(k, calendar) },
                       fn(_k : String) -> Bool { false },
                       fn() -> String {
                         let (y, _) = grid.month()
@@ -616,8 +629,9 @@ pub fn calendar_node(
                       fn(k : String) -> Unit {
                         let (_, m) = grid.month()
                         let y = parse_int_ascii(k)
-                        let target = headless_core::CalDate::new(y, m, 1).add_months(-offset)
-                        core.go_to_month(target.year, target.month)
+                        let target = calendar.add_months(calendar.month_start(y, m), -offset)
+                        let (year, month, _) = calendar.parts(target)
+                        core.go_to_month(year, month)
                       },
                       disabled,
                     )
@@ -651,7 +665,7 @@ pub fn calendar_node(
                         weight=400,
                         wrap=false,
                       )
-                    })
+                    }, label?=if calendar == .Persian { Some(fn() { calendar_weekday(wd, locale()) }) } else { None })
                     ()
                   }
                 })
@@ -684,7 +698,7 @@ pub fn calendar_node(
                         .lies_along(view::Lies::Middle)
                         shadcn_parts::words(
                           wn,
-                          fn() -> String { pad2(num()) },
+                          fn() -> String { calendar_digits(pad2(num()), calendar) },
                           fn() -> shadcn_tokens::TextStep { sc().weekday_text },
                           fn() -> Int64 { t().palette.muted_foreground },
                           weight=400,
@@ -774,27 +788,41 @@ pub fn calendar_node(
                                 p.foreground
                               }
                             }
-                            let day_corners = fn() -> Option[(Double, Double, Double, Double)] {
-                              let r = radius()
+                            let day_corners = fn(inset : Double) -> Option[(Double, Double, Double, Double)] {
+                              let r = shadcn_parts::dmax(0.0, day_radius() - inset)
                               if is_range_mid() {
-                                let tl = if col == 0 { r } else { 0.0 }
-                                let bl = if col == 0 { r } else { 0.0 }
-                                let tr = if col == 6 { r } else { 0.0 }
-                                let br = if col == 6 { r } else { 0.0 }
-                                Some((tl, tr, br, bl))
+                                let left = if col == 0 { r } else { 0.0 }
+                                let right = if col == 6 { r } else { 0.0 }
+                                Some((left, right, right, left))
                               } else {
                                 Some((r, r, r, r))
                               }
+                            }
+                            // Ghost buttons clip the ground to the padding box. The entire cell still takes presses.
+                            if day_border > 0.0 {
+                              btn.box(fn(fill : view::View) -> Unit {
+                                fill
+                                .over(true)
+                                .points(false)
+                                .margin((day_border, day_border, day_border, day_border))
+                                .corners(fn() { day_corners(day_border) })
+                                .ground(day_ground)
+                              })
+                            } else {
+                              btn.ground(day_ground)
                             }
                             btn
                             .fill()
                             .lines_up(Some(view::Along::Middle))
                             .lies_along(view::Lies::Middle)
                             .gap(fn() -> Double { sc().day_gap })
-                            .corners(day_corners)
-                            .ground(day_ground)
+                            .corners(fn() { day_corners(0.0) })
                             .edge(fn() -> (Double, Int64) {
-                              if day.focus_shown() { (t().scale.border, t().palette.ring) } else { (0.0, 0L) }
+                              if btn.focused() {
+                                (if day_edge is Some(_) { day_border } else { t().scale.border }, t().palette.ring)
+                              } else {
+                                (0.0, 0L)
+                              }
                             })
                             .group_alpha(fn() -> Double {
                               if is_hidden() {
@@ -805,7 +833,7 @@ pub fn calendar_node(
                                 1.0
                               }
                             })
-                            shadcn_parts::focus_ring(btn, fn() -> Bool { day.focus_shown() })
+                            shadcn_parts::focus_ring(btn, fn() -> Bool { btn.focused() })
                             shadcn_parts::provide_text_ink(btn, day_ink)
                             shadcn_parts::provide_text_style(btn, fn() -> shadcn_tokens::TextStep { sc().day_text }, 400)
                             match day_button {
@@ -858,7 +886,7 @@ pub fn calendar_node(
                               None => {
                                 shadcn_parts::words(
                                   btn,
-                                  fn() -> String { "\{day.date().day}" },
+                                  fn() -> String { calendar_number(calendar.parts(day.date()).2, calendar) },
                                   fn() -> shadcn_tokens::TextStep { sc().day_text },
                                   day_ink,
                                   weight=400,
@@ -898,7 +926,8 @@ pub fn calendar_node(
                           cell_box.show(
                             fn() -> Bool {
                               let (y, m) = grid.month()
-                              cell_date.year == y && cell_date.month == m
+                              let (cy, cm, _) = calendar.parts(cell_date)
+                              cy == y && cm == m
                             },
                             at_once=true,
                             fn(holder : view::View) -> Unit {
@@ -913,7 +942,7 @@ pub fn calendar_node(
                   ()
                 })
               })
-            })
+            }, label?=if calendar == .Persian { Some(caption) } else { None })
             ()
           }
         })
@@ -955,7 +984,7 @@ pub fn calendar_node(
       })
     },
     disabled~,
-    day_label=fn(date, current) { day_title(date, current, locale()) },
+    day_label=fn(date, current) { calendar_day_title(calendar, date, current, locale()) },
     loc~,
   )
 }
@@ -986,7 +1015,8 @@ pub fn Calendar(
   show_week_number~ : Bool = false,
   iso_week~ : Bool = false,
   fixed_weeks~ : Bool = false,
-  week_start~ : Int = 0,
+  calendar~ : headless_core::CalendarSystem = .Gregorian,
+  week_start? : Int,
   start_month? : headless_core::CalDate,
   end_month? : headless_core::CalDate,
   min_date? : headless_core::CalDate,
@@ -999,6 +1029,7 @@ pub fn Calendar(
   cell_size? : Double,
   modifiers~ : Array[CalendarModifier] = [],
   day_button? : (view::View, CalendarDayInfo) -> Unit,
+  day_button_cls? : Array[tw::Style],
   into disabled~ : view::Live[Bool] = view::Live::Is(false),
   disabled_by? : () -> Bool,
   cls? : Array[tw::Style],
@@ -1035,7 +1066,8 @@ pub fn Calendar(
     show_week_number~,
     iso_week~,
     fixed_weeks~,
-    week_start~,
+    calendar~,
+    week_start?=week_start,
     start_month?=start_month,
     end_month?=end_month,
     min_date?=min_date,
@@ -1048,6 +1080,7 @@ pub fn Calendar(
     cell_size?=cell_size,
     modifiers~,
     day_button?=day_button,
+    day_button_cls?=day_button_cls,
     disabled=off_fn,
     cls?=cls,
     loc~,

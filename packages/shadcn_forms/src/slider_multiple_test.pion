@@ -1,0 +1,100 @@
+// Multi-thumb Slider tests: 3-thumb drag, keyboard stepping, RTL, min_steps_between_thumbs non-crossing,
+// and light/dark assert_craft.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "multi_slider_three_thumbs_keyboard_drag_and_craft" {
+  let values = signals::signal([10.0, 20.0, 70.0])
+  let dark = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider
+      in={root}
+      ground
+      tokens_by=>{ shadcn_tokens::ShadcnTokens::new(mode=if dark.get() { .Dark } else { .Light }) }
+    >
+      <ui::Col pad={24.0} width={320.0}>
+        <Slider
+          label="Budget"
+          value_by=>{ values.get() }
+          on_value_change={fn(next : Array[Double]) -> Unit { values.set(next) }}
+          min={0.0}
+          max={100.0}
+          step={10.0}
+          min_steps_between_thumbs={1}
+        />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=368.0, h=120.0)
+  t.frame()
+
+  let thumbs = t.all(view::Role::Slider)
+  debug_assert(thumbs.length() == 3, "three thumbs rendered")
+  debug_assert(thumbs[0].value == "10" && thumbs[1].value == "20" && thumbs[2].value == "70", "initial values")
+  shadcn_parts::assert_craft(t, "multi slider light")
+
+  // Keyboard: focus middle thumb and step right to 30, then left twice -> clamped at 20 (min_steps_between_thumbs=1 keeps 10 apart from 10).
+  let mid = thumbs[1].rect
+  t.tap(mid.0 + mid.2 * 0.5, mid.1 + mid.3 * 0.5)
+  t.key(ui::key_code_right)
+  t.frame()
+  debug_assert(values.get() == [10.0, 30.0, 70.0], "middle thumb steps right to 30")
+  t.key(ui::key_code_left)
+  t.key(ui::key_code_left)
+  t.frame()
+  debug_assert(values.get() == [10.0, 20.0, 70.0], "min_steps_between_thumbs prevents middle thumb from crossing first")
+
+  // Pointer drag on third thumb toward the right end -> moves to 90 or 100.
+  let third = t.all(view::Role::Slider)[2].rect
+  let cy = third.1 + third.3 * 0.5
+  t.press_at(third.0 + third.2 * 0.5, cy)
+  t.move_to(340.0, cy)
+  t.release(340.0, cy)
+  t.frame()
+  debug_assert(values.get()[2] == 100.0, "dragging third thumb to end reaches 100")
+
+  // Dark theme craft check.
+  dark.set(true)
+  t.frame()
+  shadcn_parts::assert_craft(t, "multi slider dark")
+  t.dispose()
+}
+
+test "multi_slider_rtl_reverses_keyboard_direction" {
+  let values = signals::signal([10.0, 50.0, 80.0])
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <shadcn_parts::DirectionProvider dir={.Rtl}>
+        <ui::Col pad={24.0} width={320.0}>
+          <Slider
+            label="RTL"
+            value_by=>{ values.get() }
+            on_value_change={fn(next : Array[Double]) -> Unit { values.set(next) }}
+            min={0.0}
+            max={100.0}
+            step={10.0}
+            min_steps_between_thumbs={1}
+          />
+        </ui::Col>
+      </shadcn_parts::DirectionProvider>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=368.0, h=120.0)
+  t.frame()
+
+  let thumbs = t.all(view::Role::Slider)
+  debug_assert(thumbs.length() == 3, "three RTL thumbs")
+  // In RTL, first thumb (10) is on the right, third thumb (80) is on the left.
+  debug_assert(thumbs[0].rect.0 > thumbs[2].rect.0, "RTL places lower value to the right of higher value")
+  let mid = thumbs[1].rect
+  t.tap(mid.0 + mid.2 * 0.5, mid.1 + mid.3 * 0.5)
+  t.key(ui::key_code_left)
+  t.frame()
+  debug_assert(values.get() == [10.0, 60.0, 80.0], "Left arrow increases value in RTL")
+  shadcn_parts::assert_craft(t, "multi slider rtl")
+  t.dispose()
+}

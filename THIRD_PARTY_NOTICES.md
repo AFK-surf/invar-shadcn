@@ -272,12 +272,14 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## Noto Sans Arabic and Noto Sans Hebrew
+## Noto Sans Arabic, Noto Sans Hebrew and Vazirmatn
 
 The documentation site (`packages/shadcn_showcase`) bundles [Noto Sans Arabic](https://github.com/notofonts/arabic)
-(`packages/shadcn_showcase/fonts/NotoSansArabic.ttf`, license in `OFL-Arabic.txt`) and
+(`packages/shadcn_showcase/fonts/NotoSansArabic.ttf`, license in `OFL-Arabic.txt`),
 [Noto Sans Hebrew](https://github.com/notofonts/hebrew) (`packages/shadcn_showcase/fonts/NotoSansHebrew.ttf`, license in
-`OFL-Hebrew.txt`) for the Arabic and Hebrew RTL previews, unmodified, under the SIL Open Font License, Version 1.1.
+`OFL-Hebrew.txt`) and [Vazirmatn](https://github.com/rastikerdar/vazirmatn)
+(`packages/shadcn_showcase/fonts/Vazirmatn.ttf`, license in `OFL-Vazirmatn.txt`) for the Arabic, Hebrew and Persian RTL
+previews, unmodified, under the SIL Open Font License, Version 1.1.
 
 ## Invar web boot shell
 
