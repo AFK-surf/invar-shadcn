@@ -145,11 +145,11 @@ fn blocks_page(parent : view::View, state : ShowcaseState) -> Unit {
     // the list's own layout pass to resolve their variable heights.
     let items = blocks_for(route)
     let keys : Array[Int] = []
-    let devices : Array[signals::Signal[String]] = []
-    for i, _ in items { keys.push(i); devices.push(signals::signal("Desktop")) }
+    let viewers : Array[BlockViewer] = []
+    for i, b in items { keys.push(i); viewers.push(BlockViewer::new(b)) }
     viewport.scrolls_window(scroll, fn() { keys }, fn(slot : view::View, i : Int) -> Unit {
       slot.fills_across(true).padding(fn() { let pad = blocks_gutter(); (pad, 0.0, pad, 0.0) })
-      block_viewer(slot, state, items[i], devices[i])
+      block_viewer(slot, state, items[i], viewers[i])
       if i == items.length() - 1 {
         slot.box(fn(end : view::View) -> Unit {
           end.fills_across(true).padding((0.0, 32.0, 0.0, 32.0)).lines_up(Some(view::Along::Middle))
@@ -184,55 +184,148 @@ fn blocks_page(parent : view::View, state : ShowcaseState) -> Unit {
   }, at_once=true)
 }
 
-fn block_viewer(parent : view::View, state : ShowcaseState, b : Block, device : signals::Signal[String]) -> Unit {
+// Selections follow the block through the gallery's window. The preview itself
+// (including its local form state) belongs only to its mounted viewer.
+struct BlockViewer {
+  device : signals::Signal[String]
+  tab : signals::Signal[String]
+  file : signals::Signal[String]
+}
+
+fn BlockViewer::new(b : Block) -> BlockViewer {
+  BlockViewer::{ device: signals::signal("Desktop"), tab: signals::signal("preview"), file: signals::signal(block_files(b.category)[0]) }
+}
+
+// BlockViewer shares --height between its two desktop panels. The existing
+// compact and standalone layouts size themselves from the stage instead.
+// Upstream's dashboard-01 asks for 1000; this dashboard lays out over and over
+// at 998 high, so it keeps the stage it had until its layout settles there.
+let block_default_height : Double = 930.0
+
+fn block_viewer(parent : view::View, state : ShowcaseState, b : Block, viewer : BlockViewer) -> Unit {
   let width = fn() -> Double {
     let room = window_w() - 2.0 * blocks_gutter() - 2.0
-    match device.get() {
+    match viewer.device.get() {
       "Mobile" => shadcn_parts::dmin(room, 390.0)
       "Tablet" => shadcn_parts::dmin(room, 768.0)
       _ => room
     }
   }
+  let revision = signals::signal(0)
+  let code = fn() { viewer.tab.get() == "code" }
   parent.box(fn(card : view::View) -> Unit {
-    card.fills_across(true).gap(12.0).says(Some(view::said(view::Role::Group, label=b.name)))
+    card.fills_across(true).gap(16.0).says(Some(view::said(view::Role::Group, label=b.name)))
     card.box(fn(bar : view::View) -> Unit {
       bar.row(true).fills_across(true).lines_up(Some(view::Along::Middle)).gap(8.0).wraps(Some(8.0))
+      bar.padding(fn() { if window_w() < bp_md { (0.0, 0.0, 0.0, 0.0) } else { (8.0, 0.0, 24.0, 0.0) } })
+      // BlockViewerToolbar: h-8 p-1, two equal h-6 text-xs triggers.
+      let tab_scale = fn() -> shadcn_tokens::ShadcnScale {
+        let scale = shadcn::tokens(bar).scale
+        let nav = scale.navigation
+        let tabs = nav.tabs
+        { ..scale, navigation: { ..nav, tabs: { ..tabs, list_pad: 4.0, trigger_short: 0.0, trigger_pad_x: 8.0, text: { size: 12.0, line: 16.0 } } } }
+      }
+      <shadcn::ShadcnProvider in={bar} scale_by={tab_scale}>
+        <shadcn::Tabs value_by=>{ viewer.tab.get() } on_value_change={fn(tab) { viewer.tab.set(tab) }}>
+          <shadcn::TabsList label={b.name + " view"}>
+            <shadcn::TabsTrigger label="Preview" value="preview">
+              <ui::Box center width={45.0}><shadcn::Span text="Preview" /></ui::Box>
+            </shadcn::TabsTrigger>
+            <shadcn::TabsTrigger label="Code" value="code">
+              <ui::Box center width={45.0}><shadcn::Span text="Code" /></ui::Box>
+            </shadcn::TabsTrigger>
+          </shadcn::TabsList>
+        </shadcn::Tabs>
+      </shadcn::ShadcnProvider>
+      bar.show(fn() { window_w() >= bp_md }, fn(divider : view::View) -> Unit {
+        divider.padding((8.0, 0.0, 8.0, 0.0))
+        header_rule(divider)
+      }, at_once=true)
       bar.box(fn(info : view::View) -> Unit {
-        info.grow(1.0).min_width(0.0).gap(2.0)
-        say(info, fn() { b.name }, 15.0, 22.0, weight=600)
-        say(info, fn() { b.description }, 14.0, 20.0, muted=true)
+        info.grow(1.0).min_width(0.0).basis(fn() { if window_w() < bp_md { Some(window_w() - 2.0 * blocks_gutter()) } else { Some(0.0) } })
+        info.order(fn() { if window_w() < bp_md { -1 } else { 0 } })
+        say(info, fn() {
+          if window_w() < bp_md || !b.description.ends_with(".") { b.description } else { b.description.slice(0, b.description.length() - 1) }
+        }, 14.0, 20.0, weight=500)
       })
       bar.box(fn(tools : view::View) -> Unit {
-        tools.row(true).gap(4.0).lines_up(Some(view::Along::Middle))
+        tools.row(true).gap(4.0).padding((4.0, 4.0, 4.0, 4.0)).radius(6.0).lines_up(Some(view::Along::Middle)).shrink(0.0)
+        tools.margin_auto((true, false, false, false)).edge(fn() { (1.0, shadcn_tokens::palette(tools).border) })
         for name in ["Desktop", "Tablet", "Mobile"] {
-          shadcn::Button(tools, label=name, size=.IconSm, variant_by=fn() { if name == device.get() { .Secondary } else { .Ghost } },
-            on_press=fn() { device.set(name) }, children=fn(icon : view::View) -> Unit {
-              if name == "Desktop" { lucide::Monitor(icon) } else if name == "Tablet" { lucide::Tablet(icon) } else { lucide::Smartphone(icon) }
+          let current = fn() { name == viewer.device.get() }
+          shadcn::Button(tools, label=name, size=.IconXs, pressed_by=current, variant_by=fn() { if current() { .Secondary } else { .Ghost } },
+            on_press=fn() { viewer.device.set(name); viewer.tab.set("preview") }, children=fn(icon : view::View) -> Unit {
+              if name == "Desktop" { lucide::Monitor(icon, size=16.0) } else if name == "Tablet" { lucide::Tablet(icon, size=16.0) } else { lucide::Smartphone(icon, size=16.0) }
           })
         }
         header_rule(tools)
-        shadcn::Button(tools, label="Open " + b.name, size=.IconSm, variant=.Ghost,
-          on_press=fn() { state.go(b.route()) }, children=fn(icon : view::View) -> Unit { lucide::Maximize(icon) })
+        <shadcn::Button in={tools} label={"Open " + b.name} size={.IconXs} variant={.Ghost} on_press=>{ state.go(b.route()) }>
+          <lucide::Fullscreen size={16.0} />
+        </shadcn::Button>
+        header_rule(tools)
+        let refresh = fn() {
+          revision.set(revision.get() + 1)
+          viewer.tab.set("preview")
+        }
+        <shadcn::Button in={tools} label="Refresh Preview" size={.IconXs} variant={.Ghost} on_press={refresh}>
+          <lucide::RotateCw size={16.0} />
+        </shadcn::Button>
       })
     })
     card.box(fn(frame : view::View) -> Unit {
-      frame.fills_across(true).padding((1.0, 1.0, 1.0, 1.0)).lines_up(Some(view::Along::Middle))
+      frame.laid_nowhere(code).fills_across(true).padding((1.0, 1.0, 1.0, 1.0)).lines_up(Some(view::Along::Middle))
       frame.radius(14.0).clips(true).ground(fn() { shadcn_tokens::palette(frame).muted })
       frame.edge(fn() { (1.0, shadcn_tokens::palette(frame).border) })
-      block_stage(frame, b, width, false)
+      // Refresh owns the lifetime of the preview. Reflow can change its
+      // container, but never the state owned by this slot.
+      frame.pick(fn() { revision.get() }, fn(slot : view::View, _ : Int) -> Unit {
+        if b.category != "preview" {
+          block_stage(slot, b, width, false)
+          return
+        }
+        let make = preview_builder(b.number)
+        slot.pick(fn() { window_w() >= bp_lg && !preview_wide(b.number, width()) }, fn(host : view::View, scroll_inside : Bool) -> Unit {
+          if !scroll_inside {
+            block_stage(host, b, width, false, preview=make)
+            return
+          }
+          let scroll = view::Scroll::new()
+          let panel = ui::scroll_box(host, scroll~, fill=false, fn(content : view::View) -> Unit {
+            block_stage(content, b, width, false, preview=make)
+          })
+          panel.width(fn() { Some(width()) })
+          panel.height(block_default_height - 2.0)
+          panel.focusable(fn() { scroll.reach() > 0.0 })
+          shadcn_parts::focus_ring(panel, fn() { panel.focus_shown() })
+        }, at_once=true)
+      }, at_once=true)
     })
+    card.show(code, fn(panel : view::View) -> Unit { block_code(panel, b, viewer.file) }, at_once=true)
   })
 }
 
-fn block_stage(parent : view::View, b : Block, width : () -> Double, standalone : Bool) -> Unit {
+fn block_stage(parent : view::View, b : Block, width : () -> Double, standalone : Bool, preview? : (view::View) -> Unit) -> Unit {
   parent.box(fn(stage : view::View) -> Unit {
     stage.width(fn() { Some(width()) }).min_width(0.0).clips(true)
     stage.says(Some(view::said(view::Role::Group, label=b.name + " viewport")))
-    stage.ground(fn() { shadcn_tokens::palette(stage).background })
+    // Like the upstream preview's DesignSystemProvider, use the base palette
+    // inside the block while the viewer and its source keep the docs theme.
+    shadcn_tokens::provide_tokens(stage, tokens_by=fn() {
+      let t = shadcn_tokens::tokens(parent)
+      t.with_mode(t.mode)
+    })
+    let foreground = fn() { shadcn_tokens::palette(stage).foreground }
+    stage.ink(foreground)
+    let custom_ground = b.category == "preview" ||
+    ((b.category == "login" || b.category == "signup") && (b.number == 3 || b.number == 4))
+    if !custom_ground { stage.ground(fn() { shadcn_tokens::palette(stage).background }) }
+    lucide::provide_ink(stage, foreground)
     if !standalone { stage.radius(13.0) }
     shadcn::provide_available_width(stage, width)
-    let min_h = if b.category == "dashboard" { 930.0 } else { 720.0 }
-    let height = fn() { if standalone { shadcn_parts::dmax(min_h, ui::window_size_now().1 - 116.0) } else { min_h } }
+    let min_h = if b.category == "dashboard" { block_default_height } else { 720.0 }
+    let height = fn() {
+      if standalone { shadcn_parts::dmax(min_h, ui::window_size_now().1 - 116.0) } else if window_w() >= bp_lg { block_default_height - 2.0 } else { min_h }
+    }
     stage.min_height(fn() { Some(height()) })
     if b.category == "sidebar" || b.category == "dashboard" {
       stage.height(fn() { Some(height()) })
@@ -240,7 +333,7 @@ fn block_stage(parent : view::View, b : Block, width : () -> Double, standalone 
     match b.category {
       "dashboard" => dashboard(stage)
       "sidebar" => sidebar_block(stage, b.number)
-      "preview" => preview_block(stage, b.number)
+      "preview" => match preview { Some(make) => make(stage) None => preview_block(stage, b.number) }
       _ => auth_block(stage, b.number, b.category == "signup")
     }
   })

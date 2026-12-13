@@ -1,0 +1,655 @@
+import "hostapi"
+import "shadcn_parts"
+import "ui"
+import "view"
+
+test "Blocks code files follow all 30 previews" {
+  let blocks = blocks_registry()
+  sc_assert(blocks.length() == 30, "all blocks")
+  for b in blocks {
+    let names = block_files(b.category)
+    let entry = match b.category {
+      "sidebar" => ("blocks_sidebar.pion", "fn sidebar_block(")
+      "dashboard" => ("blocks_dashboard.pion", "fn dashboard(")
+      "preview" => ("blocks_preview.pion", "fn preview_block(")
+      _ => ("blocks_auth.pion", "fn auth_block(")
+    }
+    sc_assert(block_directory == "packages/shadcn_showcase/src", "repository path")
+    if b.category == "dashboard" {
+      for dep in ["blocks_sidebar.pion", "charts_examples.pion", "charts_data.pion", "charts_page.pion"] {
+        sc_assert(names.contains(dep), dep + " used by dashboard")
+      }
+    }
+    if b.category == "sidebar" { sc_assert(names.contains("blocks_tools.pion"), "sidebar helpers") }
+    sc_assert(names[0] == entry.0 && block_source(names[0]).contains(entry.1), b.name + " entry point")
+    sc_assert(BlockViewer::new(b).file.get() == entry.0, b.name + " active file")
+    let seen : Array[String] = []
+    for file in names {
+      sc_assert(!seen.contains(file) && file.ends_with(".pion") && !file.contains("/") && !file.contains("_gen.") && !file.contains("_test."), file)
+      sc_assert(block_source(file) != "" && block_source(file).ends_with("\n"), file + " complete")
+      seen.push(file)
+    }
+  }
+}
+
+test "Blocks code switch files and copy" {
+  let state = ShowcaseState::new(route="blocks/dashboard")
+  let t = blocks_tree(state, 1440.0)
+  t.click(view::Role::Tab, label="Code")
+  shadcn_parts::run_ms(t, 250.0)
+  shadcn_parts::assert_craft(t, "dashboard code")
+  for name in ["blocks_dashboard.pion", "blocks_sidebar.pion", "blocks_tools.pion"] {
+    t.click(view::Role::Button, label=name)
+    t.frame()
+    sc_assert(sc_words(t, block_directory + "/" + name).0, name + " full path")
+    t.click(view::Role::Button, label="Copy")
+    t.frame()
+    sc_assert(t.clipboard() == block_source(name) && t.query(view::Role::Button, label="Copied") is Some(_), name + " copied")
+  }
+  t.dispose()
+}
+
+test "Blocks code narrow folder, clipboard refusal and live theme" {
+  for w in [320.0, 390.0, 768.0, 1440.0] {
+    let state = ShowcaseState::new(route="blocks/sidebar")
+    let t = blocks_tree(state, w)
+    t.click(view::Role::Tab, label="Code", within=t.get(view::Role::Group, label="sidebar-01"))
+    shadcn_parts::run_ms(t, 300.0)
+    let narrow = w < bp_md
+    if narrow {
+      t.click(view::Role::Button, label=block_directory)
+      shadcn_parts::run_ms(t, 300.0)
+    }
+    shadcn_parts::assert_craft(t, "expanded files")
+    let name = "blocks_tools.pion"
+    t.click(view::Role::Button, label=name)
+    shadcn_parts::run_ms(t, 300.0)
+    sc_assert(t.get(view::Role::Button, label=block_directory).expanded == Some(!narrow), "compact folder closes after selection")
+    t.clipboard_refuses(true)
+    t.click(view::Role::Button, label="Copy")
+    t.frame()
+    sc_assert(t.query(view::Role::Button, label="Copied") is None, "failed write not acknowledged")
+    t.clipboard_refuses(false)
+    for dark in [false, true, false] {
+      if state.dark.get() != dark { state.toggle_theme() }
+      t.frame()
+      let path = if w < bp_lg { name } else { block_directory + "/" + name }
+      sc_assert(sc_words(t, path).0, "selected path survives theme change")
+      let mut highlighted = false
+      for d in t.drawn() {
+        if d.runs.length() > 1 && d.runs[0].text == "import" {
+          highlighted = d.runs[0].mono && d.runs[0].color == (if dark { 0xFF7B72FFL } else { 0xCF222EFFL })
+        }
+      }
+      sc_assert(highlighted, "live keyword colour")
+      // The uniform list keeps rows outside the viewport. Check visible ink
+      // against the clip, and controls against the window, including the tree.
+      for node in t.semantics() {
+        sc_assert(node.rect.0 >= -0.5 && node.rect.0 + node.rect.2 <= w + 0.5, "control overflow: " + node.label)
+      }
+      let r = t.get(view::Role::Group, label="Code").rect
+      let mut count = 0
+      for glyph in t.glyphs_shown() {
+        if glyph.0 >= r.0 && glyph.1 >= r.1 && glyph.1 < r.1 + r.3 {
+          sc_assert(glyph.2 <= r.0 + r.2 + 0.5, "source escaped clip")
+          count = count + 1
+        }
+      }
+      sc_assert(count > 0 && r.2 > 200.0, "visible code")
+      shadcn_parts::assert_craft(t, "selected file \{w} \{dark}")
+      t.click(view::Role::Button, label="Copy")
+      t.frame()
+      sc_assert(t.clipboard() == block_source(name) && t.query(view::Role::Button, label="Copied") is Some(_), "copy tools")
+      t.frame(ms=2100.0)
+    }
+    t.click(view::Role::Button, label="Mobile", within=t.get(view::Role::Group, label="sidebar-01"))
+    shadcn_parts::run_ms(t, 300.0)
+    let width = t.get(view::Role::Group, label="sidebar-01 viewport").rect.2
+    sc_assert(width <= 390.0 && t.query(view::Role::Button, label="Copy") is None, "device returns to preview")
+    t.dispose()
+  }
+}
+
+test "Blocks code refresh resets only its preview and preserves device" {
+  let state = ShowcaseState::new(route="blocks/login")
+  let t = ui::Tester::tree(fn(root : view::View) { showcase_page(root, state) }, w=1440.0, h=2110.0, begun=fn() { ui::set_web_lines(true) })
+  let first = fn() { t.get(view::Role::Group, label="login-01") }
+  let second = fn() { t.get(view::Role::Group, label="login-02") }
+  t.click(view::Role::Button, label="Tablet", within=first())
+  shadcn_parts::run_ms(t, 250.0)
+  for pair in [(second(), "two"), (first(), "one")] {
+    t.click(view::Role::TextField, label="Email", within=pair.0)
+    t.type_text(pair.1)
+    t.frame()
+    sc_assert(t.get(view::Role::TextField, label="Email", within=pair.0).value == pair.1, "typed")
+  }
+  t.click(view::Role::Tab, label="Code", within=first())
+  t.frame()
+  sc_assert(t.query(view::Role::TextField, label="Email", within=first()) is None, "hidden preview not readable")
+  t.type_text("hidden")
+  t.frame()
+  t.click(view::Role::Tab, label="Preview", within=first())
+  t.frame()
+  sc_assert(t.get(view::Role::TextField, label="Email", within=first()).value == "one", "tab preserves preview")
+  t.click(view::Role::Button, label="Refresh Preview", within=first())
+  shadcn_parts::run_ms(t, 250.0)
+  sc_assert(t.get(view::Role::TextField, label="Email", within=first()).value == "", "cleared this email")
+  sc_assert(t.get(view::Role::TextField, label="Email", within=second()).value == "two", "kept other email")
+  sc_assert(t.get(view::Role::Group, label="login-01 viewport").rect.2 == 768.0, "kept tablet")
+  shadcn_parts::assert_craft(t, "refresh")
+  t.dispose()
+}
+
+test "Blocks code keyboard reaches files, skips the hidden preview and scrolls the whole source" {
+  let t = blocks_tree(ShowcaseState::new(route="blocks/dashboard"), 1440.0)
+  for _ in 0..<32 {
+    if sc_focused(t) == "Preview" && t.get(view::Role::Tab, label="Preview").focused { break }
+    t.tab()
+  }
+  sc_assert(t.get(view::Role::Tab, label="Preview").focused, "tab enters the viewer")
+  t.key(ui::key_code_right)
+  shadcn_parts::run_ms(t, 300.0)
+  sc_assert(t.get(view::Role::Tab, label="Code").focused, "right selects Code")
+  for label in ["Desktop", "Tablet", "Mobile", "Open dashboard-01", "Refresh Preview", block_directory] {
+    t.tab()
+    sc_assert(sc_focused(t) == label, "expected \{label}, got \{sc_focused(t)}")
+  }
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 300.0)
+  sc_assert(t.query(view::Role::Button, label="blocks_sidebar.pion") is None, "folder closed")
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 300.0)
+  for name in block_files("dashboard") {
+    t.tab()
+    if name == "blocks_sidebar.pion" { t.key(ui::key_code_enter) }
+  }
+  t.tab()
+  sc_assert(sc_focused(t) == "Copy", "tab to copy")
+  t.key(ui::key_code_enter)
+  t.frame()
+  let source = block_source("blocks_sidebar.pion")
+  sc_assert(t.clipboard() == source, "keyboard switched source")
+  let lines : Array[String] = source.split("\n")
+  let last = (lines.length() - 1).to_string()
+  t.tab()
+  t.frame()
+  sc_assert(!sc_words(t, last).0, "last row starts out of view")
+  let left = block_words(t, "1").x
+  t.key(ui::key_code_right)
+  t.frame()
+  sc_assert(block_words(t, "1").x < left, "keyboard scrolls across")
+  t.key(ui::key_code_left)
+  t.key(ui::key_code_end)
+  shadcn_parts::run_ms(t, 300.0)
+  sc_assert(sc_words(t, last).0 && !sc_words(t, "1").0, "keyboard reached line " + last)
+  t.key(ui::key_code_home)
+  t.frame()
+  sc_assert(sc_words(t, "1").0, "keyboard back to line one")
+  shadcn_parts::assert_craft(t, "keyboard")
+  t.dispose()
+}
+
+test "Blocks code wheel reaches the last column and row, changing files starts at the top" {
+  let t = blocks_tree(ShowcaseState::new(route="blocks/sidebar"), 1440.0)
+  t.click(view::Role::Tab, label="Code", within=t.get(view::Role::Group, label="sidebar-01"))
+  shadcn_parts::run_ms(t, 240.0)
+  let lines : Array[String] = block_source("blocks_sidebar.pion").split("\n")
+  let mut index = 0
+  let mut widest = 0.0
+  for i, line in lines {
+    let width = ui::measure_text_width(line, 14.0, style_bits=hostapi::style_mono)
+    if width > widest { index = i; widest = width }
+  }
+  let r = t.get(view::Role::Group, label="Code").rect
+  let x = r.0 + 64.0
+  let y = r.1 + 100.0
+  let pitch = block_words(t, "2").y - block_words(t, "1").y
+  t.wheel_with(x, y, 0.0, (index - 4).to_double() * pitch, 0)
+  shadcn_parts::run_ms(t, 250.0)
+  let line = lines[index]
+  sc_assert(sc_words(t, line).0 && !sc_words(t, "1").0, "scrolled to the widest line")
+  t.wheel_with(x, y, 5000.0, 0.0, 0)
+  shadcn_parts::run_ms(t, 250.0)
+  let mut reached = false
+  for word in t.words() {
+    if word.0 == line {
+      let end = word.1 + widest
+      reached = word.1 < r.0 && (end + 16.0 - r.0 - r.2).abs() < 1.0
+    }
+  }
+  sc_assert(reached, "last column visible")
+  t.wheel_with(x, y, -5000.0, 0.0, 0)
+  t.wheel_with(x, y, 0.0, 20000.0, 0)
+  shadcn_parts::run_ms(t, 250.0)
+  sc_assert(sc_words(t, (lines.length() - 1).to_string()).0, "last line")
+  t.click(view::Role::Button, label="blocks_tools.pion")
+  t.frame()
+  sc_assert(sc_words(t, "1").0 && block_words(t, "1").x > r.0, "new file at origin")
+  shadcn_parts::assert_craft(t, "wheel and select")
+  t.dispose()
+}
+
+test "Blocks code gallery unmounts and restores only the matching viewer" {
+  let state = ShowcaseState::new(route="blocks/sidebar")
+  let t = sc_tree(state)
+  let first = fn() { t.get(view::Role::Group, label="sidebar-01") }
+  t.click(view::Role::Button, label="Mobile", within=first())
+  shadcn_parts::run_ms(t, 250.0)
+  t.click(view::Role::Tab, label="Code", within=first())
+  t.frame()
+  t.click(view::Role::Button, label="blocks_tools.pion")
+  t.frame()
+  for _ in 0..<7 { t.wheel(20.0, 500.0, 600.0); shadcn_parts::run_ms(t, 220.0) }
+  sc_assert(t.query(view::Role::Group, label="sidebar-01") is None, "first unmounted")
+  sc_assert(t.query(view::Role::Button, label="Copy") is None && t.query(view::Role::Tab, label="Preview", selected=true) is Some(_), "other viewers still preview")
+  for _ in 0..<8 { t.wheel(20.0, 500.0, -600.0); shadcn_parts::run_ms(t, 220.0) }
+  sc_assert(t.get(view::Role::Tab, label="Code", within=first()).selected == Some(true), "tab restored")
+  t.click(view::Role::Button, label="Copy")
+  t.frame()
+  sc_assert(t.clipboard() == block_source("blocks_tools.pion"), "file restored")
+  t.click(view::Role::Tab, label="Preview", within=first())
+  shadcn_parts::run_ms(t, 250.0)
+  sc_assert(t.get(view::Role::Group, label="sidebar-01 viewport").rect.2 == 390.0, "device restored")
+  t.click(view::Role::Button, label="Open sidebar-01")
+  t.frame()
+  sc_assert(t.query(view::Role::Tab, label="Code") is None, "standalone has no viewer")
+  t.click(view::Role::Button, label="Back to Blocks")
+  t.frame()
+  sc_assert(t.get(view::Role::Tab, label="Preview", within=first()).selected == Some(true), "new gallery")
+  t.dispose()
+}
+
+test "Blocks code mixed text scrolls to the rendered edge even when another line has more bytes" {
+  let bytes = "let label = \"中文 → 中文 → 中文 → 中文 → 中文 → 中文 → 中文 → 中文 → 中文 → 中文\""
+  let wide = "let message = \"abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789 → 中文\""
+  sc_assert(bytes.length() > wide.length(), "fixture has more bytes")
+  let t = ui::Tester::tree(fn(root : view::View) {
+    block_lines(root, bytes + "\n" + wide + "\n")
+  }, w=320.0, h=180.0, begun=fn() { ui::set_web_lines(true) })
+  let r = t.get(view::Role::Group, label="Code").rect
+  let shorter = ui::measure_text_width(bytes, 14.0, style_bits=hostapi::style_mono)
+  let longer = ui::measure_text_width(wide, 14.0, style_bits=hostapi::style_mono)
+  sc_assert(shorter > 0.0 && longer > shorter + 16.0 && longer > r.2, "shorter byte string spans more ink")
+  t.wheel_with(120.0, 48.0, 5000.0, 0.0, 0)
+  shadcn_parts::run_ms(t, 250.0)
+  let mut reached = false
+  for w in t.words() {
+    if w.0 == wide { reached = w.1 < r.0 && (w.1 + longer + 16.0 - r.0 - r.2).abs() < 1.0 }
+  }
+  sc_assert(reached, "mixed text ends at right padding")
+  shadcn_parts::assert_craft(t, "mixed source")
+  t.dispose()
+}
+
+test "Blocks code desktop panels share one height and keep the next viewer in place" {
+  for category in ["login", "signup", "sidebar", "preview", "dashboard"] {
+    let state = ShowcaseState::new(route="blocks/" + category)
+    let t = ui::Tester::tree(fn(root : view::View) { showcase_page(root, state) }, w=1440.0, h=1660.0, begun=fn() { ui::set_web_lines(true) })
+    let items = blocks_for(state.route.get())
+    let first = fn() { t.get(view::Role::Group, label=items[0].name) }
+    let next = fn() { if items.length() == 1 { 0.0 } else { t.get(view::Role::Group, label=items[1].name).rect.1 } }
+    let y = next()
+    let panel = first().rect
+    let top = t.get(view::Role::TabList, label=items[0].name + " view", within=first()).rect
+    sc_assert(panel.3 == top.3 + 16.0 + block_default_height, category + " panel height " + panel.3.to_string())
+    for tab in ["Code", "Preview"] {
+      t.click(view::Role::Tab, label=tab, within=first())
+      for _ in 0..<16 {
+        t.frame(ms=16.0)
+        sc_assert(first().rect == panel && next() == y, category + " layout moved in " + tab)
+      }
+      shadcn_parts::assert_craft(t, category + " " + tab)
+    }
+    t.dispose()
+  }
+}
+
+test "Blocks code tall previews keep scroll on tab changes, reset on refresh and yield at the edge" {
+  let state = ShowcaseState::new(route="blocks/preview")
+  let t = ui::Tester::tree(fn(root : view::View) { showcase_page(root, state) }, w=1440.0, h=1660.0, begun=fn() { ui::set_web_lines(true) })
+  let first = fn() { t.get(view::Role::Group, label="preview") }
+  let stage = fn() { t.get(view::Role::Group, label="preview viewport").rect }
+  t.click(view::Role::Button, label="Mobile", within=first())
+  shadcn_parts::run_ms(t, 250.0)
+  let r = stage()
+  let x = r.0 + 6.0
+  let y = r.1 + 520.0
+  let start = first().rect
+  let bottom = start.1 + start.3 - 1.0
+  sc_assert(bottom - r.1 == 928.0, "desktop frame keeps its height on Mobile")
+  sc_assert(r.2 == 390.0 && r.1 + r.3 > bottom + 300.0, "tall column inside the stage")
+  t.wheel(x, y, 180.0)
+  shadcn_parts::run_ms(t, 250.0)
+  let moved = stage().1
+  sc_assert(moved < r.1 && first().rect == start, "wheel moved the preview only")
+  for tab in ["Code", "Preview"] {
+    t.click(view::Role::Tab, label=tab, within=first())
+    shadcn_parts::run_ms(t, 250.0)
+  }
+  sc_assert(stage().1 == moved, "scroll survives switching tabs")
+  t.click(view::Role::Button, label="Refresh Preview", within=first())
+  shadcn_parts::run_ms(t, 250.0)
+  sc_assert(stage() == r, "refreshed at top")
+  t.touch(0, x, y)
+  for i in 1..<9 {
+    t.frame(ms=16.0)
+    t.touch(1, x, y - i.to_double() * 20.0)
+  }
+  t.frame(ms=140.0)
+  t.touch(2, x, y - 160.0)
+  shadcn_parts::run_ms(t, 350.0)
+  sc_assert(stage().1 < r.1 && first().rect == start, "touch scrolls inside the preview")
+  for _ in 0..<48 {
+    if t.get(view::Role::Button, label="Refresh Preview", within=first()).focused { break }
+    t.tab()
+  }
+  sc_assert(t.get(view::Role::Button, label="Refresh Preview", within=first()).focused, "tab to refresh")
+  t.key(ui::key_code_enter)
+  shadcn_parts::run_ms(t, 250.0)
+  sc_assert(stage() == r, "keyboard refresh at top")
+  t.tab()
+  t.frame()
+  t.key(ui::key_code_end)
+  shadcn_parts::run_ms(t, 250.0)
+  sc_assert((stage().1 + stage().3 - bottom).abs() < 0.5 && first().rect == start, "End reaches bottom inside the preview")
+  shadcn_parts::assert_craft(t, "preview bottom")
+  t.key(ui::key_code_home)
+  t.frame()
+  sc_assert(stage() == r, "Home reaches top")
+  t.wheel(x, y, 10000.0)
+  shadcn_parts::run_ms(t, 250.0)
+  sc_assert((stage().1 + stage().3 - bottom).abs() < 0.5, "wheel reaches bottom")
+  t.wheel(x, y, 150.0)
+  shadcn_parts::run_ms(t, 250.0)
+  sc_assert(first().rect.1 < start.1, "wheel handed to gallery")
+  t.dispose()
+}
+
+test "Blocks code dashboard split files remain reachable on a narrow screen" {
+  for w in [320.0, 768.0, 1440.0] {
+    let t = blocks_tree(ShowcaseState::new(route="blocks/dashboard"), w)
+    t.click(view::Role::Tab, label="Code")
+    shadcn_parts::run_ms(t, 250.0)
+    let mut longest = ""
+    for name in block_files("dashboard") {
+      if name.length() > longest.length() { longest = name }
+    }
+    if w < bp_md {
+      t.click(view::Role::Button, label=block_directory)
+      shadcn_parts::run_ms(t, 250.0)
+    }
+    shadcn_parts::assert_craft(t, "dashboard files")
+    t.click(view::Role::Button, label=longest)
+    shadcn_parts::run_ms(t, 250.0)
+    let name = if w < bp_lg { longest } else { block_directory + "/" + longest }
+    sc_assert(sc_words(t, name).0, "long file name")
+    let button = t.get(view::Role::Button, label="Copy").rect
+    sc_assert(button.0 + button.2 <= w, "copy remains visible")
+    t.click(view::Role::Button, label="Copy")
+    t.frame()
+    sc_assert(t.clipboard() == block_source(longest), longest)
+    shadcn_parts::assert_craft(t, "dashboard source")
+    t.dispose()
+  }
+}
+
+test "Blocks code folder turns through intermediate frames both ways" {
+  let t = blocks_tree(ShowcaseState::new(route="blocks/sidebar"), 1440.0)
+  t.click(view::Role::Tab, label="Code", within=t.get(view::Role::Group, label="sidebar-01"))
+  shadcn_parts::run_ms(t, 250.0)
+  let r = t.get(view::Role::Button, label=block_directory).rect
+  let angle = fn() -> Double {
+    for d in t.drawn() {
+      if d.w == 16.0 && d.h == 16.0 && d.x > r.0 && d.x < r.0 + 24.0 && d.y > r.1 && d.y < r.1 + r.3 { return d.turn }
+    }
+    -1.0
+  }
+  for opening in [false, true] {
+    let mut last = angle()
+    let mut between = false
+    t.click(view::Role::Button, label=block_directory)
+    for _ in 0..<16 {
+      t.frame(ms=16.0)
+      let now = angle()
+      sc_assert(now >= 0.0 && (now - last).abs() < 0.8, "smooth folder turn")
+      if now > 0.01 && now < 1.56 { between = true }
+      last = now
+    }
+    sc_assert(between && (if opening { last > 1.56 } else { last == 0.0 }), "reached folder state")
+    shadcn_parts::assert_craft(t, "folder turn")
+  }
+  t.dispose()
+}
+
+test "Blocks code standalone dashboard fills the window and has no viewer" {
+  for h in [1114.0, 1360.0] {
+    let state = ShowcaseState::new(route="blocks/dashboard-01")
+    let t = ui::Tester::tree(fn(root : view::View) { showcase_page(root, state) }, w=1440.0, h~, begun=fn() { ui::set_web_lines(true) })
+    t.frame()
+    let r = t.get(view::Role::Group, label="dashboard-01 viewport").rect
+    sc_assert(r.2 == 1440.0 && r.3 == h - 116.0, "standalone stage")
+    sc_assert(t.query(view::Role::Tab, label="Code") is None, "no standalone code")
+    shadcn_parts::assert_craft(t, "standalone dashboard")
+    t.dispose()
+  }
+}
+
+test "Blocks code compact keyboard selection returns to the folder and then Copy" {
+  let t = blocks_tree(ShowcaseState::new(route="blocks/sidebar"), 390.0)
+  let first = t.get(view::Role::Group, label="sidebar-01")
+  t.click(view::Role::Tab, label="Code", within=first)
+  shadcn_parts::run_ms(t, 250.0)
+  let folder = fn() { t.get(view::Role::Button, label=block_directory) }
+  for _ in 0..<40 {
+    if folder().focused { break }
+    t.tab()
+  }
+  sc_assert(folder().focused && folder().expanded == Some(false), "focus on collapsed folder")
+  let y = t.get(view::Role::Group, label="Code").rect.1
+  t.key(ui::key_code_enter)
+  t.frame()
+  sc_assert(folder().focused && folder().expanded == Some(true), "expanded by keyboard")
+  sc_assert(t.get(view::Role::Group, label="Code").rect.1 > y, "room for the tree")
+  t.tab()
+  t.tab()
+  sc_assert(sc_focused(t) == "blocks_tools.pion", "second file")
+  t.key(ui::key_code_enter)
+  t.frame()
+  sc_assert(folder().focused && folder().expanded == Some(false), "returned to closed folder")
+  sc_assert(t.get(view::Role::Group, label="Code").rect.1 == y, "file fills available space again")
+  t.tab()
+  sc_assert(sc_focused(t) == "Copy", "tab skips closed tree")
+  t.key(ui::key_code_enter)
+  t.frame()
+  sc_assert(t.clipboard() == block_source("blocks_tools.pion"), "copied second file")
+  shadcn_parts::assert_craft(t, "compact keyboard")
+  t.dispose()
+}
+
+test "Blocks code auth keeps email and focus when the window crosses the desktop breakpoint" {
+  let t = blocks_tree(ShowcaseState::new(route="blocks/login"), 1100.0)
+  let first = fn() { t.get(view::Role::Group, label="login-01") }
+  let email = fn() { t.get(view::Role::TextField, label="Email", within=first()) }
+  let tablet = fn() { t.get(view::Role::Button, label="Tablet", within=first()).pressed == Some(true) }
+  t.click(view::Role::Button, label="Tablet", within=first())
+  t.click(view::Role::TextField, label="Email", within=first())
+  t.type_text("lin@example.com")
+  t.frame()
+  let viewer = first().id
+  let field = email().id
+  for w in [1100.0, 1023.0, 1024.0, 390.0, 1440.0] {
+    if w != 1100.0 { t.resize(w, 1360.0) }
+    shadcn_parts::run_ms(t, 250.0)
+    sc_assert(first().id == viewer && email().id == field && email().focused, "mounted and focused at \{w}")
+    sc_assert(email().value == "lin@example.com" && tablet(), "kept email and device at \{w}")
+    shadcn_parts::assert_craft(t, "login at \{w}")
+    t.click(view::Role::Tab, label="Code", within=first())
+    shadcn_parts::run_ms(t, 250.0)
+    t.type_text("hidden")
+    t.frame()
+    sc_assert(t.query(view::Role::TextField, label="Email", within=first()) is None && sc_focused(t) != "Email", "hidden at \{w}")
+    shadcn_parts::assert_craft(t, "Code at \{w}")
+    t.click(view::Role::Tab, label="Preview", within=first())
+    shadcn_parts::run_ms(t, 250.0)
+    sc_assert(email().value == "lin@example.com" && email().focused && tablet(), "returned to email at \{w}")
+  }
+  t.click(view::Role::Button, label="Refresh Preview", within=first())
+  shadcn_parts::run_ms(t, 250.0)
+  sc_assert(email().value == "" && !email().focused && tablet(), "refresh replaces only the form")
+  shadcn_parts::assert_craft(t, "Refresh after resizing")
+  t.dispose()
+}
+
+test "Blocks code auth forms fit feedback and keep it when widening the device" {
+  for category in ["login", "signup"] {
+    let signup = category == "signup"
+    for b in blocks_for("blocks/" + category) {
+      let state = ShowcaseState::new(route="blocks/" + category)
+      let t = ui::Tester::tree(fn(root : view::View) {
+        ui::scroll_box(root, fn(page : view::View) {
+          page.padding((52.0, 12.0, 52.0, 0.0)).fills_across(true)
+          block_viewer(page, state, b, BlockViewer::new(b))
+        })
+      }, w=1440.0, h=768.0, begun=fn() { ui::set_web_lines(true) })
+      let button = if signup { "Create Account" } else { "Login" }
+      let hint = if signup && b.number <= 3 { "Enter your full name." } else { "Enter a valid email address." }
+      let stage = fn() { t.get(view::Role::Group, label=b.name + " viewport").rect }
+      t.click(view::Role::Button, label="Mobile")
+      shadcn_parts::run_ms(t, 250.0)
+      t.click(view::Role::TextField, label="Email")
+      t.type_text("missing")
+      t.frame()
+      t.click(view::Role::Button, label=button)
+      shadcn_parts::run_ms(t, 250.0)
+      for device in ["Mobile", "Tablet", "Desktop"] {
+        if device != "Mobile" { t.click(view::Role::Button, label=device) }
+        shadcn_parts::run_ms(t, 250.0)
+        let r = stage()
+        let last = t.get(view::Role::Link, label=if signup { "Sign in" } else { "Sign up" }).rect
+        let width = if device == "Mobile" { 390.0 } else if device == "Tablet" { 768.0 } else { 1334.0 }
+        sc_assert(r.2 == width && r.3 >= 928.0 && last.1 + last.3 <= r.1 + r.3, b.name + " " + device + " fits the last link")
+        sc_assert(t.get(view::Role::TextField, label="Email").value == "missing" && sc_words(t, hint).0, b.name + " " + device + " feedback")
+        shadcn_parts::assert_craft(t, b.name + " " + device)
+      }
+      t.dispose()
+    }
+  }
+}
+
+test "Blocks code preview drafts follow the viewer through reflow and reset on refresh" {
+  for b in blocks_for("blocks/preview") {
+    if b.number == 2 { continue }
+    let chat = b.number == 3
+    let state = ShowcaseState::new(route="blocks/preview")
+    let t = ui::Tester::tree(fn(root : view::View) {
+      ui::scroll_box(root, fn(page : view::View) {
+        page.padding(fn() { let pad = blocks_gutter(); (pad, 8.0, pad, 0.0) }).fills_across(true)
+        block_viewer(page, state, b, BlockViewer::new(b))
+      })
+    }, w=1440.0, h=1100.0, begun=fn() { ui::set_web_lines(true) })
+    let label = if chat { "Simple chat message" } else { "Email" }
+    let input = fn() { t.get(view::Role::TextField, label~) }
+    let initial = input().value
+    let mut value = "review"
+    if chat {
+      t.click(view::Role::Button, label="Send to Simple chat")
+      t.frame()
+      for _ in 0..<36 { value += " more details\n" }
+    }
+    t.click(view::Role::TextField, label~)
+    t.clipboard_gives(value)
+    t.key(ui::key_of_char('v'), mods=ui::mod_cmd)
+    t.frame()
+    let full = if chat { 1346.0 } else { 1146.0 }
+    for w in [full - 1.0, full, 1023.0, 1024.0, 390.0, 1440.0] {
+      t.resize(w, 1100.0)
+      t.frame()
+      sc_assert(input().value == value, "stored draft at \{w}")
+      shadcn_parts::assert_craft(t, b.name + " resized to \{w}")
+    }
+    for device in ["Mobile", "Tablet", "Desktop"] {
+      t.click(view::Role::Button, label=device)
+      t.frame()
+      sc_assert(input().value == value, "same draft on " + device)
+      shadcn_parts::assert_craft(t, b.name + " " + device)
+    }
+    t.click(view::Role::Tab, label="Code")
+    t.frame()
+    sc_assert(t.query(view::Role::TextField, label~) is None, "editor hides the preview")
+    t.click(view::Role::Tab, label="Preview")
+    t.frame()
+    sc_assert(input().value == value, "same draft after reading the code")
+    t.click(view::Role::Button, label="Refresh Preview")
+    t.frame(ms=4100.0)
+    t.frame()
+    sc_assert(input().value == initial, "refresh replaces state")
+    shadcn_parts::assert_craft(t, b.name + " refreshed")
+    t.dispose()
+  }
+}
+
+fn short_preview_gallery(w : Double, h : Double) -> Unit {
+  let state = ShowcaseState::new(route="blocks/preview")
+  let t = ui::Tester::tree(fn(root : view::View) { showcase_page(root, state) }, w~, h~, begun=fn() { ui::set_web_lines(true) })
+  let seen : Array[String] = []
+  for _ in 0..<10 {
+    for b in blocks_for("blocks/preview") {
+      match t.query(view::Role::Group, label=b.name + " viewport") {
+        Some(v) => if !seen.contains(b.name) && v.rect.1 < h && v.rect.1 + v.rect.3 > 64.0 {
+          shadcn_parts::assert_craft(t, "\{w}x\{h} " + b.name)
+          seen.push(b.name)
+        }
+        None => ()
+      }
+    }
+    if seen.length() == 3 { break }
+    t.wheel(14.0, 400.0, 510.0)
+    shadcn_parts::run_ms(t, 250.0)
+  }
+  sc_assert(seen.length() == 3, "all preview stages")
+  t.dispose()
+}
+
+fn short_code_view(w : Double, h : Double, count : Int) -> Unit {
+  let lines : Array[String] = block_source("blocks_auth.pion").split("\n")
+  let excerpt : Array[String] = []
+  for i in 0..<count { excerpt.push(lines[i]) }
+  let outer = view::Scroll::new()
+  let t = ui::Tester::tree(fn(root : view::View) {
+    root.fill()
+    ui::scroll_box(root, scroll=outer, fn(page : view::View) {
+      page.fills_across(true)
+      page.box(fn(file : view::View) {
+        file.fills_across(true).height(block_default_height - 50.0)
+        block_lines(file, excerpt.join("\n") + "\n")
+      })
+    })
+  }, w~, h~, begun=fn() { ui::set_web_lines(true) })
+  t.frame()
+  let group = fn() { t.get(view::Role::Group, label="Code").rect }
+  let r = group()
+  sc_assert(r.2 == w && r.3 == 880.0, "full available area \{r.2}x\{r.3}")
+  sc_assert(sc_words(t, "1").0 && block_words(t, "1").y < r.1 + 24.0, "starts at top")
+  shadcn_parts::assert_craft(t, "\{w}x\{h} \{count} lines")
+  t.wheel(100.0, 160.0, 300.0)
+  shadcn_parts::run_ms(t, 250.0)
+  let end = block_words(t, count.to_string())
+  sc_assert(outer.reach() == r.3 - h && outer.drawn_now() == outer.reach(), "only the gallery scrolls")
+  sc_assert(group().1 == r.1 - outer.reach() && end.y + end.h <= h, "last line visible at the bottom")
+  sc_assert((end.y - group().1 - 14.0 - (count - 1).to_double() * 23.1).abs() < 0.5, "no inner scroll")
+  sc_assert(!sc_words(t, (count + 1).to_string()).0, "no extra row")
+  shadcn_parts::assert_craft(t, "short source at foot")
+  t.dispose()
+}
+
+test "Blocks code short desktops keep preview grids reachable" {
+  short_preview_gallery(1440.0, 768.0)
+  short_preview_gallery(1024.0, 640.0)
+}
+
+test "Blocks code short files hand the first wheel event to the gallery" {
+  for count in [12, 30] {
+    short_code_view(1440.0, 768.0, count)
+    short_code_view(1024.0, 640.0, count)
+  }
+}
