@@ -1,0 +1,108 @@
+import "lucide"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+fn block_view_of(d : view::Drawn) -> view::View {
+  guard ui::view_tree() is Some(tree) else { panic("Missing tree") }
+  guard tree.view_of(d.id) is Some(v) else { panic("Missing view") }
+  v
+}
+
+fn block_stage_theme(t : ui::Tester, name : String, dark : Bool) -> view::NodeId {
+  guard t.drawn_by_name(name + " viewport", role=view::Role::Group) is Some(d) else { panic(name + " viewport") }
+  let stage = block_view_of(d)
+  guard stage.parent() is Some(parent) else { panic(name + " parent") }
+  let docs = site_tokens(dark)
+  let nova = shadcn_tokens::ShadcnTokens::new(mode=docs.mode).palette
+  sc_assert(shadcn_tokens::same_tokens(shadcn_tokens::tokens_now(parent), docs), name + " outer theme")
+  sc_assert(shadcn_tokens::same_tokens(shadcn_tokens::tokens_now(stage), { ..docs, palette: nova }), name + " stage palette")
+  sc_assert(d.ink == nova.foreground, name + " text ink")
+  guard lucide::ink_ctx.untracked(stage) is Some(ink) else { panic(name + " icon context") }
+  sc_assert(ink() == nova.foreground, name + " icon ink")
+  d.id
+}
+
+test "Blocks theme all standalone previews follow the mode in place" {
+  let items = blocks_registry()
+  sc_assert(items.length() == 30, "every standalone block")
+  for b in items {
+    let state = ShowcaseState::new(route=b.route())
+    let t = blocks_tree(state, 1440.0)
+    t.frame()
+    let id = block_stage_theme(t, b.name, false)
+    shadcn_parts::assert_craft(t, b.name)
+    for dark in [true, false] {
+      state.toggle_theme()
+      t.frame()
+      shadcn_parts::assert_craft(t, b.name)
+      sc_assert(block_stage_theme(t, b.name, dark) == id, b.name + " stays mounted")
+    }
+    t.dispose()
+  }
+}
+
+test "Blocks theme embedded dashboard and code keep separate palettes" {
+  let state = ShowcaseState::new(route="blocks/dashboard")
+  let t = blocks_tree(state, 1440.0)
+  t.frame()
+  let id = block_stage_theme(t, "dashboard-01", false)
+  for dark in [false, true, false] {
+    if state.dark.get() != dark { t.click(view::Role::Button, label="Toggle theme") }
+    shadcn_parts::run_ms(t, 260.0)
+    sc_assert(block_stage_theme(t, "dashboard-01", dark) == id, "same dashboard stage")
+    shadcn_parts::assert_craft(t, "dashboard preview")
+    let docs = site_tokens(dark)
+    let nova = shadcn_tokens::ShadcnTokens::new(mode=docs.mode).palette
+    let mut frame = false
+    let mut lines = 0
+    let mut icon = false
+    let area = t.get(view::Role::Group, label="dashboard-01 viewport").rect
+    for d in t.drawn() {
+      if d.x == area.0 - 1.0 && d.y == area.1 - 1.0 && d.w == area.2 + 2.0 && d.ground == docs.palette.muted { frame = true }
+      if !d.shapes.is_empty() && d.y > area.1 && d.w <= 24.0 && d.tint == nova.foreground { icon = true }
+      if d.h > 150.0 && d.w > 800.0 {
+        for s in d.shapes {
+          if s.stroke == nova.chart_1 || s.stroke == nova.chart_2 { lines = lines + 1 }
+        }
+      }
+    }
+    sc_assert(frame, "viewer background")
+    sc_assert(icon, "dashboard icon")
+    sc_assert(lines >= 2, "both area series use the block palette")
+    t.click(view::Role::Tab, label="Code")
+    shadcn_parts::run_ms(t, 250.0)
+    shadcn_parts::assert_craft(t, "dashboard source")
+    let title = block_words(t, block_directory + "/blocks_dashboard.pion")
+    sc_assert(shadcn_tokens::tokens_now(block_view_of(title)).palette == docs.palette, "code keeps docs palette")
+    t.click(view::Role::Tab, label="Preview")
+    shadcn_parts::run_ms(t, 250.0)
+    sc_assert(block_stage_theme(t, "dashboard-01", dark) == id, "stage survives tab change")
+  }
+  t.dispose()
+}
+
+test "Blocks theme reaches login controls and the sidebar popover" {
+  for name in ["login-01", "sidebar-10"] {
+    let state = ShowcaseState::new(route="blocks/" + name)
+    let t = blocks_tree(state, 1440.0)
+    if name == "sidebar-10" { t.click(view::Role::Button, label="Page actions") }
+    for dark in [false, true, false] {
+      if state.dark.get() != dark { state.toggle_theme() }
+      shadcn_parts::run_ms(t, 300.0)
+      shadcn_parts::assert_craft(t, name)
+      let p = shadcn_tokens::ShadcnTokens::new(mode=site_tokens(dark).mode).palette
+      if name == "login-01" {
+        guard t.drawn_by_name("Login", role=view::Role::Button) is Some(button) else { panic("Login") }
+        sc_assert(shadcn_parts::ground_in(t, button, p.primary).is_some(), "submit background")
+        sc_assert(block_words(t, "Login to your account").ink == p.card_foreground, "login heading")
+      } else {
+        let item = block_words(t, "Page history")
+        sc_assert(shadcn_tokens::tokens_now(block_view_of(item)).palette == p, "popover inherits block palette")
+        sc_assert(item.ink == p.popover_foreground, "popover text")
+      }
+    }
+    t.dispose()
+  }
+}

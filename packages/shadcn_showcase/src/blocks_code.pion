@@ -1,0 +1,165 @@
+import "hostapi"
+import "lucide"
+import "shadcn"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+let block_directory : String = "packages/shadcn_showcase/src"
+
+// BlockViewerCode: the tree and the file share a frame. On a phone the
+// folder opens above the file, so the code still gets the full width.
+fn block_code(panel : view::View, b : Block, active : signals::Signal[String]) -> Unit {
+  let names = block_files(b.category)
+  let narrow = fn() { window_w() < bp_md }
+  panel.fills_across(true).row(fn() { !narrow() }).clips(true).radius(14.0)
+  panel.height(fn() { Some(if window_w() >= bp_lg || b.category == "dashboard" { block_default_height } else { 720.0 }) })
+  panel.ground(fn() { code_ground(panel) }).edge(fn() { (1.0, shadcn_tokens::palette(panel).border) })
+  panel.padding((1.0, 1.0, 1.0, 1.0)).margin(fn() { (0.0, 0.0, if narrow() { 0.0 } else { 14.0 }, 0.0) })
+  panel.box(fn(tree : view::View) -> Unit {
+    tree.width(fn() { if narrow() { None } else { Some(287.0) } }).shrink(0.0).fills_across(true)
+    tree.padding(fn() { if narrow() { (8.0, 8.0, 8.0, 0.0) } else { (0.0, 0.0, 0.0, 0.0) } })
+    tree.corners(fn() { Some(if narrow() { (13.0, 13.0, 0.0, 0.0) } else { (13.0, 0.0, 0.0, 13.0) }) })
+    // The sidebar rows have square edges and a 15% muted-foreground selection.
+    shadcn_tokens::provide_tokens(tree, tokens_by=fn() {
+      let t = shadcn_tokens::tokens(panel)
+      let p = t.palette
+      let scale = t.scale
+      let actions = scale.actions
+      let button = actions.button
+      let md = button.md
+      let text = if window_w() < 360.0 { shadcn_tokens::TextStep::{ size: 12.0, line: 16.0 } } else { md.text }
+      let flat = { ..md, text: text, radius: shadcn_tokens::Radius::of(0.0), gap: 8.0 }
+      let selected = shadcn_tokens::mix_oklch(p.sidebar, p.muted_foreground, 0.15)
+      { ..t, palette: { ..p, secondary: selected, muted: shadcn_tokens::mix_oklch(p.sidebar, p.muted_foreground, 0.07) },
+        scale: { ..scale, actions: { ..actions, button: { ..button, md: flat } } } }
+    })
+    tree.ground(fn() { shadcn_tokens::palette(tree).sidebar })
+    tree.show(fn() { !narrow() }, fn(title : view::View) -> Unit {
+      title.height(47.0).padding((16.0, 0.0, 16.0, 0.0)).lies_along(view::Lies::Middle)
+      say(title, fn() { "Files" }, 14.0, 20.0, weight=500, muted=true)
+    }, at_once=true)
+    tree.show(fn() { !narrow() }, fn(rule : view::View) -> Unit { shadcn::Separator(rule) }, at_once=true)
+    let open = signals::signal(!signals::untracked(narrow))
+    let chevron = fn(icon : view::View) -> Unit {
+      // The compact folder and the file below it change height together at
+      // once. In the side-by-side layout only the chevron turns.
+      let angle = fn() { if open.get() { 1.5707963267948966 } else { 0.0 } }
+      let turn = shadcn_parts::eases(icon, fn() { if narrow() { 0.0 } else { angle() } },
+        ms=shadcn_tokens::tokens_now(icon).scale.control_ms)
+      icon.turn(fn() { if narrow() { angle() } else { turn() } })
+    }
+    <shadcn::Collapsible in={tree} open_by=>{ open.get() } on_open_change={fn(v) { open.set(v) }}>
+      <shadcn::CollapsibleTrigger as_child>
+        <shadcn::Button variant={.Ghost} full label={block_directory}>
+          <lucide::ChevronRight ref_view={chevron} />
+          <lucide::Folder />
+          <shadcn::Span text_by=>{ if window_w() < 360.0 { "shadcn_showcase/src" } else { block_directory } } />
+          <ui::Spacer />
+        </shadcn::Button>
+      </shadcn::CollapsibleTrigger>
+      <shadcn::CollapsibleContent children={fn(slot : view::View) -> Unit {
+        slot.focus_returns()
+        ui::scroll_box(slot, fill=false, fn(list : view::View) -> Unit {
+          list.fills_across(true).gap(4.0).padding((0.0, 0.0, 0.0, 4.0))
+          let selected = list.selected(fn() { Some(active.get()) })
+          for name in names {
+            <shadcn::Button in={list} full label={name} pressed_by=>{ selected(name) }
+              variant_by=>{ if selected(name) { .Secondary } else { .Ghost } }
+              on_press=>{ active.set(name); if narrow() { open.set(false) } }>
+              <ui::Box width={10.0} />
+              <lucide::File />
+              <shadcn::Span text={name} />
+              <ui::Spacer />
+            </shadcn::Button>
+          }
+        }).max_height(fn() { Some(if narrow() { 180.0 } else { 530.0 }) }).fills_across(true)
+      }} />
+    </shadcn::Collapsible>
+    tree.box(fn(note : view::View) -> Unit {
+      note.padding((16.0, 8.0, 16.0, 8.0))
+      say(note, fn() { "These files use shared showcase helpers." }, 12.0, 16.0, muted=true)
+    })
+  })
+  panel.pick(narrow, fn(rule : view::View, small : Bool) -> Unit {
+    rule.row(!small).fills_across(true)
+    shadcn::Separator(rule, orientation=if small { .Horizontal } else { .Vertical })
+  }, at_once=true)
+  // The scroll position and the clipboard receipt belong to this file.
+  panel.pick(fn() { active.get() }, fn(file : view::View, name : String) -> Unit {
+    let source = block_source(name)
+    file.fill().min_width(0.0).min_height(0.0)
+    file.box(fn(header : view::View) -> Unit {
+      header.row(true).fills_across(true).height(47.0).shrink(0.0).padding((16.0, 0.0, 16.0, 0.0)).gap(8.0).lines_up(Some(view::Along::Middle))
+      <lucide::FileCode in={header} size={16.0} color_by=>{ shadcn_tokens::palette(header).muted_foreground } />
+      say(header, fn() { if window_w() < bp_lg { name } else { block_directory + "/" + name } }, 14.0, 20.0, weight=500)
+      ui::Spacer(header)
+      <shadcn::CodeBlockCopyButton in={header} value={source} size={.IconSm} />
+    })
+    shadcn::Separator(file)
+    block_lines(file, source)
+  }, at_once=true)
+}
+
+// Measure once when the file opens. Byte counts cannot predict glyph advances
+// for a line with Unicode strings, and the widest line may be offscreen.
+// Only lines in the vertical window need syntax runs or theme subscriptions.
+fn block_lines(parent : view::View, source : String) -> Unit {
+  let lines : Array[String] = source.split("\n")
+  if !lines.is_empty() && lines[lines.length() - 1] == "" { lines.pop() }
+  let mut widest = 0.0
+  for line in lines {
+    widest = shadcn_parts::dmax(widest, ui::measure_text_width(line, 14.0, style_bits=hostapi::style_mono))
+  }
+  let step = 14.0 * 1.65
+  let look = view::WordsLook::of(14.0, line=step, wrap=false)
+  let gutter = shadcn_parts::dmax(24.0, ui::measure_text_width(lines.length().to_string(), 14.0))
+  let width = 16.0 + gutter + 24.0 + widest + 16.0
+  let row_at = fn(row : view::View, i : () -> Int) -> Unit {
+    row.row(true).gap(24.0).padding((16.0, 0.0, 16.0, 0.0))
+    row.box(fn(number : view::View) -> Unit {
+      number.width(gutter).row(true).lies_along(view::Lies::End).shrink(0.0)
+      number.box(fn(t : view::View) -> Unit {
+        t.words(fn() { (i() + 1).to_string() }, look~).ink(fn() { code_colours(t).3 })
+      })
+    })
+    row.box(fn(t : view::View) -> Unit {
+      t.shrink(0.0).words_runs(fn() { code_runs(lines[i()], shadcn_tokens::palette(t).foreground, code_colours(t)) }, look~)
+    })
+  }
+  // When the complete file fits, including its top and bottom padding,
+  // wheel events should immediately reach the gallery.
+  let pad = 14.0
+  parent.by_room(fn(held : view::View, room : view::Room) -> Unit {
+    let whole = step * lines.length().to_double() + pad * 2.0
+    let horizontal = view::Scroll::across()
+    ui::scroll_row(held, scroll=horizontal, fn(across : view::View) -> Unit {
+      across.pick(fn() { whole <= room.height().unwrap_or(0.0) }, fn(slot : view::View, fits : Bool) -> Unit {
+        slot.box(fn(col : view::View) -> Unit {
+          col.width(width).shrink(0.0).fills_across(true).focusable(true)
+          shadcn_parts::focus_ring(col, fn() { col.focus_shown() })
+          col.on_focused_key(fn(k) {
+            if k.mods != 0 || (k.code != ui::key_code_left && k.code != ui::key_code_right) { return false }
+            let delta = if k.code == ui::key_code_left { -view::scroll_key_line } else { view::scroll_key_line }
+            horizontal.put(horizontal.at(col.tree) + delta)
+            true
+          })
+          if fits {
+            col.padding((0.0, pad, 0.0, pad))
+            for i in 0..<lines.length() {
+              col.box(fn(row : view::View) {
+                row.height(step).shrink(0.0)
+                row_at(row, fn() { i })
+              })
+            }
+          } else {
+            col.list_uniform(fn() { lines.length() }, step, row_at, scroll=view::Scroll::new(), fill=false,
+              head=fn(h) { h.height(pad) }, foot=fn(f) { f.height(pad) })
+          }
+        })
+      }, at_once=true)
+    }).says(Some(view::said(view::Role::Group, label="Code"))).min_height(0.0).min_width(0.0)
+  }).fill()
+}

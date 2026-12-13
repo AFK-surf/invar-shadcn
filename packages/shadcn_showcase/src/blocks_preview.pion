@@ -5,18 +5,60 @@ import "signals"
 import "ui"
 import "view"
 
+// What a person changes in a preview (a draft, the payout, the day, a
+// conversation's turns) belongs to its viewer, not to the column it is drawn
+// in: the columns and the viewer's inner scroll are made again as the width
+// changes, the state is kept until the viewer refreshes.
+struct PreviewState {
+  fields : Map[String, ui::Field]
+  notes : Map[String, signals::Signal[String]]
+  amounts : Map[String, signals::Signal[Double]]
+  days : Map[String, signals::Signal[Option[shadcn::CalDate]]]
+  turns : Map[String, signals::Signal[Array[String]]]
+  messages : Map[String, Array[(String, String)]]
+}
+
+fn PreviewState::new() -> PreviewState {
+  PreviewState::{ fields: Map::new(), notes: Map::new(), amounts: Map::new(), days: Map::new(), turns: Map::new(), messages: Map::new() }
+}
+
+fn kept[T](held : Map[String, T], key : String, make : () -> T) -> T {
+  match held.get(key) {
+    Some(v) => v
+    None => {
+      let v = make()
+      held.set(key, v)
+      v
+    }
+  }
+}
+
+// One state for every layout of preview `n`, made again only by a new builder.
+fn preview_builder(n : Int) -> (view::View) -> Unit {
+  let state = PreviewState::new()
+  fn(stage : view::View) -> Unit { preview_block(stage, n, state~) }
+}
+
+fn preview_columns(n : Int, w : Double) -> Int {
+  if n == 3 && w >= 1280.0 { 4 } else if n != 3 && w >= 1080.0 { 3 } else if w >= 720.0 { 2 } else { 1 }
+}
+
+// The widest grid of preview `n` fits the viewer's height; narrower ones
+// scroll inside it on a desktop.
+fn preview_wide(n : Int, w : Double) -> Bool {
+  preview_columns(n, w) == (if n == 3 { 4 } else { 3 })
+}
+
 // Reflow the registry's wide capture grids into columns inside the selected viewport.
-fn preview_block(parent : view::View, n : Int) -> Unit {
+fn preview_block(parent : view::View, n : Int, state? : PreviewState) -> Unit {
+  let state = state.unwrap_or(PreviewState::new())
   let panels = match n {
     1 => ["Invite team", "Visitors", "Preferences", "Monthly activity", "Feedback", "Traffic sources", "Contributors", "Usage", "Book appointment"]
     2 => ["Savings targets", "Upcoming payments", "Spending", "Recent transactions", "Payout threshold", "Payment method", "Payment questions", "Linked accounts", "Account access"]
     _ => ["Simple chat", "Group chat", "Reasoning", "Files"]
   }
   parent.ground(fn() { shadcn_tokens::palette(parent).muted })
-  parent.pick(fn() {
-    let w = shadcn::available_width(parent)
-    if n == 3 && w >= 1280.0 { 4 } else if n != 3 && w >= 1080.0 { 3 } else if w >= 720.0 { 2 } else { 1 }
-  }, fn(grid : view::View, count : Int) -> Unit {
+  parent.pick(fn() { preview_columns(n, shadcn::available_width(parent)) }, fn(grid : view::View, count : Int) -> Unit {
     let pad = if count == 1 { 12.0 } else { 24.0 }
     grid.row(true).fills_across(true).padding((pad, pad, pad, pad)).gap(pad)
     for i in 0..<count {
@@ -25,7 +67,7 @@ fn preview_block(parent : view::View, n : Int) -> Unit {
         shadcn::provide_available_width(col, fn() { (shadcn::available_width(parent) - pad) / count.to_double() - pad })
         for j, title in panels {
           if j % count == i {
-            if n == 3 { preview_chat(col, title) } else { preview_panel(col, title) }
+            if n == 3 { preview_chat(col, title, state) } else { preview_panel(col, title, state) }
           }
         }
       })
@@ -33,7 +75,7 @@ fn preview_block(parent : view::View, n : Int) -> Unit {
   }, at_once=true)
 }
 
-fn preview_panel(parent : view::View, title : String) -> Unit {
+fn preview_panel(parent : view::View, title : String, state : PreviewState) -> Unit {
   shadcn::Card(parent, children=fn(c : view::View) -> Unit {
     shadcn::CardHeader(c, children=fn(h : view::View) -> Unit {
       shadcn::CardTitle(h, text=title)
@@ -55,8 +97,8 @@ fn preview_panel(parent : view::View, title : String) -> Unit {
         }
         "Invite team" | "Feedback" => {
           let invite = title == "Invite team"
-          let field = ui::Field::new()
-          let feedback = signals::signal("")
+          let field = kept(state.fields, title, fn() { ui::Field::new() })
+          let feedback = kept(state.notes, title, fn() { signals::signal("") })
           let submit = fn() -> Unit {
             let value = field.text().trim()
             if invite && !value.contains("@") { feedback.set("Enter a valid email address."); return }
@@ -112,7 +154,7 @@ fn preview_panel(parent : view::View, title : String) -> Unit {
           ()
         }
         "Book appointment" => {
-          let day = signals::signal(Some(shadcn::today_local()))
+          let day = kept(state.days, title, fn() { signals::signal(Some(shadcn::today_local())) })
           shadcn::Calendar(body, selected=fn() { day.get() }, on_selected=fn(v) { day.set(v) })
           ()
         }
@@ -136,7 +178,7 @@ fn preview_panel(parent : view::View, title : String) -> Unit {
           ()
         }
         "Payout threshold" => {
-          let amount = signals::signal(250.0)
+          let amount = kept(state.amounts, title, fn() { signals::signal(250.0) })
           say(body, fn() { "$" + amount.get().to_int().to_string() }, 24.0, 30.0, weight=600)
           shadcn::Slider(body, label="Minimum payout", min=50.0, max=500.0, step=50.0,
             value_by=fn() { [amount.get()] }, on_value_change=fn(v) { amount.set(v[0]) })
@@ -194,8 +236,8 @@ fn preview_panel(parent : view::View, title : String) -> Unit {
 
 // The same compositions as the AI Elements guides. Each conversation owns
 // its viewport, immutable turns and draft, including when the text repeats.
-fn preview_chat(parent : view::View, title : String) -> Unit {
-  let (description, messages) = match title {
+fn preview_chat(parent : view::View, title : String, state : PreviewState) -> Unit {
+  let (description, initial) = match title {
     "Group chat" => ("Lin, Sam and you", [
       ("You", "Can we review the release notes?"), ("Lin", "I added the screenshots."),
       ("Sam", "The copy is ready too."), ("You", "Great, I’ll share the draft."),
@@ -213,10 +255,13 @@ fn preview_chat(parent : view::View, title : String) -> Unit {
       ("You", "How long should it take?"), ("Assistant", "Allow 20 minutes for the walkthrough and 10 for feedback."),
     ])
   }
-  let ids : Array[String] = []
-  for i, _ in messages { ids.push(i.to_string()) }
-  let turns = signals::signal(ids)
-  let draft = ui::Field::new()
+  let messages = kept(state.messages, title, fn() { initial })
+  let turns = kept(state.turns, title, fn() {
+    let ids : Array[String] = []
+    for i, _ in messages { ids.push(i.to_string()) }
+    signals::signal(ids)
+  })
+  let draft = kept(state.fields, title, fn() { ui::Field::new() })
   let send = fn() -> Unit {
     if draft.text().trim() == "" { return }
     let next = turns.get().copy()
