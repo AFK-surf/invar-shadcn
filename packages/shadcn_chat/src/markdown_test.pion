@@ -1,0 +1,309 @@
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "text"
+import "ui"
+import "view"
+
+/// Where `w` first is in `s` (0 where it is not).
+fn md_at(s : String, w : String) -> Int {
+  for i in 0..<(s.length() - w.length() + 1) {
+    if s.slice(i, i + w.length()) == w {
+      return i
+    }
+  }
+  0
+}
+
+fn md(s : String) -> MarkdownRun {
+  markdown_run(s)
+}
+
+/// The drawn run whose words are `w`, with the node it is in, or a failed assertion.
+fn md_run(t : ui::Tester, w : String) -> (view::Drawn, text::Run) {
+  for d in t.drawn() {
+    for r in d.runs {
+      if r.text == w {
+        return (d, r)
+      }
+    }
+  }
+  debug_assert(false, "no run \{w}\n\{shadcn_parts::dump(t)}")
+  (t.drawn()[0], text::plain(""))
+}
+
+/// The drawn node whose runs, joined, are `w`, or a failed assertion.
+fn md_words(t : ui::Tester, w : String) -> view::Drawn {
+  for d in t.drawn() {
+    let mut s = ""
+    for r in d.runs {
+      s = s + r.text
+    }
+    if s == w || d.words == w {
+      return d
+    }
+  }
+  debug_assert(false, "no words \{w}\n\{shadcn_parts::dump(t)}")
+  t.drawn()[0]
+}
+
+test "markdown_prose_runs_keep_strong_emphasis_strikethrough_and_code_nested" {
+  let runs = markdown_prose_runs("Use **SearchField** and **_bold italic_** or ~~old~~ with `inline` [a *link*](https://example.com).", 999)
+  debug_assert(
+    runs ==
+    [
+      md("Use "),
+      markdown_run("SearchField", bold=true),
+      md(" and "),
+      markdown_run("bold italic", bold=true, italic=true),
+      md(" or "),
+      markdown_run("old", strike=true),
+      md(" with "),
+      markdown_run("inline", is_code=true),
+      md(" a "),
+      markdown_run("link", italic=true),
+      md("."),
+    ],
+    "styled runs: \{runs.length()}",
+  )
+  // Before and after the first fenced block, as before; plain words of the same styles joined, code runs apart.
+  let src = "One `a``b` two\n\n```ts\nlet x = 1\n```\n\nThree **four**"
+  debug_assert(markdown_prose_runs(src, 999) == [md("One "), markdown_run("a``b", is_code=true), md(" two")], "before")
+  debug_assert(markdown_prose_runs(src, 999, after=true) == [md("Three "), markdown_run("four", bold=true)], "after")
+  debug_assert(markdown_prose_runs("**half", 999) == [md("**half")], "an unclosed strong is its words")
+  debug_assert(markdown_prose_runs("abc", -3) == [] && markdown_prose_runs("abc", 2) == [md("ab")], "count clamped")
+}
+
+test "markdown_prose_draws_strong_weight_700_italic_and_mono_code" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={24.0} width={420.0}>
+          <MarkdownProse runs_by=>{ markdown_prose_runs("Open **SearchField**, then **_bold italic_**, ~~gone~~ and `inline`.", 999) } />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=480.0, h=200.0)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }).palette
+    shadcn_parts::assert_craft(t, "markdown prose dark=\{dark}")
+    let (_, plain) = md_run(t, "Open ")
+    debug_assert(plain.weight == 400 && !plain.italic && !plain.mono, "plain words font-normal")
+    let (node, strong) = md_run(t, "SearchField")
+    debug_assert(strong.weight == 700 && !strong.italic && !strong.mono, "strong: font-bold")
+    debug_assert(node.words_look.size == 14.0 && node.ink == p.foreground && node.w == 420.0 - 48.0, "text-sm, foreground, full width")
+    let (_, both) = md_run(t, "bold italic")
+    debug_assert(both.weight == 700 && both.italic, "nested strong and emphasis")
+    let (_, struck) = md_run(t, "gone")
+    debug_assert(struck.strike && struck.weight == 400, "struck through")
+    let (_, code) = md_run(t, "inline")
+    debug_assert(code.mono && code.code && code.scale == 0.9 && code.bg == p.muted && code.weight == 400, "inline code on bg-muted")
+    t.dispose()
+  }
+}
+
+let doc : String = "Intro with **bold**.\n\n## Steps\n\n1. First `one`\n2. Second\n   - nested *a*\n   - [x] done\n\n```ts\nconst a = 1\n```\n\nBetween the blocks.\n\n> Quoted ~~text~~\n\n---\n\n- [ ] todo\n\n```bash\nnpm i\nnpm test\n```\n\nThe end."
+
+test "markdown_blocks_come_in_the_documents_order" {
+  let blocks = markdown_blocks(doc, doc.length())
+  let want = [
+    MarkdownBlock::Prose([md("Intro with "), markdown_run("bold", bold=true), md(".")]),
+    MarkdownBlock::Heading(2, [md("Steps")]),
+    MarkdownBlock::ListItem("1.", 0, [md("First "), markdown_run("one", is_code=true)]),
+    MarkdownBlock::ListItem("2.", 0, [md("Second")]),
+    MarkdownBlock::ListItem("\u{2022}", 1, [md("nested "), markdown_run("a", italic=true)]),
+    MarkdownBlock::ListItem("\u{2611}", 1, [md("done")]),
+    MarkdownBlock::CodeBlock("ts", "const a = 1", false),
+    MarkdownBlock::Prose([md("Between the blocks.")]),
+    MarkdownBlock::BlockQuote([md("Quoted "), markdown_run("text", strike=true)]),
+    MarkdownBlock::ThematicBreak,
+    MarkdownBlock::ListItem("\u{2610}", 0, [md("todo")]),
+    MarkdownBlock::CodeBlock("bash", "npm i\nnpm test", false),
+    MarkdownBlock::Prose([md("The end.")]),
+  ]
+  debug_assert(blocks.length() == want.length(), "blocks: \{blocks.length()}")
+  for i in 0..<want.length() {
+    if i < blocks.length() {
+      debug_assert(blocks[i] == want[i], "block \{i}")
+    }
+  }
+  // Headings 1 to 6, an ordered list from its start, a later paragraph of an item, an empty item, an indented block.
+  let more = markdown_blocks("# A\n###### F\n\n3. three\n\n   again\n4.\n\n    indented\n", 999)
+  debug_assert(
+    more ==
+    [
+      MarkdownBlock::Heading(1, [md("A")]),
+      MarkdownBlock::Heading(6, [md("F")]),
+      MarkdownBlock::ListItem("3.", 0, [md("three")]),
+      MarkdownBlock::ListItem("", 0, [md("again")]),
+      MarkdownBlock::ListItem("4.", 0, []),
+      MarkdownBlock::CodeBlock("text", "indented", false),
+    ],
+    "more: \{more.length()}",
+  )
+  // A table: a paragraph a row, cells between " | ", the head strong; nothing of it lost.
+  let table = markdown_blocks("| A | B |\n| - | - |\n| 1 | 2 |\n", 999)
+  debug_assert(
+    table ==
+    [
+      MarkdownBlock::Prose([markdown_run("A", bold=true), md(" | "), markdown_run("B", bold=true)]),
+      MarkdownBlock::Prose([md("1 | 2")]),
+    ],
+    "table rows",
+  )
+  debug_assert(markdown_blocks("", 0) == [] && markdown_blocks(doc, -1) == [], "nothing streamed")
+}
+
+test "markdown_blocks_mark_only_the_unclosed_fence_incomplete_while_streaming" {
+  let src = "Read:\n\n```ts\nconst a = 1\n```\n\nThen:\n\n~~~~python title\nprint(1)\n~~~~\n"
+  // The second block's fence open: the first complete, the second incomplete with its code so far.
+  let cut = src.length() - "print(1)\n~~~~\n".length() + "print(1)\n".length()
+  let open = markdown_blocks(src, cut)
+  debug_assert(
+    open ==
+    [
+      MarkdownBlock::Prose([md("Read:")]),
+      MarkdownBlock::CodeBlock("ts", "const a = 1", false),
+      MarkdownBlock::Prose([md("Then:")]),
+      MarkdownBlock::CodeBlock("python", "print(1)", true),
+    ],
+    "second open",
+  )
+  // A closing fence too short for its opening one closes nothing.
+  let short = markdown_blocks(src, cut + 3)
+  debug_assert(short[3] == MarkdownBlock::CodeBlock("python", "print(1)\n~~~", true), "~~~ under ~~~~ stays open")
+  let closed = markdown_blocks(src, src.length())
+  debug_assert(closed[3] == MarkdownBlock::CodeBlock("python", "print(1)", false), "closed")
+  // Closed with no line end after the fence; only an opening line; a fence in a quote and in a list item.
+  debug_assert(markdown_blocks("```js\nx\n```", 999) == [MarkdownBlock::CodeBlock("js", "x", false)], "closed at the end")
+  debug_assert(markdown_blocks("```", 999) == [MarkdownBlock::CodeBlock("text", "", true)], "the opening line alone")
+  debug_assert(markdown_blocks("> ```js\n> x\n> ```\n", 999) == [MarkdownBlock::CodeBlock("js", "x", false)], "in a quote")
+  debug_assert(markdown_blocks("- ```js\n  x\n", 999) == [MarkdownBlock::ListItem("\u{2022}", 0, []), MarkdownBlock::CodeBlock("js", "x", true)], "in an item")
+  // Each character of the stream: never more than one incomplete block, and only the last.
+  for n in 0..=src.length() {
+    let bs = markdown_blocks(src, n)
+    for i in 0..<bs.length() {
+      match bs[i] {
+        MarkdownBlock::CodeBlock(_, _, true) => debug_assert(i == bs.length() - 1, "incomplete only last at \{n}")
+        _ => ()
+      }
+    }
+  }
+}
+
+fn markdown_page(root : view::View, text : () -> String, dark : Bool) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+    <ui::Col pad={24.0} width={480.0}>
+      <MarkdownContent text_by=>{ text() } />
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+test "markdown_content_draws_each_block_in_order_and_passes_craft" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { markdown_page(root, fn() -> String { doc }, dark) }, w=540.0, h=1200.0)
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    shadcn_parts::assert_craft(t, "markdown content dark=\{dark}")
+    let intro = md_words(t, "Intro with bold.")
+    let steps = md_words(t, "Steps")
+    let first = md_words(t, "First one")
+    let second = md_words(t, "Second")
+    let nested = md_words(t, "nested a")
+    let ts = md_words(t, "const a = 1")
+    let between = md_words(t, "Between the blocks.")
+    let quoted = md_words(t, "Quoted text")
+    let todo = md_words(t, "todo")
+    let npm = md_words(t, "npm test")
+    let end = md_words(t, "The end.")
+    let ys = [intro.y, steps.y, first.y, second.y, nested.y, ts.y, between.y, quoted.y, todo.y, npm.y, end.y]
+    for i in 1..<ys.length() {
+      debug_assert(ys[i] > ys[i - 1], "in the document's order at \{i}: \{ys[i - 1]} then \{ys[i]}")
+    }
+    // Paragraphs text-sm, as wide as the content; the heading text-2xl font-semibold, space-y-4 between.
+    debug_assert(intro.x == 24.0 && intro.w == 432.0 && intro.words_look.size == 14.0, "a paragraph: \{intro.x} \{intro.w}")
+    debug_assert(steps.words_look.size == 24.0 && steps.words_look.weight == 600 && steps.ink == p.foreground, "## text-2xl font-semibold")
+    debug_assert(steps.y == intro.y + intro.h + 16.0, "space-y-4: \{steps.y} \{intro.y + intro.h}")
+    // Items: their markers muted, w-4 at least, gap-2; a nested one ml-4 more; space-y-1 within a list.
+    let one = md_words(t, "1.")
+    debug_assert(one.ink == p.muted_foreground && one.x == 24.0 && first.x == 24.0 + 16.0 + 8.0, "1. then gap-2: \{one.x} \{first.x}")
+    debug_assert(second.y == first.y + first.h + 4.0, "space-y-1 between items")
+    let bullet = md_words(t, "\u{2022}")
+    debug_assert(bullet.x == 24.0 + 16.0 && nested.x == 24.0 + 16.0 + 16.0 + 8.0, "nested ml-4: \{bullet.x} \{nested.x}")
+    debug_assert(md_words(t, "\u{2611}").x == bullet.x && md_words(t, "\u{2610}").x == 24.0, "task markers")
+    // Code blocks: each its own, titled by its language, its code highlighted in mono.
+    debug_assert(md_words(t, "ts").ink != 0L && md_words(t, "bash").y > md_words(t, "ts").y, "two code blocks titled")
+    debug_assert(ts.runs.length() > 1 && ts.runs[0].mono, "highlighted mono")
+    debug_assert(t.all(view::Role::Button, label="Copy").length() == 2, "a copy button each")
+    // The quote: muted behind a border-l-4 rail, pl-4.
+    debug_assert(quoted.ink == p.muted_foreground && quoted.x == 24.0 + 4.0 + 16.0, "quote pl-4: \{quoted.x}")
+    let rail = view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool {
+      d.w == 4.0 && d.x == 24.0 && d.ground == p.border && d.y <= quoted.y && d.y + d.h >= quoted.y + quoted.h
+    })
+    debug_assert(rail, "the quote's rail")
+    // The rule: a hairline across the content between the quote and the next list.
+    let rule = view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool {
+      d.h == 1.0 && d.w == 432.0 && d.ground == p.border && d.y > quoted.y && d.y < todo.y
+    })
+    debug_assert(rule, "the rule")
+    t.dispose()
+  }
+}
+
+test "markdown_content_follows_the_stream_block_by_block" {
+  let count = signals::signal(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    markdown_page(root, fn() -> String { doc.slice(0, count.get()) }, false)
+  }, w=540.0, h=1200.0)
+  debug_assert(t.all(view::Role::Button, label="Copy").length() == 0, "nothing yet")
+  // The first paragraph as it streams in stays the same node.
+  count.set(10)
+  t.frame()
+  let early = md_words(t, "Intro with")
+  count.set(20)
+  t.frame()
+  let later = md_words(t, "Intro with bold.")
+  debug_assert(early.id == later.id, "the same paragraph grows")
+  // Into the first code block, its fence open: copying is off while it streams.
+  let at = md_at(doc, "const a = 1") + 5
+  count.set(at)
+  t.frame()
+  debug_assert(md_words(t, "const").runs[0].mono, "code so far")
+  t.click(view::Role::Button, label="Copy")
+  t.frame()
+  debug_assert(t.clipboard() == "", "an open fence is not copied")
+  // Its fence closed: copied whole.
+  count.set(md_at(doc, "Between"))
+  t.frame()
+  t.click(view::Role::Button, label="Copy")
+  t.frame()
+  debug_assert(t.clipboard() == "const a = 1", "copied: \{t.clipboard()}")
+  count.set(doc.length())
+  t.frame()
+  shadcn_parts::assert_craft(t, "markdown content streamed")
+  debug_assert(t.all(view::Role::Button, label="Copy").length() + t.all(view::Role::Button, label="Copied").length() == 2, "both blocks")
+  t.dispose()
+}
+
+test "markdown_content_stays_in_a_narrow_column" {
+  let long = "A_very_long_identifier_with_no_spaces_at_all_that_must_not_push_the_column_wider_than_it_is\n\n- **item** with `code_that_is_quite_long_too`\n\n> a quote that wraps across lines in a narrow column"
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={8.0} width={160.0}>
+        <MarkdownContent text={long} />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=200.0, h=600.0)
+  shadcn_parts::assert_craft(t, "markdown narrow")
+  for d in t.drawn() {
+    if d.runs.length() > 0 {
+      debug_assert(d.x >= 8.0 && d.x + d.w <= 168.0 + 0.01, "within the column: \{d.x} \{d.w}")
+    }
+  }
+  t.dispose()
+}
+
+test "markdown_measures_are_the_styles_data" {
+  let m = shadcn_tokens::ShadcnScale::of(.Nova).chat.markdown
+  debug_assert(m.gap == 16.0 && m.item_gap == 4.0 && m.bold_weight == 700 && m.heading_weight == 600 && m.code_scale == 0.9, "space-y, font-bold, font-semibold")
+  debug_assert(m.headings.length() == 6 && m.headings[0].size == 30.0 && m.headings[5].size == 14.0, "text-3xl to text-sm")
+  debug_assert(m.list_indent == 16.0 && m.marker_gap == 8.0 && m.quote_rail == 4.0 && m.quote_pad == 16.0, "ml-4, gap-2, border-l-4 pl-4")
+}

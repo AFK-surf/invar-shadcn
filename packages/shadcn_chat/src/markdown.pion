@@ -1,0 +1,704 @@
+// Markdown in a chat reply: its inline styles (`MarkdownRun`), its blocks in the document's order (`MarkdownBlock`,
+// `markdown_blocks`) and their look (`MarkdownProse`, `MarkdownContent`), parsed with `markdown` (CommonMark and GFM's
+// strikethrough, task lists, tables and bare links) from what of a reply has streamed in so far.
+
+import "markdown"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "text"
+import "view"
+
+/// One styled prose segment from Markdown: plain words, inline `code`, and whether it is `**strong**`, `*emphasised*`
+/// or `~~struck through~~` (nested styles each said).
+// @facade
+#derive(Eq)
+pub struct MarkdownRun {
+  pub text : String
+  pub is_code : Bool
+  pub bold : Bool
+  pub italic : Bool
+  pub strike : Bool
+}
+
+/// A `MarkdownRun` of `text`, plain unless said otherwise.
+// @facade
+pub fn markdown_run(text : String, is_code~ : Bool = false, bold~ : Bool = false, italic~ : Bool = false, strike~ : Bool = false) -> MarkdownRun {
+  MarkdownRun::{ text, is_code, bold, italic, strike }
+}
+
+/// One block of a Markdown document, in the document's order: a paragraph, a heading (level 1 to 6), a fenced or
+/// indented code block (`lang`, `code`, and `incomplete` while its fence is not yet closed in a streamed prefix), a list
+/// item (`marker` "•", "1.", "☐" or "☑"; "" for a later paragraph of the same item; `depth` 0 at the top level), a
+/// quoted paragraph, or a thematic break. A table is set as one paragraph a row, its cells between " | ", the head's
+/// words strong; raw HTML as its words.
+// @facade
+#derive(Eq)
+pub enum MarkdownBlock {
+  Prose(Array[MarkdownRun])
+  Heading(Int, Array[MarkdownRun])
+  CodeBlock(String, String, Bool)
+  ListItem(String, Int, Array[MarkdownRun])
+  BlockQuote(Array[MarkdownRun])
+  ThematicBreak
+}
+
+/// The Markdown a chat reply is parsed as: CommonMark with GFM's tables, strikethrough, task lists and bare links.
+fn chat_markdown() -> markdown::Options {
+  markdown::Options::gfm()
+}
+
+/// Inline runs as they are gathered: the styles open where the next words go.
+struct Inlines {
+  mut runs : Array[MarkdownRun]
+  mut bold : Int
+  mut italic : Int
+  mut strike : Int
+}
+
+fn inlines() -> Inlines {
+  Inlines::{ runs: [], bold: 0, italic: 0, strike: 0 }
+}
+
+/// Add `s` in the styles open now, joined to the run before where it is plain words of the same styles.
+fn Inlines::words(self : Inlines, s : String, code~ : Bool = false) -> Unit {
+  if s == "" {
+    return
+  }
+  let r = MarkdownRun::{ text: s, is_code: code, bold: self.bold > 0, italic: self.italic > 0, strike: self.strike > 0 }
+  let last = self.runs.length() - 1
+  if !code && last >= 0 {
+    let p = self.runs[last]
+    if !p.is_code && p.bold == r.bold && p.italic == r.italic && p.strike == r.strike {
+      self.runs[last] = { ..p, text: p.text + s }
+      return
+    }
+  }
+  self.runs.push(r)
+}
+
+/// Take the runs gathered (styles stay as they are open).
+fn Inlines::take(self : Inlines) -> Array[MarkdownRun] {
+  let out = self.runs
+  self.runs = []
+  out
+}
+
+/// Follow an inline event in `acc`: words, code, breaks and the styles' starts and ends (any other event: nothing).
+fn inline_event(acc : Inlines, e : markdown::Event) -> Unit {
+  match e {
+    markdown::Event::Text(s) => acc.words(s)
+    markdown::Event::Code(s) => acc.words(s, code=true)
+    markdown::Event::SoftBreak => acc.words(" ")
+    markdown::Event::HardBreak => acc.words("\n")
+    markdown::Event::InlineHtml(s) => acc.words(s)
+    markdown::Event::FootnoteReference(s) => acc.words("[" + s + "]")
+    markdown::Event::Start(markdown::Tag::Strong) => acc.bold += 1
+    markdown::Event::End(markdown::TagEnd::Strong) => acc.bold -= 1
+    markdown::Event::Start(markdown::Tag::Emphasis) => acc.italic += 1
+    markdown::Event::End(markdown::TagEnd::Emphasis) => acc.italic -= 1
+    markdown::Event::Start(markdown::Tag::Strikethrough) => acc.strike += 1
+    markdown::Event::End(markdown::TagEnd::Strikethrough) => acc.strike -= 1
+    // (a link's or an image's words are its text events, in the styles round it)
+    markdown::Event::Start(markdown::Tag::Link(_, _, _, _)) | markdown::Event::End(markdown::TagEnd::Link) => ()
+    markdown::Event::Start(markdown::Tag::Image(_, _, _, _)) | markdown::Event::End(markdown::TagEnd::Image) => ()
+    _ => ()
+  }
+}
+
+fn clamped_prefix(src : String, count : Int) -> String {
+  let n = src.length()
+  let clamped = if count < 0 { 0 } else if count > n { n } else { count }
+  src.slice(0, clamped)
+}
+
+/// Extract prose runs before (or after, when `after=true`) the first fenced code block in the first `count`
+/// characters of `src`, each with its inline styles (`code`, strong, emphasis, strikethrough).
+// @facade
+pub fn markdown_prose_runs(src : String, count : Int, after~ : Bool = false) -> Array[MarkdownRun] {
+  let visible = clamped_prefix(src, count)
+  let events = markdown::parse_with_offsets(visible, chat_markdown())
+  let acc = inlines()
+  let mut in_code = false
+  let mut seen_code = false
+  for oe in events {
+    match oe.event {
+      markdown::Event::Start(markdown::Tag::CodeBlock(_)) => {
+        in_code = true
+        seen_code = true
+      }
+      markdown::Event::End(markdown::TagEnd::CodeBlock) => in_code = false
+      e => {
+        if !in_code && seen_code == after {
+          inline_event(acc, e)
+        }
+      }
+    }
+  }
+  acc.take()
+}
+
+/// Where a fenced code block that runs `[start, end)` in `src` is closed: its last line a closing fence of its opening
+/// one's character, at least as long. Only an unclosed fence is still streaming.
+fn fence_closed(src : String, start : Int, end : Int) -> Bool {
+  // The opening fence: the first backtick or tilde on the block's first line (past any container's marker).
+  let mut open_end = start
+  while open_end < end && src.code_unit_at(open_end) != 10 {
+    open_end += 1
+  }
+  let open_line_end = if open_end > start && src.code_unit_at(open_end - 1) == 13 { open_end - 1 } else { open_end }
+  let mut f = start
+  while f < open_line_end && src.code_unit_at(f) != 96 && src.code_unit_at(f) != 126 {
+    f += 1
+  }
+  let (fc, fl) = match markdown::scan_code_fence_open(src, f, open_line_end) {
+    Some((c, l, _)) => (c, l)
+    None => return false
+  }
+  // Its last line, past the indentation and any quote's `>`.
+  let mut e = end
+  if e > start && src.code_unit_at(e - 1) == 10 {
+    e -= 1
+  }
+  if e > start && src.code_unit_at(e - 1) == 13 {
+    e -= 1
+  }
+  let mut ls = e
+  while ls > start && src.code_unit_at(ls - 1) != 10 {
+    ls -= 1
+  }
+  if ls <= open_end {
+    return false
+  }
+  let mut p = ls
+  while p < e && (src.code_unit_at(p) == 32 || src.code_unit_at(p) == 9 || src.code_unit_at(p) == 62) {
+    p += 1
+  }
+  markdown::scan_code_fence_close(src, p, e, fc, fl)
+}
+
+/// A list being read: ordered (from `next`) or not.
+struct ListAt {
+  ordered : Bool
+  mut next : Int
+}
+
+/// A list item being read: its marker, its depth, and whether a block of it was given its marker yet.
+struct ItemAt {
+  mut marker : String
+  depth : Int
+  mut marked : Bool
+}
+
+/// What is open where the next inline words go.
+struct BlocksAt {
+  out : Array[MarkdownBlock]
+  acc : Inlines
+  lists : Array[ListAt]
+  items : Array[ItemAt]
+  mut quotes : Int
+  mut heading : Int
+  mut table_head : Bool
+  mut cells : Int
+}
+
+/// The words gathered so far as a block of what holds them: a heading, a list item (its marker on its first block), a
+/// quote or a paragraph.
+fn BlocksAt::flush(self : BlocksAt) -> Unit {
+  if self.acc.runs.is_empty() {
+    return
+  }
+  let runs = self.acc.take()
+  if self.heading > 0 {
+    self.out.push(MarkdownBlock::Heading(self.heading, runs))
+  } else if self.items.length() > 0 {
+    self.out.push(MarkdownBlock::ListItem(self.item_marker(), self.items[self.items.length() - 1].depth, runs))
+  } else if self.quotes > 0 {
+    self.out.push(MarkdownBlock::BlockQuote(runs))
+  } else {
+    self.out.push(MarkdownBlock::Prose(runs))
+  }
+}
+
+/// The innermost item's marker for its next block: its own the first time, "" after.
+fn BlocksAt::item_marker(self : BlocksAt) -> String {
+  let it = self.items[self.items.length() - 1]
+  if it.marked {
+    ""
+  } else {
+    it.marked = true
+    it.marker
+  }
+}
+
+/// An item that is not yet marked gets its marker on a block of its own (an empty item, or one whose first block is
+/// code or a list).
+fn BlocksAt::mark_item(self : BlocksAt) -> Unit {
+  if self.items.length() > 0 && !self.items[self.items.length() - 1].marked {
+    let depth = self.items[self.items.length() - 1].depth
+    self.out.push(MarkdownBlock::ListItem(self.item_marker(), depth, []))
+  }
+}
+
+/// The blocks of the first `count` characters of `src`, in the document's order (see `MarkdownBlock`). A fenced code
+/// block whose closing fence has not streamed in yet is `incomplete`; each code block keeps its own language and code.
+// @facade
+pub fn markdown_blocks(src : String, count : Int) -> Array[MarkdownBlock] {
+  let visible = clamped_prefix(src, count)
+  let events = markdown::parse_with_offsets(visible, chat_markdown())
+  let at = BlocksAt::{
+    out: [],
+    acc: inlines(),
+    lists: [],
+    items: [],
+    quotes: 0,
+    heading: 0,
+    table_head: false,
+    cells: 0,
+  }
+  let mut code = StringBuilder::new()
+  let mut in_code = false
+  let mut code_lang = ""
+  let mut code_fenced = false
+  let mut code_start = 0
+  for oe in events {
+    if in_code {
+      match oe.event {
+        markdown::Event::Text(s) => code.write_string(s)
+        markdown::Event::End(markdown::TagEnd::CodeBlock) => {
+          in_code = false
+          let raw = code.to_string()
+          let body = if raw.length() > 0 && raw.code_unit_at(raw.length() - 1) == 10 { raw.slice(0, raw.length() - 1) } else { raw }
+          let incomplete = code_fenced && !fence_closed(visible, code_start, oe.end)
+          at.out.push(MarkdownBlock::CodeBlock(if code_lang == "" { "text" } else { code_lang }, body, incomplete))
+        }
+        _ => ()
+      }
+      continue
+    }
+    match oe.event {
+      markdown::Event::Start(markdown::Tag::CodeBlock(kind)) => {
+        at.flush()
+        at.mark_item()
+        in_code = true
+        code_start = oe.start
+        code = StringBuilder::new()
+        match kind {
+          markdown::CodeBlockKind::Fenced(info) => {
+            code_fenced = true
+            // (the info string's first word is the language)
+            let mut i = 0
+            while i < info.length() && info.code_unit_at(i) != 32 && info.code_unit_at(i) != 9 {
+              i += 1
+            }
+            code_lang = info.slice(0, i)
+          }
+          markdown::CodeBlockKind::Indented => {
+            code_fenced = false
+            code_lang = ""
+          }
+        }
+      }
+      markdown::Event::Start(markdown::Tag::Paragraph) | markdown::Event::End(markdown::TagEnd::Paragraph) => at.flush()
+      markdown::Event::Start(markdown::Tag::Heading(level)) => {
+        at.flush()
+        at.heading = if level < 1 { 1 } else if level > 6 { 6 } else { level }
+      }
+      markdown::Event::End(markdown::TagEnd::Heading(_)) => {
+        at.flush()
+        at.heading = 0
+      }
+      markdown::Event::Start(markdown::Tag::BlockQuote) => {
+        at.flush()
+        at.quotes += 1
+      }
+      markdown::Event::End(markdown::TagEnd::BlockQuote) => {
+        at.flush()
+        at.quotes -= 1
+      }
+      markdown::Event::Start(markdown::Tag::List(first)) => {
+        at.flush()
+        at.mark_item()
+        at.lists.push(ListAt::{
+          ordered: first is Some(_),
+          next: first.unwrap_or(1),
+        })
+      }
+      markdown::Event::End(markdown::TagEnd::List(_)) => {
+        at.flush()
+        at.lists.pop()
+      }
+      markdown::Event::Start(markdown::Tag::Item) => {
+        at.flush()
+        let depth = if at.lists.length() > 0 { at.lists.length() - 1 } else { 0 }
+        let marker = if at.lists.length() > 0 && at.lists[at.lists.length() - 1].ordered {
+          let l = at.lists[at.lists.length() - 1]
+          let m = l.next.to_string() + "."
+          l.next = l.next + 1
+          m
+        } else {
+          "\u{2022}"
+        }
+        at.items.push(ItemAt::{ marker, depth, marked: false })
+      }
+      markdown::Event::End(markdown::TagEnd::Item) => {
+        at.flush()
+        at.mark_item()
+        at.items.pop()
+      }
+      markdown::Event::TaskListMarker(checked) => {
+        if at.items.length() > 0 {
+          at.items[at.items.length() - 1].marker = if checked { "\u{2611}" } else { "\u{2610}" }
+        }
+      }
+      markdown::Event::Rule => {
+        at.flush()
+        at.out.push(MarkdownBlock::ThematicBreak)
+      }
+      // A table: a paragraph a row, its cells between " | ", the head's words strong.
+      markdown::Event::Start(markdown::Tag::Table(_)) | markdown::Event::End(markdown::TagEnd::Table) => {
+        at.flush()
+        at.cells = 0
+      }
+      markdown::Event::Start(markdown::Tag::TableHead) => {
+        at.flush()
+        at.table_head = true
+        at.cells = 0
+      }
+      markdown::Event::End(markdown::TagEnd::TableHead) => {
+        at.flush()
+        at.table_head = false
+        at.cells = 0
+      }
+      markdown::Event::Start(markdown::Tag::TableRow) => at.cells = 0
+      markdown::Event::End(markdown::TagEnd::TableRow) => {
+        at.flush()
+        at.cells = 0
+      }
+      markdown::Event::Start(markdown::Tag::TableCell) => {
+        if at.cells > 0 {
+          let b = at.acc.bold
+          at.acc.bold = 0
+          at.acc.words(" | ")
+          at.acc.bold = b
+        }
+        at.cells += 1
+        if at.table_head {
+          at.acc.bold += 1
+        }
+      }
+      markdown::Event::End(markdown::TagEnd::TableCell) => {
+        if at.table_head {
+          at.acc.bold -= 1
+        }
+      }
+      // Raw HTML: its words as they are, a block of it a paragraph.
+      markdown::Event::Start(markdown::Tag::HtmlBlock) | markdown::Event::End(markdown::TagEnd::HtmlBlock) => at.flush()
+      markdown::Event::Html(s) => {
+        let line = if s.length() > 0 && s.code_unit_at(s.length() - 1) == 10 { s.slice(0, s.length() - 1) } else { s }
+        if !at.acc.runs.is_empty() {
+          at.acc.words(" ")
+        }
+        at.acc.words(line)
+      }
+      markdown::Event::Start(markdown::Tag::FootnoteDefinition(_)) | markdown::Event::End(markdown::TagEnd::FootnoteDefinition) => at.flush()
+      markdown::Event::Start(markdown::Tag::MetadataBlock(_)) | markdown::Event::End(markdown::TagEnd::MetadataBlock(_)) => at.flush()
+      e => inline_event(at.acc, e)
+    }
+  }
+  at.flush()
+  at.out
+}
+
+/// `runs` as `text::Run`s on `tk`: strong words `font-bold` (the rest at `weight`), emphasis italic, struck words
+/// struck through, inline code monospaced a step smaller on `bg-muted`.
+fn markdown_text_runs(tk : shadcn_tokens::ShadcnTokens, runs : Array[MarkdownRun], weight : Int) -> Array[text::Run] {
+  if runs.length() == 0 {
+    return [text::plain("")]
+  }
+  let m = tk.scale.chat.markdown
+  let out : Array[text::Run] = []
+  for r in runs {
+    let base = text::Run::{
+      ..text::plain(r.text),
+      weight: if r.bold { m.bold_weight } else { weight },
+      italic: r.italic,
+      strike: r.strike,
+    }
+    if r.is_code {
+      out.push({ ..base, mono: true, code: true, scale: m.code_scale, bg: tk.palette.muted })
+    } else {
+      out.push(base)
+    }
+  }
+  out
+}
+
+/// Render Markdown prose runs (`text-sm`), each in its styles: strong `font-bold`, emphasis italic, struck through,
+/// inline `code` monospaced on `bg-muted`.
+pub fn markdown_prose_node(parent : view::View, runs : () -> Array[MarkdownRun], loc~ : String = "") -> view::View {
+  markdown_words(parent, runs, fn(tk : shadcn_tokens::ShadcnTokens) -> shadcn_tokens::TextStep { tk.scale.text_sm }, fn(tk : shadcn_tokens::ShadcnTokens) -> Int {
+    tk.scale.weight_normal
+  }, fn(tk : shadcn_tokens::ShadcnTokens) -> Int64 { tk.palette.foreground }, loc)
+}
+
+/// Words of `runs` in `parent` on `step` at `weight`, in `ink`, wrapping, as wide as what holds them.
+fn markdown_words(
+  parent : view::View,
+  runs : () -> Array[MarkdownRun],
+  step : (shadcn_tokens::ShadcnTokens) -> shadcn_tokens::TextStep,
+  weight : (shadcn_tokens::ShadcnTokens) -> Int,
+  ink : (shadcn_tokens::ShadcnTokens) -> Int64,
+  loc : String,
+) -> view::View {
+  parent.box(loc=loc, fn(w : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(w) }
+    let tk_now = shadcn_tokens::tokens_now(w)
+    w.fills_across(true).min_width(Some(0.0))
+    w
+    .words_runs(fn() -> Array[text::Run] {
+      let tk = t()
+      markdown_text_runs(tk, runs(), weight(tk))
+    }, look=shadcn_parts::text_look(step(tk_now), weight=weight(tk_now), wrap=true))
+    .ink(fn() -> Int64 { ink(t()) })
+    ()
+  })
+}
+
+/// `<MarkdownProse runs_by={...} />`.
+pub fn MarkdownProse(
+  parent : view::View,
+  runs? : Array[MarkdownRun],
+  runs_by? : () -> Array[MarkdownRun],
+  loc~ : String = "",
+) -> view::View {
+  let get_runs = match runs_by {
+    Some(f) => f
+    None => match runs {
+      Some(rs) => fn() -> Array[MarkdownRun] { rs }
+      None => fn() -> Array[MarkdownRun] { [] }
+    }
+  }
+  markdown_prose_node(parent, get_runs, loc~)
+}
+
+/// A block as a row of `MarkdownContent`: by its place and kind (a block that grows as words stream in stays the same
+/// row; one whose kind changes there is another), and whether it follows another item of a list.
+#derive(Eq)
+struct MarkdownRow {
+  key : String
+  block : MarkdownBlock
+  first : Bool
+  in_list : Bool
+}
+
+fn block_kind(b : MarkdownBlock) -> String {
+  match b {
+    MarkdownBlock::Prose(_) => "p"
+    MarkdownBlock::Heading(l, _) => "h" + l.to_string()
+    MarkdownBlock::CodeBlock(_, _, _) => "code"
+    MarkdownBlock::ListItem(_, d, _) => "li" + d.to_string()
+    MarkdownBlock::BlockQuote(_) => "quote"
+    MarkdownBlock::ThematicBreak => "hr"
+  }
+}
+
+fn is_item(b : MarkdownBlock) -> Bool {
+  match b {
+    MarkdownBlock::ListItem(_, _, _) => true
+    _ => false
+  }
+}
+
+fn markdown_rows(blocks : Array[MarkdownBlock]) -> Array[MarkdownRow] {
+  let out : Array[MarkdownRow] = []
+  for i in 0..<blocks.length() {
+    let b = blocks[i]
+    out.push(MarkdownRow::{
+      key: i.to_string() + ":" + block_kind(b),
+      block: b,
+      first: i == 0,
+      in_list: i > 0 && is_item(b) && is_item(blocks[i - 1]),
+    })
+  }
+  out
+}
+
+fn runs_of(b : MarkdownBlock) -> Array[MarkdownRun] {
+  match b {
+    MarkdownBlock::Prose(rs) | MarkdownBlock::Heading(_, rs) | MarkdownBlock::ListItem(_, _, rs) | MarkdownBlock::BlockQuote(rs) => rs
+    _ => []
+  }
+}
+
+/// One block's row: its room above it (`space-y-4`, `space-y-1` between items of a list), then the block as its kind
+/// is drawn.
+fn markdown_row(row : view::View, held : signals::Signal[MarkdownRow]) -> Unit {
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(row) }
+  let m = fn() -> shadcn_tokens::MarkdownScale { t().scale.chat.markdown }
+  let runs = fn() -> Array[MarkdownRun] { runs_of(held.get().block) }
+  row
+  .fills_across(true)
+  .min_width(Some(0.0))
+  .padding(fn() -> (Double, Double, Double, Double) {
+    let r = held.get()
+    (0.0, if r.first { 0.0 } else if r.in_list { m().item_gap } else { m().gap }, 0.0, 0.0)
+  })
+  // (a row's kind is in its key: it is read once, as the row is made)
+  match held.untracked().block {
+    MarkdownBlock::Prose(_) => {
+      markdown_prose_node(row, runs)
+      ()
+    }
+    MarkdownBlock::Heading(level, _) => {
+      let step = fn(tk : shadcn_tokens::ShadcnTokens) -> shadcn_tokens::TextStep {
+        let hs = tk.scale.chat.markdown.headings
+        hs[if level - 1 < hs.length() { level - 1 } else { hs.length() - 1 }]
+      }
+      let weight = fn(tk : shadcn_tokens::ShadcnTokens) -> Int { tk.scale.chat.markdown.heading_weight }
+      markdown_words(row, runs, step, weight, fn(tk : shadcn_tokens::ShadcnTokens) -> Int64 { tk.palette.foreground }, "")
+      ()
+    }
+    MarkdownBlock::CodeBlock(_, _, _) => markdown_code_row(row, held)
+    MarkdownBlock::ListItem(_, _, _) => markdown_item_row(row, held, runs)
+    MarkdownBlock::BlockQuote(_) => markdown_quote_row(row, runs)
+    // `border-t`: a hairline as wide as the content.
+    MarkdownBlock::ThematicBreak => {
+      row.box(fn(r : view::View) -> Unit {
+        r
+        .fills_across(true)
+        .min_width(Some(0.0))
+        .height(fn() -> Option[Double] { Some(t().scale.border) })
+        .ground(fn() -> Int64 { t().palette.border })
+        ()
+      })
+      ()
+    }
+  }
+}
+
+/// A code block: its language as its title, a copy button (off while its fence is open), its code highlighted.
+fn markdown_code_row(row : view::View, held : signals::Signal[MarkdownRow]) -> Unit {
+  let lang = fn() -> String {
+    match held.get().block {
+      MarkdownBlock::CodeBlock(l, _, _) => l
+      _ => ""
+    }
+  }
+  let code = fn() -> String {
+    match held.get().block {
+      MarkdownBlock::CodeBlock(_, c, _) => c
+      _ => ""
+    }
+  }
+  let incomplete = fn() -> Bool {
+    match held.get().block {
+      MarkdownBlock::CodeBlock(_, _, i) => i
+      _ => false
+    }
+  }
+  code_block_node(row, fn(b : view::View) -> Unit {
+    code_block_header_node(b, fn(h : view::View) -> Unit {
+      code_block_title_node(h, lang)
+      code_block_actions_node(h, fn(a : view::View) -> Unit {
+        code_block_copy_button_node(a, code, disabled=incomplete)
+        ()
+      })
+      ()
+    })
+    code_block_content_node(b, code, language=lang)
+    ()
+  })
+  ()
+}
+
+/// A list item: `ml-4` a level, its marker muted at least `w-4` wide, `gap-2` before its words.
+fn markdown_item_row(row : view::View, held : signals::Signal[MarkdownRow], runs : () -> Array[MarkdownRun]) -> Unit {
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(row) }
+  let m = fn() -> shadcn_tokens::MarkdownScale { t().scale.chat.markdown }
+  row.box(fn(li : view::View) -> Unit {
+    li
+    .row(true)
+    .fills_across(true)
+    .min_width(Some(0.0))
+    .gap(fn() -> Double { m().marker_gap })
+    .padding(fn() -> (Double, Double, Double, Double) {
+      let d = match held.get().block {
+        MarkdownBlock::ListItem(_, d, _) => d
+        _ => 0
+      }
+      (m().list_indent * d.to_double(), 0.0, 0.0, 0.0)
+    })
+    li.box(fn(k : view::View) -> Unit {
+      let tk_now = shadcn_tokens::tokens_now(k)
+      k
+      .min_width(fn() -> Option[Double] { Some(m().marker_least) })
+      .shrink(0.0)
+      .words(fn() -> String {
+        match held.get().block {
+          MarkdownBlock::ListItem(mk, _, _) => mk
+          _ => ""
+        }
+      }, look=shadcn_parts::text_look(tk_now.scale.text_sm))
+      .ink(fn() -> Int64 { t().palette.muted_foreground })
+      ()
+    })
+    li.box(fn(w : view::View) -> Unit {
+      w.shrink(1.0).min_width(Some(0.0)).width_share(1.0)
+      markdown_prose_node(w, runs)
+      ()
+    })
+  })
+  ()
+}
+
+/// A quote: `border-l-4 pl-4`, its words muted.
+fn markdown_quote_row(row : view::View, runs : () -> Array[MarkdownRun]) -> Unit {
+  let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(row) }
+  let m = fn() -> shadcn_tokens::MarkdownScale { t().scale.chat.markdown }
+  row.box(fn(q : view::View) -> Unit {
+    q
+    .fills_across(true)
+    .min_width(Some(0.0))
+    .padding(fn() -> (Double, Double, Double, Double) { (m().quote_rail + m().quote_pad, 0.0, 0.0, 0.0) })
+    // `border-l-4`: the rail down its left.
+    q.box(fn(r : view::View) -> Unit {
+      r
+      .over(true, edges=(Some(0.0), Some(0.0), None, Some(0.0)))
+      .width(fn() -> Option[Double] { Some(m().quote_rail) })
+      .ground(fn() -> Int64 { t().palette.border })
+      .points(false)
+      ()
+    })
+    markdown_words(q, runs, fn(tk : shadcn_tokens::ShadcnTokens) -> shadcn_tokens::TextStep { tk.scale.text_sm }, fn(tk : shadcn_tokens::ShadcnTokens) -> Int {
+      tk.scale.weight_normal
+    }, fn(tk : shadcn_tokens::ShadcnTokens) -> Int64 { tk.palette.muted_foreground }, "")
+    ()
+  })
+  ()
+}
+
+/// A Markdown document's blocks, in its order, from `text` as it streams in: paragraphs and quotes `text-sm` with their
+/// inline styles, headings `font-semibold` on their steps, each code block a `CodeBlock` with its language as its title
+/// and a copy button (off while its fence is still open), list items indented a level at a time behind their muted
+/// marker, quotes muted behind a rail, rules a hairline.
+pub fn markdown_content_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(col : view::View) -> Unit {
+    col.fills_across(true).min_width(Some(0.0))
+    let rows = signals::computed(fn(_ : Option[Array[MarkdownRow]]) -> Array[MarkdownRow] {
+      let s = text()
+      markdown_rows(markdown_blocks(s, s.length()))
+    })
+    col.each(fn() -> Array[MarkdownRow] { rows.get() }, fn(r : MarkdownRow) -> String { r.key }, markdown_row, at_once=true)
+  })
+}
+
+/// `<MarkdownContent text={reply} />`: a reply's Markdown, block by block (`markdown_content_node`).
+pub fn MarkdownContent(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  loc~ : String = "",
+) -> view::View {
+  markdown_content_node(parent, shadcn_parts::live_getter(text, text_by), loc~)
+}
