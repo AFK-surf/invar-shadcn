@@ -815,7 +815,7 @@ test "desktop sidebar fills a tall provider even with a short menu" {
   }
 }
 
-test "sidebar width animation snaps mid-frames to 2pt steps and settles at exact endpoints" {
+test "sidebar width animation moves smoothly through off-grid mid-frames and settles at exact endpoints" {
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     <shadcn_tokens::ShadcnProvider in={root} ground>
       <ui::Col height={640.0} fills_across>
@@ -835,21 +835,29 @@ test "sidebar width animation snaps mid-frames to 2pt steps and settles at exact
   guard find_sidebar_ground(t, pal.sidebar) is Some(side_hi) else { panic("missing expanded sidebar") }
   debug_assert((side_hi.w - 256.0).abs() < 0.01, "expanded width starts at exact 256pt: \{side_hi.w}")
   t.click(view::Role::Button, label="Toggle Sidebar")
-  let mut saw_mid = false
+  let mut mids = 0
+  let mut off_grid = false
+  let mut prev = side_hi.w
   for _i in 0..<10 {
     t.frame(ms=16.0)
     match find_sidebar_ground(t, pal.sidebar) {
       Some(side) => {
+        debug_assert(side.w <= prev + 0.01, "collapsing width never grows back: \{prev} -> \{side.w}")
+        // No single-frame jump: a 16 ms frame of the 200 ms ease moves well under half the way.
+        debug_assert(prev - side.w < 104.0, "no single-frame jump: \{prev} -> \{side.w}")
         if side.w > 48.01 && side.w < 255.99 {
-          saw_mid = true
-          let rem = (side.w - (side.w * 0.5).round() * 2.0).abs()
-          debug_assert(rem < 0.01, "mid-animation sidebar width must be 2pt-aligned, got \{side.w}")
+          mids = mids + 1
+          if (side.w - (side.w * 0.5).round() * 2.0).abs() > 0.01 {
+            off_grid = true
+          }
         }
+        prev = side.w
       }
       None => ()
     }
   }
-  debug_assert(saw_mid, "captured at least one mid-animation frame")
+  debug_assert(mids >= 3, "several mid-animation frames, got \{mids}")
+  debug_assert(off_grid, "mid-animation widths follow the ease, not a 2pt grid")
   shadcn_parts::run_ms(t, 200.0)
   guard find_sidebar_ground(t, pal.sidebar) is Some(side_lo) else { panic("missing collapsed sidebar") }
   debug_assert((side_lo.w - 48.0).abs() < 0.01, "collapsed width settles at exact 48pt: \{side_lo.w}")
