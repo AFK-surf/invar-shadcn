@@ -14,6 +14,7 @@
 //               behind a fade to `--code` with a "View Code" outline `sm` button
 //   toc         w-(--sidebar-width) px-8, "On This Page" text-xs medium muted h-6, its links text-[0.8rem] muted
 
+import "headless_core"
 import "lucide"
 import "shadcn"
 import "shadcn_examples"
@@ -227,6 +228,58 @@ fn code_block(parent : view::View, source : () -> String, lines_max~ : Int = 0, 
 // Header
 // ---------------------------------------------------------------------------------------------------------------------
 
+/// Vector Invar brand mark matching `invar-favicon.svg` (viewBox 0 0 100 100): four symmetric fins around an
+/// inner circular cutout (r = 16.2) plus the center circle (r = 8.2), drawn in the active theme's foreground.
+fn invar_brand_shapes(size : Double, ink : Int64) -> Array[paint::Shape] {
+  let s = size / 100.0
+  // Top-left fin in 0..100 coordinates; the other three fins are exact reflections across x=50 and y=50.
+  let tl : Array[(Double, Double)] = [
+    (48.0, 6.5),
+    (20.0, 41.5),
+    (36.2, 41.5),
+    (37.63, 39.55),
+    (39.31, 37.82),
+    (41.22, 36.37),
+    (43.36, 35.22),
+    (45.63, 34.40),
+    (48.0, 34.0),
+  ]
+  let fin = fn(mx : Bool, my : Bool) -> (Array[Double], Bool) {
+    let coords : Array[Double] = []
+    for pt in tl {
+      let x = if mx { 100.0 - pt.0 } else { pt.0 }
+      let y = if my { 100.0 - pt.1 } else { pt.1 }
+      coords.push(x * s)
+      coords.push(y * s)
+    }
+    (coords, true)
+  }
+  let center = headless_core::ring_piece(
+    headless_core::PolarFrame::new(50.0 * s, 50.0 * s),
+    0.0,
+    8.2 * s,
+    0.0,
+    6.283185307179586,
+    tol=0.04,
+  )
+  [paint::shape_of([fin(false, false), fin(true, false), fin(false, true), fin(true, true), center], fill=ink)]
+}
+
+fn brand_item(parent : view::View, go : () -> Unit) -> Unit {
+  shadcn_parts::pressable(parent, fn() { "Invar shadcn" }, go, fn(b : view::View, press : shadcn_parts::Press) {
+    b.height(Some(32.0)).padding((10.0, 0.0, 10.0, 0.0)).radius(6.0).row(true).gap(8.0).lines_up(Some(view::Along::Middle)).shrink(0.0)
+    b.ground(fn() { if press.hovered() { shadcn_tokens::palette(b).accent } else { 0x00000000L } })
+    shadcn_parts::focus_ring(b, fn() { press.focus_shown() })
+    b.box(fn(mark : view::View) -> Unit {
+      mark.width(Some(18.0)).height(Some(18.0)).shrink(0.0).points(false)
+      mark.shapes(fn() -> Array[paint::Shape] { invar_brand_shapes(18.0, shadcn_tokens::palette(mark).foreground) })
+    })
+    b.box(fn(w : view::View) -> Unit {
+      w.words(fn() { "Invar shadcn" }, look=view::WordsLook::of(14.0, weight=500, line=20.0, wrap=false)).ink(fn() { shadcn_tokens::palette(w).foreground })
+    })
+  })
+}
+
 /// A link of the header (MainNav: the new-york-v4 Button, ghost, sm, `px-2.5`: h-8, text-sm medium, rounded-md, the
 /// accent ground under the pointer).
 fn nav_item(parent : view::View, label : String, go : () -> Unit) -> Unit {
@@ -343,7 +396,8 @@ fn site_header(parent : view::View, state : ShowcaseState) -> Unit {
     h.box(fn(nav : view::View) -> Unit {
       nav.row(true).lines_up(Some(view::Along::Middle)).says(Some(view::said(view::Role::Navigation, label="Main")))
       nav.laid_nowhere(fn() { window_w() < bp_lg })
-      for item in ["Invar shadcn", "Docs", "Components"] {
+      brand_item(nav, fn() { state.go("") })
+      for item in ["Docs", "Components"] {
         nav_item(nav, item, fn() { state.go("") })
       }
       nav_item(nav, "Blocks", fn() { state.go("blocks/featured") })

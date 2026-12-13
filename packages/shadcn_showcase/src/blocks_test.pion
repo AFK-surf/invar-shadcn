@@ -465,3 +465,41 @@ test "Blocks search labels categories separately from individual previews" {
   sc_assert(sc_words(t, "Block Categories").0 && sc_words(t, "Blocks").0, "two search headings")
   t.dispose()
 }
+
+test "Dashboard table Open menu and Checkbox keep full focus ring clearance at 1440x900" {
+  let state = ShowcaseState::new(route="blocks/featured")
+  let t = blocks_tree(state, 1440.0)
+  t.frame()
+  let table = t.get(view::Role::Table, label="Documents").rect
+  let select_all = t.get(view::Role::Checkbox, label="Select all").rect
+  // Find first "Open menu" button and verify right-edge focus-ring clearance inside the table frame.
+  let mut open_rect : Option[(Double, Double, Double, Double)] = None
+  for node in t.all(view::Role::Button, label="Open menu") {
+    if node.rect.2 > 0.0 && node.rect.3 > 0.0 {
+      open_rect = Some(node.rect)
+      break
+    }
+  }
+  let menu = open_rect.unwrap_or((0.0, 0.0, 0.0, 0.0))
+  sc_assert(menu.2 > 0.0, "Open menu button found")
+  let frame_right = table.0 + table.2
+  let menu_right = menu.0 + menu.2
+  sc_assert(menu_right + 4.0 <= frame_right, "Open menu right (\{menu_right}) + 4pt must fit inside table frame right (\{frame_right})")
+  sc_assert(select_all.0 - 4.0 >= table.0, "Select all checkbox left (\{select_all.0}) - 4pt must stay inside table frame left (\{table.0})")
+  // Focus Open menu via keyboard (tap Limit then Tab) and verify 3pt focus ring is drawn unclipped.
+  let limit = t.all(view::Role::TextField, label="Limit")[0].rect
+  t.tap(limit.0 + limit.2 * 0.5, limit.1 + limit.3 * 0.5)
+  t.frame()
+  t.key(headless_core::key_tab)
+  t.frame()
+  let mut saw_ring = false
+  for d in t.drawn() {
+    if d.ring.0 > 0.0 && (d.x - menu.0).abs() < 2.0 && (d.y - menu.1).abs() < 2.0 {
+      saw_ring = true
+      sc_assert(d.x + d.w + d.ring.0 <= frame_right + 0.5, "Open menu focus ring outer right (\{d.x + d.w + d.ring.0}) must not clip at table right (\{frame_right})")
+    }
+  }
+  sc_assert(saw_ring, "keyboard focus draws ring on Open menu")
+  shadcn_parts::assert_craft(t, "dashboard table open menu focused")
+  t.dispose()
+}

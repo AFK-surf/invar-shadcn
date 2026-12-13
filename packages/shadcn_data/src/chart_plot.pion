@@ -138,6 +138,13 @@ struct PlotLabel {
   weight : Int
 }
 
+struct ActiveDot {
+  x : Double
+  y : Double
+  ink : Int64
+  r : Double
+}
+
 struct ChartPlot {
   width : Double
   height : Double
@@ -148,7 +155,9 @@ struct ChartPlot {
   tok : shadcn_tokens::ShadcnTokens
   shapes : Array[paint::Shape]
   cursor : Array[Array[paint::Shape]]
+  mut cursor_of : Option[(Int) -> Array[paint::Shape]]
   highlight : Array[Array[paint::Shape]]
+  active_dots : Array[Array[ActiveDot]]
   anchors : Array[(Double, Double)]
   hits : Array[(Double, Double) -> Int]
   labels : Array[PlotLabel]
@@ -157,11 +166,12 @@ struct ChartPlot {
 
 fn new_plot(w : Double, h : Double, m : ChartMargin, n : Int, tok : shadcn_tokens::ShadcnTokens) -> ChartPlot {
   let plot = ChartPlot::{ width: w, height: h, left: m.left, right: w - m.right,
-    top: m.top, bottom: h - m.bottom, tok, shapes: [], cursor: [], highlight: [],
-    anchors: [], hits: [], labels: [], icons: [] }
+    top: m.top, bottom: h - m.bottom, tok, shapes: [], cursor: [], cursor_of: None,
+    highlight: [], active_dots: [], anchors: [], hits: [], labels: [], icons: [] }
   for _i in 0..<n {
     plot.cursor.push([])
     plot.highlight.push([])
+    plot.active_dots.push([])
     plot.anchors.push((w * 0.5, m.top))
   }
   plot
@@ -230,21 +240,43 @@ fn plot_labels(canvas : view::View, scene : signals::Computed[ChartPlot]) -> Uni
 let chart_tau : Double = 6.283185307179586
 
 fn plot_dot(p : ChartPlot, i : Int, point : (Double, Double), ink : Int64, r : Double, dot : Bool, active : Bool) -> Unit {
-  let frame = headless_core::PolarFrame::new(point.0, point.1)
-  let sc = p.tok.scale.data.chart
   if dot {
-    p.shapes.push(paint::shape_of([headless_core::ring_piece(frame, 0.0, r, 0.0, chart_tau, tol=0.06)], fill=ink))
+    let frame = headless_core::PolarFrame::new(point.0, point.1)
+    p.shapes.push(paint::shape_of([headless_core::ring_piece(frame, 0.0, r, 0.0, chart_tau, tol=0.2)], fill=ink))
   }
-  if active {
-    p.highlight[i].push(paint::shape_of([headless_core::ring_piece(frame, 0.0, dmath::max(sc.active_radius, r), 0.0, chart_tau, tol=0.06)], fill=ink, stroke=p.tok.palette.background, width=sc.series_stroke))
+  if active && i >= 0 && i < p.active_dots.length() {
+    p.active_dots[i].push(ActiveDot::{ x: point.0, y: point.1, ink, r })
   }
+}
+
+fn active_dot_shape(p : ChartPlot, d : ActiveDot) -> paint::Shape {
+  let sc = p.tok.scale.data.chart
+  let frame = headless_core::PolarFrame::new(d.x, d.y)
+  paint::shape_of([headless_core::ring_piece(frame, 0.0, dmath::max(sc.active_radius, d.r), 0.0, chart_tau, tol=0.2)], fill=d.ink, stroke=p.tok.palette.background, width=sc.series_stroke)
 }
 
 fn plot_stroke(out : Array[paint::Shape], pts : Array[(Double, Double)], ink : Int64,
   width : Double, pattern : Array[Double], closed~ : Bool = false) -> Unit {
   if pts.length() < 2 || width <= 0.0 { return }
   if pattern.length() == 0 {
-    out.push(paint::shape_of([if closed { headless_core::polygon(pts) } else { line_to_outline(pts) }], stroke=ink, width=width))
+    if !closed && pts.length() > 16 {
+      // Split long solid strokes into <= 12 overlapping chunks so each rasterized
+      // bounding box hugs the local wave amplitude instead of spanning the full plot height.
+      let mut step = (pts.length() - 1 + 11) / 12
+      if step < 11 { step = 11 }
+      let mut start = 0
+      while start + 1 < pts.length() {
+        let mut end = start + step
+        if end >= pts.length() { end = pts.length() - 1 }
+        let chunk : Array[(Double, Double)] = []
+        for k in start..<(end + 1) { chunk.push(pts[k]) }
+        out.push(paint::shape_of([line_to_outline(chunk)], stroke=ink, width=width))
+        if end + 1 >= pts.length() { break }
+        start = end
+      }
+    } else {
+      out.push(paint::shape_of([if closed { headless_core::polygon(pts) } else { line_to_outline(pts) }], stroke=ink, width=width))
+    }
   } else {
     let path : Array[(Double, Double)] = []
     for pt in pts { path.push(pt) }

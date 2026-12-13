@@ -115,14 +115,22 @@ fn cartesian_plot(
     centers.push(center)
     // Default and keyboard indices use the chart size and the leading axis offset.
     p.anchors[i] = if vertical { ((x + p.width) * 0.5, center) } else { (center, (y + p.height) * 0.5) }
+  }
+  p.cursor_of = Some(fn(i : Int) -> Array[paint::Shape] {
+    let out : Array[paint::Shape] = []
+    if i < 0 || i >= g.band_starts.length() { return out }
+    let b = g.band_starts[i]
+    let bx = if rev { right - b - g.band_w } else { x + b }
     if kind == Columns {
       let (cx, cy, w, h) = if vertical { (x, y + b, g.plot_w, g.band_w) } else { (bx, y, g.band_w, g.plot_h) }
       let outline = headless_core::rounded_rect(cx, cy, w, h, (0.0, 0.0, 0.0, 0.0))
-      p.cursor[i].push(paint::shape_of([outline], fill=palette.muted))
+      out.push(paint::shape_of([outline], fill=palette.muted))
     } else {
-      push_grid_line(p.cursor[i], center, y, center, bottom, [], palette.muted_foreground, sc.grid_stroke_w)
+      let center = if vertical { y + b + g.band_w * 0.5 } else { bx + g.band_w * 0.5 }
+      push_grid_line(out, center, y, center, bottom, [], palette.muted_foreground, sc.grid_stroke_w)
     }
-  }
+    out
+  })
   p.hits.push(fn(px : Double, py : Double) -> Int {
     if px < x || px > right || py < y || py > bottom { return -1 }
     let q = if vertical { py - y } else if rev { right - px } else { px - x }

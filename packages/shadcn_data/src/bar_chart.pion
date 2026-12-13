@@ -349,6 +349,28 @@ fn plot_node(
     // Main plot + XAxis canvas
     root.box(fn(canvas : view::View) -> Unit {
       canvas.fills_across(true).grow(1.0).shrink(1.0).basis(0.0).min_width(0.0).min_height(0.0)
+      let built_size : signals::Signal[Option[(Double, Double)]] = signals::signal(None)
+      let resize_gen : signals::Ref[Int] = signals::ref_new(0)
+      canvas.reacts(fn() -> Option[(Double, Double)] { canvas.laid_size_told() }, fn(next : Option[(Double, Double)]) -> Unit {
+        guard next is Some((w, h)) && w > 0.0 && h > 0.0 else { return }
+        match built_size.untracked() {
+          None => {
+            resize_gen.v = resize_gen.v + 1
+            built_size.set(Some((w, h)))
+          }
+          Some((bw, bh)) => {
+            if (w - bw).abs() >= 0.5 || (h - bh).abs() >= 0.5 {
+              let gen = resize_gen.v + 1
+              resize_gen.v = gen
+              ui::after(canvas, 100.0, fn() -> Unit {
+                if resize_gen.v == gen {
+                  built_size.set(Some((w, h)))
+                }
+              })
+            }
+          }
+        }
+      })
       let mount_ms : signals::Ref[Option[Double]] = signals::ref_new(None)
       let progress = fn() -> Double {
         if !animate || t().reduced_motion {
@@ -377,7 +399,7 @@ fn plot_node(
         if u >= 1.0 { 1.0 } else { motion::ease_out(u) }
       }
       let scene = signals::computed_ref(fn(_last : Option[ChartPlot]) -> ChartPlot {
-        let (w, h) = canvas.laid_size_told().unwrap_or((320.0, 200.0))
+        let (w, h) = built_size.get().unwrap_or((320.0, 200.0))
         let sc = s()
         let m = margin.unwrap_or(chart_margin(top=sc.margin_top, right=sc.margin_right, bottom=sc.margin_bottom, left=sc.margin_left))
         let series = active_series()
@@ -521,21 +543,32 @@ fn plot_node(
           }
         })
       }
-      canvas.shapes(fn() -> Array[paint::Shape] {
-        let plot = scene.get()
-        let ai = active_piece()
-        if ai < 0 || ai >= plot.cursor.length() { return plot.shapes }
-        let out : Array[paint::Shape] = []
-        let cursor = match active_tooltip() {
-          Some(ts) => ts.cursor
-          None => accessibility_layer
-        }
-        if cursor {
-          for sh in plot.cursor[ai] { out.push(sh) }
-        }
-        for sh in plot.shapes { out.push(sh) }
-        for sh in plot.highlight[ai] { out.push(sh) }
-        out
+      // Clip vector marks inside their own overlay layer so shrinking containers never spill shapes
+      // while floating ChartTooltip shadows remain unclipped on `canvas`.
+      canvas.box(fn(plot_layer : view::View) -> Unit {
+        plot_layer.over(true, edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).clips(true).points(false)
+        plot_layer.shapes(fn() -> Array[paint::Shape] {
+          let plot = scene.get()
+          let ai = active_piece()
+          if ai < 0 || ai >= plot.cursor.length() { return plot.shapes }
+          let out : Array[paint::Shape] = []
+          let cursor = match active_tooltip() {
+            Some(ts) => ts.cursor
+            None => accessibility_layer
+          }
+          if cursor {
+            match plot.cursor_of {
+              Some(make) => { for sh in make(ai) { out.push(sh) } }
+              None => { for sh in plot.cursor[ai] { out.push(sh) } }
+            }
+          }
+          for sh in plot.shapes { out.push(sh) }
+          for sh in plot.highlight[ai] { out.push(sh) }
+          if ai < plot.active_dots.length() {
+            for d in plot.active_dots[ai] { out.push(active_dot_shape(plot, d)) }
+          }
+          out
+        })
       })
       plot_labels(canvas, scene)
       // Floating ChartTooltip overlay

@@ -814,3 +814,44 @@ test "desktop sidebar fills a tall provider even with a short menu" {
     t.dispose()
   }
 }
+
+test "sidebar width animation snaps mid-frames to 2pt steps and settles at exact endpoints" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col height={640.0} fills_across>
+        <SidebarProvider>
+          <Sidebar collapsible={.Icon}>
+            <SidebarHeader><shadcn_parts::Span text="Workspace" /></SidebarHeader>
+          </Sidebar>
+          <SidebarInset>
+            <SidebarTrigger label="Toggle Sidebar" />
+          </SidebarInset>
+        </SidebarProvider>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=640.0)
+  t.frame()
+  let pal = shadcn_tokens::palette_of(.Light, .Neutral)
+  guard find_sidebar_ground(t, pal.sidebar) is Some(side_hi) else { panic("missing expanded sidebar") }
+  debug_assert((side_hi.w - 256.0).abs() < 0.01, "expanded width starts at exact 256pt: \{side_hi.w}")
+  t.click(view::Role::Button, label="Toggle Sidebar")
+  let mut saw_mid = false
+  for _i in 0..<10 {
+    t.frame(ms=16.0)
+    match find_sidebar_ground(t, pal.sidebar) {
+      Some(side) => {
+        if side.w > 48.01 && side.w < 255.99 {
+          saw_mid = true
+          let rem = (side.w - (side.w * 0.5).round() * 2.0).abs()
+          debug_assert(rem < 0.01, "mid-animation sidebar width must be 2pt-aligned, got \{side.w}")
+        }
+      }
+      None => ()
+    }
+  }
+  debug_assert(saw_mid, "captured at least one mid-animation frame")
+  shadcn_parts::run_ms(t, 200.0)
+  guard find_sidebar_ground(t, pal.sidebar) is Some(side_lo) else { panic("missing collapsed sidebar") }
+  debug_assert((side_lo.w - 48.0).abs() < 0.01, "collapsed width settles at exact 48pt: \{side_lo.w}")
+  t.dispose()
+}
