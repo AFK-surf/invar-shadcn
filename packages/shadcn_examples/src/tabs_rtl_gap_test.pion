@@ -1,0 +1,47 @@
+// Known upstream gap (`docs/invar-gaps.md`, AFK-surf/invar `wt-rtl-shaping`):
+// multiline Arabic text in `tabs-rtl` wraps with its first word protruding +10.0 pt past the card's right inner
+// padding on the native CoreText host (joining words are merged into one cluster per word in `ui/src/text.pion` and
+// shaped via `apple_text.m`). Flip this test once `wt-rtl-shaping` lands upstream.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+test "known_gap_tabs_rtl_multiline_arabic_overflows_right_edge" {
+  let desc = "عرض مقاييسك الرئيسية وأنشطة المشروع الأخيرة. تتبع التقدم عبر جميع مشاريعك النشطة."
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider
+        in={root}
+        ground
+        tokens_by=>{ shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }) }
+      >
+        <ui::Col pad={24.0} width={448.0}>
+          <TabsRtl />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+      ()
+    }, w=520.0, h=360.0, begun=fn() -> Unit { ui::set_web_lines(true) })
+    t.frame()
+    guard shadcn_parts::words_node(t, desc) is Some(d) else { abort("missing Arabic description") }
+    debug_assert(d.w == 352.0 && d.h == 40.0, "tabs-rtl description wraps to two lines inside 352pt card inner box: \{d.w}x\{d.h}")
+    let sc = t.scene()
+    let mut glyph_count = 0
+    for i in 0..<sc.ninst {
+      let b = i * ui::inst_size
+      let y = sc.inst[b + 1].to_double()
+      let w = sc.inst[b + 2].to_double()
+      let h = sc.inst[b + 3].to_double()
+      let kind = sc.inst[b + 5].to_double()
+      if y >= d.y - 2.0 && y + h <= d.y + d.h + 10.0 && w > 0.0 && h > 0.0 && (kind - 1.0).abs() < 0.1 {
+        glyph_count += 1
+      }
+    }
+    // Current upstream `ui/src/text.pion` merges each Arabic joining word into one glyph (14 words for this 82-char
+    // description; on macOS CoreText this causes the first word to protrude +10.0 pt into the right card padding).
+    debug_assert(glyph_count == 14, "known gap (wt-rtl-shaping): expected 14 merged Arabic word glyphs, got \{glyph_count}")
+    shadcn_parts::assert_craft(t, "tabs-rtl dark=\{dark}")
+    t.dispose()
+  }
+}

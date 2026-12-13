@@ -215,6 +215,8 @@ that the opening screenshot cannot show.
 | --- | --- | --- | --- |
 | `chart-demo` | 20.80 / 2.41% / 28497 (1.136%) | 18.94 / 2.43% / 29245 (1.165%) | Daily bars use the configured Nova series. The card ring and text rasterization account for edge and label differences. |
 | `calendar-demo` | 24.01 / 2.17% / 16775 (0.761%) | 22.56 / 2.21% / 17095 (0.775%) | The month and year controls draw their own Nova outlines and chevrons. The selected day stays June 12 in both captures. `INK COLOUR light calendar/docs-calendar-demo` `INK COLOUR dark calendar/docs-calendar-demo` |
+| `calendar-hijri` | 17.31 / 1.06% / 1957 (0.085%) | 16.46 / 1.06% / 1948 (0.085%) | Persian Jalali calendar with Vazirmatn face and RTL weekday/day grid; 0 alarms. |
+| `calendar-rtl` | 20.14 / 1.83% / 16793 (0.762%) | 18.87 / 1.87% / 17089 (0.775%) | Same Nova month/year dropdown outline and chevron difference as `calendar-demo`. `INK COLOUR light calendar/docs-calendar-rtl` `INK COLOUR dark calendar/docs-calendar-rtl` |
 | `calendar-range` | 15.61 / 1.50% / 2583 (0.117%) | 13.93 / 1.43% / 1274 (0.058%) | The two months share the card background. January 12 through February 11 is selected. The test navigates to June and checks that dates after June 12 are disabled. |
 | `date-picker-demo` | 0.94 / 0.04% / 86 (0.005%) | 0.95 / 0.04% / 118 (0.007%) | The 212 pt trigger ends with a muted chevron. All six pickers use `PopoverContent cls={[tw::w_auto, tw::p(0.0)]}` for the open calendar, with no extra panel padding. The demo panel measures 212 pt. |
 

@@ -1,0 +1,152 @@
+import "hostapi"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// The file input's frame: the 32 pt box with an edge.
+fn file_frame(t : ui::Tester) -> view::Drawn {
+  let mut found : Option[view::Drawn] = None
+  for d in t.drawn() {
+    if d.edge.0 > 0.0 && d.h == 32.0 && found is None {
+      found = Some(d)
+    }
+  }
+  match found {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no file input frame\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+fn word_at(t : ui::Tester, w : String) -> view::Drawn {
+  match shadcn_parts::words_node(t, w) {
+    Some(d) => d
+    None => {
+      debug_assert(false, "no words \{w}\n\{shadcn_parts::dump(t)}")
+      t.drawn()[0]
+    }
+  }
+}
+
+fn file_input(
+  root : view::View,
+  mode : signals::Signal[shadcn_tokens::ShadcnMode],
+  off : signals::Signal[Bool],
+  got : signals::Ref[String],
+  told : signals::Ref[Int],
+) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode_by=>{ mode.get() } ground>
+    <ui::Col pad={24.0} gap={12.0} width={320.0}>
+      <Input label="Picture" type_={.File} disabled_by=>{ off.get() } on_files_change={fn(files : Array[hostapi::Picked]) -> Unit {
+        told.v = told.v + 1
+        let mut names = ""
+        for f in files {
+          names = if names == "" { f.name } else { names + "," + f.name }
+        }
+        got.v = names
+      }} />
+    </ui::Col>
+  </shadcn_tokens::ShadcnProvider>
+}
+
+test "input_file_draws_the_browsers_file_input_light_and_dark" {
+  let mode = signals::signal(shadcn_tokens::ShadcnMode::Light)
+  let off = signals::signal(false)
+  let got : signals::Ref[String] = signals::ref_new("")
+  let told = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { file_input(root, mode, off, got, told) })
+  for dark in [false, true] {
+    mode.set(if dark { .Dark } else { .Light })
+    t.frame()
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light })
+    let p = tk.palette
+    let fr = file_frame(t)
+    debug_assert(fr.h == 32.0 && fr.radius == 10.0 && fr.w == 272.0, "h-8 rounded-lg w-full: \{fr.w}x\{fr.h} r=\{fr.radius}")
+    debug_assert(fr.edge == (1.0, p.input), "border-input dark=\{dark}")
+    debug_assert(fr.ground == (if dark { shadcn_tokens::alpha(p.input, 0.3) } else { 0L }), "bg-transparent, dark:bg-input/30")
+    let button = word_at(t, "Choose File")
+    let none = word_at(t, "No file chosen")
+    debug_assert(button.x == fr.x + 11.0, "the button px-2.5 inside the edge: \{button.x - fr.x}")
+    debug_assert(none.x >= button.x + button.w + 4.0 - 0.01 && none.x <= button.x + button.w + 4.0 + 0.01, "4 pt after the button: \{none.x - button.x - button.w}")
+    debug_assert(button.ink == p.foreground && none.ink == p.foreground, "file:text-foreground, the input's foreground")
+    // Centred down the box, as the 24 pt button is.
+    let mid = fr.y + fr.h / 2.0
+    debug_assert((button.y + button.h / 2.0 - mid).abs() <= 0.5 && (none.y + none.h / 2.0 - mid).abs() <= 0.5, "centred: \{button.y - fr.y} \{none.y - fr.y}")
+    shadcn_parts::assert_craft(t, "file input dark=\{dark}")
+  }
+  t.dispose()
+}
+
+test "input_file_picks_by_press_and_keys_and_keeps_a_cancelled_pick" {
+  let mode = signals::signal(shadcn_tokens::ShadcnMode::Light)
+  let off = signals::signal(false)
+  let got : signals::Ref[String] = signals::ref_new("")
+  let told = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { file_input(root, mode, off, got, told) })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  let fr = file_frame(t)
+  debug_assert(shadcn_parts::ring_on(t, fr).is_none(), "no ring at rest")
+  // A press on the box asks the picker; the system's answer comes at the next frame.
+  t.picks([("avatar.png", "png".to_bytes())])
+  t.press_at(fr.x + fr.w - 20.0, fr.y + 16.0)
+  t.release(fr.x + fr.w - 20.0, fr.y + 16.0)
+  t.frame()
+  t.frame()
+  debug_assert(told.v == 1 && got.v == "avatar.png", "a press picks: \{told.v} \{got.v}")
+  debug_assert(shadcn_parts::words_node(t, "avatar.png") is Some(_) && shadcn_parts::words_node(t, "No file chosen") is None, "the chosen file's name\n\{shadcn_parts::dump(t)}")
+  debug_assert(shadcn_parts::ring_on(t, file_frame(t)).is_none(), "a pointer press shows no ring")
+  // The picker called off: what was chosen stays, nothing is told.
+  t.picks([])
+  t.press_at(fr.x + 20.0, fr.y + 16.0)
+  t.release(fr.x + 20.0, fr.y + 16.0)
+  t.frame()
+  t.frame()
+  debug_assert(told.v == 1 && shadcn_parts::words_node(t, "avatar.png") is Some(_), "called off: kept, not told")
+  // The keys: Tab to it (the ring and border-ring), Enter and Space ask the picker.
+  t.tab()
+  shadcn_parts::run_ms(t, 200.0)
+  let f = file_frame(t)
+  debug_assert(shadcn_parts::ring_on(t, f) == Some((3.0, shadcn_tokens::alpha(p.ring, 0.5))) && f.edge.1 == p.ring, "focus-visible: ring-3 ring/50 border-ring")
+  shadcn_parts::assert_craft(t, "file input focused")
+  t.picks([("a.txt", "a".to_bytes()), ("b.txt", "b".to_bytes())])
+  t.key(ui::key_enter)
+  t.frame()
+  t.frame()
+  debug_assert(told.v == 2 && got.v == "a.txt,b.txt", "Enter picks: \{told.v} \{got.v}")
+  debug_assert(shadcn_parts::words_node(t, "2 files") is Some(_), "two files: how many")
+  t.picks([("c.txt", "c".to_bytes())])
+  t.key(ui::key_space)
+  t.frame()
+  t.frame()
+  debug_assert(told.v == 3 && got.v == "c.txt", "Space picks: \{told.v} \{got.v}")
+  // Disabled: half opacity as a group, no press, no key.
+  off.set(true)
+  shadcn_parts::run_ms(t, 200.0)
+  t.picks([("d.txt", "d".to_bytes())])
+  t.key(ui::key_space)
+  t.press_at(fr.x + 20.0, fr.y + 16.0)
+  t.release(fr.x + 20.0, fr.y + 16.0)
+  t.frame()
+  t.frame()
+  debug_assert(told.v == 3 && got.v == "c.txt", "disabled: nothing picks")
+  let (layers, _) = shadcn_parts::group_layers(t)
+  debug_assert(layers == [0.5] && file_frame(t).ground == shadcn_tokens::alpha(p.input, 0.5), "disabled: bg-input/50, opacity-50 as a group")
+  shadcn_parts::assert_craft(t, "file input disabled")
+  // The theme turned as it runs: the words take the dark foreground.
+  mode.set(.Dark)
+  t.frame()
+  let dp = shadcn_tokens::ShadcnTokens::new(mode=.Dark).palette
+  debug_assert(word_at(t, "Choose File").ink == dp.foreground && word_at(t, "c.txt").ink == dp.foreground, "toggled to dark")
+  shadcn_parts::assert_craft(t, "file input disabled dark")
+  t.dispose()
+}
+
+test "input_file_words_follow_chrome" {
+  debug_assert(file_input_words([]) == "No file chosen", "none")
+  let one : hostapi::Picked = hostapi::Picked::{ name: "a.png", bytes: "".to_bytes(), held: 0, size: 0.0, src: "" }
+  debug_assert(file_input_words([one]) == "a.png" && file_input_words([one, one, one]) == "3 files", "one, many")
+}

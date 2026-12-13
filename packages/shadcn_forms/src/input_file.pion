@@ -1,0 +1,126 @@
+// Input `type="file"`: shadcn/ui's `<Input type="file" />` as Chrome draws it. The input's own box (edge, ground, ring,
+// disabled look: `input_frame`) round the browser's file button, `Choose File` in the medium weight on no ground
+// (`file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground`),
+// then what is chosen: `No file chosen`, the one file's name, or how many. The whole box is one control, as the
+// browser's is: a press, Enter or Space asks the system's picker for files (`ui::pick`), never while disabled.
+
+import "headless"
+import "shadcn_actions"
+import "hostapi"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+let file_none : String = "No file chosen"
+let file_button_words : String = "Choose File"
+
+/// What a file input says it holds, as Chrome writes it: none, the one file's name, else how many.
+pub fn file_input_words(files : Array[hostapi::Picked]) -> String {
+  match files.length() {
+    0 => file_none
+    1 => files[0].name
+    n => "\{n} files"
+  }
+}
+
+/// A file input in `parent` called `label`; `on_files_change` is told the files once the picker gives some (a picker
+/// called off keeps what was chosen and tells nothing, as Chrome's does).
+fn input_file_node(
+  parent : view::View,
+  label : () -> String,
+  disabled : () -> Bool,
+  invalid : () -> Bool,
+  on_files_change : (Array[hostapi::Picked]) -> Unit,
+  cls : Option[Array[tw::Style]],
+  id : Option[ControlId],
+  loc : String,
+) -> view::View {
+  let fc = form_control_of(parent)
+  let off = fn() -> Bool {
+    disabled() || headless::form_disabled_inherited(parent) || (match fc {
+      Some(c) => (c.disabled)()
+      None => false
+    })
+  }
+  let bad = fn() -> Bool {
+    invalid() || (match fc {
+      Some(c) => (c.invalid)()
+      None => false
+    })
+  }
+  let named = fn() -> String {
+    let n = label()
+    if n != "" {
+      n
+    } else {
+      match fc {
+        Some(c) => (c.label)()
+        None => ""
+      }
+    }
+  }
+  let chosen : signals::Signal[Array[hostapi::Picked]] = signals::signal([])
+  let ask = fn() -> Unit {
+    if !signals::untracked(off) {
+      ui::pick(hostapi::PickKind::Files, on_got=fn(files : Array[hostapi::Picked]) -> Unit {
+        if !files.is_empty() {
+          chosen.set(files)
+          on_files_change(files)
+        }
+      })
+    }
+  }
+  headless::button(
+    parent,
+    fn() -> String {
+      let n = named()
+      if n != "" { n } else { file_button_words }
+    },
+    fn(_v : view::View) -> Unit { ask() },
+    disabled=off,
+    value=fn() -> String { file_input_words(chosen.get()) },
+    loc~,
+    fn(frame : view::View, b : headless::Button) -> Unit {
+      // A press on its label opens the picker, as a `<label htmlFor>` clicks the browser's file input.
+      bind_control(frame, id, fn() -> Unit { b.press() }, off)
+      match fc {
+        Some(c) => (c.register_focus)(frame, fn() -> Bool { if signals::untracked(off) { false } else { frame.ask_focus(visible=true) } })
+        None => ()
+      }
+      let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(frame) }
+      let s = fn() -> shadcn_tokens::InputScale { t().scale.forms.input }
+      let border = fn() -> Double { t().scale.border }
+      let said = shadcn_parts::take_cls(frame, "Input", cls, input_colours)
+      let seated : signals::Ref[Option[shadcn_actions::Seat]] = signals::ref_new(None)
+      frame
+      .row(true)
+      .lines_up(Some(view::Along::Middle))
+      .shrink(1.0)
+      .grow(fn() -> Double { if frame.in_row() { 1.0 } else { 0.0 } })
+      .min_width(Some(0.0))
+      .height(fn() -> Option[Double] {
+        let lead = match seated.v {
+          Some(st) => st.lead(border()).1
+          None => 0.0
+        }
+        Some(s().height - lead)
+      })
+      seated.v = input_frame(parent, frame, s, t, border, fn() -> Bool { b.focus_shown() }, bad, off, said, None, None)
+      let step = fn() -> shadcn_tokens::TextStep { s().text }
+      let ink = fn() -> Int64 { t().palette.foreground }
+      frame.box(fn(button : view::View) -> Unit {
+        button
+        .row(true)
+        .lines_up(Some(view::Along::Middle))
+        .shrink(0.0)
+        .height(fn() -> Option[Double] { Some(s().file_button) })
+        .margin_logical(fn() -> (Double, Double, Double, Double) { (0.0, s().file_gap, 0.0, 0.0) })
+        shadcn_parts::words(button, fn() -> String { file_button_words }, step, ink, weight=shadcn_parts::tokens_weight(button), wrap=false)
+      })
+      shadcn_parts::words(frame, fn() -> String { file_input_words(chosen.get()) }, step, ink, wrap=false).shrink(1.0).clips(true)
+    },
+  )
+}

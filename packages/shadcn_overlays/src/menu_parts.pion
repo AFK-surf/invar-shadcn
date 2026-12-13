@@ -40,6 +40,9 @@ struct MenuCtx {
   /// The submenus' panels open now: what a press on is no press outside the menu.
   kept : shadcn_parts::Registry[view::View]
   kind : MenuKind
+  /// This menu's own submenus (each its trigger's, kept while the trigger lives): an item the pointer crosses on its
+  /// way to one of them, open, takes no keys from its trigger (`item_look`).
+  subs : shadcn_parts::Registry[headless::Submenu]
 }
 
 /// A radio group's value and what is told as one of its items is chosen.
@@ -115,7 +118,7 @@ fn menu_panel(
     shadcn_parts::provide_text_ink(panel, fn() -> Int64 { t().palette.popover_foreground })
     let look = fn(list : view::View, m : headless::Menu) -> Unit {
       list.fills_across(true)
-      menu_ctx.provide_is(list, Some(MenuCtx::{ menu: m, close, radio: None, kept, kind }))
+      menu_ctx.provide_is(list, Some(MenuCtx::{ menu: m, close, radio: None, kept, kind, subs: shadcn_parts::Registry::new() }))
       content(list)
       shadcn_parts::each_open(list, fn() -> Unit {
         if keys_first() {
@@ -144,7 +147,24 @@ fn menu_panel(
 /// The look every item shares: its row (`gap-1.5 rounded-md px-1.5 py-1`, `pl-7` where `inset`, `pr` as `pad_r`
 /// says), its wash and words as it is highlighted (the accent's, or the destructive one's), half its opacity disabled;
 /// the keys moved onto it as the pointer comes onto it and back to the menu as it leaves.
-fn item_look(v : view::View, it : headless::MenuItem, m : headless::Menu, variant : () -> MenuItemVariant, inset : () -> Bool, pad_l : () -> Double, pad_r : () -> Double, open? : () -> Bool) -> () -> Bool {
+///
+/// Except on the pointer's way into a submenu (Radix's pointer grace): a submenu's trigger (`open`, `own` its submenu)
+/// the pointer leaves while that is open keeps the keys till it closes (over the menu's padding, the keys taken from it
+/// would close it at once: `headless::Submenu` closes on the keys leaving its trigger), giving them to the menu then
+/// unless they came back to it by the keys; and an item the pointer comes onto while it aims at a sibling's open
+/// submenu (`Submenu::in_corridor`) takes no keys till it leaves the aim or that submenu closes.
+fn item_look(
+  v : view::View,
+  it : headless::MenuItem,
+  mc : MenuCtx,
+  variant : () -> MenuItemVariant,
+  inset : () -> Bool,
+  pad_l : () -> Double,
+  pad_r : () -> Double,
+  open? : () -> Bool,
+  own? : headless::Submenu,
+) -> () -> Bool {
+  let m = mc.menu
   let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
   let sc = fn() -> shadcn_tokens::MenuScale { t().scale.overlays.menu }
   let lit = fn() -> Bool {
@@ -161,17 +181,56 @@ fn item_look(v : view::View, it : headless::MenuItem, m : headless::Menu, varian
       Default => if lit() { p.accent_foreground } else { p.popover_foreground }
     }
   }
-  v.reacts(fn() -> Bool { it.hovered() }, at_start=false, fn(over : Bool) -> Unit {
-    if over {
-      if !it.disabled() {
-        v.ask_focus(visible=false)
-        ()
+  let others = fn(f : (headless::Submenu) -> Bool) -> Bool {
+    mc.subs.any(fn(s : headless::Submenu) -> Bool {
+      let mine = match own {
+        Some(o) => physical_equal(o, s)
+        None => false
       }
-    } else if v.focused() {
-      m.node().ask_focus(visible=false)
+      !mine && f(s)
+    })
+  }
+  // (aimed past: the pointer on its way to a sibling's open submenu, asked as it moves)
+  let aimed_past = fn() -> Bool { signals::untracked(fn() -> Bool { others(fn(s : headless::Submenu) -> Bool { s.open() && s.in_corridor() }) }) }
+  let take = fn() -> Unit {
+    if signals::untracked(fn() -> Bool { it.hovered() && !it.disabled() }) && !v.focused() && !aimed_past() {
+      v.ask_focus(visible=false)
       ()
     }
+  }
+  v.reacts(fn() -> Bool { it.hovered() }, at_start=false, fn(over : Bool) -> Unit {
+    if over {
+      take()
+    } else if v.focused() {
+      match open {
+        // (its submenu open: the keys stay till it closes)
+        Some(o) if signals::untracked(o) => ()
+        _ => {
+          m.node().ask_focus(visible=false)
+          ()
+        }
+      }
+    }
   })
+  // (moving over it, off the aim: it takes the keys, which closes the sibling's submenu)
+  v.on_pointer_moved(fn() -> Unit { take() })
+  // (the sibling's submenu closed under it: it takes the keys)
+  v.reacts(fn() -> Bool { others(fn(s : headless::Submenu) -> Bool { s.open() }) }, at_start=false, fn(any_open : Bool) -> Unit {
+    if !any_open {
+      take()
+    }
+  })
+  match open {
+    Some(o) =>
+    // (its submenu closed with the pointer gone from it: the keys to the menu, unless they came back by the keys)
+    v.reacts(o, at_start=false, fn(now_open : Bool) -> Unit {
+      if !now_open && v.focused() && !v.focus_shown() && !signals::untracked(fn() -> Bool { it.hovered() }) {
+        m.node().ask_focus(visible=false)
+        ()
+      }
+    })
+    None => ()
+  }
   v
   .row(true)
   .lines_up(Some(view::Along::Middle))
@@ -248,7 +307,7 @@ pub fn menu_item_node(
     },
     fn(v : view::View, it : headless::MenuItem) -> Unit {
       let sc = fn() -> shadcn_tokens::MenuScale { shadcn_tokens::scale(v).overlays.menu }
-      item_look(v, it, mc.menu, variant, inset, fn() -> Double { sc().item_pad_x }, fn() -> Double { sc().item_pad_x })
+      item_look(v, it, mc, variant, inset, fn() -> Double { sc().item_pad_x }, fn() -> Double { sc().item_pad_x })
       item_body(v, text, content)
     },
     disabled=disabled,
@@ -302,7 +361,7 @@ pub fn menu_check_item_node(
       let sc = fn() -> shadcn_tokens::MenuScale { shadcn_tokens::scale(v).overlays.menu }
       let pad_l = fn() -> Double { if mark_at_start { shadcn_tokens::scale(v).overlays.menubar.check_pad_l } else { sc().item_pad_x } }
       let pad_r = fn() -> Double { if mark_at_start { sc().item_pad_x } else { sc().check_pad_r } }
-      item_look(v, it, mc.menu, fn() -> MenuItemVariant { Default }, inset, pad_l, pad_r)
+      item_look(v, it, mc, fn() -> MenuItemVariant { Default }, inset, pad_l, pad_r)
       item_body(v, text, content)
       item_indicator(v, checked, mark_at_start)
     },
@@ -353,7 +412,7 @@ pub fn menu_radio_item_node(
       let sc = fn() -> shadcn_tokens::MenuScale { shadcn_tokens::scale(v).overlays.menu }
       let pad_l = fn() -> Double { if mark_at_start { shadcn_tokens::scale(v).overlays.menubar.check_pad_l } else { sc().item_pad_x } }
       let pad_r = fn() -> Double { if mark_at_start { sc().item_pad_x } else { sc().check_pad_r } }
-      item_look(v, it, mc.menu, fn() -> MenuItemVariant { Default }, inset, pad_l, pad_r)
+      item_look(v, it, mc, fn() -> MenuItemVariant { Default }, inset, pad_l, pad_r)
       item_body(v, text, content)
       item_indicator(v, checked, mark_at_start)
     },
@@ -495,7 +554,7 @@ pub fn menu_sub_trigger_node(parent : view::View, text : () -> String, content? 
     text,
     fn(v : view::View, it : headless::MenuItem) -> Unit {
       let sc = fn() -> shadcn_tokens::MenuScale { shadcn_tokens::scale(v).overlays.menu }
-      item_look(v, it, mc.menu, fn() -> MenuItemVariant { Default }, inset, fn() -> Double { sc().item_pad_x }, fn() -> Double { sc().item_pad_x }, open=fn() -> Bool { it.open() })
+      item_look(v, it, mc, fn() -> MenuItemVariant { Default }, inset, fn() -> Double { sc().item_pad_x }, fn() -> Double { sc().item_pad_x }, open=fn() -> Bool { it.open() }, own=sc_.sub)
       item_body(v, text, content)
       // (`<ChevronRightIcon className="ml-auto" />`: the item's icon size)
       v.box(fn(end : view::View) -> Unit {
@@ -508,6 +567,7 @@ pub fn menu_sub_trigger_node(parent : view::View, text : () -> String, content? 
     loc=loc,
   )
   sc_.trigger.v = Some(node)
+  mc.subs.add(node, sc_.sub)
 }
 
 /// The nearest submenu's menu, made while it is open (and its 100 ms way out), beside its trigger's end, lined up with

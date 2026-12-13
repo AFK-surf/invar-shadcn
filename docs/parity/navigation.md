@@ -250,9 +250,9 @@ Differences kept (platform/asset or component-class gaps):
 
 | What | Cells | Measured | Why it stays |
 | --- | --- | --- | --- |
-| Nested 25 % panel vertical center | `resizable/docs-resizable-demo` | `INK` 0.03 (`"Two"` label in 60 pt top panel; RMSE 11.7–12.5, colour 0.0) | Upstream's `p-6` (24 pt) inside a 60 pt nested vertical panel overflows padding vertically in CSS while Invar centres within the inner box. Report alarms kept: `INK light resizable/docs-resizable-demo`, `INK dark resizable/docs-resizable-demo`. |
 | Placeholder gallery photos | `scroll-area/docs-scroll-area-horizontal-demo` | `INK COLOUR` 106 | The horizontal gallery uses bundled `assets/aspect-ratio.png` artwork in place of external photos. The remaining alarm is `INK COLOUR light scroll-area/docs-scroll-area-horizontal-demo`. |
-| Dark card description ink | `tabs/docs-tabs-demo` | `INK COLOUR` 64 (dark only; light 0 alarms) | Subtle vertical shift of the card description in dark mode across the card's `19.25 pt` title line (`docs/parity/w0.md`). Report alarms kept: `INK COLOUR dark tabs/docs-tabs-demo`. |
+| Icons-only pagination labels on live site | `pagination/docs-pagination-icons-only` | `INK` 0.00, `INK COLOUR` 115 light / 89 dark | Live `ui.shadcn.com` renders `Previous` and `Next` text beside the chevrons at desktop width, whereas `PaginationIconsOnly` draws icon-only chevrons as the checked example specifies. Report alarms kept: `INK light pagination/docs-pagination-icons-only`, `INK COLOUR light pagination/docs-pagination-icons-only`, `INK dark pagination/docs-pagination-icons-only`, `INK COLOUR dark pagination/docs-pagination-icons-only`. |
+| RTL Arabic wrapped description (`tabs-rtl`) | `tabs/docs-tabs-rtl` | RMSE 16.34 light / 15.17 dark, outside-glyphs 0.295 % / 0.252 %, 0 alarms | First Arabic word `"عرض"` protrudes +10.0 pt past the card's right inner padding on macOS CoreText (`docs/invar-gaps.md`, upstream `AFK-surf/invar` `wt-rtl-shaping`; pinned by `known_gap_tabs_rtl_multiline_arabic_overflows_right_edge`). |
 
 ## Interactive documentation previews
 
