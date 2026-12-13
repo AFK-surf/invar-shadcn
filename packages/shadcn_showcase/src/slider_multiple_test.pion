@@ -1,0 +1,29 @@
+import "shadcn_examples"
+import "shadcn_parts"
+import "ui"
+import "view"
+
+test "multiple slider is live on its documentation page" {
+  let state = ShowcaseState::new(route="slider")
+  let t = sc_tree(state)
+  let preview = fn() { t.get(.Group, label="Preview: slider-multiple") }
+  let roles = fn() { t.all(.Slider, within=preview()) }
+  let a = roles()
+  sc_assert(a.length() == 3 && a[0].value == "10" && a[1].value == "20" && a[2].value == "70", "initial values")
+  let source = shadcn_examples::example_source("slider-multiple")
+  sc_assert(source.contains("default_value={[10.0, 20.0, 70.0]}") && source.contains("step={10.0}"), "example code")
+  t.wheel(720.0, 520.0, a[1].rect.1 - 440.0)
+  shadcn_parts::run_ms(t, 600.0)
+  let r = roles()[1].rect
+  sc_assert(r.1 > 60.0 && r.1 < 850.0, "middle thumb in view")
+  t.tap(r.0 + 6.0, r.1 + 6.0)
+  t.key(ui::key_code_right)
+  t.frame()
+  sc_assert(roles()[1].value == "30", "ten per step")
+  shadcn_parts::assert_craft(t, "multiple light")
+  state.toggle_theme()
+  shadcn_parts::run_ms(t, 300.0)
+  sc_assert(roles()[1].value == "30", "theme preserves the three thumbs")
+  shadcn_parts::assert_craft(t, "multiple dark")
+  t.dispose()
+}

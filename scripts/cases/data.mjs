@@ -150,9 +150,7 @@ export const CASES = {
         'calendar-week-numbers',
         'calendar-rtl',
       ],
-      skip: [
-        'calendar-hijri',
-      ],
+      skip: [],
     },
     cases: calendarCases,
   },
@@ -170,9 +168,7 @@ export const CASES = {
         'date-picker-natural-language',
         'date-picker-rtl',
       ],
-      skip: [
-        'date-picker-natural-language',
-      ],
+      skip: [],
     },
     cases: [],
   },

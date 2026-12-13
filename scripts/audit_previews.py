@@ -30,10 +30,7 @@ EXAMPLE_MARK_RE = re.compile(r"^// @example ([a-z0-9-]+)$", re.M)
 
 # Only dependencies documented on the corresponding pages.
 BLOCKED = {
-    "calendar-hijri": "Calendar needs a non-Gregorian calendar system.",
-    "date-picker-natural-language": "Date Picker needs a natural-language date parser.",
     "input-file": "Input needs a native file picker.",
-    "slider-multiple": "The range slider supports only two thumbs.",
 }
 
 
@@ -115,7 +112,7 @@ def self_test():
     demo = "hover-card-demo"
     assert classify([demo, demo], [demo], {demo}) == ([demo], [], [], [demo])
     assert classify([demo, demo], [demo, demo], {demo}) == ([demo, demo], [], [], [])
-    assert classify(["calendar-hijri"], [], set()) == ([], [], ["calendar-hijri"], [])
+    assert classify(["input-file"], [], set()) == ([], [], ["input-file"], [])
     # A skip for capture (card-spacing) and an unskipped, unmarked example both remain.
     assert classify(["card-spacing", "new", "input-file", "card-rtl"], ["new"], set()) == (
         [], ["card-rtl"], ["input-file"], ["card-spacing", "new"])

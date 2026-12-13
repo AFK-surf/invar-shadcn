@@ -1,8 +1,9 @@
 // Slider: shadcn/ui's `<Slider>`. A 4 point muted track as long as it is let be (vertical: 4 points wide, 160 tall at
 // least), the primary over the part chosen, and a 12 point white thumb in the ring's edge for each value, kept inside
 // the track's ends as Radix keeps it; the thumb rings (`ring-3 ring-ring/50`) while hovered, held or focused. One value
-// is `headless::slider`, two `headless::range_slider` (a range): a press or a drag along it moves the nearest thumb,
-// the arrows a step, Page Up / Down ten, Home and End to the ends. Disabled at half opacity.
+// is `headless::slider`, two `headless::range_slider` (a range), more `headless::multi_slider`: a press on the track
+// moves the nearest thumb, the arrows move it one step, Page Up and Page Down ten, Home and End to the ends.
+// Disabled at half opacity.
 
 import "headless"
 import "shadcn_parts"
@@ -116,11 +117,10 @@ fn root_look(v : view::View, vertical : Bool, off : () -> Bool) -> Unit {
   }
 }
 
-/// A slider in `parent` called `label`, its values (one, or two for a range) `values()` along `min` … `max` in steps of
+/// A slider in `parent` called `label`, its values `values()` along `min` … `max` in steps of
 /// `step`; `on_value_change` told the new values as they move. `id` ties it to a label elsewhere (else the label or
-/// field it is in): a press on the label gives it (its first thumb) the keys. Vertical takes one value: a vertical range
-/// is not offered (`headless::range_slider` runs along a width alone); its first value is shown. Made again as the number
-/// of values changes between one and two.
+/// field it is in): a press on the label gives it (its first thumb) the keys. A pair stays ordered (horizontal only, the first
+/// value alone when upright). With three or more, thumbs can cross unless `min_steps_between_thumbs > 0` keeps them apart.
 pub fn slider_node(
   parent : view::View,
   values : () -> Array[Double],
@@ -129,6 +129,7 @@ pub fn slider_node(
   min~ : Double = 0.0,
   max~ : Double = 100.0,
   step~ : Double = 1.0,
+  min_steps_between_thumbs~ : Int = 0,
   orientation~ : SliderOrientation = SliderOrientation::Horizontal,
   disabled~ : () -> Bool = fn() -> Bool { false },
   id? : ControlId,
@@ -136,7 +137,8 @@ pub fn slider_node(
 ) -> view::View {
   let off = fn() -> Bool { disabled() || headless::form_disabled_inherited(parent) }
   let vertical = orientation == SliderOrientation::Vertical
-  let ranged = fn() -> Bool { !vertical && values().length() >= 2 }
+  let ranged = fn() -> Bool { !vertical && values().length() == 2 }
+  let multiple = fn() -> Bool { values().length() > 2 }
   let first = fn() -> Double {
     let vs = values()
     if vs.length() > 0 { vs[0] } else { min }
@@ -178,7 +180,37 @@ pub fn slider_node(
     )
     ()
   })
-  parent.show(fn() -> Bool { !ranged() }, fn(host : view::View) -> Unit {
+  parent.show(multiple, fn(host : view::View) -> Unit {
+    headless::multi_slider(
+      host,
+      label,
+      thumb_label=fn(i : Int, count : Int) -> String {
+        let name = label()
+        let prefix = if name == "" { "" } else { name + " " }
+        prefix + "Value \{i + 1} of \{count}"
+      },
+      values,
+      min=min,
+      max=max,
+      step=step,
+      on_value_change,
+      fn(v : view::View, sl : headless::MultiSlider) -> Unit {
+        root_look(v, vertical, off)
+        bind_control(v, id, fn() -> Unit { sl.focus(0) }, off)
+        let ends = v.memo(fn() { sl.parts() })
+        track(v, fn() -> Double { ends().0 }, fn() -> Double { ends().1 }, vertical)
+      },
+      fn(t : view::View, st : headless::MultiThumb) -> Unit {
+        thumb_look(t, fn() -> Double { st.part() }, fn() -> Bool { !st.disabled() && (st.hovered() || st.pressed() || st.focus_shown()) }, st.track(), vertical)
+      },
+      disabled=off,
+      vertical=vertical,
+      min_steps_between_thumbs=min_steps_between_thumbs,
+      loc=loc,
+    )
+    ()
+  })
+  parent.show(fn() -> Bool { !ranged() && !multiple() }, fn(host : view::View) -> Unit {
     headless::slider(
       host,
       label,
@@ -212,8 +244,8 @@ pub fn slider_node(
   parent
 }
 
-/// `<Slider default_value={[50.0]} max={100.0} step={1.0} />`, a range with two values (`[25.0, 50.0]`), or controlled
-/// by `value_by`.
+/// `<Slider default_value={[50.0]} max={100.0} step={1.0} />`, a range with two values, multiple thumbs with three or more,
+/// or controlled by `value_by`.
 pub fn Slider(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
@@ -225,6 +257,7 @@ pub fn Slider(
   min~ : Double = 0.0,
   max~ : Double = 100.0,
   step~ : Double = 1.0,
+  min_steps_between_thumbs~ : Int = 0,
   orientation~ : SliderOrientation = .Horizontal,
   into disabled~ : view::Live[Bool] = .Is(false),
   disabled_by? : () -> Bool,
@@ -247,6 +280,7 @@ pub fn Slider(
     min=min,
     max=max,
     step=step,
+    min_steps_between_thumbs=min_steps_between_thumbs,
     orientation=orientation,
     disabled=shadcn_parts::live_getter(disabled, disabled_by),
     id?=id,

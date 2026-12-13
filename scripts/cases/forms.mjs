@@ -284,7 +284,7 @@ export const CASES = {
     example: 'slider-example',
     docs: {
       order: ['slider-demo', 'slider-range', 'slider-multiple', 'slider-vertical', 'slider-controlled', 'slider-disabled', 'slider-rtl'],
-      skip: ['slider-multiple'],
+      skip: [],
     },
     cases: sliderCases,
   },

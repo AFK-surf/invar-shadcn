@@ -1,0 +1,102 @@
+// Behavioral, keyboard, theme-toggle and craft tests for `date-picker-natural-language`.
+
+import "shadcn"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn nl_has_words(t : ui::Tester, needle : String) -> Bool {
+  for d in t.drawn() {
+    if d.words == needle {
+      return true
+    }
+  }
+  false
+}
+
+fn nl_settle(t : ui::Tester) -> Unit {
+  for _ in 0..<25 {
+    t.frame(ms=16.0)
+  }
+}
+
+fn nl_type(t : ui::Tester, text : String) -> Unit {
+  t.click(view::Role::TextField, label="Schedule Date")
+  t.key(12)
+  t.type_text(text)
+  t.frame()
+}
+
+test "date_picker_natural_language_parses_inputs_opens_on_arrow_down_picks_and_passes_craft" {
+  // Frozen wall clock: Friday, June 12, 2026 12:00:00 UTC.
+  let wall = shadcn::cal_date(2026, 6, 12).to_epoch_days().to_double() * 86400000.0 + 43200000.0
+  let dark = signals::signal(false)
+  let t = date_tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider
+      in={root}
+      ground
+      tokens_by=>{ shadcn_tokens::ShadcnTokens::new(mode=if dark.get() { .Dark } else { .Light }) }
+    >
+      <ui::Col pad={16.0} width={600.0} children={fn(col : view::View) -> Unit {
+        stage(col, "date-picker-natural-language", DatePickerNaturalLanguage)
+      }} />
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=640.0, h=640.0, wall~)
+  t.frame()
+
+  // Default "In 2 days" -> June 14, 2026.
+  debug_assert(t.get(view::Role::TextField, label="Schedule Date").value == "In 2 days", "default input value")
+  debug_assert(nl_has_words(t, "June 14, 2026"), "default In 2 days renders June 14, 2026")
+  shadcn_parts::assert_craft(t, "date-picker-natural-language light closed")
+
+  // Natural language inputs and explicit date formats.
+  let cases = [
+    ("tomorrow", "June 13, 2026"),
+    ("yesterday", "June 11, 2026"),
+    ("today", "June 12, 2026"),
+    ("in 5 days", "June 17, 2026"),
+    ("in 2 weeks", "June 26, 2026"),
+    ("in 2 months", "August 12, 2026"),
+    ("next week", "June 19, 2026"),
+    ("next month", "July 12, 2026"),
+    ("next monday", "June 15, 2026"),
+    ("November 15, 2026", "November 15, 2026"),
+    ("2026-12-25", "December 25, 2026"),
+  ]
+  for pair in cases {
+    nl_type(t, pair.0)
+    debug_assert(nl_has_words(t, pair.1), "input `\{pair.0}` should render `\{pair.1}`")
+  }
+
+  // ArrowDown opens the calendar popover on the parsed month with the parsed day selected.
+  t.key(ui::key_code_down)
+  nl_settle(t)
+  debug_assert(t.all(view::Role::Grid).length() == 1, "ArrowDown opens calendar popover")
+  debug_assert(t.get(view::Role::Grid).label == "December 2026", "calendar opens on parsed month")
+  debug_assert(
+    t.get(view::Role::GridCell, label="Friday, December 25, 2026").selected == Some(true),
+    "parsed day is selected in calendar",
+  )
+  shadcn_parts::assert_craft(t, "date-picker-natural-language light open")
+
+  // Toggle to dark mode while open and verify craft in dark mode.
+  dark.set(true)
+  nl_settle(t)
+  shadcn_parts::assert_craft(t, "date-picker-natural-language dark open")
+
+  // Clicking a day writes formatted date back to input, updates caption, and closes popover.
+  t.click(view::Role::GridCell, label="Saturday, December 26, 2026")
+  nl_settle(t)
+  debug_assert(t.all(view::Role::Grid).is_empty(), "clicking a calendar day closes popover")
+  debug_assert(
+    t.get(view::Role::TextField, label="Schedule Date").value == "December 26, 2026",
+    "picked date written back to input",
+  )
+  debug_assert(nl_has_words(t, "December 26, 2026"), "published-on label reflects picked date")
+  shadcn_parts::assert_craft(t, "date-picker-natural-language dark closed")
+
+  t.dispose()
+}

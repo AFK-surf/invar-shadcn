@@ -29,6 +29,9 @@ fn data_stage(name : String) -> Option[Stage] {
   if name == "calendar-demo" {
     return Some(Stage::{ ..default_stage, height: Some(384.0) })
   }
+  if name == "calendar-hijri" {
+    return Some(Stage::{ ..default_stage, height: Some(400.0) })
+  }
   if name == "calendar-basic"
   || name == "calendar-caption"
   || name == "calendar-booked-dates"
@@ -543,6 +546,32 @@ pub fn CalendarDemo(parent : view::View) -> view::View {
     selected={fn() { selected.get() }}
     on_selected={fn(d) { selected.set(d) }}
     cls={[tw::rounded_lg, tw::border_1, tw::border_border]} />
+}
+// @end
+
+// @example calendar-hijri
+pub fn CalendarHijri(parent : view::View) -> view::View {
+  let selected = signals::signal(Some(shadcn::cal_date(2025, 6, 12)))
+  <shadcn::DirectionProvider in={parent} dir={.Rtl}>
+    <shadcn::ShadcnProvider scale_by=>{
+      let scale = shadcn::tokens(parent).scale
+      let data = scale.data
+      let cal = data.calendar
+      let weekday = cal.weekday_text
+      { ..scale, data: { ..data, calendar: { ..cal, weekday_text: { ..weekday, line: weekday.size * 1.75 } } } }
+    }>
+    <shadcn::Calendar
+      calendar={.Persian}
+      locale="fa-IR"
+      mode={.Single}
+      day_button_cls={[tw::border_1, tw::rounded_lg]}
+      cell_size={32.0}
+      default_month={shadcn::cal_date(2025, 6, 12)}
+      selected={fn() { selected.get() }}
+      on_selected={fn(d) { selected.set(d) }}
+      cls={[tw::p(3.25), tw::rounded_lg, tw::border_1, tw::border_border]} />
+    </shadcn::ShadcnProvider>
+  </shadcn::DirectionProvider>
 }
 // @end
 
@@ -1371,6 +1400,177 @@ pub fn DatePickerTime(parent : view::View) -> view::View {
         </shadcn::Field>
       </ui::Col>
     </ui::Row>
+  </ui::Col>
+}
+// @end
+
+// @example date-picker-natural-language
+pub fn DatePickerNaturalLanguage(parent : view::View) -> view::View {
+  let open = signals::signal(false)
+  let today = shadcn::today_local()
+  let date : signals::Signal[Option[shadcn::CalDate]] = signals::signal(Some(shadcn::add_days(today, 2)))
+  let month = signals::signal(shadcn::cal_date(shadcn::add_days(today, 2).year, shadcn::add_days(today, 2).month, 1))
+  let field = ui::Field::new(text="In 2 days")
+  let id = shadcn::ControlId::new()
+  <ui::Col
+    in={parent}
+    max_width={320.0}
+    ref_view={fn(v : view::View) -> Unit {
+      let _ = v.width_share(1.0).on_key(fn(k : view::Key) -> Bool {
+        if v.has_focus_within() && k.code == ui::key_code_down {
+          open.set(true)
+          true
+        } else {
+          false
+        }
+      })
+    }}>
+    <shadcn::Field>
+      <shadcn::FieldLabel text="Schedule Date" for_={id} />
+      <shadcn::InputGroup>
+        <shadcn::InputGroupInput
+          id={id}
+          field={field}
+          label="Schedule Date"
+          placeholder="Tomorrow or next week"
+          on_value_change={fn(v : String) -> Unit {
+            let base = shadcn::today_local()
+            let raw = v.trim()
+            let parsed : Option[shadcn::CalDate] = match shadcn::parse_date(raw) {
+              Some(d) => Some(d)
+              None => {
+                let parts = raw.replace("  ", " ").split(" ")
+                if parts.length() == 1 {
+                  match parts[0] {
+                    "today" | "Today" | "TODAY" => Some(base)
+                    "tomorrow" | "Tomorrow" | "TOMORROW" => Some(shadcn::add_days(base, 1))
+                    "yesterday" | "Yesterday" | "YESTERDAY" => Some(shadcn::add_days(base, -1))
+                    _ => None
+                  }
+                } else if parts.length() == 2 {
+                  match parts[0] {
+                    "next" | "Next" | "NEXT" => {
+                      match parts[1] {
+                        "week" | "Week" | "WEEK" => Some(shadcn::add_days(base, 7))
+                        "month" | "Month" | "MONTH" => Some(base.add_months(1))
+                        "sunday" | "Sunday" | "SUNDAY" | "sun" | "Sun" | "SUN" => {
+                          let d = (0 - base.weekday() + 7) % 7
+                          Some(shadcn::add_days(base, if d == 0 { 7 } else { d }))
+                        }
+                        "monday" | "Monday" | "MONDAY" | "mon" | "Mon" | "MON" => {
+                          let d = (1 - base.weekday() + 7) % 7
+                          Some(shadcn::add_days(base, if d == 0 { 7 } else { d }))
+                        }
+                        "tuesday" | "Tuesday" | "TUESDAY" | "tue" | "Tue" | "TUE" | "tues" | "Tues" => {
+                          let d = (2 - base.weekday() + 7) % 7
+                          Some(shadcn::add_days(base, if d == 0 { 7 } else { d }))
+                        }
+                        "wednesday" | "Wednesday" | "WEDNESDAY" | "wed" | "Wed" | "WED" => {
+                          let d = (3 - base.weekday() + 7) % 7
+                          Some(shadcn::add_days(base, if d == 0 { 7 } else { d }))
+                        }
+                        "thursday" | "Thursday" | "THURSDAY" | "thu" | "Thu" | "THU" | "thurs" | "Thurs" => {
+                          let d = (4 - base.weekday() + 7) % 7
+                          Some(shadcn::add_days(base, if d == 0 { 7 } else { d }))
+                        }
+                        "friday" | "Friday" | "FRIDAY" | "fri" | "Fri" | "FRI" => {
+                          let d = (5 - base.weekday() + 7) % 7
+                          Some(shadcn::add_days(base, if d == 0 { 7 } else { d }))
+                        }
+                        "saturday" | "Saturday" | "SATURDAY" | "sat" | "Sat" | "SAT" => {
+                          let d = (6 - base.weekday() + 7) % 7
+                          Some(shadcn::add_days(base, if d == 0 { 7 } else { d }))
+                        }
+                        _ => None
+                      }
+                    }
+                    _ => None
+                  }
+                } else if parts.length() == 3 {
+                  match parts[0] {
+                    "in" | "In" | "IN" => {
+                      let n_opt : Option[Int] = match parts[1] {
+                        "a" | "A" | "an" | "An" | "one" | "One" => Some(1)
+                        _ => parts[1].to_int()
+                      }
+                      match n_opt {
+                        Some(n) => {
+                          if n < 0 {
+                            None
+                          } else {
+                            match parts[2] {
+                              "day" | "Day" | "DAY" | "days" | "Days" | "DAYS" => Some(shadcn::add_days(base, n))
+                              "week" | "Week" | "WEEK" | "weeks" | "Weeks" | "WEEKS" => Some(shadcn::add_days(base, n * 7))
+                              "month" | "Month" | "MONTH" | "months" | "Months" | "MONTHS" => Some(base.add_months(n))
+                              _ => None
+                            }
+                          }
+                        }
+                        None => None
+                      }
+                    }
+                    _ => None
+                  }
+                } else {
+                  None
+                }
+              }
+            }
+            match parsed {
+              Some(d) => {
+                date.set(Some(d))
+                month.set(shadcn::cal_date(d.year, d.month, 1))
+              }
+              None => ()
+            }
+          }}
+        />
+        <shadcn::InputGroupAddon align={.InlineEnd}>
+          <shadcn::Popover open_by=>{ open.get() } on_open_change={fn(v : Bool) -> Unit { open.set(v) }}>
+            <shadcn::PopoverTrigger as_child>
+              <shadcn::InputGroupButton variant={.Ghost} size={.IconXs} label="Select date">
+                <lucide::Calendar />
+              </shadcn::InputGroupButton>
+            </shadcn::PopoverTrigger>
+            <shadcn::PopoverContent align={.End} side_offset={8.0} cls={[tw::w_auto, tw::p(0.0)]}>
+              <shadcn::Calendar
+                mode={.Single}
+                caption_layout={.Dropdown}
+                month={fn() { month.get() }}
+                on_month={fn(m) { month.set(m) }}
+                selected={fn() { date.get() }}
+                on_selected={fn(d) {
+                  date.set(d)
+                  match d {
+                    Some(v) => {
+                      month.set(shadcn::cal_date(v.year, v.month, 1))
+                      field.set(shadcn::format_date(v, fmt=.Long))
+                    }
+                    None => field.set("")
+                  }
+                  open.set(false)
+                }}
+              />
+            </shadcn::PopoverContent>
+          </shadcn::Popover>
+        </shadcn::InputGroupAddon>
+      </shadcn::InputGroup>
+      <ui::Row wrap align={.Middle} pad_x={4.0}>
+        <shadcn::Span text="Your post will be published on " cls={[tw::text_sm, tw::text_muted_foreground]} />
+        <ui::Row align={.Middle}>
+          <shadcn::Span
+            text_by=>{
+              match date.get() {
+                Some(d) => shadcn::format_date(d, fmt=.Long)
+                None => ""
+              }
+            }
+            cls={[tw::text_sm, tw::text_muted_foreground, tw::font_medium]}
+          />
+          <shadcn::Span text="." cls={[tw::text_sm, tw::text_muted_foreground]} />
+        </ui::Row>
+      </ui::Row>
+    </shadcn::Field>
   </ui::Col>
 }
 // @end

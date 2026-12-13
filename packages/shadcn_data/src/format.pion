@@ -342,6 +342,7 @@ fn month_label(month : Int, locale : String, short~ : Bool = false) -> String {
 
 fn weekday_label(day : Int, locale : String) -> String {
   match locale {
+    "fa" | "fa-IR" => ["۱ش", "۲ش", "۳ش", "۴ش", "۵ش", "ج", "ش"][day]
     "ar" | "ar-SA" => ["أحد", "اثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت"][day]
     "he" => ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"][day]
     _ => weekday_short_en(day)
@@ -375,4 +376,50 @@ fn day_title(date : headless_core::CalDate, current : Bool, locale : String) -> 
     _ => return (if current { "Today, " } else { "" }) + date.spoken_en()
   }
   (if current { today } else { "" }) + weekday + ", " + format_date(date, locale~)
+}
+
+// The Persian picker uses arabext independently of the language of month and weekday names.
+fn calendar_digits(s : String, calendar : headless_core::CalendarSystem) -> String {
+  if calendar == .Gregorian { return s }
+  let digits = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"]
+  let out = StringBuilder()
+  for i in 0..<s.length() {
+    let n = s.code_unit_at(i) - 48
+    out.write_string(if n >= 0 && n < 10 { digits[n] } else { s.slice(i, i + 1) })
+  }
+  out.to_string()
+}
+
+fn calendar_number(n : Int, calendar : headless_core::CalendarSystem) -> String {
+  calendar_digits(n.to_string(), calendar)
+}
+
+fn calendar_month(calendar : headless_core::CalendarSystem, month : Int, locale : String, short~ : Bool = false) -> String {
+  if calendar == .Gregorian { return month_label(month, locale, short~) }
+  if locale != "fa" && locale != "fa-IR" { return calendar.month_name_en(month) }
+  if short {
+    ["فرو", "ارد", "خرد", "تیر", "مرد", "شهر", "مهر", "آبا", "آذر", "دی", "بهم", "اسف"][month - 1]
+  } else {
+    ["فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"][month - 1]
+  }
+}
+
+fn calendar_weekday(day : Int, locale : String) -> String {
+  if locale == "fa" || locale == "fa-IR" {
+    ["یک‌شنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنج‌شنبه", "جمعه", "شنبه"][day]
+  } else {
+    headless_core::weekday_names_en[day]
+  }
+}
+
+fn calendar_day_title(calendar : headless_core::CalendarSystem, date : headless_core::CalDate, current : Bool, locale : String) -> String {
+  if calendar == .Gregorian { return day_title(date, current, locale) }
+  let (y, m, d) = calendar.parts(date)
+  let weekday = calendar_weekday(date.weekday(), locale)
+  let month = calendar_month(calendar, m, locale)
+  if locale == "fa" || locale == "fa-IR" {
+    (if current { "امروز، " } else { "" }) + "\{weekday} \{calendar_number(d, calendar)}-ام \{month} \{calendar_number(y, calendar)}"
+  } else {
+    (if current { "Today, " } else { "" }) + "\{weekday}, \{month} \{calendar_number(d, calendar)}, \{calendar_number(y, calendar)}"
+  }
 }
