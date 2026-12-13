@@ -1,0 +1,23 @@
+// Lazy language font loading tests: default fonts load only Geist, while Arabic and Hebrew load on demand via
+// ui::face_given and ui::face_add.
+
+import "hostapi"
+import "ui"
+import "view"
+
+test "load_default_fonts_keeps_rtl_faces_unloaded_until_language_requested" {
+  let t = ui::Tester::tree(fn(_root : view::View) -> Unit { () }, w=200.0, h=100.0)
+  let ar_face = hostapi::face_try
+  let he_face = hostapi::face_try + 1
+  let dir = "../shadcn_showcase/fonts"
+  debug_assert(load_default_fonts(dir), "load_default_fonts succeeds")
+  debug_assert(ui::face_given(hostapi::face_ui) && ui::face_given(hostapi::face_code), "Geist UI and code faces loaded")
+  debug_assert(!ui::face_given(ar_face) && !ui::face_given(he_face), "Arabic and Hebrew faces stay unloaded by default")
+
+  debug_assert(load_language_font(dir, "ar"), "lazy-load Arabic face")
+  debug_assert(ui::face_given(ar_face) && !ui::face_given(he_face), "Arabic loaded on demand; Hebrew still unloaded")
+
+  debug_assert(load_language_font(dir, "he"), "lazy-load Hebrew face")
+  debug_assert(ui::face_given(ar_face) && ui::face_given(he_face), "Hebrew loaded on demand")
+  t.dispose()
+}

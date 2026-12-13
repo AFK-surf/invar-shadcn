@@ -70,10 +70,17 @@ fn ordinal_en(day : Int) -> String {
 }
 
 // @facade
-/// Format `date` in en-US according to `fmt` (default `DateFormat::Ppp`).
-pub fn format_date(date : headless_core::CalDate, fmt~ : DateFormat = DateFormat::Ppp) -> String {
+/// The default PPP format follows the calendar locale. Other presets are en-US.
+pub fn format_date(date : headless_core::CalDate, fmt~ : DateFormat = DateFormat::Ppp, locale~ : String = "en") -> String {
   match fmt {
-    Ppp => "\{headless_core::month_name_en(date.month)} \{ordinal_en(date.day)}, \{date.year}"
+    Ppp => {
+      let month = month_label(date.month, locale)
+      match locale {
+        "ar" | "ar-SA" => "\{month} \{date.day}, \{date.year}"
+        "he" => "\{date.day} ב\{month} \{date.year}"
+        _ => "\{month} \{ordinal_en(date.day)}, \{date.year}"
+      }
+    }
     P => "\{pad2(date.month)}/\{pad2(date.day)}/\{date.year}"
     Long => "\{headless_core::month_name_en(date.month)} \{pad2(date.day)}, \{date.year}"
     Short => "\{month_short_en(date.month)} \{pad2(date.day)}, \{date.year}"
@@ -317,4 +324,55 @@ pub fn is_time_hms_prefix(s : String) -> Bool {
     i = i + 1
   }
   true
+}
+
+// The dropdown uses Intl short month names. In ar-SA these are the full names.
+fn month_label(month : Int, locale : String, short~ : Bool = false) -> String {
+  if month < 1 || month > 12 { return "" }
+  match locale {
+    "ar" | "ar-SA" => ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"][month - 1]
+    "he" => if short {
+      ["ינו׳", "פבר׳", "מרץ", "אפר׳", "מאי", "יוני", "יולי", "אוג׳", "ספט׳", "אוק׳", "נוב׳", "דצמ׳"][month - 1]
+    } else {
+      ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"][month - 1]
+    }
+    _ => if short { month_short_en(month) } else { headless_core::month_name_en(month) }
+  }
+}
+
+fn weekday_label(day : Int, locale : String) -> String {
+  match locale {
+    "ar" | "ar-SA" => ["أحد", "اثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت"][day]
+    "he" => ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"][day]
+    _ => weekday_short_en(day)
+  }
+}
+
+// @facade
+/// USD in whole dollars, displayed to two places with US or Saudi Arabic separators and digits.
+pub fn format_usd(amount : Int, locale~ : String = "en") -> String {
+  let ar = locale == "ar" || locale == "ar-SA"
+  let s = amount.to_string()
+  let start = if amount < 0 { 1 } else { 0 }
+  let digits = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"]
+  let out = StringBuilder()
+  if amount < 0 { out.write_string(if ar { "\u{061c}-" } else { "-" }) }
+  out.write_string(if ar { "\u{200f}" } else { "$" })
+  for i in start..<s.length() {
+    if i > start && (s.length() - i) % 3 == 0 {
+      out.write_string(if ar { "٬" } else { "," })
+    }
+    out.write_string(if ar { digits[s.code_unit_at(i) - 48] } else { s.slice(i, i + 1) })
+  }
+  out.write_string(if ar { "٫٠٠\u{00a0}US$" } else { ".00" })
+  out.to_string()
+}
+
+fn day_title(date : headless_core::CalDate, current : Bool, locale : String) -> String {
+  let (today, weekday) = match locale {
+    "ar" | "ar-SA" => ("اليوم، ", ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"][date.weekday()])
+    "he" => ("היום, ", ["יום ראשון", "יום שני", "יום שלישי", "יום רביעי", "יום חמישי", "יום שישי", "יום שבת"][date.weekday()])
+    _ => return (if current { "Today, " } else { "" }) + date.spoken_en()
+  }
+  (if current { today } else { "" }) + weekday + ", " + format_date(date, locale~)
 }

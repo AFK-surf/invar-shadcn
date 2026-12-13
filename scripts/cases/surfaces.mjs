@@ -174,7 +174,7 @@ export const CASES = {
     example: 'card-example',
     docs: {
       order: ['card-demo', 'card-small', 'card-spacing', 'card-edge-to-edge', 'card-image', 'card-rtl'],
-      skip: ['card-rtl'],
+      skip: [],
     },
     cases: cardCases,
   },
@@ -183,7 +183,7 @@ export const CASES = {
     // the documentation page's examples (alert.mdx), those drawn here in packages/shadcn_examples/src/surfaces.pion
     docs: {
       order: ['alert-demo', 'alert-basic', 'alert-destructive', 'alert-action', 'alert-colors', 'alert-rtl'],
-      skip: ['alert-rtl'],
+      skip: [],
     },
     cases: alertCases,
   },
@@ -191,7 +191,7 @@ export const CASES = {
     example: 'badge-example',
     docs: {
       order: ['badge-demo', 'badge-variants', 'badge-icon', 'badge-spinner', 'badge-link', 'badge-colors', 'badge-rtl'],
-      skip: ['badge-rtl'],
+      skip: [],
     },
     cases: badgeCases,
   },
@@ -199,7 +199,7 @@ export const CASES = {
     example: 'avatar-example',
     docs: {
       order: ['avatar-demo', 'avatar-basic', 'avatar-badge', 'avatar-badge-icon', 'avatar-group', 'avatar-group-count', 'avatar-group-count-icon', 'avatar-size', 'avatar-dropdown', 'avatar-rtl'],
-      skip: ['avatar-rtl'],
+      skip: [],
     },
     cases: avatarCases,
   },
@@ -207,7 +207,7 @@ export const CASES = {
     example: 'separator-example',
     docs: {
       order: ['separator-demo', 'separator-vertical', 'separator-menu', 'separator-list', 'separator-rtl'],
-      skip: ['separator-rtl'],
+      skip: [],
     },
     cases: separatorCases,
   },
@@ -215,7 +215,7 @@ export const CASES = {
     example: 'skeleton-example',
     docs: {
       order: ['skeleton-demo', 'skeleton-avatar', 'skeleton-card', 'skeleton-text', 'skeleton-form', 'skeleton-table', 'skeleton-rtl'],
-      skip: ['skeleton-rtl'],
+      skip: [],
     },
     cases: skeletonCases,
   },
@@ -223,7 +223,7 @@ export const CASES = {
     example: 'spinner-example',
     docs: {
       order: ['spinner-demo', 'spinner-custom', 'spinner-size', 'spinner-button', 'spinner-badge', 'spinner-input-group', 'spinner-empty', 'spinner-rtl'],
-      skip: ['spinner-rtl'],
+      skip: [],
     },
     cases: spinnerCases,
   },
@@ -231,7 +231,7 @@ export const CASES = {
     example: 'kbd-example',
     docs: {
       order: ['kbd-demo', 'kbd-group', 'kbd-button', 'kbd-tooltip', 'kbd-input-group', 'kbd-rtl'],
-      skip: ['kbd-rtl'],
+      skip: [],
     },
     cases: kbdCases,
   },
@@ -239,7 +239,7 @@ export const CASES = {
     example: 'empty-example',
     docs: {
       order: ['empty-demo', 'empty-outline', 'empty-background', 'empty-avatar', 'empty-avatar-group', 'empty-input-group', 'empty-rtl'],
-      skip: ['empty-rtl'],
+      skip: [],
     },
     cases: emptyCases,
   },
@@ -247,7 +247,7 @@ export const CASES = {
     example: 'item-example',
     docs: {
       order: ['item-demo', 'item-variant', 'item-size', 'item-icon', 'item-avatar', 'item-image', 'item-group', 'item-header', 'item-link', 'item-dropdown', 'item-rtl'],
-      skip: ['item-rtl'],
+      skip: [],
     },
     cases: itemCases,
   },
@@ -255,7 +255,7 @@ export const CASES = {
     example: 'aspect-ratio-example',
     docs: {
       order: ['aspect-ratio-demo', 'aspect-ratio-square', 'aspect-ratio-portrait', 'aspect-ratio-rtl'],
-      skip: ['aspect-ratio-rtl'],
+      skip: [],
     },
     cases: aspectCases,
   },
@@ -263,14 +263,15 @@ export const CASES = {
     example: 'progress-example',
     docs: {
       order: ['progress-demo', 'progress-label', 'progress-controlled', 'progress-rtl'],
-      skip: ['progress-rtl'],
+      skip: [],
     },
     cases: progressCases,
   },
   typography: {
     docs: {
       viewBase: 'https://ui.shadcn.com/view/new-york-v4',
-      autoHeight: ['typography-demo'],
+      autoHeight: ['typography-demo', 'typography-rtl'],
+      views: { 'typography-rtl': '/view/radix-nova/typography-rtl' },
       order: [
         'typography-demo',
         'typography-h1',
@@ -286,6 +287,7 @@ export const CASES = {
         'typography-large',
         'typography-small',
         'typography-muted',
+        'typography-rtl',
       ],
       skip: [],
     },

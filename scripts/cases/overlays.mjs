@@ -266,7 +266,7 @@ export const CASES = {
     example: 'dialog-example',
     docs: {
       order: ['dialog-demo', 'dialog-close-button', 'dialog-no-close-button', 'dialog-sticky-footer', 'dialog-scrollable-content', 'dialog-rtl'],
-      skip: ['dialog-rtl'],
+      skip: [],
     },
     cases: dialogCases,
   },
@@ -274,7 +274,7 @@ export const CASES = {
     example: 'popover-example',
     docs: {
       order: ['popover-demo', 'popover-basic', 'popover-alignments', 'popover-form', 'popover-rtl'],
-      skip: ['popover-rtl'],
+      skip: [],
     },
     cases: popoverCases,
   },
@@ -282,7 +282,7 @@ export const CASES = {
     example: 'tooltip-example',
     docs: {
       order: ['tooltip-demo', 'tooltip-sides', 'tooltip-keyboard', 'tooltip-disabled', 'tooltip-rtl'],
-      skip: ['tooltip-rtl'],
+      skip: [],
     },
     cases: tooltipCases,
   },
@@ -290,7 +290,7 @@ export const CASES = {
     example: 'hover-card-example',
     docs: {
       order: ['hover-card-demo', 'hover-card-demo', 'hover-card-sides', 'hover-card-rtl'],
-      skip: ['hover-card-rtl'],
+      skip: [],
     },
     cases: hoverCardCases,
   },
@@ -312,7 +312,7 @@ export const CASES = {
         'dropdown-menu-complex',
         'dropdown-menu-rtl',
       ],
-      skip: ['dropdown-menu-rtl'],
+      skip: [],
     },
     cases: dropdownMenuCases,
   },
@@ -331,7 +331,7 @@ export const CASES = {
         'context-menu-destructive',
         'context-menu-rtl',
       ],
-      skip: ['context-menu-rtl'],
+      skip: [],
     },
     cases: contextMenuCases,
   },
@@ -339,7 +339,7 @@ export const CASES = {
     example: 'menubar-example',
     docs: {
       order: ['menubar-demo', 'menubar-checkbox', 'menubar-radio', 'menubar-submenu', 'menubar-icons', 'menubar-rtl'],
-      skip: ['menubar-rtl'],
+      skip: [],
     },
     cases: menubarCases,
   },
@@ -347,7 +347,7 @@ export const CASES = {
     example: 'alert-dialog-example',
     docs: {
       order: ['alert-dialog-demo', 'alert-dialog-basic', 'alert-dialog-small', 'alert-dialog-media', 'alert-dialog-small-media', 'alert-dialog-destructive', 'alert-dialog-rtl'],
-      skip: ['alert-dialog-rtl'],
+      skip: [],
     },
     cases: alertDialogCases,
   },
@@ -355,7 +355,7 @@ export const CASES = {
     example: 'sheet-example',
     docs: {
       order: ['sheet-demo', 'sheet-side', 'sheet-no-close-button', 'sheet-rtl'],
-      skip: ['sheet-rtl'],
+      skip: [],
     },
     cases: sheetCases,
   },
@@ -363,7 +363,7 @@ export const CASES = {
     example: 'drawer-example',
     docs: {
       order: ['drawer-demo', 'drawer-scrollable-content', 'drawer-sides', 'drawer-dialog', 'drawer-rtl'],
-      skip: ['drawer-rtl'],
+      skip: [],
     },
     cases: drawerCases,
   },
@@ -371,7 +371,7 @@ export const CASES = {
     example: 'command-example',
     docs: {
       order: ['command-demo', 'command-basic', 'command-shortcuts', 'command-groups', 'command-scrollable', 'command-rtl'],
-      skip: ['command-rtl'],
+      skip: [],
     },
     cases: commandCases,
   },
@@ -400,7 +400,7 @@ export const CASES = {
         'combobox-input-group',
         'combobox-rtl',
       ],
-      skip: ['combobox-rtl'],
+      skip: [],
     },
     cases: comboboxCases,
   },

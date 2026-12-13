@@ -178,7 +178,9 @@ pub fn drawer_content_node(parent : view::View, content : (view::View) -> Unit, 
         .over(true)
         .points(false)
         .row(across)
-        .lies_along(if edge == Right || edge == Bottom { view::Lies::End } else { view::Lies::Start })
+        .lies_along(fn() -> view::Lies {
+          if edge == Bottom || (across && (edge == Right) != stage.dir_is_rtl()) { .End } else { .Start }
+        })
         headless::drawer(
           stage,
           fn() -> String { info.title.now() },
@@ -324,11 +326,9 @@ pub fn drawer_header_node(parent : view::View, content : (view::View) -> Unit, l
 pub fn drawer_footer_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(f : view::View) -> Unit {
     let s = fn() -> shadcn_tokens::DrawerScale { shadcn_tokens::scale(f).overlays.drawer }
-    // (`mt-auto`: it takes the room left, its buttons at its foot)
     f
     .shrink(0.0)
-    .grow(1.0)
-    .lies_along(view::Lies::End)
+    .margin_auto((false, true, false, false))
     .gap(fn() -> Double { s().footer_gap })
     .padding(fn() -> (Double, Double, Double, Double) {
       let p = s().pad
@@ -344,6 +344,7 @@ pub fn drawer_title_node(parent : view::View, text : () -> String, loc~ : String
   let node = shadcn_parts::words(
     parent,
     text,
+    heading=true,
     fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).overlays.drawer.title },
     fn() -> Int64 { shadcn_tokens::palette(parent).foreground },
     weight=shadcn_parts::tokens_weight(parent),

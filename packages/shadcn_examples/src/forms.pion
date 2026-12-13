@@ -10,7 +10,7 @@ import "view"
 
 /// Stage heights and container max-widths for form examples.
 fn forms_stage(name : String) -> Option[Stage] {
-  if name == "checkbox-demo" {
+  if name == "checkbox-demo" || name == "checkbox-rtl" {
     // `h-80`
     return Some(Stage::{ ..default_stage, pad: 40.0, align: Middle, height: Some(320.0) })
   }
@@ -22,7 +22,10 @@ fn forms_stage(name : String) -> Option[Stage] {
     // `h-[800px] p-6 md:h-[850px]`
     return Some(Stage::{ ..default_stage, pad: 24.0, align: Middle, height: Some(850.0) })
   }
-  if name == "input-demo"
+  if name == "field-rtl" {
+    return Some(Stage::{ ..default_stage, pad: 24.0, height: None })
+  }
+  if name == "input-rtl" || name == "input-demo"
   || name == "input-basic"
   || name == "input-field"
   || name == "input-fieldgroup"
@@ -44,7 +47,7 @@ fn forms_stage(name : String) -> Option[Stage] {
     // `h-[32rem]`
     return Some(Stage::{ ..default_stage, height: Some(512.0) })
   }
-  if name == "input-otp-form" {
+  if name == "input-otp-form" || name == "input-group-rtl" {
     // `h-[30rem]`
     return Some(Stage::{ ..default_stage, height: Some(480.0) })
   }
@@ -1641,7 +1644,17 @@ pub fn InputGroupDropdown(parent : view::View) -> view::View {
         </shadcn::DropdownMenu>
       </shadcn::InputGroupAddon>
     </shadcn::InputGroup>
-    <shadcn::InputGroup cls={[tw::rounded_xl]}>
+    <shadcn::ShadcnProvider tokens_by=>{
+      // input-group-dropdown.tsx sets --radius to 1rem on this group and 0.95rem on its menu.
+      let t = shadcn::tokens(parent)
+      let overlays = t.scale.overlays
+      let menu = overlays.menu
+      let panel = { ..menu.radius, step: menu.radius.step * 0.95 }
+      let item = { ..menu.item_radius, step: menu.item_radius.step * 0.95 }
+      let local = { ..overlays, menu: { ..menu, radius: panel, item_radius: item } }
+      { ..t, radius: 16.0, scale: { ..t.scale, overlays: local } }
+    }>
+    <shadcn::InputGroup>
       <shadcn::InputGroupInput label="Search query" placeholder="Enter search query" />
       <shadcn::InputGroupAddon align={.InlineEnd}>
         <shadcn::DropdownMenu>
@@ -1661,6 +1674,7 @@ pub fn InputGroupDropdown(parent : view::View) -> view::View {
         </shadcn::DropdownMenu>
       </shadcn::InputGroupAddon>
     </shadcn::InputGroup>
+    </shadcn::ShadcnProvider>
   </ui::Col>
 }
 // @end
@@ -3456,5 +3470,391 @@ pub fn FormRhfArray(parent : view::View) -> view::View {
       </shadcn::Field>
     </shadcn::CardFooter>
   </shadcn::Card>
+}
+// @end
+
+// @example input-rtl
+pub fn InputRtl(parent : view::View, language~ : () -> String = fn() -> String { "ar" }) -> view::View {
+  let key = shadcn::ControlId::new()
+  let dir = fn() -> shadcn::Direction { if language() == "en" { .Ltr } else { .Rtl } }
+  let t = fn(en : String, ar : String, he : String) -> String { if language() == "en" { en } else if language() == "he" { he } else { ar } }
+  <shadcn::DirectionProvider in={parent} dir_by={dir}>
+    <shadcn::Field>
+      <shadcn::FieldLabel for_={key} text_by=>{ t("API Key", "مفتاح API", "מפתח API") } />
+      <shadcn::Input id={key} label_by=>{ t("API Key", "مفتاح API", "מפתח API") } type_={.Password} placeholder_by=>{ t("sk-...", "sk-...", "sk-...") } />
+      <shadcn::FieldDescription text_by=>{ t("Your API key is encrypted and stored securely.", "مفتاح API الخاص بك مشفر ومخزن بأمان.", "מפתח ה-API שלך מוצפן ונשמר בצורה מאובטחת.") } />
+    </shadcn::Field>
+  </shadcn::DirectionProvider>
+}
+// @end
+
+// @example textarea-rtl
+pub fn TextareaRtl(parent : view::View, language~ : () -> String = fn() -> String { "ar" }) -> view::View {
+  let feedback = shadcn::ControlId::new()
+  let dir = fn() -> shadcn::Direction { if language() == "en" { .Ltr } else { .Rtl } }
+  let t = fn(en : String, ar : String, he : String) -> String { if language() == "en" { en } else if language() == "he" { he } else { ar } }
+  <shadcn::DirectionProvider in={parent} dir_by={dir}>
+    <ui::Col width_by=>{ Some(shadcn::available_width(parent)) } max_width={320.0}>
+      <shadcn::Field>
+        <shadcn::FieldLabel for_={feedback} text_by=>{ t("Feedback", "التعليقات", "משוב") } />
+        <shadcn::Textarea id={feedback} label_by=>{ t("Feedback", "التعليقات", "משוב") } placeholder_by=>{ t("Your feedback helps us improve...", "تعليقاتك تساعدنا على التحسين...", "המשוב שלך עוזר לנו להשתפר...") } />
+        <shadcn::FieldDescription text_by=>{ t("Share your thoughts about our service.", "شاركنا أفكارك حول خدمتنا.", "שתף את מחשבותיך על השירות שלנו.") } />
+      </shadcn::Field>
+    </ui::Col>
+  </shadcn::DirectionProvider>
+}
+// @end
+
+// @example label-rtl
+pub fn LabelRtl(parent : view::View, language~ : () -> String = fn() -> String { "ar" }) -> view::View {
+  let terms = shadcn::ControlId::new()
+  let dir = fn() -> shadcn::Direction { if language() == "en" { .Ltr } else { .Rtl } }
+  let t = fn(en : String, ar : String, he : String) -> String { if language() == "en" { en } else if language() == "he" { he } else { ar } }
+  <shadcn::DirectionProvider in={parent} dir_by={dir}>
+    <ui::Row gap={8.0}>
+      <shadcn::Checkbox id={terms} label_by=>{ t("Accept terms and conditions", "قبول الشروط والأحكام", "קבל תנאים והגבלות") } />
+      <shadcn::Label text_by=>{ t("Accept terms and conditions", "قبول الشروط والأحكام", "קבל תנאים והגבלות") } for_={terms} />
+    </ui::Row>
+  </shadcn::DirectionProvider>
+}
+// @end
+
+// @example checkbox-rtl
+pub fn CheckboxRtl(parent : view::View, language~ : () -> String = fn() -> String { "ar" }) -> view::View {
+  let c1 = shadcn::ControlId::new()
+  let c2 = shadcn::ControlId::new()
+  let c3 = shadcn::ControlId::new()
+  let c4 = shadcn::ControlId::new()
+  let dir = fn() -> shadcn::Direction { if language() == "en" { .Ltr } else { .Rtl } }
+  let t = fn(en : String, ar : String, he : String) -> String { if language() == "en" { en } else if language() == "he" { he } else { ar } }
+  <shadcn::DirectionProvider in={parent} dir_by={dir}>
+    <ui::Col max_width={384.0} width_by=>{ Some(shadcn::available_width(parent)) }>
+      <shadcn::FieldGroup>
+        <shadcn::Field orientation={.Horizontal}>
+          <shadcn::Checkbox id={c1} label_by=>{ t("Accept terms and conditions", "قبول الشروط والأحكام", "קבל תנאים והגבלות") } />
+          <shadcn::Label text_by=>{ t("Accept terms and conditions", "قبول الشروط والأحكام", "קבל תנאים והגבלות") } for_={c1} />
+        </shadcn::Field>
+        <shadcn::Field orientation={.Horizontal}>
+          <shadcn::Checkbox id={c2} label_by=>{ t("Accept terms and conditions", "قبول الشروط والأحكام", "קבל תנאים והגבלות") } default_checked />
+          <shadcn::FieldContent>
+            <shadcn::FieldLabel text_by=>{ t("Accept terms and conditions", "قبول الشروط والأحكام", "קבל תנאים והגבלות") } for_={c2} />
+            <shadcn::FieldDescription text_by=>{ t("By clicking this checkbox, you agree to the terms.", "بالنقر على هذا المربع، فإنك توافق على الشروط.", "על ידי לחיצה על תיבת הסימון הזו, אתה מסכים לתנאים.") } />
+          </shadcn::FieldContent>
+        </shadcn::Field>
+        <shadcn::Field orientation={.Horizontal} disabled>
+          <shadcn::Checkbox id={c3} label_by=>{ t("Enable notifications", "تفعيل الإشعارات", "הפעל התראות") } disabled />
+          <shadcn::FieldLabel text_by=>{ t("Enable notifications", "تفعيل الإشعارات", "הפעל התראות") } for_={c3} />
+        </shadcn::Field>
+        <shadcn::FieldLabel for_={c4}>
+          <shadcn::Field orientation={.Horizontal}>
+            <shadcn::Checkbox id={c4} label_by=>{ t("Enable notifications", "تفعيل الإشعارات", "הפעל התראות") } />
+            <shadcn::FieldContent>
+              <shadcn::FieldTitle text_by=>{ t("Enable notifications", "تفعيل الإشعارات", "הפעל התראות") } />
+              <shadcn::FieldDescription text_by=>{ t("You can enable or disable notifications at any time.", "يمكنك تفعيل أو إلغاء تفعيل الإشعارات في أي وقت.", "אתה יכול להפעיל או להשבית התראות בכל עת.") } />
+            </shadcn::FieldContent>
+          </shadcn::Field>
+        </shadcn::FieldLabel>
+      </shadcn::FieldGroup>
+    </ui::Col>
+  </shadcn::DirectionProvider>
+}
+// @end
+
+// @example radio-group-rtl
+pub fn RadioGroupRtl(parent : view::View, language~ : () -> String = fn() -> String { "ar" }) -> view::View {
+  let r1 = shadcn::ControlId::new()
+  let r2 = shadcn::ControlId::new()
+  let r3 = shadcn::ControlId::new()
+  let dir = fn() -> shadcn::Direction { if language() == "en" { .Ltr } else { .Rtl } }
+  let t = fn(en : String, ar : String, he : String) -> String { if language() == "en" { en } else if language() == "he" { he } else { ar } }
+  <shadcn::DirectionProvider in={parent} dir_by={dir}>
+    <ui::Col>
+      <shadcn::RadioGroup default_value="comfortable">
+        <shadcn::Field orientation={.Horizontal}>
+          <shadcn::RadioGroupItem id={r1} value="default" label_by=>{ t("Default", "افتراضي", "ברירת מחדל") } />
+          <shadcn::FieldContent>
+            <shadcn::FieldLabel text_by=>{ t("Default", "افتراضي", "ברירת מחדל") } for_={r1} />
+            <shadcn::FieldDescription text_by=>{ t("Standard spacing for most use cases.", "تباعد قياسي لمعظم حالات الاستخدام.", "ריווח סטנדרטי לרוב מקרי השימוש.") } />
+          </shadcn::FieldContent>
+        </shadcn::Field>
+        <shadcn::Field orientation={.Horizontal}>
+          <shadcn::RadioGroupItem id={r2} value="comfortable" label_by=>{ t("Comfortable", "مريح", "נוח") } />
+          <shadcn::FieldContent>
+            <shadcn::FieldLabel text_by=>{ t("Comfortable", "مريح", "נוח") } for_={r2} />
+            <shadcn::FieldDescription text_by=>{ t("More space between elements.", "مساحة أكبر بين العناصر.", "יותר מקום בין האלמנטים.") } />
+          </shadcn::FieldContent>
+        </shadcn::Field>
+        <shadcn::Field orientation={.Horizontal}>
+          <shadcn::RadioGroupItem id={r3} value="compact" label_by=>{ t("Compact", "مضغوط", "קומפקטי") } />
+          <shadcn::FieldContent>
+            <shadcn::FieldLabel text_by=>{ t("Compact", "مضغوط", "קומפקטי") } for_={r3} />
+            <shadcn::FieldDescription text_by=>{ t("Minimal spacing for dense layouts.", "تباعد أدنى للتخطيطات الكثيفة.", "ריווח מינימלי לפריסות צפופות.") } />
+          </shadcn::FieldContent>
+        </shadcn::Field>
+      </shadcn::RadioGroup>
+    </ui::Col>
+  </shadcn::DirectionProvider>
+}
+// @end
+
+// @example switch-rtl
+pub fn SwitchRtl(parent : view::View, language~ : () -> String = fn() -> String { "ar" }) -> view::View {
+  let id = shadcn::ControlId::new()
+  let dir = fn() -> shadcn::Direction { if language() == "en" { .Ltr } else { .Rtl } }
+  let t = fn(en : String, ar : String, he : String) -> String { if language() == "en" { en } else if language() == "he" { he } else { ar } }
+  <shadcn::DirectionProvider in={parent} dir_by={dir}>
+    <ui::Col max_width={384.0} width_by=>{ Some(shadcn::available_width(parent)) }>
+      <shadcn::Field orientation={.Horizontal}>
+        <shadcn::FieldContent>
+          <shadcn::FieldLabel text_by=>{ t("Share across devices", "المشاركة عبر الأجهزة", "שיתוף בין מכשירים") } for_={id} />
+          <shadcn::FieldDescription text_by=>{ t("Focus is shared across devices, and turns off when you leave the app.", "يتم مشاركة التركيز عبر الأجهزة، ويتم إيقاف تشغيله عند مغادرة التطبيق.", "המיקוד משותף בין מכשירים, וכבה כשאתה עוזב את האפליקציה.") } />
+        </shadcn::FieldContent>
+        <shadcn::Switch id={id} label_by=>{ t("Share across devices", "المشاركة عبر الأجهزة", "שיתוף בין מכשירים") } />
+      </shadcn::Field>
+    </ui::Col>
+  </shadcn::DirectionProvider>
+}
+// @end
+
+// @example select-rtl
+pub fn SelectRtl(parent : view::View, language~ : () -> String = fn() -> String { "ar" }) -> view::View {
+  let fruit = signals::signal("")
+  let dir = fn() -> shadcn::Direction { if language() == "en" { .Ltr } else { .Rtl } }
+  let t = fn(en : String, ar : String, he : String) -> String { if language() == "en" { en } else if language() == "he" { he } else { ar } }
+  <shadcn::DirectionProvider in={parent} dir_by={dir}>
+    <shadcn::Select label_by=>{ t("Select a fruit", "اختر فاكهة", "בחר פרי") } value_by=>{ fruit.get() } on_value_change={fn(value : String) -> Unit { fruit.set(value) }}>
+      <shadcn::SelectTrigger cls={[tw::w(32.0)]}>
+        <shadcn::SelectValue placeholder_by=>{ t("Select a fruit", "اختر فاكهة", "בחר פרי") } />
+      </shadcn::SelectTrigger>
+      <shadcn::SelectContent>
+        <shadcn::SelectGroup>
+          <shadcn::SelectLabel text_by=>{ t("Fruits", "الفواكه", "פירות") } />
+          <shadcn::SelectItem value="apple" text_by=>{ t("Apple", "تفاح", "תפוח") } />
+          <shadcn::SelectItem value="banana" text_by=>{ t("Banana", "موز", "בננה") } />
+          <shadcn::SelectItem value="blueberry" text_by=>{ t("Blueberry", "توت أزرق", "אוכמניה") } />
+          <shadcn::SelectItem value="grapes" text_by=>{ t("Grapes", "عنب", "ענבים") } />
+          <shadcn::SelectItem value="pineapple" text_by=>{ t("Pineapple", "أناناس", "אננס") } />
+        </shadcn::SelectGroup>
+        <shadcn::SelectSeparator />
+        <shadcn::SelectGroup>
+          <shadcn::SelectLabel text_by=>{ t("Vegetables", "الخضروات", "ירקות") } />
+          <shadcn::SelectItem value="carrot" text_by=>{ t("Carrot", "جزر", "גזר") } />
+          <shadcn::SelectItem value="broccoli" text_by=>{ t("Broccoli", "بروكلي", "ברוקולי") } />
+          <shadcn::SelectItem value="spinach" text_by=>{ t("Spinach", "سبانخ", "תרד") } />
+        </shadcn::SelectGroup>
+      </shadcn::SelectContent>
+    </shadcn::Select>
+  </shadcn::DirectionProvider>
+}
+// @end
+
+// @example slider-rtl
+pub fn SliderRtl(parent : view::View, language~ : () -> String = fn() -> String { "ar" }) -> view::View {
+  let dir = fn() -> shadcn::Direction { if language() == "en" { .Ltr } else { .Rtl } }
+  <shadcn::DirectionProvider in={parent} dir_by={dir}>
+    <ui::Col max_width={320.0} width_by=>{ Some(shadcn::available_width(parent)) }>
+      <shadcn::Slider label="Slider" default_value={[75.0]} max={100.0} step={1.0} />
+    </ui::Col>
+  </shadcn::DirectionProvider>
+}
+// @end
+
+// @example input-otp-rtl
+pub fn InputOTPRtl(parent : view::View, language~ : () -> String = fn() -> String { "ar" }) -> view::View {
+  let code = shadcn::ControlId::new()
+  let dir = fn() -> shadcn::Direction { if language() == "en" { .Ltr } else { .Rtl } }
+  let t = fn(en : String, ar : String, he : String) -> String { if language() == "en" { en } else if language() == "he" { he } else { ar } }
+  <shadcn::DirectionProvider in={parent} dir_by={dir}>
+    <ui::Col width_by=>{ Some(shadcn::available_width(parent)) } max_width={320.0}>
+      <shadcn::Field>
+        <shadcn::FieldLabel for_={code} text_by=>{ t("Verification code", "رمز التحقق", "קוד אימות") } />
+        <shadcn::InputOTP id={code} max_length={6} default_value="123456" label_by=>{ t("Verification code", "رمز التحقق", "קוד אימות") }>
+          <shadcn::InputOTPGroup>
+            <shadcn::InputOTPSlot index={0} />
+            <shadcn::InputOTPSlot index={1} />
+            <shadcn::InputOTPSlot index={2} />
+            <shadcn::InputOTPSlot index={3} />
+            <shadcn::InputOTPSlot index={4} />
+            <shadcn::InputOTPSlot index={5} />
+          </shadcn::InputOTPGroup>
+        </shadcn::InputOTP>
+      </shadcn::Field>
+    </ui::Col>
+  </shadcn::DirectionProvider>
+}
+// @end
+
+// @example input-group-rtl
+pub fn InputGroupRtl(parent : view::View, language~ : () -> String = fn() -> String { "ar" }) -> view::View {
+  let comment = shadcn::ControlId::new()
+  let dir = fn() -> shadcn::Direction { if language() == "en" { .Ltr } else { .Rtl } }
+  let t = fn(en : String, ar : String, he : String) -> String { if language() == "en" { en } else if language() == "he" { he } else { ar } }
+  <shadcn::DirectionProvider in={parent} dir_by={dir}>
+    <ui::Col gap={24.0} align={.Start} width_by=>{ Some(shadcn::available_width(parent)) } max_width={384.0}>
+      <shadcn::InputGroup cls={[tw::w_full, tw::max_w_xs]}>
+        <shadcn::InputGroupInput label_by=>{ t("Search...", "بحث...", "חפש...") } placeholder_by=>{ t("Search...", "بحث...", "חפש...") } />
+        <shadcn::InputGroupAddon>
+          <lucide::Search />
+        </shadcn::InputGroupAddon>
+        <shadcn::InputGroupAddon align={.InlineEnd}>
+          <shadcn::InputGroupText text_by=>{ t("12 results", "١٢ نتيجة", "12 תוצאות") } />
+        </shadcn::InputGroupAddon>
+      </shadcn::InputGroup>
+      <shadcn::InputGroup>
+        <shadcn::InputGroupInput label_by=>{ t("Searching...", "جاري البحث...", "מחפש...") } placeholder_by=>{ t("Searching...", "جاري البحث...", "מחפש...") } />
+        <shadcn::InputGroupAddon align={.InlineEnd}>
+          <shadcn::Spinner />
+        </shadcn::InputGroupAddon>
+      </shadcn::InputGroup>
+      <shadcn::InputGroup>
+        <shadcn::InputGroupInput label_by=>{ t("Saving changes...", "جاري حفظ التغييرات...", "שומר שינויים...") } placeholder_by=>{ t("Saving changes...", "جاري حفظ التغييرات...", "שומר שינויים...") } />
+        <shadcn::InputGroupAddon align={.InlineEnd}>
+          <shadcn::InputGroupText text_by=>{ t("Saving...", "جاري الحفظ...", "שומר...") } />
+          <shadcn::Spinner />
+        </shadcn::InputGroupAddon>
+      </shadcn::InputGroup>
+      <shadcn::FieldGroup>
+        <shadcn::Field>
+          <shadcn::FieldLabel for_={comment} text_by=>{ t("Textarea", "منطقة النص", "אזור טקסט") } />
+          <shadcn::InputGroup>
+            <shadcn::InputGroupTextarea id={comment} label_by=>{ t("Textarea", "منطقة النص", "אזור טקסט") } placeholder_by=>{ t("Write a comment...", "اكتب تعليقًا...", "כתוב תגובה...") } />
+            <shadcn::InputGroupAddon align={.BlockEnd}>
+              <shadcn::InputGroupText text_by=>{ t("0/280", "٠/٢٨٠", "0/280") } />
+              <shadcn::InputGroupButton variant={.Default} size={.Sm} push label_by=>{ t("Post", "نشر", "פרסם") } />
+            </shadcn::InputGroupAddon>
+          </shadcn::InputGroup>
+          <shadcn::FieldDescription text_by=>{ t("Footer positioned below the textarea.", "تذييل موضع أسفل منطقة النص.", "כותרת תחתונה ממוקמת מתחת לאזור הטקסט.") } />
+        </shadcn::Field>
+      </shadcn::FieldGroup>
+    </ui::Col>
+  </shadcn::DirectionProvider>
+}
+// @end
+
+// @example field-rtl
+pub fn FieldRtl(parent : view::View, language~ : () -> String = fn() -> String { "ar" }) -> view::View {
+  let card_name = shadcn::ControlId::new()
+  let card_num = shadcn::ControlId::new()
+  let cvv = shadcn::ControlId::new()
+  let same_ship = shadcn::ControlId::new()
+  let comments = shadcn::ControlId::new()
+  let dir = fn() -> shadcn::Direction { if language() == "en" { .Ltr } else { .Rtl } }
+  let t = fn(en : String, ar : String, he : String) -> String { if language() == "en" { en } else if language() == "he" { he } else { ar } }
+  <shadcn::DirectionProvider in={parent} dir_by={dir}>
+    <ui::Col max_width={448.0} pad_y={24.0} width_by=>{ Some(shadcn::available_width(parent)) }>
+      <shadcn::FieldGroup>
+        <shadcn::FieldSet label_by=>{ t("Payment Method", "طريقة الدفع", "אמצעי תשלום") }>
+          <shadcn::FieldLegend text_by=>{ t("Payment Method", "طريقة الدفع", "אמצעי תשלום") } />
+          <shadcn::FieldDescription text_by=>{ t("All transactions are secure and encrypted", "جميع المعاملات آمنة ومشفرة", "כל העסקאות מאובטחות ומוצפנות") } />
+          <shadcn::FieldGroup>
+            <shadcn::Field>
+              <shadcn::FieldLabel text_by=>{ t("Name on Card", "الاسم على البطاقة", "שם על הכרטיס") } for_={card_name} />
+              <shadcn::Input id={card_name} label_by=>{ t("Name on Card", "الاسم على البطاقة", "שם על הכרטיס") } placeholder="Evil Rabbit" />
+            </shadcn::Field>
+            <shadcn::Field>
+              <shadcn::FieldLabel text_by=>{ t("Card Number", "رقم البطاقة", "מספר כרטיס") } for_={card_num} />
+              <shadcn::Input id={card_num} label_by=>{ t("Card Number", "رقم البطاقة", "מספר כרטיס") } placeholder="1234 5678 9012 3456" />
+              <shadcn::FieldDescription text_by=>{ t("Enter your 16-digit card number", "أدخل رقم البطاقة المكون من 16 رقمًا", "הזן את מספר הכרטיס בן 16 הספרות שלך") } />
+            </shadcn::Field>
+            <ui::Row gap={16.0} fills_across>
+              <ui::Col grow={1.0} shrink={1.0} basis={0.0}>
+                <shadcn::Field>
+                  <shadcn::FieldLabel text_by=>{ t("Month", "الشهر", "חודש") } />
+                  <shadcn::Select label_by=>{ t("Month", "الشهر", "חודש") }>
+                    <shadcn::SelectTrigger>
+                      <shadcn::SelectValue />
+                    </shadcn::SelectTrigger>
+                    <shadcn::SelectContent>
+                      <shadcn::SelectGroup>
+                        <shadcn::SelectItem value="MM" text_by=>{ t("MM", "ش.ش", "MM") } />
+                        <shadcn::SelectItem value="01" text_by=>{ t("01", "٠١", "01") } />
+                        <shadcn::SelectItem value="02" text_by=>{ t("02", "٠٢", "02") } />
+                        <shadcn::SelectItem value="03" text_by=>{ t("03", "٠٣", "03") } />
+                        <shadcn::SelectItem value="04" text_by=>{ t("04", "٠٤", "04") } />
+                        <shadcn::SelectItem value="05" text_by=>{ t("05", "٠٥", "05") } />
+                        <shadcn::SelectItem value="06" text_by=>{ t("06", "٠٦", "06") } />
+                        <shadcn::SelectItem value="07" text_by=>{ t("07", "٠٧", "07") } />
+                        <shadcn::SelectItem value="08" text_by=>{ t("08", "٠٨", "08") } />
+                        <shadcn::SelectItem value="09" text_by=>{ t("09", "٠٩", "09") } />
+                        <shadcn::SelectItem value="10" text_by=>{ t("10", "١٠", "10") } />
+                        <shadcn::SelectItem value="11" text_by=>{ t("11", "١١", "11") } />
+                        <shadcn::SelectItem value="12" text_by=>{ t("12", "١٢", "12") } />
+                      </shadcn::SelectGroup>
+                    </shadcn::SelectContent>
+                  </shadcn::Select>
+                </shadcn::Field>
+              </ui::Col>
+              <ui::Col grow={1.0} shrink={1.0} basis={0.0}>
+                <shadcn::Field>
+                  <shadcn::FieldLabel text_by=>{ t("Year", "السنة", "שנה") } />
+                  <shadcn::Select label_by=>{ t("Year", "السنة", "שנה") }>
+                    <shadcn::SelectTrigger>
+                      <shadcn::SelectValue />
+                    </shadcn::SelectTrigger>
+                    <shadcn::SelectContent>
+                      <shadcn::SelectGroup>
+                        <shadcn::SelectItem value="YYYY" text="YYYY" />
+                        <shadcn::SelectItem value="2024" text="2024" />
+                        <shadcn::SelectItem value="2025" text="2025" />
+                        <shadcn::SelectItem value="2026" text="2026" />
+                        <shadcn::SelectItem value="2027" text="2027" />
+                        <shadcn::SelectItem value="2028" text="2028" />
+                        <shadcn::SelectItem value="2029" text="2029" />
+                      </shadcn::SelectGroup>
+                    </shadcn::SelectContent>
+                  </shadcn::Select>
+                </shadcn::Field>
+              </ui::Col>
+              <ui::Col grow={1.0} shrink={1.0} basis={0.0}>
+                <shadcn::Field>
+                  <shadcn::FieldLabel text_by=>{ t("CVV", "CVV", "CVV") } for_={cvv} />
+                  <shadcn::Input id={cvv} label_by=>{ t("CVV", "CVV", "CVV") } placeholder="123" />
+                </shadcn::Field>
+              </ui::Col>
+            </ui::Row>
+          </shadcn::FieldGroup>
+        </shadcn::FieldSet>
+        <shadcn::FieldSeparator />
+        <shadcn::FieldSet label_by=>{ t("Billing Address", "عنوان الفوترة", "כתובת חיוב") }>
+          <shadcn::FieldLegend text_by=>{ t("Billing Address", "عنوان الفوترة", "כתובת חיוב") } />
+          <shadcn::FieldDescription text_by=>{ t("The billing address associated with your payment method", "عنوان الفوترة المرتبط بطريقة الدفع الخاصة بك", "כתובת החיוב המשויכת לאמצעי התשלום שלך") } />
+          <shadcn::FieldGroup>
+            <shadcn::Field orientation={.Horizontal}>
+              <shadcn::Checkbox id={same_ship} label_by=>{ t("Same as shipping address", "نفس عنوان الشحن", "זהה לכתובת המשלוח") } default_checked />
+              <shadcn::FieldLabel text_by=>{ t("Same as shipping address", "نفس عنوان الشحن", "זהה לכתובת המשלוח") } for_={same_ship} font_normal />
+            </shadcn::Field>
+          </shadcn::FieldGroup>
+        </shadcn::FieldSet>
+        <shadcn::FieldSet label_by=>{ t("Comments", "تعليقات", "הערות") }>
+          <shadcn::FieldGroup>
+            <shadcn::Field>
+              <shadcn::FieldLabel text_by=>{ t("Comments", "تعليقات", "הערות") } for_={comments} />
+              <shadcn::Textarea id={comments} label_by=>{ t("Comments", "تعليقات", "הערות") } placeholder_by=>{ t("Add any additional comments", "أضف أي تعليقات إضافية", "הוסף הערות נוספות") } />
+            </shadcn::Field>
+          </shadcn::FieldGroup>
+        </shadcn::FieldSet>
+        <shadcn::Field orientation={.Horizontal}>
+          <shadcn::Button label_by=>{ t("Submit", "إرسال", "שלח") } />
+          <shadcn::Button variant={.Outline} label_by=>{ t("Cancel", "إلغاء", "בטל") } />
+        </shadcn::Field>
+      </shadcn::FieldGroup>
+    </ui::Col>
+  </shadcn::DirectionProvider>
+}
+// @end
+
+// @example native-select-rtl
+pub fn NativeSelectRtl(parent : view::View, language~ : () -> String = fn() -> String { "ar" }) -> view::View {
+  let dir = fn() -> shadcn::Direction { if language() == "en" { .Ltr } else { .Rtl } }
+  let t = fn(en : String, ar : String, he : String) -> String { if language() == "en" { en } else if language() == "he" { he } else { ar } }
+  <shadcn::DirectionProvider in={parent} dir_by={dir}>
+    <shadcn::NativeSelect label_by=>{ t("Select status", "اختر الحالة", "בחר סטטוס") }>
+      <shadcn::NativeSelectOption value="" text_by=>{ t("Select status", "اختر الحالة", "בחר סטטוס") } />
+      <shadcn::NativeSelectOption value="todo" text_by=>{ t("Todo", "مهام", "לעשות") } />
+      <shadcn::NativeSelectOption value="in-progress" text_by=>{ t("In Progress", "قيد التنفيذ", "בתהליך") } />
+      <shadcn::NativeSelectOption value="done" text_by=>{ t("Done", "منجز", "הושלם") } />
+      <shadcn::NativeSelectOption value="cancelled" text_by=>{ t("Cancelled", "ملغي", "בוטל") } />
+    </shadcn::NativeSelect>
+  </shadcn::DirectionProvider>
 }
 // @end

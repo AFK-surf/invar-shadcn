@@ -75,6 +75,7 @@ pub fn sheet_content_node(
   parent : view::View,
   content : (view::View) -> Unit,
   side~ : Side = Side::Right,
+  side_by? : () -> Side,
   show_close_button~ : Bool = true,
   panel_width? : Double,
   panel_ground? : () -> Int64,
@@ -107,13 +108,17 @@ pub fn sheet_content_node(
           Some(paint::Glass::frosted(blur=o.overlay_blur, tint=shadcn_tokens::alpha(o.overlay_ink, o.overlay_alpha), solid=shadcn_tokens::alpha(o.overlay_ink, o.overlay_alpha), strength=k))
         })
       })
-      let across = side == Side::Right || side == Side::Left
+      let which = fn() -> Side { match side_by { Some(f) => f(), None => side } }
+      let across = fn() -> Bool { which() == Side::Right || which() == Side::Left }
       host.box(fn(stage : view::View) -> Unit {
         stage
         .over(true)
         .points(false)
         .row(across)
-        .lies_along(if side == Side::Right || side == Side::Bottom { view::Lies::End } else { view::Lies::Start })
+        .lies_along(fn() -> view::Lies {
+          // Explicit sides are physical, even on a right-to-left row.
+          if which() == Side::Bottom || (across() && (which() == Side::Right) != stage.dir_is_rtl()) { .End } else { .Start }
+        })
         let title_of = match title {
           Some(f) => f
           None => fn() -> String { info.title.now() }
@@ -139,13 +144,10 @@ pub fn sheet_content_node(
             // (what its trigger controls, while it is made)
             told_panel(panel, info.panel)
             let reduced = fn() -> Bool { t().reduced_motion }
-            if across {
-              match panel_width {
-                Some(w) => panel.width(fn() -> Option[Double] { Some(w) }).fills_across(true)
-                None => panel.width_share(fn() -> Double { s().share }).max_width(fn() -> Option[Double] { Some(s().max_w) }).fills_across(true)
-              }
-            } else {
-              panel.fills_across(true)
+            panel.fills_across(true)
+            match panel_width {
+              Some(w) => panel.width(fn() -> Option[Double] { if across() { Some(w) } else { None } })
+              None => panel.width_share(fn() -> Double { if across() { s().share } else { 1.0 } }).max_width(fn() -> Option[Double] { if across() { Some(s().max_w) } else { None } })
             }
             panel
             .shrink(0.0)
@@ -163,7 +165,7 @@ pub fn sheet_content_node(
             })
             .shadow_outside(true)
             .group_alpha(shown)
-            .offset(fn() -> (Double, Double) { if reduced() { (0.0, 0.0) } else { sheet_slide(side, s().slide, shown()) } })
+            .offset(fn() -> (Double, Double) { if reduced() { (0.0, 0.0) } else { sheet_slide(which(), s().slide, shown()) } })
             // `bg-clip-padding`: the ground inside the hairline on its inner side, the hairline over what is under it.
             let b = fn() -> Double { t().scale.border }
             panel.box(fn(fill : view::View) -> Unit {
@@ -171,7 +173,7 @@ pub fn sheet_content_node(
               .over(true)
               .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
                 let w = b()
-                match side {
+                match which() {
                   Side::Right => (Some(w), Some(0.0), Some(0.0), Some(0.0))
                   Side::Left => (Some(0.0), Some(0.0), Some(w), Some(0.0))
                   Side::Top => (Some(0.0), Some(0.0), Some(0.0), Some(w))
@@ -185,22 +187,22 @@ pub fn sheet_content_node(
               line
               .over(true)
               .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
-                match side {
+                match which() {
                   Side::Right => (Some(0.0), Some(0.0), None, Some(0.0))
                   Side::Left => (None, Some(0.0), Some(0.0), Some(0.0))
                   Side::Top => (Some(0.0), None, Some(0.0), Some(0.0))
                   Side::Bottom => (Some(0.0), Some(0.0), Some(0.0), None)
                 }
               })
-              .width(fn() -> Option[Double] { if across { Some(b()) } else { None } })
-              .height(fn() -> Option[Double] { if across { None } else { Some(b()) } })
+              .width(fn() -> Option[Double] { if across() { Some(b()) } else { None } })
+              .height(fn() -> Option[Double] { if across() { None } else { Some(b()) } })
               .ground(fn() -> Int64 { t().palette.border })
               .points(false)
             })
             // (the inner side's hairline is inside the box: what it holds starts after it)
             panel.padding(fn() -> (Double, Double, Double, Double) {
               let w = b()
-              match side {
+              match which() {
                 Side::Right => (w, 0.0, 0.0, 0.0)
                 Side::Left => (0.0, 0.0, w, 0.0)
                 Side::Top => (0.0, 0.0, 0.0, w)
@@ -213,9 +215,9 @@ pub fn sheet_content_node(
               panel.box(fn(corner : view::View) -> Unit {
                 corner
                 .over(true, edges=(None, Some(0.0), Some(0.0), None))
-                .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+                .over_logical(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
                   let k = s().close_inset
-                  (None, Some(k), Some(k), None)
+                  (Some(k), Some(k), None, None)
                 })
                 shadcn_actions::button_node(corner, fn() -> String { "Close" }, fn() -> Unit { (info.set_open)(false) }, variant=fn() -> shadcn_actions::ButtonVariant {
                   shadcn_actions::ButtonVariant::Ghost
@@ -261,11 +263,9 @@ pub fn sheet_header_node(parent : view::View, content : (view::View) -> Unit, lo
 pub fn sheet_footer_node(parent : view::View, content : (view::View) -> Unit, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(f : view::View) -> Unit {
     let s = fn() -> shadcn_tokens::SheetScale { shadcn_tokens::scale(f).overlays.sheet }
-    // (`mt-auto`: it takes the room left, its buttons at its foot)
     f
     .shrink(0.0)
-    .grow(1.0)
-    .lies_along(view::Lies::End)
+    .margin_auto((false, true, false, false))
     .gap(fn() -> Double { s().footer_gap })
     .padding(fn() -> (Double, Double, Double, Double) {
       let p = s().pad
@@ -281,6 +281,7 @@ pub fn sheet_title_node(parent : view::View, text : () -> String, loc~ : String 
   let node = shadcn_parts::words(
     parent,
     text,
+    heading=true,
     fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).overlays.sheet.title },
     fn() -> Int64 { shadcn_tokens::palette(parent).foreground },
     weight=shadcn_parts::tokens_weight(parent),
@@ -353,8 +354,8 @@ pub fn SheetClose(
 }
 
 /// `<SheetContent side={.Left} show_close_button={false}>…</SheetContent>`
-pub fn SheetContent(parent : view::View, side~ : Side = .Right, show_close_button~ : Bool = true, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  sheet_content_node(parent, kids(children), side=side, show_close_button=show_close_button, loc=loc)
+pub fn SheetContent(parent : view::View, side~ : Side = .Right, side_by? : () -> Side, show_close_button~ : Bool = true, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  sheet_content_node(parent, kids(children), side=side, side_by?=side_by, show_close_button=show_close_button, loc=loc)
   parent
 }
 

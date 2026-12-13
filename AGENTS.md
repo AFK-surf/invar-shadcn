@@ -169,7 +169,7 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   (`t.frame(ms=16.0)`) and asserts no single-frame jump, and that each way has frames part of the way (a fade read
   with `shadcn_parts::group_alpha_over`: a node's own `alpha` does not show a group's). A test given as evidence says
   whether it fails with the behaviour it pins taken out; take it out and run it once.
-- Iterate on one package (`pionc test --package <pkg>`); before pushing run `scripts/gates.sh` once: it is every gate
+- Iterate on one package (`pionc test packages/<pkg>`); before pushing run `scripts/gates.sh` once: it is every gate
   CI runs and CI runs nothing else (the generators' `--check`, `packages/tw/scripts/gen_theme.py`'s among them; the hygiene gate over the files and over the branch's
   commits after `origin/main`; the org's CI policy linter over `.github/workflows`; the self-tests of the hygiene gate
   and the parity report; `fmt --check`, `check` and `test` of the workspace, the twins' tests among them; and the check
@@ -271,14 +271,19 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   function is refused, so what is shown, its Code and its twin cannot part. Dependencies
   go one way: `shadcn_showcase`, `shadcn_twins` and `shadcn_shots` depend on `shadcn_examples`, which depends on the `shadcn` facade,
   `tw` (an instance's `cls`) and `view` / `ui` only; no component package depends on any of them.
+- **Translated previews.** The example takes `language~ : () -> String = fn() -> String { "ar" }`. Bind its root
+  `DirectionProvider` with `dir_by` and each translated part through its live props. Keep state across changes. The
+  preview gets its own language selector through `example_make_language`. A standalone example with its own selector
+  keeps it inside the example. Run `python3 scripts/gen_catalog.py --check-snippets` with `PIONC` set to verify the
+  complete source of each example in isolation.
 - **The documentation page is the main reference.** A component's `docs` in `scripts/cases/<category>.mjs` names every
   example of its page in the page's order (`order`, as its `.mdx` lists them) and those not drawn here (`skip`);
   `capture_ref.mjs` takes each drawn preview's stage as case
   `docs-<name>`, and `parity_<category>.pion`'s `<category>_docs()` (the names: one for each example its pages show, in their order, held by `gen_catalog.py`) draws each on `shadcn_examples::stage`
   (`docs_case`). The preview pages' cases and the single-state cells (hover, focus, forced states) stay beside them, in
   the parity only.
-- **What cannot be drawn yet is said so.** An example that needs a component not built yet, or a layout Invar has
-  not (right to left), is a `Pending` block on its page with no parity cell; the PR of what it waits for adds both. An
+- **What cannot be drawn yet is said so.** An example that needs a component not built yet, or a layout Invar
+  cannot yet express, is a `Pending` block on its page with no parity cell; the PR of what it waits for adds both. An
   example that restyles a component by class names (`className="rounded-full"`) says it with the part's `cls`
   (`cls={[tw::rounded_full]}`); where the part takes no `cls` yet, it is drawn as the component draws it and the
   difference is written in the category's parity doc until it does.

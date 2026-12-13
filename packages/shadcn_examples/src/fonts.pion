@@ -1,0 +1,74 @@
+// The documentation site and its parity cells use the same typefaces.
+import "hostapi"
+import "shadcn"
+import "ui"
+import "view"
+
+/// The site's default Geist faces. Each entry names the file in `packages/shadcn_showcase/fonts`, whether it is
+/// used for code, and the weight. The web build registers these first and language faces on demand. The folder holds
+/// the SIL Open Font License for each family.
+pub let site_fonts : Array[(String, Bool, Int)] = [
+  ("Geist-400.ttf", false, 400),
+  ("Geist-500.ttf", false, 500),
+  ("Geist-600.ttf", false, 600),
+  ("GeistMono-400.ttf", true, 400),
+]
+
+// The first slots after the host's CJK companions are local to the words that use them.
+fn language_font(language : String) -> Option[(Int, String)] {
+  match language {
+    "ar" => Some((hostapi::face_try, "NotoSansArabic.ttf"))
+    "he" => Some((hostapi::face_try + 1, "NotoSansHebrew.ttf"))
+    _ => None
+  }
+}
+
+/// The site's data-lang rule. English keeps the surrounding face.
+pub fn language_face(language : String) -> Option[Int] {
+  match language_font(language) {
+    Some(font) => Some(font.0)
+    None => None
+  }
+}
+
+/// Register the interface and code faces.
+pub fn load_default_fonts(dir : String) -> Bool {
+  let mut ok = true
+  for f in site_fonts {
+    let face = if f.1 { hostapi::face_code } else { hostapi::face_ui }
+    ok = ui::face_add(face, "\{dir}/\{f.0}", weight=f.2) && ok
+  }
+  ok
+}
+
+/// Register a translation's variable face. A failed registration can be retried.
+pub fn load_language_font(dir : String, language : String, reuse~ : Bool = true) -> Bool {
+  match language_font(language) {
+    Some(font) => (reuse && ui::face_given(font.0)) || ui::face_add(font.0, "\{dir}/\{font.1}")
+    None => true
+  }
+}
+
+/// Register all faces from this folder, including replacements for any already installed.
+pub fn load_site_fonts(dir : String) -> Bool {
+  let mut ok = load_default_fonts(dir)
+  for language in ["ar", "he"] {
+    ok = load_language_font(dir, language, reuse=false) && ok
+  }
+  ok
+}
+
+// Bind before making the example. The selector, code and adjacent previews stay outside this scope.
+fn language_parent(parent : view::View, language : () -> String) -> view::View {
+  parent.contents(fn(slot : view::View) -> Unit {
+    // Both font-sans and cn-font-heading select Geist on the documentation site.
+    shadcn::provide_sans_face(slot, 0)
+    shadcn::provide_heading_face(slot, 0)
+    slot.words_face(fn() { language_face(language()) })
+  })
+}
+
+// A fixed-language preview has no language selector.
+pub fn preview_language(_name : String) -> Option[String] {
+  None
+}

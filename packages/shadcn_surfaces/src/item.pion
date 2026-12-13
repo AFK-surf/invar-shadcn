@@ -12,6 +12,7 @@ import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -250,16 +251,19 @@ pub fn item_content_node(parent : view::View, content : (view::View) -> Unit, lo
   })
 }
 
-/// The item's title: `text-sm leading-snug font-medium`, wrapping as the reference's does (its `line-clamp-1` is undone
-/// by its own `flex`), `content` (a badge) after it `gap-2` apart.
-pub fn item_title_node(parent : view::View, text : () -> String, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+/// The item's title: `text-sm leading-snug font-medium`, wrapping unless `cls` says `line-clamp-1`, `content` (a badge) after it `gap-2` apart.
+pub fn item_title_node(parent : view::View, text : () -> String, content? : (view::View) -> Unit, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(r : view::View) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(r) }
+    let lines = match shadcn_parts::take_cls(r, "ItemTitle", cls, [tw::Field::LineClamp]) {
+      Some(c) => c.line_clamp.unwrap_or(0)
+      None => 0
+    }
     let step = shadcn_tokens::tokens_now(r).scale.surfaces.item.title
     r.row(true).lines_up(Some(view::Along::Middle)).min_width(Some(0.0)).shrink(1.0).gap(fn() -> Double { t().scale.surfaces.item.title_gap })
     r.box(fn(w : view::View) -> Unit {
       w
-      .words(text, look=shadcn_parts::text_look(step, weight=shadcn_parts::tokens_weight(w), wrap=true))
+      .words(text, look=shadcn_parts::text_look(step, weight=shadcn_parts::tokens_weight(w)).with_max_lines(lines))
       .ink(shadcn_parts::text_ink(w))
       .min_width(Some(0.0))
       .shrink(1.0)
@@ -405,8 +409,8 @@ pub fn ItemContent(parent : view::View, children? : (view::View) -> Unit, loc~ :
 }
 
 /// `<ItemTitle text="Inbox" />`.
-pub fn ItemTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  item_title_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc=loc)
+pub fn ItemTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, cls? : Array[tw::Style], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  item_title_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, cls?=cls, loc=loc)
 }
 
 /// `<ItemDescription text="View all incoming messages." />`.

@@ -9,6 +9,7 @@ import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -171,7 +172,7 @@ pub fn avatar_fallback_node(parent : view::View, text : () -> String, loc~ : Str
 
 /// The avatar's badge at its bottom right: the primary, `ring-2` of the background, what `content` makes in it (an
 /// icon, given no size the size's `[&>svg]:size-*`, in the primary's foreground) but on a small avatar (`[&>svg]:hidden`).
-pub fn avatar_badge_node(parent : view::View, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+pub fn avatar_badge_node(parent : view::View, cls? : Array[tw::Style], content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
   // Made where it is said (a mark that holds nothing), drawn on the avatar itself, outside the circle's cut, however
   // deep it is said, and let go with that mark.
   parent.box(loc=loc, fn(mark : view::View) -> Unit {
@@ -183,18 +184,19 @@ pub fn avatar_badge_node(parent : view::View, content? : (view::View) -> Unit, l
     }
     host.box(fn(b : view::View) -> Unit {
       b.lives_with(mark)
+      let said = shadcn_parts::take_cls(b, "AvatarBadge", cls, [tw::Field::Ground])
       let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(b) }
       let m = avatar_size_of(shadcn_tokens::tokens_now(b).scale.surfaces.avatar, info.size)
       let side = fn() -> Option[Double] { Some(avatar_size_of(t().scale.surfaces.avatar, info.size).badge) }
       b
-      .over(true, edges=(None, None, Some(0.0), Some(0.0)))
+      .over(true).over_logical((None, Some(0.0), Some(0.0), None))
       .stacked(2)
       .points(false)
       .center()
       .width(side)
       .height(side)
       .radius(fn() -> Double { avatar_size_of(t().scale.surfaces.avatar, info.size).badge * 0.5 })
-      .ground(fn() -> Int64 { t().palette.primary })
+      .ground(shadcn_parts::colour_over(b, said, shadcn_parts::ground_of, fn() -> Int64 { t().palette.primary }))
       .ring(fn() -> (Double, Double, Int64) { (t().scale.surfaces.avatar.ring, 0.0, t().palette.background) })
       shadcn_parts::provide_text_ink(b, fn() -> Int64 { t().palette.primary_foreground })
       lucide::provide_size(b, fn() -> Double { m.badge_icon })
@@ -266,8 +268,8 @@ pub fn AvatarFallback(parent : view::View, into text~ : view::Live[String] = .Is
 }
 
 /// `<AvatarBadge />`, `<AvatarBadge><lucide::Plus /></AvatarBadge>`.
-pub fn AvatarBadge(parent : view::View, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  avatar_badge_node(parent, content?=children, loc=loc)
+pub fn AvatarBadge(parent : view::View, cls? : Array[tw::Style], children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  avatar_badge_node(parent, cls?=cls, content?=children, loc=loc)
 }
 
 /// `<AvatarGroup>…</AvatarGroup>`.

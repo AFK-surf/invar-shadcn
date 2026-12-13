@@ -115,9 +115,9 @@ fn caption_dropdown(
         .lines_up(Some(view::Along::Middle))
         .shrink(0.0)
         .height(fn() -> Option[Double] { Some(sc().dropdown_height) })
-        .padding(fn() -> (Double, Double, Double, Double) {
+        .padding_logical(fn() -> (Double, Double, Double, Double) {
           let b = t().scale.border
-          (b + sc().dropdown_pad_l, 0.0, b + sc().dropdown_pad_r, 0.0)
+          (0.0, b + sc().dropdown_pad_r, 0.0, b + sc().dropdown_pad_l)
         })
         .gap(fn() -> Double { sc().dropdown_gap })
         .radius(fn() -> Double { t().r(sc().cell_radius) })
@@ -223,15 +223,15 @@ fn caption_dropdown(
                       .lines_up(Some(view::Along::Middle))
                       .fills_across(true)
                       .gap(fn() -> Double { sc().item_gap })
-                      .padding(fn() -> (Double, Double, Double, Double) { (sc().item_pad_l, sc().item_pad_y, sc().item_pad_r, sc().item_pad_y) })
+                      .padding_logical(fn() -> (Double, Double, Double, Double) { (sc().item_pad_y, sc().item_pad_r, sc().item_pad_y, sc().item_pad_l) })
                       .radius(fn() -> Double { t().r(sc().item_radius) })
                       .ground(fn() -> Int64 { if active() && !off_item() { t().palette.accent } else { 0L } })
                       .group_alpha(fn() -> Double { if off_item() { t().scale.disabled_alpha } else { 1.0 } })
                       shadcn_parts::words(opt, text_fn, fn() -> shadcn_tokens::TextStep { sc().text }, ink, wrap=false)
                       opt.show(chosen, fn(mark : view::View) -> Unit {
                         mark
-                        .over(true, edges=(None, Some(0.0), Some(0.0), Some(0.0)))
-                        .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) { (None, Some(0.0), Some(sc().indicator_right), Some(0.0)) })
+                        .over(true)
+                        .over_logical(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) { (Some(0.0), Some(sc().indicator_right), Some(0.0), None) })
                         .center()
                         .points(false)
                         lucide::Check(mark, size=signals::untracked(sc).icon, color_by=ink)
@@ -275,6 +275,7 @@ fn matched_modifiers(modifiers : Array[CalendarModifier], d : headless_core::Cal
 pub fn calendar_node(
   parent : view::View,
   label~ : () -> String = fn() -> String { "Calendar" },
+  locale~ : () -> String = fn() { "en" },
   mode~ : headless_core::CalendarMode = headless_core::CalendarMode::Single,
   selected? : () -> Option[headless_core::CalDate],
   on_selected? : (Option[headless_core::CalDate]) -> Unit,
@@ -550,7 +551,7 @@ pub fn calendar_node(
                     cap,
                     fn() -> String {
                       let (y, m) = grid.month()
-                      "\{headless_core::month_name_en(m)} \{y}"
+                      "\{month_label(m, locale())} \{y}"
                     },
                     fn() -> shadcn_tokens::TextStep { sc().caption_text },
                     fn() -> Int64 { t().palette.foreground },
@@ -568,8 +569,8 @@ pub fn calendar_node(
                       fn(k : String) -> String {
                         let m = parse_int_ascii(k)
                         match month_format {
-                          Short => month_short_en(m)
-                          Long => headless_core::month_name_en(m)
+                          Short => month_label(m, locale(), short=true)
+                          Long => month_label(m, locale())
                         }
                       },
                       fn(k : String) -> Bool {
@@ -644,7 +645,7 @@ pub fn calendar_node(
                       .lies_along(view::Lies::Middle)
                       shadcn_parts::words(
                         cell,
-                        fn() -> String { weekday_short_en(wd) },
+                        fn() -> String { weekday_label(wd, locale()) },
                         fn() -> shadcn_tokens::TextStep { sc().weekday_text },
                         fn() -> Int64 { t().palette.muted_foreground },
                         weight=400,
@@ -924,9 +925,9 @@ pub fn calendar_node(
             let paint = fn() -> shadcn_actions::ButtonPaint {
               shadcn_actions::button_paint(t(), button_variant, b.hovered() && !off(), b.focus_shown(), false)
             }
-            let edges = if is_prev { (Some(0.0), Some(0.0), None, None) } else { (None, Some(0.0), Some(0.0), None) }
+            let edges : (Option[Double], Option[Double], Option[Double], Option[Double]) = if is_prev { (Some(0.0), None, None, Some(0.0)) } else { (Some(0.0), Some(0.0), None, None) }
             v
-            .over(true, edges=edges)
+            .over(true).over_logical(edges)
             .shrink(0.0)
             .width(fn() -> Option[Double] { Some(cs()) })
             .height(fn() -> Option[Double] { Some(cs()) })
@@ -940,11 +941,12 @@ pub fn calendar_node(
             })
             .group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
             shadcn_parts::focus_ring(v, fn() -> Bool { b.focus_shown() })
-            if is_prev {
+            let icon = if is_prev {
               lucide::ChevronLeft(v, size=signals::untracked(sc).nav_icon, color_by=fn() -> Int64 { paint().ink })
             } else {
               lucide::ChevronRight(v, size=signals::untracked(sc).nav_icon, color_by=fn() -> Int64 { paint().ink })
             }
+            icon.turn(fn() { if v.dir_is_rtl() { 2.0 * QUARTER_TURN } else { 0.0 } })
           }
         }
         cal.prev_month(frame, nav_btn_look(true))
@@ -953,6 +955,7 @@ pub fn calendar_node(
       })
     },
     disabled~,
+    day_label=fn(date, current) { day_title(date, current, locale()) },
     loc~,
   )
 }
@@ -962,6 +965,8 @@ pub fn Calendar(
   parent : view::View,
   into label~ : view::Live[String] = view::Live::Is("Calendar"),
   label_by? : () -> String,
+  into locale~ : view::Live[String] = .Is("en"),
+  locale_by? : () -> String,
   mode~ : headless_core::CalendarMode = headless_core::CalendarMode::Single,
   selected? : () -> Option[headless_core::CalDate],
   on_selected? : (Option[headless_core::CalDate]) -> Unit,
@@ -1022,6 +1027,7 @@ pub fn Calendar(
     default_month?=default_month,
     today?=today,
     number_of_months~,
+    locale=shadcn_parts::live_getter(locale, locale_by),
     caption_layout~,
     month_format~,
     button_variant~,

@@ -101,12 +101,12 @@ export const CASES = {
   button: {
     example: 'button-example',
     // The documentation page's examples, in its order (button.mdx); those drawn here are in
-    // packages/shadcn_examples/src/actions.pion. button-rtl waits for visual right-to-left layout.
+    // packages/shadcn_examples/src/actions.pion.
     docs: {
       order: ['button-demo', 'button-size', 'button-default', 'button-outline', 'button-secondary', 'button-ghost',
         'button-destructive', 'button-link', 'button-icon', 'button-with-icon', 'button-rounded', 'button-spinner',
         'button-group-demo', 'button-aschild', 'button-rtl'],
-      skip: ['button-rtl'],
+      skip: [],
     },
     cases: buttonCases,
   },
@@ -114,7 +114,7 @@ export const CASES = {
     example: 'toggle-example',
     docs: {
       order: ['toggle-demo', 'toggle-outline', 'toggle-text', 'toggle-sizes', 'toggle-disabled', 'toggle-rtl'],
-      skip: ['toggle-rtl'],
+      skip: [],
     },
     cases: toggleCases,
   },
@@ -123,7 +123,7 @@ export const CASES = {
     docs: {
       order: ['toggle-group-demo', 'toggle-group-outline', 'toggle-group-sizes', 'toggle-group-spacing',
         'toggle-group-vertical', 'toggle-group-disabled', 'toggle-group-font-weight-selector', 'toggle-group-rtl'],
-      skip: ['toggle-group-rtl'],
+      skip: [],
     },
     cases: toggleGroupCases,
   },
@@ -133,16 +133,16 @@ export const CASES = {
       order: ['button-group-demo', 'button-group-orientation', 'button-group-size', 'button-group-nested',
         'button-group-separator', 'button-group-split', 'button-group-input', 'button-group-input-group',
         'button-group-dropdown', 'button-group-select', 'button-group-popover', 'button-group-rtl'],
-      skip: ['button-group-rtl'],
+      skip: [],
     },
     cases: buttonGroupCases,
   },
   direction: {
-    docs: { order: ['card-rtl'], skip: ['card-rtl'] },
+    docs: { order: ['card-rtl'], skip: [] },
     cases: [],
   },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its
 // docs/parity/<wave>.md take them in.
-export const WAVES = {"w0": ["button"], "actions": ["toggle", "toggle-group", "button-group"]};
+export const WAVES = {"w0": ["button"], "actions": ["toggle", "toggle-group", "button-group", "direction"]};

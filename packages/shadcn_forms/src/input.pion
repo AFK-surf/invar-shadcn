@@ -8,6 +8,7 @@ import "shadcn_actions"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -17,6 +18,10 @@ pub enum InputType {
   Text
   Password
 }
+
+let no_input_colours : Array[tw::Field] = []
+let input_colours : Array[tw::Field] = [tw::Field::Ground, tw::Field::Edge]
+let input_hover : Array[tw::Field] = [tw::Field::Ground]
 
 /// A text input in `parent` called `label` (what a screen reader says it is: the form's label). `field` holds its
 /// words (`ui::Field`, the caller's: read, set and focus it there); `on_value_change` is told each edit.
@@ -33,6 +38,9 @@ pub fn input_node(
   on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
   on_submit~ : (String) -> Unit = fn(_s : String) -> Unit { () },
   on_blur~ : () -> Unit = fn() -> Unit { () },
+  cls? : Array[tw::Style],
+  hover_cls? : Array[tw::Style],
+  focus_cls? : Array[tw::Style],
   id? : ControlId,
   loc~ : String = "",
 ) -> view::View {
@@ -145,6 +153,11 @@ pub fn input_node(
       }
       None => ()
     }
+    // An input group draws the only frame. A word said on its edgeless control is a craft fault.
+    let takes = if group is Some(_) { no_input_colours } else { input_colours }
+    let said = shadcn_parts::take_cls(frame, "Input", cls, takes)
+    let hover = shadcn_parts::take_cls(frame, "Input hover_cls", hover_cls, if group is Some(_) { no_input_colours } else { input_hover })
+    let focus = shadcn_parts::take_cls(frame, "Input focus_cls", focus_cls, takes)
     // Its seat in a button group, if any (`input_frame`).
     let seated : signals::Ref[Option[shadcn_actions::Seat]] = signals::ref_new(None)
     // (`w-full min-w-0`: along a row it takes the room there, `flex-1` in a group; down a column it keeps its height,
@@ -182,19 +195,19 @@ pub fn input_node(
         // (its own `disabled:opacity-50` still, under the group's)
         frame.group_alpha(fn() -> Double { if disabled() { t().scale.disabled_alpha } else { 1.0 } })
         // `pl-1.5` / `pr-1.5` beside an inline addon, `pt-3` / `pb-3` over and under a block one, `py-1` else.
-        frame.padding(fn() -> (Double, Double, Double, Double) {
+        frame.padding_logical(fn() -> (Double, Double, Double, Double) {
           let k = s().pad_x
           let ig = t().scale.forms.input_group
           (
-            if g.has(InlineStart) { ig.control_beside } else { k },
             if g.has(BlockEnd) { ig.control_block } else { ig.control_pad_y },
             if g.has(InlineEnd) { ig.control_beside } else { k },
             if g.has(BlockStart) { ig.control_block } else { ig.control_pad_y },
+            if g.has(InlineStart) { ig.control_beside } else { k },
           )
         })
         ()
       }
-      None => seated.v = input_frame(parent, frame, s, t, border, focused, invalid, disabled)
+      None => seated.v = input_frame(parent, frame, s, t, border, focused, invalid, disabled, said, hover, focus)
     }
     frame.box(fn(wrap : view::View) -> Unit {
       input_text(wrap, field, s, t, label, placeholder, type_, eff_on_submit, eff_on_value_change, disabled, tf, fc)
@@ -213,7 +226,19 @@ fn input_frame(
   focused : () -> Bool,
   invalid : () -> Bool,
   disabled : () -> Bool,
+  said : Option[tw::Style],
+  hover : Option[tw::Style],
+  focus : Option[tw::Style],
 ) -> Option[shadcn_actions::Seat] {
+  // The line already takes the pointer. Include the padding without taking presses from the field.
+  let hover = match hover {
+    Some(st) if st.ground is Some(_) || shadcn_parts::cls_dark_said(st, shadcn_parts::ground_of) => hover
+    _ => None
+  }
+  if hover is Some(_) {
+    frame.points(true)
+  }
+  let rest_edge = shadcn_parts::colour_over(frame, said, shadcn_parts::edge_of, fn() { t().palette.input })
   let radius = fn() -> Double { t().r(s().radius) }
   let edge = fn() -> (Double, Int64) {
     let tk = t()
@@ -221,9 +246,13 @@ fn input_frame(
     let c = if invalid() {
       if tk.dark() { shadcn_tokens::alpha(p.destructive, tk.scale.invalid_edge_dark) } else { p.destructive }
     } else if focused() {
-      p.ring
+      if focus is Some(st) && !disabled() {
+        shadcn_parts::cls_colour(frame, st, shadcn_parts::edge_of).unwrap_or(p.ring)
+      } else {
+        p.ring
+      }
     } else {
-      p.input
+      rest_edge()
     }
     (border(), c)
   }
@@ -258,13 +287,21 @@ fn input_frame(
       let p = tk.palette
       if disabled() {
         shadcn_tokens::alpha(p.input, tk.pick(s().disabled_ground))
+      } else if focus is Some(st) && focused() && shadcn_parts::cls_colour(frame, st, shadcn_parts::ground_of) is Some(c) {
+        c
+      } else if hover is Some(st) && frame.pointed_in() && shadcn_parts::cls_colour(frame, st, shadcn_parts::ground_of) is Some(c) {
+        c
+      } else if said is Some(st) &&
+      (!tk.dark() || shadcn_parts::cls_dark_said(st, shadcn_parts::ground_of)) &&
+      shadcn_parts::cls_colour(frame, st, shadcn_parts::ground_of) is Some(c) {
+        c
       } else if tk.dark() {
         shadcn_tokens::alpha(p.input, s().dark_ground)
       } else {
         0L
       }
     })
-    .edge(fn() -> (Double, Int64) { if shadcn_actions::seated_by_group(seated) { (border(), t().palette.input) } else { edge() } })
+    .edge(fn() -> (Double, Int64) { if shadcn_actions::seated_by_group(seated) { (border(), rest_edge()) } else { edge() } })
   }
   let ring = fn(box : view::View) -> Unit {
     corners_of(box)
@@ -317,7 +354,7 @@ fn input_text(
     max_lines=1,
     enter_sends=true,
     secret=type_ == Password,
-    label=signals::untracked(label),
+    label_by=label,
     size_by=fn() -> Double { step().size },
     line_by=fn() -> Double { step().line },
     submitted=on_submit,
@@ -345,6 +382,8 @@ fn input_text(
   tf.control_node(typed)
 }
 
+/// `cls` sets the resting ground and edge. `hover_cls` sets the ground under the pointer, `focus_cls` the ground
+/// and edge while editing. The disabled wash, invalid edge and ring are the input's own.
 /// `<Input placeholder="Email" field={email} invalid_by=>{...} />`; `field` defaults to one of its own.
 pub fn Input(
   parent : view::View,
@@ -364,6 +403,9 @@ pub fn Input(
   on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
   on_submit~ : (String) -> Unit = fn(_s : String) -> Unit { () },
   on_blur~ : () -> Unit = fn() -> Unit { () },
+  cls? : Array[tw::Style],
+  hover_cls? : Array[tw::Style],
+  focus_cls? : Array[tw::Style],
   id? : ControlId,
   loc~ : String = "",
 ) -> view::View {
@@ -399,6 +441,9 @@ pub fn Input(
     on_value_change=on_value_change,
     on_submit=on_submit,
     on_blur=on_blur,
+    cls?=cls,
+    hover_cls?=hover_cls,
+    focus_cls?=focus_cls,
     id?=id,
     loc=loc,
   )

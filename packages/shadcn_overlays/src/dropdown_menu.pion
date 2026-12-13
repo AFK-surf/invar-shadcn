@@ -5,7 +5,7 @@
 // as wide as the trigger and at least 128 points, `rounded-lg p-1 shadow-md ring-1` on the popover colour (the parts:
 // menu_parts.pion). A press on the trigger opens it with the keys on the menu (nothing highlighted); Enter, Space and ↓
 // open it with the keys on its first item. Escape, a press outside and choosing an item close it, the keys back on the
-// trigger. It fades and zooms in from 95 % as it slides down 8 points, and fades and zooms back out.
+// trigger. It fades and zooms in from 95 % as it slides 8 points from the trigger, and fades and zooms back out.
 
 import "headless"
 import "shadcn_actions"
@@ -130,7 +130,9 @@ pub fn dropdown_menu_content_node(
   parent : view::View,
   content : (view::View) -> Unit,
   side~ : Side = Bottom,
+  side_by? : () -> Side,
   align~ : Align = Start,
+  align_by? : () -> Align,
   side_offset? : Double,
   align_offset~ : Double = 0.0,
   min_width? : Double,
@@ -159,16 +161,16 @@ pub fn dropdown_menu_content_node(
           let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
           let sc = fn() -> shadcn_tokens::MenuScale { t().scale.overlays.menu }
           let now = signals::untracked(sc)
-          shadcn_parts::each_open(place, fn() -> Unit {
-            let leaf = trigger_leaf_now(host.tree, info.triggers, info.opened_by)
-            trigger.v = leaf
-            chosen.set(chosen.untracked() + 1)
-            match leaf {
+          let placement = fn() -> (Side, Align) {
+            (match side_by { Some(f) => f(), None => side }, match align_by { Some(f) => f(), None => align })
+          }
+          let anchor = fn(at : (Side, Align)) -> Unit {
+            match trigger.v {
               Some(a) => {
                 place.beside(
                   a.id(),
-                  side=view_side(side),
-                  along=view_along(align),
+                  side=view_side(at.0),
+                  along=view_along(at.1),
                   offset=match side_offset {
                     Some(o) => o
                     None => now.side_offset
@@ -181,7 +183,13 @@ pub fn dropdown_menu_content_node(
               }
               None => shadcn_parts::no_anchor(place, "DropdownMenuContent")
             }
+          }
+          shadcn_parts::each_open(place, fn() -> Unit {
+            trigger.v = trigger_leaf_now(host.tree, info.triggers, info.opened_by)
+            chosen.set(chosen.untracked() + 1)
+            anchor(signals::untracked(placement))
           })
+          place.reacts(placement, anchor, at_start=false)
           menu_panel(
             place,
             content,
@@ -213,7 +221,7 @@ pub fn dropdown_menu_content_node(
             },
             fn() -> shadcn_tokens::Shadow { sc().shadow[0] },
             shown,
-            fn() -> (Double, Double) { if entering() { slide_from(side, sc().motion.slide, shown()) } else { (0.0, 0.0) } },
+            fn() -> (Double, Double) { if entering() { slide_from(place, placement().0, sc().motion.slide, shown()) } else { (0.0, 0.0) } },
             keys_first=fn() -> Bool { info.by_keys.v },
             loops=loop,
           )
@@ -276,7 +284,9 @@ pub fn DropdownMenuTrigger(
 pub fn DropdownMenuContent(
   parent : view::View,
   side~ : Side = .Bottom,
+  side_by? : () -> Side,
   align~ : Align = .Start,
+  align_by? : () -> Align,
   side_offset? : Double,
   align_offset~ : Double = 0.0,
   min_width? : Double,
@@ -291,7 +301,9 @@ pub fn DropdownMenuContent(
     parent,
     kids(children),
     side=side,
+    side_by?=side_by,
     align=align,
+    align_by?=align_by,
     side_offset?=side_offset,
     align_offset=align_offset,
     min_width?=min_width,

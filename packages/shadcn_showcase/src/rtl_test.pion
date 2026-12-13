@@ -1,0 +1,139 @@
+// Showcase RTL integration tests: sampled RTL previews and SidebarRtl switch ar -> en -> he -> ar preserving state,
+// toggle_theme(), and pass shadcn_parts::assert_craft in light and dark mode.
+
+import "shadcn_examples"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "showcase_rtl_previews_switch_ar_en_he_ar_with_theme_toggle_and_craft" {
+  let samples = [
+    ("card-rtl", "تسجيل الدخول إلى حسابك", "Login to your account", "התחבר לחשבון שלך"),
+    ("button-rtl", "زر", "Button", "כפתור"),
+    ("tabs-rtl", "نظرة عامة", "Overview", "סקירה כללית"),
+    ("table-rtl", "الفاتورة", "Invoice", "חשבונית"),
+  ]
+  for sample in samples {
+    let (name, ar_word, en_word, he_word) = sample
+    let lang = signals::signal("ar")
+    let dark = signals::signal(false)
+    guard shadcn_examples::example_make_language(name, fn() { lang.get() }) is Some(make) else {
+      abort("missing translated example \{name}")
+    }
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider
+        in={root}
+        ground
+        tokens_by=>{ shadcn_tokens::ShadcnTokens::new(mode=if dark.get() { .Dark } else { .Light }) }
+      >
+        <ui::Col pad={16.0} width={600.0} children={fn(col : view::View) -> Unit { shadcn_examples::stage(col, name, make) }} />
+      </shadcn_tokens::ShadcnProvider>
+      ()
+    }, w=640.0, h=480.0)
+    debug_assert(shadcn_parts::words_node(t, ar_word) is Some(_), "\{name} initial ar word: \{ar_word}")
+    shadcn_parts::assert_craft(t, "\{name} ar light")
+
+    lang.set("en")
+    t.frame()
+    debug_assert(shadcn_parts::words_node(t, en_word) is Some(_), "\{name} en word: \{en_word}")
+
+    lang.set("he")
+    t.frame()
+    debug_assert(shadcn_parts::words_node(t, he_word) is Some(_), "\{name} he word: \{he_word}")
+
+    dark.set(true)
+    t.frame()
+    shadcn_parts::assert_craft(t, "\{name} he dark")
+
+    lang.set("ar")
+    t.frame()
+    debug_assert(shadcn_parts::words_node(t, ar_word) is Some(_), "\{name} back to ar: \{ar_word}")
+    shadcn_parts::assert_craft(t, "\{name} ar dark")
+    t.dispose()
+  }
+}
+
+test "showcase_sidebar_rtl_switches_languages_and_theme_preserving_layout" {
+  guard shadcn_examples::example_make("sidebar-rtl") is Some(make) else { abort("missing sidebar-rtl") }
+  let state = ShowcaseState::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider
+      in={root}
+      ground
+      tokens_by=>{ shadcn_tokens::ShadcnTokens::new(mode=if state.dark.get() { .Dark } else { .Light }) }
+    >
+      <ui::Col width={1024.0} height={640.0} children={fn(col : view::View) -> Unit {
+        shadcn_parts::provide_viewport_width(col, 1024.0)
+        shadcn_examples::stage(col, "sidebar-rtl", make)
+      }} />
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=1024.0, h=640.0)
+  // Default Arabic in SidebarRtl.
+  debug_assert(shadcn_parts::words_node(t, "المنصة") is Some(_), "SidebarRtl initial ar Platform")
+  shadcn_parts::assert_craft(t, "sidebar-rtl ar light")
+
+  // Switch via SidebarRtl's own Language selector: ar -> en -> he -> ar.
+  t.click(view::Role::Combobox, label="Language")
+  shadcn_parts::run_ms(t, 200.0)
+  t.click(view::Role::Option, label="English")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::words_node(t, "Platform") is Some(_), "SidebarRtl switched to en")
+
+  t.click(view::Role::Combobox, label="Language")
+  shadcn_parts::run_ms(t, 200.0)
+  t.click(view::Role::Option, label="Hebrew (עברית)")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::words_node(t, "פלטפורמה") is Some(_), "SidebarRtl switched to he")
+
+  // Toggle showcase theme to dark and switch back to Arabic.
+  state.toggle_theme()
+  t.frame()
+  shadcn_parts::assert_craft(t, "sidebar-rtl he dark")
+
+  t.click(view::Role::Combobox, label="Language")
+  shadcn_parts::run_ms(t, 200.0)
+  t.click(view::Role::Option, label="Arabic (العربية)")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(shadcn_parts::words_node(t, "المنصة") is Some(_), "SidebarRtl switched back to ar")
+  shadcn_parts::assert_craft(t, "sidebar-rtl ar dark")
+  t.dispose()
+}
+
+test "showcase_collapsible_rtl_and_scroll_fade_rtl_update_border_color_by_on_toggle_theme" {
+  let light_border = shadcn_tokens::ShadcnTokens::new(mode=.Light).palette.border
+  let dark_border = shadcn_tokens::ShadcnTokens::new(mode=.Dark).palette.border
+  debug_assert(light_border != dark_border, "light and dark border tokens differ")
+  let has_border = fn(t : ui::Tester, color : Int64) -> Bool {
+    for d in t.drawn() {
+      if d.edge.0 > 0.0 && d.edge.1 == color {
+        return true
+      }
+    }
+    false
+  }
+  for name in ["collapsible-rtl", "scroll-fade-rtl"] {
+    guard shadcn_examples::example_make(name) is Some(make) else { abort("missing \{name}") }
+    let state = ShowcaseState::new()
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider
+        in={root}
+        ground
+        tokens_by=>{ shadcn_tokens::ShadcnTokens::new(mode=if state.dark.get() { .Dark } else { .Light }) }
+      >
+        <ui::Col pad={16.0} width={600.0} children={fn(col : view::View) -> Unit { shadcn_examples::stage(col, name, make) }} />
+      </shadcn_tokens::ShadcnProvider>
+      ()
+    }, w=640.0, h=420.0)
+    debug_assert(has_border(t, light_border), "\{name} draws light border initially")
+    shadcn_parts::assert_craft(t, "\{name} light")
+
+    state.toggle_theme()
+    t.frame()
+    debug_assert(has_border(t, dark_border) && !has_border(t, light_border), "\{name} updates border_color_by to dark border on toggle_theme")
+    shadcn_parts::assert_craft(t, "\{name} dark")
+    t.dispose()
+  }
+}

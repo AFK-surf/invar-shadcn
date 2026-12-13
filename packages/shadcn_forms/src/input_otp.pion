@@ -171,7 +171,7 @@ pub fn input_otp_node(
         max_lines=1,
         max_length=max_length,
         enter_sends=true,
-        label=signals::untracked(label),
+        label_by=label,
         size_by=fn() -> Double { s().text.size },
         line_by=fn() -> Double { s().text.line },
         edited=fn(text : String) -> Unit {
@@ -365,30 +365,32 @@ pub fn input_otp_slot_node(parent : view::View, index : Int, invalid~ : () -> Bo
         ()
       }
     }
-    // Its right edge (`border-r`) where a slot follows, over the group's ground.
+    // Its end edge (`border-r`) where a slot follows, over the group's ground.
     v.show(fn() -> Bool { !last() }, fn(line : view::View) -> Unit {
       line
       .over(true)
       .points(false)
-      .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
-        (None, Some(0.0), Some(0.0), Some(0.0))
+      .over_logical(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+        (Some(0.0), Some(0.0), Some(0.0), None)
       })
       .width(fn() -> Option[Double] { Some(border()) })
       .ground(fn() -> Int64 { shadcn_tokens::palette(line).input })
     })
     // While it has the keys or is invalid, its own edge on all four sides, after the first starting on its neighbour's
-    // right edge, a point to the left of the slot (which keeps its own room to be pressed in), and the keys' ring: drawn
+    // end edge, a point before the start of the slot (which keeps its own room to be pressed in), and the keys' ring: drawn
     // by its group over all its slots (`z-10`), else in the slot.
     let look = fn(look : view::View) -> Unit {
       look
       .over(true, edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-      .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
-        (Some(if first() { 0.0 } else { -border() }), Some(0.0), Some(0.0), Some(0.0))
+      .over_logical(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+        (Some(0.0), Some(0.0), Some(0.0), Some(if first() { 0.0 } else { -border() }))
       })
       .points(false)
       .corners(fn() -> Option[(Double, Double, Double, Double)] {
         let r = t().r(s().radius)
-        Some((if first() { r } else { 0.0 }, if last() { r } else { 0.0 }, if last() { r } else { 0.0 }, if first() { r } else { 0.0 }))
+        let start = if first() { r } else { 0.0 }
+        let end = if last() { r } else { 0.0 }
+        if look.dir_is_rtl() { Some((end, start, start, end)) } else { Some((start, end, end, start)) }
       })
       // Its own edge only while it differs from the group's (the keys' ring colour, or destructive).
       .edge(fn() -> (Double, Int64) {

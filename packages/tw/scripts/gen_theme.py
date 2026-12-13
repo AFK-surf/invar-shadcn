@@ -54,6 +54,7 @@ THEME = [
     ("radius_md", "radius-md", "length"),
     ("radius_lg", "radius-lg", "length"),
     ("radius_xl", "radius-xl", "length"),
+    ("radius_2xl", "radius-2xl", "length"),
     ("container_xs", "container-xs", "length"),
     ("container_sm", "container-sm", "length"),
     ("container_md", "container-md", "length"),
@@ -61,6 +62,8 @@ THEME = [
     ("ratio_video", "aspect-video", "ratio"),
     *[(f"{color}_{shade}", f"color-{color}-{shade}", "colour")
       for color in ("blue", "green", "sky", "purple", "red") for shade in (50, 300, 700, 950)],
+    ("green_600", "color-green-600", "colour"),
+    ("green_800", "color-green-800", "colour"),
     ("amber_50", "color-amber-50", "colour"),
     ("amber_200", "color-amber-200", "colour"),
     ("amber_900", "color-amber-900", "colour"),

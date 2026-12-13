@@ -1,0 +1,81 @@
+// Navigation RTL tests: Tabs order and Left/Right arrow mirroring in RTL, ScrollArea horizontal/vertical RTL, and
+// light/dark assert_craft.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "tabs_mirror_order_and_arrow_keys_in_rtl_light_and_dark" {
+  for dark in [false, true] {
+    let dir : signals::Signal[view::Direction] = signals::signal(view::Direction::Rtl)
+    let tab = signals::signal("account")
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider
+        in={root}
+        ground
+        tokens_by=>{ shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }) }
+      >
+        <shadcn_parts::DirectionProvider dir_by=>{ dir.get() }>
+          <ui::Col pad={24.0} width={360.0}>
+            <Tabs value_by=>{ tab.get() } on_value_change={fn(v) { tab.set(v) }}>
+              <TabsList>
+                <TabsTrigger value="account" label="الحساب" />
+                <TabsTrigger value="password" label="كلمة المرور" />
+              </TabsList>
+              <TabsContent value="account">
+                <shadcn_parts::Span text="إعدادات الحساب" />
+              </TabsContent>
+              <TabsContent value="password">
+                <shadcn_parts::Span text="تغيير كلمة المرور" />
+              </TabsContent>
+            </Tabs>
+          </ui::Col>
+        </shadcn_parts::DirectionProvider>
+      </shadcn_tokens::ShadcnProvider>
+      ()
+    }, w=420.0, h=200.0)
+    let acc = shadcn_parts::need(t, "الحساب", role=view::Role::Tab)
+    let pwd = shadcn_parts::need(t, "كلمة المرور", role=view::Role::Tab)
+    debug_assert(acc.x > pwd.x, "RTL puts first tab right of second: \{acc.x} > \{pwd.x}")
+
+    // Focus first tab and press Left arrow: in RTL, Left advances to the next tab ("password").
+    t.tab()
+    t.key(ui::key_code_left)
+    t.frame()
+    debug_assert(tab.get() == "password", "RTL Left arrow moves from first to second tab: got \{tab.get()}")
+
+    // Live switch back to LTR: first tab moves left of second.
+    dir.set(view::Direction::Ltr)
+    t.frame()
+    debug_assert(shadcn_parts::need(t, "الحساب", role=view::Role::Tab).x < shadcn_parts::need(t, "كلمة المرور", role=view::Role::Tab).x, "live LTR restores tab order")
+    shadcn_parts::assert_craft(t, "tabs rtl dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "scroll_area_horizontal_starts_from_right_in_rtl" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <shadcn_parts::DirectionProvider dir={.Rtl}>
+        <ui::Col pad={24.0} width={240.0}>
+          <ScrollArea>
+            <ui::Row gap={8.0}>
+              <ui::Box rigid width={100.0} height={40.0}><shadcn_parts::Span text="Start" /></ui::Box>
+              <ui::Box rigid width={100.0} height={40.0}><shadcn_parts::Span text="Middle" /></ui::Box>
+              <ui::Box rigid width={100.0} height={40.0}><shadcn_parts::Span text="End" /></ui::Box>
+            </ui::Row>
+            <ScrollBar orientation={.Horizontal} />
+          </ScrollArea>
+        </ui::Col>
+      </shadcn_parts::DirectionProvider>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=320.0, h=140.0)
+  guard shadcn_parts::words_node(t, "Start") is Some(sn) else { abort("missing Start") }
+  guard shadcn_parts::words_node(t, "Middle") is Some(mn) else { abort("missing Middle") }
+  debug_assert(sn.x > mn.x, "RTL horizontal ScrollArea lays Start right of Middle: \{sn.x} > \{mn.x}")
+  shadcn_parts::assert_craft(t, "scroll_area rtl")
+  t.dispose()
+}

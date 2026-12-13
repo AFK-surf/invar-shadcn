@@ -1,0 +1,79 @@
+// Overlays RTL tests: Popover start-align mirrors in RTL, DropdownMenu & Sheet RTL placement, and light/dark
+// assert_craft.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "popover_start_alignment_mirrors_in_rtl_light_and_dark" {
+  for dark in [false, true] {
+    let run_side = fn(rtl : Bool) -> (Double, Double) {
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+        <shadcn_tokens::ShadcnProvider
+          in={root}
+          ground
+          tokens_by=>{ shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }) }
+        >
+          <shadcn_parts::DirectionProvider dir={if rtl { .Rtl } else { .Ltr }}>
+            <ui::Row pad={120.0} width={600.0} along={.Middle}>
+              <Popover default_open>
+                <PopoverTrigger label="Open" />
+                <PopoverContent align={.Start}>
+                  <PopoverTitle text="Settings" />
+                </PopoverContent>
+              </Popover>
+            </ui::Row>
+          </shadcn_parts::DirectionProvider>
+        </shadcn_tokens::ShadcnProvider>
+        ()
+      }, w=640.0, h=360.0)
+      shadcn_parts::run_ms(t, 240.0)
+      let trig = shadcn_parts::need(t, "Open")
+      guard shadcn_parts::words_node(t, "Settings") is Some(pop) else { abort("missing popover title") }
+      shadcn_parts::assert_craft(t, "popover rtl=\{rtl} dark=\{dark}")
+      t.dispose()
+      (trig.x + trig.w * 0.5, pop.x)
+    }
+    let (ltr_mid, ltr_pop_x) = run_side(false)
+    let (rtl_mid, rtl_pop_x) = run_side(true)
+    // With align=.Start, LTR aligns the popover's left edge with the trigger's left (popover extends right),
+    // whereas RTL aligns the popover's right edge with the trigger's right (popover extends left).
+    debug_assert(ltr_pop_x > ltr_mid - 40.0, "LTR start popover sits right of trigger start: mid=\{ltr_mid}, pop=\{ltr_pop_x}")
+    debug_assert(rtl_pop_x < rtl_mid - 40.0, "RTL start popover extends left of trigger: mid=\{rtl_mid}, pop=\{rtl_pop_x}")
+  }
+}
+
+test "sheet_and_dropdown_render_cleanly_in_rtl_light_and_dark" {
+  for dark in [false, true] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider
+        in={root}
+        ground
+        tokens_by=>{ shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }) }
+      >
+        <shadcn_parts::DirectionProvider dir={.Rtl}>
+          <ui::Row pad={24.0} gap={12.0}>
+            <Sheet default_open>
+              <SheetTrigger label="Sheet" />
+              <SheetContent side={.Left}>
+                <SheetHeader>
+                  <SheetTitle text="تعديل الملف" />
+                  <SheetDescription text="قم بإجراء تغييرات على ملفك الشخصي." />
+                </SheetHeader>
+              </SheetContent>
+            </Sheet>
+          </ui::Row>
+        </shadcn_parts::DirectionProvider>
+      </shadcn_tokens::ShadcnProvider>
+      ()
+    }, w=640.0, h=400.0)
+    shadcn_parts::run_ms(t, 360.0)
+    guard shadcn_parts::words_node(t, "تعديل الملف") is Some(title) else { abort("missing RTL sheet title") }
+    // Left sheet sits on the left half of the viewport.
+    debug_assert(title.x < 320.0, "RTL left sheet title on left side: \{title.x}")
+    shadcn_parts::assert_craft(t, "sheet rtl dark=\{dark}")
+    t.dispose()
+  }
+}

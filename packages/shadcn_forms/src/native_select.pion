@@ -1,7 +1,7 @@
 // NativeSelect: shadcn/ui's `<NativeSelect size>` and its `<NativeSelectOption>` / `<NativeSelectOptGroup>`. Drawn as
 // shadcn draws its `<select>`: a bordered box as wide as its widest option (`w-fit`), the chosen option's words in the
 // foreground (the first option's while nothing else is chosen, as a browser shows a `<select>`), a muted chevron 10
-// points in from the right; the ring's edge and ring with the keys, `aria-invalid`'s destructive edge and ring, half
+// points in from the end; the ring's edge and ring with the keys, `aria-invalid`'s destructive edge and ring, half
 // opacity disabled, `dark:hover:bg-input/50`. There is no system `<select>` to open: it opens as this library's
 // `Select` does (`headless::selector`: Enter, Space, ↓ and ↑ open it, a letter picks by its start, a press outside
 // closes it), its options in a `SelectContent` under it.
@@ -56,9 +56,10 @@ fn native_trigger_node(parent : view::View, size : NativeSelectSize, id : Option
     // point, as Chrome's menu list does).
     let widest = fn() -> Double {
       let step = sc().text
+      let face = v.words_face_now().unwrap_or(0)
       let mut w = 0.0
       for e in info.cat.in_order() {
-        w = shadcn_parts::dmax(w, shadcn_parts::text_w((e.label)(), step))
+        w = shadcn_parts::dmax(w, shadcn_parts::text_w((e.label)(), step, face~))
       }
       menu_list_width(w)
     }
@@ -68,7 +69,7 @@ fn native_trigger_node(parent : view::View, size : NativeSelectSize, id : Option
     .shrink(0.0)
     .width(fn() -> Option[Double] { Some(widest() + sc().pad_l + sc().pad_r + 2.0 * border()) })
     .height(fn() -> Option[Double] { Some(if sm { sc().height_sm } else { sc().height }) })
-    .padding(fn() -> (Double, Double, Double, Double) { (border() + sc().pad_l, 0.0, border() + sc().pad_r, 0.0) })
+    .padding_logical(fn() -> (Double, Double, Double, Double) { (0.0, border() + sc().pad_r, 0.0, border() + sc().pad_l) })
     .radius(fn() -> Double { t().r(if sm { sc().radius_sm } else { sc().radius }) })
     .ground(fn() -> Int64 {
       let tk = t()
@@ -96,8 +97,8 @@ fn native_trigger_node(parent : view::View, size : NativeSelectSize, id : Option
     v.box(fn(mark : view::View) -> Unit {
       mark
       .over(true, edges=(None, Some(0.0), Some(0.0), Some(0.0)))
-      .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
-        (None, Some(0.0), Some(sc().icon_right), Some(0.0))
+      .over_logical(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+        (Some(0.0), Some(sc().icon_right), Some(0.0), None)
       })
       .center()
       .points(false)

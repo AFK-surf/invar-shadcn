@@ -21,9 +21,14 @@ pub enum Len {
   Share(Double)
 }
 
-/// A corner radius: points (`rounded-[6px]`), or round (`rounded-full`).
+/// A corner radius: a named step, points (`rounded-[6px]`), or round (`rounded-full`).
 #derive(Eq)
 pub enum Corner {
+  Sm
+  Md
+  Lg
+  Xl
+  Xxl
   Radius(Double)
   Full
 }
@@ -31,6 +36,8 @@ pub enum Corner {
 /// A theme colour by its name in the library's theme (`text-muted-foreground`, `bg-muted`): resolved by the part's library.
 #derive(Eq)
 pub enum ThemeColor {
+  Input
+  Background
   MutedForeground
   Muted
   Border
@@ -42,6 +49,7 @@ pub enum ThemeColor {
 pub enum Paint {
   Rgba(Int64)
   Theme(ThemeColor)
+  ThemeAlpha(ThemeColor, Double)
 }
 
 /// A type step as `text-*` says it: its size and its line's height, in points.
@@ -73,6 +81,7 @@ pub enum Field {
   Radius
   Ground
   EdgeWidth
+  EdgeDashed
   Edge
   Ink
   TextSize
@@ -82,6 +91,7 @@ pub enum Field {
   Italic
   Mono
   Balance
+  LineClamp
   TextCenter
   Tabular
   Opacity
@@ -109,6 +119,7 @@ pub struct Style {
   pub radius : Option[Corner]
   pub ground : Option[Paint]
   pub edge_width : Option[Double]
+  pub edge_dashed : Option[Bool]
   pub edge : Option[Paint]
   pub ink : Option[Paint]
   pub text : Option[TextStep]
@@ -120,6 +131,7 @@ pub struct Style {
   pub italic : Option[Bool]
   pub mono : Option[Bool]
   pub balance : Option[Bool]
+  pub line_clamp : Option[Int]
   pub text_center : Option[Bool]
   pub tabular : Option[Bool]
   /// The opacity of the part as a whole, 0 to 1 (`opacity-50`).
@@ -149,6 +161,7 @@ pub let none : Style = {
   radius: None,
   ground: None,
   edge_width: None,
+  edge_dashed: None,
   edge: None,
   ink: None,
   text: None,
@@ -158,6 +171,7 @@ pub let none : Style = {
   italic: None,
   mono: None,
   balance: None,
+  line_clamp: None,
   text_center: None,
   tabular: None,
   opacity: None,
@@ -194,6 +208,7 @@ pub fn Style::then(self : Style, b : Style) -> Style {
     radius: over(self.radius, b.radius),
     ground: over(self.ground, b.ground),
     edge_width: over(self.edge_width, b.edge_width),
+    edge_dashed: over(self.edge_dashed, b.edge_dashed),
     edge: over(self.edge, b.edge),
     ink: over(self.ink, b.ink),
     text: over(self.text, b.text),
@@ -203,6 +218,7 @@ pub fn Style::then(self : Style, b : Style) -> Style {
     italic: over(self.italic, b.italic),
     mono: over(self.mono, b.mono),
     balance: over(self.balance, b.balance),
+    line_clamp: over(self.line_clamp, b.line_clamp),
     text_center: over(self.text_center, b.text_center),
     tabular: over(self.tabular, b.tabular),
     opacity: over(self.opacity, b.opacity),
@@ -260,6 +276,9 @@ pub fn Style::fields(self : Style) -> Array[Field] {
   if self.edge_width is Some(_) {
     out.push(EdgeWidth)
   }
+  if self.edge_dashed is Some(_) {
+    out.push(EdgeDashed)
+  }
   if self.edge is Some(_) {
     out.push(Edge)
   }
@@ -286,6 +305,9 @@ pub fn Style::fields(self : Style) -> Array[Field] {
   }
   if self.balance is Some(_) {
     out.push(Balance)
+  }
+  if self.line_clamp is Some(_) {
+    out.push(LineClamp)
   }
   if self.text_center is Some(_) {
     out.push(TextCenter)
@@ -320,7 +342,7 @@ pub fn Style::at(self : Style, dark : Bool) -> Style {
 /// Whether what it draws changes with the theme (a dark colour said, or a theme colour): read where the theme is
 /// followed, else once.
 pub fn Style::follows_theme(self : Style) -> Bool {
-  let named = fn(p : Option[Paint]) -> Bool { p is Some(Theme(_)) }
+  let named = fn(p : Option[Paint]) -> Bool { p is Some(Theme(_)) || p is Some(ThemeAlpha(_, _)) }
   !self.dark.is_empty() || named(self.ground) || named(self.edge) || named(self.ink)
 }
 
@@ -346,6 +368,11 @@ pub fn Style::line_of(self : Style, size : Double, own : Double) -> Double {
 /// The radius `own` (points) where `self` says none; `rounded-full` as round as the box allows.
 pub fn Style::radius_over(self : Style, own : Double) -> Double {
   match self.radius {
+    Some(Sm) => radius_sm
+    Some(Md) => radius_md
+    Some(Lg) => radius_lg
+    Some(Xl) => radius_xl
+    Some(Xxl) => radius_2xl
     Some(Radius(r)) => r
     Some(Full) => 1.0e6
     None => own
@@ -530,17 +557,23 @@ pub fn mb(steps : Double) -> Style {
 /// `rounded-none` removes the corner radius.
 pub let rounded_none : Style = { ..none, radius: Some(Corner::Radius(0.0)) }
 
-/// `rounded-sm`: 4 points (`typography-inline-code`'s `rounded`).
-pub let rounded_sm : Style = { ..none, radius: Some(Corner::Radius(radius_sm)) }
+/// Bare `rounded` uses the default quarter rem, independent of the named steps.
+pub let rounded : Style = { ..none, radius: Some(Corner::Radius(4.0)) }
+
+/// `rounded-sm`: 4 points in the default theme.
+pub let rounded_sm : Style = { ..none, radius: Some(Corner::Sm) }
 
 /// `rounded-md`: 6 points (`toggle-group-font-weight-selector`'s `rounded-md`).
-pub let rounded_md : Style = { ..none, radius: Some(Corner::Radius(radius_md)) }
+pub let rounded_md : Style = { ..none, radius: Some(Corner::Md) }
 
 /// `rounded-lg`: 8 points (`accordion-borders`'s `rounded-lg`).
-pub let rounded_lg : Style = { ..none, radius: Some(Corner::Radius(radius_lg)) }
+pub let rounded_lg : Style = { ..none, radius: Some(Corner::Lg) }
 
 /// `rounded-xl`: 12 points (`toggle-group-font-weight-selector`'s `rounded-xl`).
-pub let rounded_xl : Style = { ..none, radius: Some(Corner::Radius(radius_xl)) }
+pub let rounded_xl : Style = { ..none, radius: Some(Corner::Xl) }
+
+/// `rounded-2xl`: 16 points in the default theme (the prompt input).
+pub let rounded_2xl : Style = { ..none, radius: Some(Corner::Xxl) }
 
 /// `rounded-full` (button-rounded's, skeleton-avatar's).
 pub let rounded_full : Style = { ..none, radius: Some(Full) }
@@ -548,6 +581,11 @@ pub let rounded_full : Style = { ..none, radius: Some(Full) }
 /// `bg-<colour>` of the palette (alert-colors' `bg-amber-50`: `bg(tw::amber_50)`).
 pub fn bg(c : Int64) -> Style {
   { ..none, ground: Some(Rgba(c)) }
+}
+
+/// A theme background with an opacity percentage, as in the dashboard's `bg-muted-foreground/30`.
+pub fn bg_theme(name : ThemeColor, opacity~ : Double = 100.0) -> Style {
+  { ..none, ground: Some(ThemeAlpha(name, opacity / 100.0)) }
 }
 
 /// `bg-muted`: the theme's muted background (`typography-inline-code`'s).
@@ -560,6 +598,12 @@ pub fn border_w(w : Double) -> Style {
 
 /// `border`: 1-point border width (`accordion-borders`'s `border`).
 pub let border_1 : Style = { ..none, edge_width: Some(1.0) }
+
+/// `border-dashed`: change the pattern of an edge without adding a width or a colour.
+pub let border_dashed : Style = { ..none, edge_dashed: Some(true) }
+
+/// `border-solid`: restore a continuous edge after `border-dashed`.
+pub let border_solid : Style = { ..none, edge_dashed: Some(false) }
 
 /// `border-<colour>` of the palette: the edge's colour only (alert-colors' `border-amber-200`).
 pub fn border(c : Int64) -> Style {
@@ -584,6 +628,11 @@ pub let text_destructive : Style = { ..none, ink: Some(Theme(Destructive)) }
 /// `dark:bg-amber-950 dark:text-amber-50`). Colours only: a part takes no other field said so (a fault).
 pub fn dark(cls : Array[Style]) -> Style {
   { ..none, dark: [merged(cls)] }
+}
+
+/// A text size and line height in points, including the type inherited by a prose preview.
+pub fn text_size(size : Double, line : Double) -> Style {
+  { ..none, text: Some({ size: size, line: line }) }
 }
 
 /// `text-xs`: 12 points on a 16-point line (separator-menu's).
@@ -636,6 +685,9 @@ pub let italic : Style = { ..none, italic: Some(true) }
 
 /// `tracking-tight`: `-0.025em` (typography-h1/h2/h3/h4's).
 pub let tracking_tight : Style = { ..none, tracking: Some(tracking_tight_em) }
+
+/// `line-clamp-1` on an item title beside a payment amount.
+pub let line_clamp_1 : Style = { ..none, line_clamp: Some(1) }
 
 /// `text-balance` (typography-h1's).
 pub let text_balance : Style = { ..none, balance: Some(true) }

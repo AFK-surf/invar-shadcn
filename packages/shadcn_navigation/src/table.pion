@@ -10,15 +10,17 @@ import "headless"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
-/// Where a cell's content lies across it (`text-left` / `text-center` / `text-right`).
+/// Where a cell's content lies across it: logical start or end, centred, or physically right (`text-right`).
 #derive(Eq)
 pub enum TableAlign {
   Start
   Center
   End
+  Right
 }
 
 /// Which part of a table a row is in.
@@ -379,9 +381,9 @@ pub fn table_footer_node(parent : view::View, content : (view::View) -> Unit, lo
 }
 
 /// A row of the part in `parent`, its cells made by `content`: a hairline under it (`border-b`; not under the last of
-/// the body or the foot standing now), washed with the muted at half under the pointer, and while `selected` with the
-/// muted.
-pub fn table_row_node(parent : view::View, content : (view::View) -> Unit, selected~ : () -> Bool = fn() -> Bool { false }, loc~ : String = "") -> view::View {
+/// the body or the foot standing now), washed with the muted at half under the pointer or while a control is expanded,
+/// and while `selected` with the muted.
+pub fn table_row_node(parent : view::View, content : (view::View) -> Unit, selected~ : () -> Bool = fn() -> Bool { false }, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
   let table = table_ctx.untracked(parent)
   let part = part_ctx.untracked(parent)
   let look = fn(r : view::View, tr : Option[headless::TableRow]) -> Unit {
@@ -392,24 +394,43 @@ pub fn table_row_node(parent : view::View, content : (view::View) -> Unit, selec
     part.rows.add(r, ())
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(r) }
     let s = fn() -> shadcn_tokens::TableScale { t().scale.navigation.table }
+    let said = shadcn_parts::take_cls(r, "TableRow", cls, [tw::Field::Ground, tw::Field::EdgeWidth])
+    let rest = shadcn_parts::colour_over(r, said, shadcn_parts::ground_of, fn() -> Int64 { 0L })
+    let border = match said { Some(st) => st.edge_width None => None }
     let last = fn() -> Bool { part.part != Header && part.rows.place_of(r) == part.rows.count() - 1 }
+    let expanded = shadcn_parts::watch_expanded(r)
     let ground = shadcn_parts::eases_colour(r, fn() -> Int64 {
       let tk = t()
       if selected() {
         tk.palette.muted
-      } else if r.pointed() {
+      } else if r.pointed_in() || expanded() {
         shadcn_tokens::alpha(tk.palette.muted, s().hover_ground)
       } else {
-        0L
+        rest()
       }
     }, ms=shadcn_tokens::tokens_now(r).scale.control_ms)
-    r.fills_across(true).shrink(0.0).points(true).ground(ground)
+    r.fills_across(true).shrink(0.0).points(true)
+    // A grid shares each horizontal rule. Keep the stripe inside it so the
+    // translucent border has the same ground on both sides of a striped row.
+    if border is Some(w) {
+      r.show(fn() -> Bool { table.rows.place_of(r) == 0 }, fn(l : view::View) -> Unit {
+        shadcn_parts::hairline(l, fn() -> Int64 { t().palette.border }, fn() -> Double { w })
+        ()
+      }, at_once=true)
+    } else {
+      r.ground(ground)
+      ()
+    }
     r.box(fn(cells : view::View) -> Unit {
+      if border.is_some() {
+        cells.ground(ground)
+        ()
+      }
       cells.row(true).fills_across(true).shrink(0.0).lines_up(Some(view::Along::Middle))
       content(cells)
     })
-    r.show(fn() -> Bool { !last() }, fn(l : view::View) -> Unit {
-      shadcn_parts::hairline(l, fn() -> Int64 { t().palette.border }, fn() -> Double { t().scale.border })
+    r.show(fn() -> Bool { border.is_some() || !last() }, fn(l : view::View) -> Unit {
+      shadcn_parts::hairline(l, fn() -> Int64 { t().palette.border }, fn() -> Double { border.unwrap_or(t().scale.border) })
       ()
     }, at_once=true)
   }
@@ -422,28 +443,42 @@ pub fn table_row_node(parent : view::View, content : (view::View) -> Unit, selec
 /// A cell in `parent` (a row), over `span` columns: as wide as its column(s) are laid out (`width` asks its column at
 /// least that much; else as wide as what it holds and its padding: its words `text`, what `content` makes, measured as
 /// they are laid out), lined up as `align` says, in the middle of its height.
-fn cell_node(parent : view::View, head : Bool, text : Option[() -> String], content : Option[(view::View) -> Unit], align : TableAlign, span : Int, width : Option[Double], weight_medium : () -> Bool, loc : String) -> view::View {
+fn cell_node(parent : view::View, head : Bool, text : Option[() -> String], content : Option[(view::View) -> Unit], align : TableAlign, span : Int, width : Option[Double], weight_medium : () -> Bool, cls : Option[Array[tw::Style]], loc : String) -> view::View {
   let table = table_ctx.untracked(parent)
   let row = row_ctx.untracked(parent)
   let part = part_ctx.untracked(parent)
   let look = fn(c : view::View) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(c) }
-    let s = signals::untracked(fn() -> shadcn_tokens::TableScale { t().scale.navigation.table })
     let tk = shadcn_tokens::tokens_now(c)
-    // (`font-medium` as it is said now: the head's, the foot's, or a cell said to be)
-    let weight = fn() -> Int {
-      if head || weight_medium() || part.part == Footer { tk.scale.weight_medium } else { tk.scale.weight_normal }
+    let s = tk.scale.navigation.table
+    let said = shadcn_parts::take_cls(c, if head { "TableHead" } else { "TableCell" }, cls, [tw::Field::Padding, tw::Field::TextSize, tw::Field::Weight, tw::Field::EdgeWidth])
+    let step = match said {
+      Some(st) => match st.text {
+        Some(size) => shadcn_tokens::TextStep::{ size: size.size, line: size.line }
+        None => s.text
+      }
+      None => s.text
     }
-    let pad = if head { (s.head_pad_x, 0.0) } else { (s.cell_pad, s.cell_pad) }
-    // `[&:has([role=checkbox])]:pr-0`: drop right padding when the cell holds a checkbox.
+    let weight = fn() -> Int {
+      let own = if head || weight_medium() || part.part == Footer { tk.scale.weight_medium } else { tk.scale.weight_normal }
+      match said { Some(st) => st.weight.unwrap_or(own) None => own }
+    }
+    let x = if head { s.head_pad_x } else { s.cell_pad }
+    let y = if head { 0.0 } else { s.cell_pad }
     let has_checkbox = shadcn_parts::holds(c, shadcn_parts::slot_checkbox)
-    let pad_r = fn() -> Double { if has_checkbox.any() { 0.0 } else { pad.0 } }
+    let pad = fn() -> (Double, Double, Double, Double) {
+      let own = if !has_checkbox.any() { (x, y, x, y) } else if c.dir_is_rtl() { (0.0, y, x, y) } else { (x, y, 0.0, y) }
+      match said { Some(st) => st.padding_over(own) None => own }
+    }
     // (its own width, told on only as it changes: another row's cells coming or going leave it where it is)
     let own_w = signals::computed(fn(_ : Option[Double]) -> Double { table.cell_width(c, span, row.cells) })
-    let lies : view::Lies = match align {
-      Start => view::Lies::Start
-      Center => view::Lies::Middle
-      End => view::Lies::End
+    let lies = fn() -> view::Lies {
+      match align {
+        Start => .Start
+        Center => .Middle
+        End => .End
+        Right => if c.dir_is_rtl() { .Start } else { .End }
+      }
     }
     c
     .row(true)
@@ -452,8 +487,21 @@ fn cell_node(parent : view::View, head : Bool, text : Option[() -> String], cont
     .shrink(0.0)
     .lines_up(Some(view::Along::Middle))
     .lies_along(lies)
-    .height(fn() -> Option[Double] { if head { Some(s.head_h) } else { None } })
-    .padding(fn() -> (Double, Double, Double, Double) { (pad.0, pad.1, pad_r(), pad.1) })
+    .min_height(fn() -> Option[Double] { if head { Some(s.head_h) } else { None } })
+    .padding(pad)
+    // In a grid the row owns the horizontal rules. Draw a shared vertical rule just once.
+    if said is Some(st) {
+      if st.edge_width is Some(w) {
+        c.box(fn(line : view::View) -> Unit {
+          line.over_logical((Some(0.0), Some(0.0), Some(0.0), None)).width(Some(w)).points(false).ground(fn() -> Int64 { t().palette.border })
+        })
+        c.box(fn(line : view::View) -> Unit {
+          line.over_logical((Some(0.0), None, Some(0.0), Some(0.0))).width(fn() -> Option[Double] {
+            Some(if row.cells.place_of(c) == 0 { w } else { 0.0 })
+          }).points(false).ground(fn() -> Int64 { t().palette.border })
+        })
+      }
+    }
     // What it holds, at its own width (`whitespace-nowrap`): the column's content width.
     let labels : Option[shadcn_parts::Registry[() -> String]] = match content {
       Some(_) => Some(shadcn_parts::Registry::new())
@@ -463,7 +511,7 @@ fn cell_node(parent : view::View, head : Bool, text : Option[() -> String], cont
       h.row(true).shrink(0.0).lines_up(Some(view::Along::Middle))
       if text is Some(f) {
         h.pick(weight, fn(w : view::View, wt : Int) -> Unit {
-          w.shrink(0.0).words(f, look=shadcn_parts::text_look(s.text, weight=wt)).ink(fn() -> Int64 { t().palette.foreground })
+          w.shrink(0.0).words(f, look=shadcn_parts::text_look(step, weight=wt)).ink(fn() -> Int64 { t().palette.foreground })
           ()
         }, at_once=true)
       }
@@ -477,15 +525,16 @@ fn cell_node(parent : view::View, head : Bool, text : Option[() -> String], cont
     })
     // (its words measured at once; what else it holds as it is laid out)
     let content_w = fn() -> Double {
+      let face = held.words_face_now().unwrap_or(0)
       let mut words = match text {
-        Some(f) => shadcn_parts::text_w(f(), s.text, weight=weight())
+        Some(f) => shadcn_parts::text_w(f(), step, weight=weight(), face~)
         None => 0.0
       }
       // A custom cell's Span can wrap at the column's last width. Give the column at least
       // the natural width of each label so that width never feeds back into its measurement.
       if labels is Some(sink) {
         for label in sink.items() {
-          let natural = shadcn_parts::text_w(label(), s.text, weight=weight())
+          let natural = shadcn_parts::text_w(label(), step, weight=weight(), face~)
           if natural > words {
             words = natural
           }
@@ -495,7 +544,8 @@ fn cell_node(parent : view::View, head : Bool, text : Option[() -> String], cont
         Some((w, _)) => w
         None => 0.0
       }
-      (if laid > words { laid } else { words }) + pad.0 + pad_r()
+      let padding = pad()
+      (if laid > words { laid } else { words }) + padding.0 + padding.2
     }
     match row.node {
       Some(_) => {
@@ -517,13 +567,13 @@ fn cell_node(parent : view::View, head : Bool, text : Option[() -> String], cont
 }
 
 /// A head cell in `parent`: `h-10 px-2 text-left align-middle font-medium whitespace-nowrap text-foreground`.
-pub fn table_head_node(parent : view::View, text? : () -> String, content? : (view::View) -> Unit, align~ : TableAlign = Start, span~ : Int = 1, width? : Double, loc~ : String = "") -> view::View {
-  cell_node(parent, true, text, content, align, span, width, fn() -> Bool { true }, loc)
+pub fn table_head_node(parent : view::View, text? : () -> String, content? : (view::View) -> Unit, align~ : TableAlign = Start, span~ : Int = 1, width? : Double, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
+  cell_node(parent, true, text, content, align, span, width, fn() -> Bool { true }, cls, loc)
 }
 
 /// A cell in `parent`: `p-2 align-middle whitespace-nowrap`; `medium`: `font-medium`.
-pub fn table_cell_node(parent : view::View, text? : () -> String, content? : (view::View) -> Unit, align~ : TableAlign = Start, span~ : Int = 1, width? : Double, medium~ : () -> Bool = fn() -> Bool { false }, loc~ : String = "") -> view::View {
-  cell_node(parent, false, text, content, align, span, width, medium, loc)
+pub fn table_cell_node(parent : view::View, text? : () -> String, content? : (view::View) -> Unit, align~ : TableAlign = Start, span~ : Int = 1, width? : Double, medium~ : () -> Bool = fn() -> Bool { false }, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
+  cell_node(parent, false, text, content, align, span, width, medium, cls, loc)
 }
 
 /// The table's caption (`mt-4 text-sm text-muted-foreground`, in the middle of the table's width), its words `text`:
@@ -580,8 +630,8 @@ pub fn TableFooter(parent : view::View, children? : (view::View) -> Unit, loc~ :
 }
 
 /// `<TableRow>…</TableRow>`; `selected` (`data-state="selected"`).
-pub fn TableRow(parent : view::View, into selected~ : view::Live[Bool] = .Is(false), selected_by? : () -> Bool, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  table_row_node(parent, children_or_none(children), selected=shadcn_parts::live_getter(selected, selected_by), loc=loc)
+pub fn TableRow(parent : view::View, into selected~ : view::Live[Bool] = .Is(false), selected_by? : () -> Bool, children? : (view::View) -> Unit, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
+  table_row_node(parent, children_or_none(children), selected=shadcn_parts::live_getter(selected, selected_by), cls?=cls, loc=loc)
 }
 
 /// `<TableHead text="Amount" align={.End} />`; `width={100.0}` (`w-[100px]`); or `<TableHead>…</TableHead>`.
@@ -593,9 +643,10 @@ pub fn TableHead(
   span~ : Int = 1,
   width? : Double,
   children? : (view::View) -> Unit,
+  cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
-  table_head_node(parent, text?=cell_words(text, text_by), content?=children, align=align, span=span, width?=width, loc=loc)
+  table_head_node(parent, cls?=cls, text?=cell_words(text, text_by), content?=children, align=align, span=span, width?=width, loc=loc)
 }
 
 /// `<TableCell text="INV001" medium />`; `span={3}` (`colSpan`), `align={.End}` (`text-right`); or
@@ -610,9 +661,10 @@ pub fn TableCell(
   into medium~ : view::Live[Bool] = .Is(false),
   medium_by? : () -> Bool,
   children? : (view::View) -> Unit,
+  cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
-  table_cell_node(parent, text?=cell_words(text, text_by), content?=children, align=align, span=span, width?=width, medium=shadcn_parts::live_getter(medium, medium_by), loc=loc)
+  table_cell_node(parent, cls?=cls, text?=cell_words(text, text_by), content?=children, align=align, span=span, width?=width, medium=shadcn_parts::live_getter(medium, medium_by), loc=loc)
 }
 
 /// A cell's words where they are given (a getter, or words that are not empty).

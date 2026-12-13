@@ -32,6 +32,8 @@ const markerCases = [
   { id: 'default', cell: [520, 48], find: nth('Markers', 'marker', 0) },
   { id: 'icon', cell: [520, 48], find: nth('Markers', 'marker', 1) },
   { id: 'spinner', cell: [520, 48], find: nth('Markers', 'marker', 2) },
+  { id: 'shimmer-spinner', cell: [520, 48], find: nth('Markers', 'marker', 3) },
+  { id: 'shimmer', cell: [520, 48], find: nth('Markers', 'marker', 4) },
   { id: 'joined', cell: [520, 48], find: nth('Markers', 'marker', 7) },
   // A marker that is a link or a button (`asChild`).
   { id: 'link', cell: [520, 48], find: nth('Markers', 'marker', 5) },
@@ -39,6 +41,7 @@ const markerCases = [
   { id: 'button', cell: [520, 48], find: nth('Markers', 'marker', 6) },
   { id: 'border', cell: [520, 56], find: nth('Border', 'marker', 0) },
   { id: 'separator', cell: [520, 48], find: nth('Separator', 'marker', 0) },
+  { id: 'shimmer-separator', cell: [520, 48], find: nth('Separator', 'marker', 2) },
   { id: 'separator-icon', cell: [520, 48], find: nth('Separator', 'marker', 3) },
 ];
 
@@ -176,7 +179,7 @@ export const CASES = {
         'code-block-streaming',
         'code-block-markdown',
       ],
-      skip: ['code-block-rtl'],
+      skip: [],
     },
   },
   'message-scroller': {

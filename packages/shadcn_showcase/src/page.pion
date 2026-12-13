@@ -22,6 +22,7 @@ import "paint"
 import "shadcn_tokens"
 import "signals"
 import "text"
+import "tw"
 import "ui"
 import "view"
 
@@ -525,14 +526,66 @@ fn docs_sidebar(parent : view::View, state : ShowcaseState) -> Unit {
 // Content
 // ---------------------------------------------------------------------------------------------------------------------
 
+/// A translated preview owns its selector. It stays left to right as the example turns.
+fn language_bar(parent : view::View, language : signals::Signal[String]) -> Unit {
+  <ui::Row in={parent} height={63.0} pad_x={16.0} fills_across align={.Middle}>
+    <shadcn::Select label="Language" value_by=>{ language.get() } on_value_change={fn(value : String) { prepare_language(parent, value); language.set(value) }}>
+      <shadcn::SelectTrigger size={.Sm} width={144.0}>
+        <shadcn::SelectValue />
+      </shadcn::SelectTrigger>
+      <shadcn::SelectContent animate={false}>
+        <shadcn::SelectGroup>
+          <shadcn::SelectItem value="en" text="English" />
+          <shadcn::SelectItem value="ar" text="Arabic (العربية)" />
+          <shadcn::SelectItem value="he" text="Hebrew (עברית)" />
+        </shadcn::SelectGroup>
+      </shadcn::SelectContent>
+    </shadcn::Select>
+    <ui::Spacer />
+    <shadcn::Popover>
+      <shadcn::PopoverTrigger as_child>
+        <shadcn::Button label="Toggle" variant={.Ghost} size={.IconSm} cls={[tw::size(7.0)]}>
+          <lucide::CircleAlert />
+        </shadcn::Button>
+      </shadcn::PopoverTrigger>
+      <shadcn::PopoverContent side={.Bottom} align={.End} width={224.0}>
+        <shadcn::Span cls={[tw::text_xs]} text="I used AI to translate the text for demonstration purposes. It's not perfect and may contain errors." />
+        <shadcn::Separator />
+        <shadcn::DirectionProvider dir={.Rtl}>
+          <ui::Col ref_view={fn(v : view::View) -> Unit { notice_face(parent, v, "ar") }}>
+            <shadcn::Span cls={[tw::text_xs]} text="لقد استخدمت الذكاء الاصطناعي لترجمة النص للأغراض التجريبية فقط. قد لا تكون الترجمة دقيقة وقد تحتوي على أخطاء." />
+          </ui::Col>
+          <shadcn::Separator />
+          <ui::Col ref_view={fn(v : view::View) -> Unit { notice_face(parent, v, "he") }}>
+            <shadcn::Span cls={[tw::text_xs]} text="השתמשתי בבינה מלאכותית כדי לתרגם את הטקסט למטרות הדגמה. זה לא מושלם ויכול להכיל שגיאות." />
+          </ui::Col>
+        </shadcn::DirectionProvider>
+      </shadcn::PopoverContent>
+    </shadcn::Popover>
+  </ui::Row>
+  shadcn_parts::hairline(parent, fn() { shadcn_tokens::palette(parent).border }, fn() { 1.0 })
+}
+
 /// The preview of `ex` (the docs' ComponentPreview): its stage, then its code cut short with "View Code", or whole
 /// once asked.
-fn preview(parent : view::View, state : ShowcaseState, ex : DocExample, key : String) -> Unit {
+fn preview(parent : view::View, state : ShowcaseState, ex : DocExample, key : String, page~ : String = "", compact~ : () -> Bool = fn() { window_w() < bp_sm }) -> Unit {
   parent.box(fn(frame : view::View) -> Unit {
     frame.fills_across(true).radius(16.0).clips(true).margin((0.0, 16.0, 0.0, 18.0))
     frame.edge(fn() { (1.0, shadcn_tokens::palette(frame).border) })
     frame.says(Some(view::said(view::Role::Group, label="Preview: " + key)))
-    shadcn_examples::stage(frame, ex.name, ex.make)
+    let language = signals::signal("ar")
+    let translated = shadcn_examples::example_make_language(ex.name, fn() { language.get() }, on_navigate=showcase_nav_ctx.untracked(frame))
+    match translated {
+      Some(make) => {
+        prepare_language(frame, "ar")
+        language_bar(frame, language)
+        shadcn_examples::stage(frame, ex.name, make, page~)
+      }
+      None => {
+        if shadcn_examples::preview_language(ex.name) is Some(lang) { prepare_language(frame, lang) }
+        shadcn_examples::stage(frame, ex.name, ex.make, page~)
+      }
+    }
     if !ex.hide_code {
       shadcn_parts::hairline(frame, fn() { shadcn_tokens::palette(frame).border }, fn() { 1.0 })
       frame.box(fn(code : view::View) -> Unit {
@@ -540,16 +593,18 @@ fn preview(parent : view::View, state : ShowcaseState, ex : DocExample, key : St
         code.pick(fn() { state.code_open.has(key) }, fn(c : view::View, open : Bool) {
           c.fills_across(true)
           if open {
+            if translated.is_some() {
+              code_block(c, fn() { "// This site is left to right by default. The example uses DirectionProvider to switch direction.\n// In an RTL app, you can set the direction once at the root." }, numbers=false)
+            }
             code_block(c, fn() { example_code(ex.name) })
           } else {
             c.height(Some(107.5)).clips(true)
             // Below sm even the imports reach the centre. Leave a separate row for the button.
-            c.pick(fn() { window_w() < bp_sm }, fn(sample : view::View, narrow : Bool) {
-              code_block(sample, fn() { example_code(ex.name) }, lines_max=if narrow { 1 } else { 3 })
-            }, at_once=true)
-            c.box(fn(fade : view::View) -> Unit {
+            // Reserve the slot below the fade so the button keeps focus when the sample changes.
+            let lines = c.contents(fn(_ : view::View) -> Unit { () })
+            let fade = c.box(fn(fade : view::View) -> Unit {
               // (a fade from nothing at the top to `--code` at the foot, the button centred over it, pb-4)
-              fade.over(true).center().padding(fn() { (0.0, if window_w() < bp_sm { 46.0 } else { 0.0 }, 0.0, 16.0) })
+              fade.over(true).center()
               fade.gradient(fn() {
                 let g = code_ground(fade)
                 Some(paint::linear_gradient(from=g & 0xFFFFFF00L, to=g, angle=180.0))
@@ -558,6 +613,10 @@ fn preview(parent : view::View, state : ShowcaseState, ex : DocExample, key : St
               <shadcn::Button in={fade} label="View Code" variant={.Outline} size={.Sm} on_press={fn() { state.code_open.add(key) }} />
               ()
             })
+            lines.pick(compact, fn(sample : view::View, narrow : Bool) {
+              fade.padding((0.0, if narrow { 46.0 } else { 0.0 }, 0.0, 16.0))
+              code_block(sample, fn() { example_code(ex.name) }, lines_max=if narrow { 1 } else { 3 })
+            }, at_once=true)
           }
         }, at_once=true)
       })
@@ -769,6 +828,10 @@ fn component_page(parent : view::View, state : ShowcaseState, page : DocPage) ->
   parent.box(fn(body : view::View) -> Unit {
     body.fills_across(true)
     base_switcher(body)
+    // All folded samples change their line count and button inset at the same breakpoint.
+    // A resize on the same side of it need not wake every sample on the page.
+    let compact = signals::signal(false)
+    body.reacts(fn() { window_w() < bp_sm }, fn(narrow : Bool) { compact.set(narrow) })
     let occurrences : Map[String, Int] = Map::new()
     for b in page.body {
       match b {
@@ -789,7 +852,7 @@ fn component_page(parent : view::View, state : ShowcaseState, page : DocPage) ->
           // Repeated previews share their source, but each expands independently.
           let n = occurrences.get(ex.name).unwrap_or(0) + 1
           occurrences.set(ex.name, n)
-          preview(body, state, ex, if n == 1 { ex.name } else { ex.name + "-\{n}" })
+          preview(body, state, ex, if n == 1 { ex.name } else { ex.name + "-\{n}" }, page=page.slug, compact=fn() { compact.get() })
         }
         Code(src) =>
         body.box(fn(c : view::View) -> Unit {
@@ -1115,7 +1178,8 @@ fn content(parent : view::View, state : ShowcaseState) -> Unit {
 /// page and its table of contents.
 let showcase_nav_ctx : ui::Context[(String) -> Unit] = ui::Context::new(fn() -> (String) -> Unit { fn(_s : String) -> Unit { () } })
 
-pub fn showcase_page(parent : view::View, state : ShowcaseState) -> view::View {
+pub fn showcase_page(parent : view::View, state : ShowcaseState, language_fonts? : String) -> view::View {
+  if language_fonts is Some(dir) { parent.lends(language_fonts_dir, dir) }
   showcase_nav_ctx.provide_is(parent, fn(slug : String) -> Unit {
     if slug.starts_with("https://") {
       ui::open_url(slug)

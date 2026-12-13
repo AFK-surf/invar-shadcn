@@ -129,7 +129,7 @@ export const CASES = {
         'carousel-plugin',
         'carousel-rtl',
       ],
-      skip: ['carousel-rtl'],
+      skip: [],
     },
   },
   calendar: {
@@ -152,7 +152,6 @@ export const CASES = {
       ],
       skip: [
         'calendar-hijri',
-        'calendar-rtl',
       ],
     },
     cases: calendarCases,
@@ -173,7 +172,6 @@ export const CASES = {
       ],
       skip: [
         'date-picker-natural-language',
-        'date-picker-rtl',
       ],
     },
     cases: [],
@@ -206,16 +204,14 @@ export const CASES = {
         'chart-tooltip',
         'chart-rtl',
       ],
-      skip: [
-        'chart-rtl',
-      ],
+      skip: [],
     },
     cases: chartCases,
   },
   'data-table': {
     example: '/docs/components/radix/data-table',
     cases: dataTableCases,
-    docs: { order: ['data-table-demo', 'data-table-rtl'], skip: ['data-table-rtl'] },
+    docs: { order: ['data-table-demo', 'data-table-rtl'], skip: [] },
   },
 };
 

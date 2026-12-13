@@ -2,7 +2,7 @@
 // a piece of work (reasoning, tool calls, sources) as a column `gap-2` of rows, each as wide as what it says, `gap-2
 // text-sm` in the muted foreground: an icon (`size-4`, `-ml-1` after a title), a title cut to one line, a quiet
 // description (the muted foreground at 70 %). `status`: `error` in the destructive colour, `pending` at 60 %, `running`
-// its title's light sweeping across it (`shimmer`: drawn still until Invar has the sweep, docs/invar-gaps.md).
+// its title's light sweeping across it (`shimmer`).
 //
 // A line given `on_press` is a link or a button (shadcn's line in an `<a>` or a trigger's `<button>`): `rounded-md`, the
 // keys' ring, its words easing to the foreground while hovered (an errored one's staying destructive); a leaf, so said
@@ -229,11 +229,15 @@ pub fn trace_icon_node(parent : view::View, content : (view::View) -> Unit, loc~
 pub fn trace_title_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(w : view::View) -> Unit {
     trace_part(parent, w, TracePart::TraceTitlePart)
+    let line = trace_line_ctx.untracked(parent)
     let ink = shadcn_parts::text_ink(w)
     let s = shadcn_tokens::tokens_now(w).scale.chat.trace.text
     w.shrink(1.0).min_width(Some(0.0))
     w.box(fn(x : view::View) -> Unit {
       x.words(text, look=view::WordsLook::of(s.size, line=s.line, wrap=true, max_lines=1)).ink(ink).min_width(Some(0.0))
+      if line is Some(info) {
+        shadcn_parts::shimmer(x, ink, fn() { (info.status)() == TraceStatus::Running }, s.size)
+      }
       ()
     })
   })
