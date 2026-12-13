@@ -1130,3 +1130,29 @@ test "date-picker natural language page renders and passes craft across toggle_t
   }
   t.dispose()
 }
+
+test "Invar brand mark renders vector logo beside header title in light and dark modes" {
+  let state = ShowcaseState::new(route="")
+  let t = sc_tree(state)
+  let brand = t.get(view::Role::Button, label="Invar shadcn")
+  sc_assert(brand.rect.2 > 100.0 && brand.rect.3 == 32.0, "header brand button size")
+  for dark in [false, true] {
+    if state.dark.get() != dark {
+      state.toggle_theme()
+      t.frame()
+    }
+    let expected_ink = site_tokens(dark).palette.foreground
+    let mut saw_mark = false
+    for d in t.drawn() {
+      if d.w == 18.0 && d.h == 18.0 && d.x >= brand.rect.0 && d.x + d.w <= brand.rect.0 + brand.rect.2 && d.shapes.length() == 1 {
+        let sh = d.shapes[0]
+        if sh.outlines.length() == 5 && sh.fill == expected_ink {
+          saw_mark = true
+        }
+      }
+    }
+    sc_assert(saw_mark, "Invar brand mark drawn with 5 filled vector outlines in foreground ink (dark=\{dark})")
+    shadcn_parts::assert_craft(t, "header invar brand mark dark=\{dark}")
+  }
+  t.dispose()
+}

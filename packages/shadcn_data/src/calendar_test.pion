@@ -593,3 +593,52 @@ test "calendar follows the inner width of a fixed column on a wide screen" {
     t.dispose()
   }
 }
+
+test "calendar day focus ring is keyboard-only, borderless, and paints over adjacent day cells" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <Calendar today={cal_date(2026, 6, 22)} />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=400.0)
+  t.frame()
+  // 1. Mouse click on day 21 must NOT draw a focus ring.
+  let d21 = t.get(view::Role::GridCell, label="Sunday, June 21, 2026").rect
+  t.tap(d21.0 + d21.2 * 0.5, d21.1 + d21.3 * 0.5)
+  t.frame()
+  let mut rings_after_click = 0
+  for d in t.drawn() {
+    if d.ring.0 > 0.0 {
+      rings_after_click = rings_after_click + 1
+    }
+  }
+  debug_assert(rings_after_click == 0, "mouse click on day cell draws no focus ring, got \{rings_after_click}")
+
+  // 2. Keyboard navigation onto day 21 draws a pure 3pt focus ring with no extra 1pt inner border,
+  // and paints strictly AFTER adjacent day 22's background (today's muted ground).
+  t.key(headless_core::key_right)
+  t.frame()
+  t.key(headless_core::key_left)
+  t.frame()
+  let d22 = t.get(view::Role::GridCell, label="Today, Monday, June 22, 2026").rect
+  let mut ring_idx = -1
+  let mut d22_bg_idx = -1
+  let mut d21_inner_edge = 0.0
+  let mut ring_w = 0.0
+  for i, d in t.drawn() {
+    if d.ring.0 > 0.0 && (d.x - d21.0).abs() < 1.5 && (d.y - d21.1).abs() < 1.5 {
+      ring_idx = i
+      ring_w = d.ring.0
+    }
+    if (d.x - d21.0).abs() < 1.5 && (d.y - d21.1).abs() < 1.5 && d.edge.0 > 0.0 {
+      d21_inner_edge = d.edge.0
+    }
+    if d.ground != 0L && (d.x - d22.0).abs() < 1.5 && (d.y - d22.1).abs() < 1.5 {
+      d22_bg_idx = i
+    }
+  }
+  debug_assert(ring_idx >= 0 && ring_w == 3.0, "keyboard focus draws 3pt focus ring on day 21 (idx=\{ring_idx}, w=\{ring_w})")
+  debug_assert(d21_inner_edge == 0.0, "default day cell draws no extra 1pt inner border on focus, got \{d21_inner_edge}")
+  debug_assert(d22_bg_idx >= 0 && ring_idx > d22_bg_idx, "day 21 focus ring (\{ring_idx}) paints after day 22 ground (\{d22_bg_idx})")
+  shadcn_parts::assert_craft(t, "calendar day keyboard focus ring overlay")
+  t.dispose()
+}

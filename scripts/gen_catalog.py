@@ -255,7 +255,8 @@ def render_llms(items):
             out.append(f"- `<{e['tag']}>` ({e['package']}): {e['name']}.{parts} Reference: {e['reference']}")
         else:
             out.append(f"- {e['name']} (`{e['slug']}`): {e['description']} Reference: {e['reference']}")
-    out += ["", "## Planned", ""]
+    if planned:
+        out += ["", "## Planned", ""]
     for cat in CATEGORIES:
         rows = [e for e in planned if e["category"] == cat]
         if not rows:

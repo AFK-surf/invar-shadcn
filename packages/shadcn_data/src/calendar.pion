@@ -681,6 +681,9 @@ pub fn calendar_node(
                   }
                   out
                 }
+                // Sibling overlay target for the keyboard focus-visible ring so adjacent cells never paint over it.
+                let ring_anchor_sig : signals::Signal[Option[view::NodeId]] = signals::signal(None)
+                let ring_corners_ref : signals::Ref[() -> Option[(Double, Double, Double, Double)]] = signals::ref_new(fn() { None })
                 table.each(week_starts, fn(wk : Int) -> Int { wk }, fn(weeks_parent : view::View, wk_sig : signals::Signal[Int]) -> Unit {
                   let week_first = headless_core::CalDate::from_epoch_days(signals::untracked(fn() -> Int { wk_sig.get() }))
                   grid.week(weeks_parent, fn(w_row : view::View) -> Unit {
@@ -818,8 +821,8 @@ pub fn calendar_node(
                             .gap(fn() -> Double { sc().day_gap })
                             .corners(fn() { day_corners(0.0) })
                             .edge(fn() -> (Double, Int64) {
-                              if btn.focused() {
-                                (if day_edge is Some(_) { day_border } else { t().scale.border }, t().palette.ring)
+                              if btn.focus_shown() && day_edge is Some(_) {
+                                (day_border, t().palette.ring)
                               } else {
                                 (0.0, 0L)
                               }
@@ -833,7 +836,25 @@ pub fn calendar_node(
                                 1.0
                               }
                             })
-                            shadcn_parts::focus_ring(btn, fn() -> Bool { btn.focused() })
+                            // Top-edge anchor for the sibling focus ring layer above all day cells.
+                            let ring_anchor = btn.box(fn(top : view::View) -> Unit {
+                              top.over(true, edges=(Some(0.0), Some(0.0), Some(0.0), None)).height(Some(0.0)).points(false)
+                            })
+                            let ring_anchor_id = ring_anchor.id()
+                            let ring_corners = fn() -> Option[(Double, Double, Double, Double)] { day_corners(0.0) }
+                            btn.reacts(fn() -> Bool { btn.focus_shown() }, fn(shown : Bool) -> Unit {
+                              if shown {
+                                ring_corners_ref.v = ring_corners
+                                ring_anchor_sig.set(Some(ring_anchor_id))
+                              } else if ring_anchor_sig.untracked() == Some(ring_anchor_id) {
+                                ring_anchor_sig.set(None)
+                              }
+                            })
+                            btn.owns(fn() -> Unit {
+                              if ring_anchor_sig.untracked() == Some(ring_anchor_id) {
+                                ring_anchor_sig.set(None)
+                              }
+                            })
                             shadcn_parts::provide_text_ink(btn, day_ink)
                             shadcn_parts::provide_text_style(btn, fn() -> shadcn_tokens::TextStep { sc().day_text }, 400)
                             match day_button {
@@ -940,6 +961,27 @@ pub fn calendar_node(
                     }
                   })
                   ()
+                })
+                // Focus-visible ring overlay painted after all day cells in this month table (no View::stacked).
+                table.box(fn(ring_layer : view::View) -> Unit {
+                  let zero = (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                  ring_layer.over(true, edges=zero).points(false)
+                  ring_layer.pick(
+                    fn() -> Option[view::NodeId] { ring_anchor_sig.get() },
+                    fn(slot : view::View, target : Option[view::NodeId]) -> Unit {
+                      guard target is Some(aid) else { return }
+                      let corners_fn = ring_corners_ref.v
+                      slot.box(fn(ring_box : view::View) -> Unit {
+                        ring_box
+                        .points(false)
+                        .height(fn() -> Option[Double] { Some(cs()) })
+                        .corners(corners_fn)
+                        .beside(aid, side=view::Side::Bottom, along=view::Along::Start, offset=0.0, padding=0.0, width=view::BesideWidth::Anchor, flip=false)
+                        shadcn_parts::focus_ring(ring_box, fn() -> Bool { true })
+                      })
+                    },
+                    at_once=true,
+                  )
                 })
               })
             }, label?=if calendar == .Persian { Some(caption) } else { None })

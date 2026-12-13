@@ -3,21 +3,44 @@ import "headless_core"
 import "paint"
 import "shadcn_tokens"
 
-// Clip a closed area to a horizontal half-plane, keeping the exact intersections
-// of its flattened edges. This also clips the lower edge of stacked gradients.
-fn cut_area(path : Array[(Double, Double)], y : Double, below : Bool) -> Array[(Double, Double)] {
-  let out : Array[(Double, Double)] = []
-  if path.length() == 0 { return out }
+// Split a closed polygon along the horizontal line `y` in a single pass,
+// returning `(above, below)` where `above` holds `pt.1 <= y` and `below` holds `pt.1 >= y`.
+// Adjacent strips share the exact interpolated crossing points so no seam opens between them.
+fn split_area(path : Array[(Double, Double)], y : Double) -> (Array[(Double, Double)], Array[(Double, Double)]) {
+  let above : Array[(Double, Double)] = []
+  let below : Array[(Double, Double)] = []
+  if path.length() == 0 { return (above, below) }
   let mut prev = path[path.length() - 1]
   for pt in path {
     if (prev.1 < y) != (pt.1 < y) {
       let x = prev.0 + (pt.0 - prev.0) * (y - prev.1) / (pt.1 - prev.1)
-      out.push((x, y))
+      let hit = (x, y)
+      above.push(hit)
+      below.push(hit)
     }
-    if (pt.1 >= y) == below { out.push(pt) }
+    if pt.1 < y {
+      above.push(pt)
+    } else {
+      below.push(pt)
+    }
     prev = pt
   }
-  out
+  (above, below)
+}
+
+fn is_flat_y(pts : Array[(Double, Double)]) -> Bool {
+  if pts.length() < 2 { return true }
+  let y0 = pts[0].1
+  for pt in pts {
+    if (pt.1 - y0).abs() > 0.000001 { return false }
+  }
+  true
+}
+
+fn curve_points_fast(pts : Array[(Double, Double)], shape : headless_core::Curve) -> Array[(Double, Double)] {
+  if pts.length() <= 2 { return pts }
+  if is_flat_y(pts) { return [pts[0], pts[pts.length() - 1]] }
+  headless_core::curve_points(pts, shape, tolerance=0.6)
 }
 
 fn fill_curve(out : Array[paint::Shape], top : Array[(Double, Double)], base : Array[(Double, Double)],
@@ -39,12 +62,23 @@ fn fill_curve(out : Array[paint::Shape], top : Array[(Double, Double)], base : A
   if high <= low { return }
   // Integer boundaries align on all integer device scales. Adjacent strips use
   // the same interpolated edge. The example's stops are 80% at 5%, 10% at 95%.
+  // 16 vertical strips keep per-step alpha delta tiny while cutting rasterized
+  // shapes by 8x and peeling the polygon in O(V * S) shrinking passes.
   let first = low.floor()
   let extent = high.ceil() - first
-  let stride = dmath::max(1.0, (extent / 128.0).ceil())
-  for i in 0..<(extent / stride).ceil().to_int() {
+  let stride = dmath::max(1.0, (extent / 16.0).ceil())
+  let count = (extent / stride).ceil().to_int()
+  let mut rem = path
+  for i in 0..<count {
+    if rem.length() < 3 { break }
     let y = first + i.to_double() * stride
-    let strip = cut_area(cut_area(path, y, true), y + stride, false)
+    let strip = if i + 1 >= count {
+      rem
+    } else {
+      let (top_half, bot_half) = split_area(rem, y + stride)
+      rem = bot_half
+      top_half
+    }
     let fraction = clamp_plot(((y + stride * 0.5 - low) / (high - low) - 0.05) / 0.9, 0.0, 1.0)
     if strip.length() >= 3 {
       out.push(paint::shape_of([headless_core::polygon(strip)], fill=shadcn_tokens::alpha(ink, opacity * (0.8 - 0.7 * fraction))))
@@ -84,9 +118,9 @@ fn draw_curve(p : ChartPlot, s : SeriesSpec, j : Int, cfg : Array[ChartSeries],
       i = i + 1
     }
     if points.length() > 0 {
-      let top = headless_core::curve_points(points, shape, tolerance=0.08)
+      let top = curve_points_fast(points, shape)
       match s.mark {
-        AreaMark(st) => fill_curve(p.shapes, top, headless_core::curve_points(base, shape, tolerance=0.08),
+        AreaMark(st) => fill_curve(p.shapes, top, curve_points_fast(base, shape),
           chart_color(p.tok, color), st.fill_opacity.unwrap_or(sc.area_opacity), st.gradient)
         _ => ()
       }
