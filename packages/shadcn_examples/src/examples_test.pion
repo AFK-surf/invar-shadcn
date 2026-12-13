@@ -2830,11 +2830,21 @@ test "chat-a: all 23 previews fit 300pt narrow & 638pt wide stages and direct-mo
       debug_assert(xs.length() == 3 && xs[0] < xs[1] && xs[1] < xs[2], "attachment-image lays out 3 cards horizontally, got \{xs.length()}")
     }
     if name == "attachment-group" {
+      // AttachmentGroup is a horizontal scroll strip: its clipped scrollport fits within 638pt
+      // while laying out all 4 w-64 cards in a single horizontal row.
+      let mut clipped_ports = 0
+      let mut card_xs : Array[Double] = []
       for d in t.drawn() {
-        debug_assert(d.x >= -0.5 && d.x + d.w <= 638.5, "attachment-group overflows 638pt stage: x=\{d.x} right=\{d.x + d.w}")
+        if d.clips && (d.w - 384.0).abs() < 2.0 {
+          clipped_ports = clipped_ports + 1
+          debug_assert(d.x >= -0.5 && d.x + d.w <= 638.5, "attachment-group scrollport overflows 638pt stage: x=\{d.x} right=\{d.x + d.w}")
+        }
+        if d.edge.0 == 1.0 && (d.w - 256.0).abs() < 2.0 {
+          card_xs.push(d.x)
+        }
       }
-      let rm = t.get(view::Role::Button, label="Remove renderer.tsx").rect
-      debug_assert(rm.0 + rm.2 <= 638.0, "Remove renderer.tsx stays inside stage: right=\{rm.0 + rm.2}")
+      debug_assert(clipped_ports >= 1, "attachment-group renders clipped 384pt scrollport")
+      debug_assert(card_xs.length() == 4 && card_xs[0] < card_xs[1] && card_xs[1] < card_xs[2] && card_xs[2] < card_xs[3], "attachment-group lays out 4 cards horizontally, got \{card_xs.length()}")
     }
     t.assert_audit_with(ui::AuditPolicy::default(), label="chat-a wide \{name}")
     t.dispose()

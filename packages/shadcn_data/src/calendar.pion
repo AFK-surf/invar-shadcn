@@ -642,7 +642,7 @@ pub fn calendar_node(
               month_box.box(fn(table : view::View) -> Unit {
                 table.shrink(0.0)
                 // Weekdays row (`flex`).
-                table.box(fn(wd_row : view::View) -> Unit {
+                let wd_row_view = table.box(fn(wd_row : view::View) -> Unit {
                   wd_row.row(true).shrink(0.0)
                   if show_week_number {
                     wd_row.box(fn(wnh : view::View) -> Unit {
@@ -681,11 +681,13 @@ pub fn calendar_node(
                   }
                   out
                 }
-                // Sibling overlay target for the keyboard focus-visible ring so adjacent cells never paint over it.
-                let ring_anchor_sig : signals::Signal[Option[view::NodeId]] = signals::signal(None)
+                // Sibling overlay target `(week_first_epoch, col)` for the keyboard focus-visible ring so adjacent
+                // cells never paint over it, positioned in `table`-local coordinates (no `View::beside` viewport clamp).
+                let ring_cell_sig : signals::Signal[Option[(Int, Int)]] = signals::signal(None)
                 let ring_corners_ref : signals::Ref[() -> Option[(Double, Double, Double, Double)]] = signals::ref_new(fn() { None })
                 table.each(week_starts, fn(wk : Int) -> Int { wk }, fn(weeks_parent : view::View, wk_sig : signals::Signal[Int]) -> Unit {
-                  let week_first = headless_core::CalDate::from_epoch_days(signals::untracked(fn() -> Int { wk_sig.get() }))
+                  let week_first_epoch = signals::untracked(fn() -> Int { wk_sig.get() })
+                  let week_first = headless_core::CalDate::from_epoch_days(week_first_epoch)
                   grid.week(weeks_parent, fn(w_row : view::View) -> Unit {
                     w_row
                     .row(true)
@@ -836,23 +838,19 @@ pub fn calendar_node(
                                 1.0
                               }
                             })
-                            // Top-edge anchor for the sibling focus ring layer above all day cells.
-                            let ring_anchor = btn.box(fn(top : view::View) -> Unit {
-                              top.over(true, edges=(Some(0.0), Some(0.0), Some(0.0), None)).height(Some(0.0)).points(false)
-                            })
-                            let ring_anchor_id = ring_anchor.id()
+                            let ring_key = (week_first_epoch, col)
                             let ring_corners = fn() -> Option[(Double, Double, Double, Double)] { day_corners(0.0) }
                             btn.reacts(fn() -> Bool { btn.focus_shown() }, fn(shown : Bool) -> Unit {
                               if shown {
                                 ring_corners_ref.v = ring_corners
-                                ring_anchor_sig.set(Some(ring_anchor_id))
-                              } else if ring_anchor_sig.untracked() == Some(ring_anchor_id) {
-                                ring_anchor_sig.set(None)
+                                ring_cell_sig.set(Some(ring_key))
+                              } else if ring_cell_sig.untracked() == Some(ring_key) {
+                                ring_cell_sig.set(None)
                               }
                             })
                             btn.owns(fn() -> Unit {
-                              if ring_anchor_sig.untracked() == Some(ring_anchor_id) {
-                                ring_anchor_sig.set(None)
+                              if ring_cell_sig.untracked() == Some(ring_key) {
+                                ring_cell_sig.set(None)
                               }
                             })
                             shadcn_parts::provide_text_ink(btn, day_ink)
@@ -962,21 +960,47 @@ pub fn calendar_node(
                   })
                   ()
                 })
-                // Focus-visible ring overlay painted after all day cells in this month table (no View::stacked).
+                // Focus-visible ring overlay painted after all day cells in this month table,
+                // positioned in `table`-local coordinates so it scrolls with the calendar without viewport clamping.
                 table.box(fn(ring_layer : view::View) -> Unit {
                   let zero = (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                   ring_layer.over(true, edges=zero).points(false)
                   ring_layer.pick(
-                    fn() -> Option[view::NodeId] { ring_anchor_sig.get() },
-                    fn(slot : view::View, target : Option[view::NodeId]) -> Unit {
-                      guard target is Some(aid) else { return }
+                    fn() -> Option[(Int, Int)] { ring_cell_sig.get() },
+                    fn(slot : view::View, target : Option[(Int, Int)]) -> Unit {
+                      guard target is Some((wk_epoch, col_idx)) else { return }
                       let corners_fn = ring_corners_ref.v
                       slot.box(fn(ring_box : view::View) -> Unit {
                         ring_box
                         .points(false)
+                        .width(fn() -> Option[Double] { Some(cs()) })
                         .height(fn() -> Option[Double] { Some(cs()) })
                         .corners(corners_fn)
-                        .beside(aid, side=view::Side::Bottom, along=view::Along::Start, offset=0.0, padding=0.0, width=view::BesideWidth::Anchor, flip=false)
+                        .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+                          let ws = week_starts()
+                          let mut row_idx = -1
+                          for r, wk in ws {
+                            if wk == wk_epoch {
+                              row_idx = r
+                              break
+                            }
+                          }
+                          if row_idx < 0 {
+                            return (Some(0.0), Some(0.0), None, None)
+                          }
+                          let cell_sz = cs()
+                          let gap = sc().week_gap
+                          let wd_h = match wd_row_view.laid_size_told() {
+                            Some((_, h)) if h > 0.0 => h
+                            _ => sc().weekday_text.line
+                          }
+                          let total_cols = if show_week_number { 8 } else { 7 }
+                          let logical_col = (if show_week_number { 1 } else { 0 }) + col_idx
+                          let phys_col = if table.dir_is_rtl() { total_cols - 1 - logical_col } else { logical_col }
+                          let lx = phys_col.to_double() * cell_sz
+                          let ly = wd_h + gap + row_idx.to_double() * (cell_sz + gap)
+                          (Some(lx), Some(ly), None, None)
+                        })
                         shadcn_parts::focus_ring(ring_box, fn() -> Bool { true })
                       })
                     },
