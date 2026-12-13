@@ -1,14 +1,13 @@
-// Known upstream gap (`docs/invar-gaps.md`, AFK-surf/invar `wt-rtl-shaping`):
-// multiline Arabic text in `tabs-rtl` wraps with its first word protruding +10.0 pt past the card's right inner
-// padding on the native CoreText host (joining words are merged into one cluster per word in `ui/src/text.pion` and
-// shaped via `apple_text.m`). Flip this test once `wt-rtl-shaping` lands upstream.
+// Regression test for wrapped RTL Arabic joining text in `tabs-rtl` (fixed upstream in AFK-surf/invar #1178):
+// every glyph of the multiline Arabic CardDescription stays within the card's 352 pt inner bounds with zero
+// right-edge protrusion and zero craft warnings in both light and dark modes.
 
 import "shadcn_parts"
 import "shadcn_tokens"
 import "ui"
 import "view"
 
-test "known_gap_tabs_rtl_multiline_arabic_overflows_right_edge" {
+test "tabs_rtl_multiline_arabic_stays_within_card_inner_bounds" {
   let desc = "عرض مقاييسك الرئيسية وأنشطة المشروع الأخيرة. تتبع التقدم عبر جميع مشاريعك النشطة."
   for dark in [false, true] {
     let t = ui::Tester::tree(fn(root : view::View) -> Unit {
@@ -28,19 +27,23 @@ test "known_gap_tabs_rtl_multiline_arabic_overflows_right_edge" {
     debug_assert(d.w == 352.0 && d.h == 40.0, "tabs-rtl description wraps to two lines inside 352pt card inner box: \{d.w}x\{d.h}")
     let sc = t.scene()
     let mut glyph_count = 0
+    let mut min_x = 1.0e9
+    let mut max_r = -1.0e9
     for i in 0..<sc.ninst {
       let b = i * ui::inst_size
+      let x = sc.inst[b].to_double()
       let y = sc.inst[b + 1].to_double()
       let w = sc.inst[b + 2].to_double()
       let h = sc.inst[b + 3].to_double()
       let kind = sc.inst[b + 5].to_double()
       if y >= d.y - 2.0 && y + h <= d.y + d.h + 10.0 && w > 0.0 && h > 0.0 && (kind - 1.0).abs() < 0.1 {
         glyph_count += 1
+        if x < min_x { min_x = x }
+        if x + w > max_r { max_r = x + w }
       }
     }
-    // Current upstream `ui/src/text.pion` merges each Arabic joining word into one glyph (14 words for this 82-char
-    // description; on macOS CoreText this causes the first word to protrude +10.0 pt into the right card padding).
-    debug_assert(glyph_count == 14, "known gap (wt-rtl-shaping): expected 14 merged Arabic word glyphs, got \{glyph_count}")
+    debug_assert(glyph_count > 0, "expected Arabic glyphs in tabs-rtl description")
+    debug_assert(min_x >= d.x - 0.5 && max_r <= d.x + d.w + 0.5, "Arabic description glyphs stay within [\{d.x}, \{d.x + d.w}], got [\{min_x}, \{max_r}]")
     shadcn_parts::assert_craft(t, "tabs-rtl dark=\{dark}")
     t.dispose()
   }
