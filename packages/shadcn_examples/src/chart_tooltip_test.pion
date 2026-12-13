@@ -1,0 +1,144 @@
+import "shadcn"
+import "signals"
+import "ui"
+import "view"
+
+fn diagram_tree(width : Double, dark : signals::Signal[Bool], reduced~ : Bool = false) -> ui::Tester {
+  let make = match example_make("chart-tooltip") {
+    Some(f) => f
+    None => panic("missing chart-tooltip")
+  }
+  ui::Tester::tree(fn(root : view::View) {
+    shadcn::ShadcnProvider(root, tokens_by=fn() { docs_tokens(dark.get()).with_reduced_motion(reduced) }, ground=true, children=fn(p : view::View) {
+      p.box(fn(frame : view::View) {
+        frame.width(fn() -> Option[Double] { Some(if ui::window_size_now().0 > 688.0 { 638.0 } else { ui::window_size_now().0 - 50.0 }) }).clips(true)
+        stage(frame, "chart-tooltip", make)
+      })
+    })
+  }, w=width, h=520.0, begun=fn() { ui::set_web_lines(true) })
+}
+
+fn diagram_cards(t : ui::Tester) -> Array[view::Drawn] {
+  view::array_filter(t.drawn(), fn(d : view::Drawn) -> Bool { (d.w == 128.0 || d.w == 144.0) && d.edge.0 == 1.0 })
+}
+
+fn diagram_word(t : ui::Tester, text : String) -> view::Drawn {
+  for d in t.drawn() {
+    if d.words == text { return d }
+  }
+  panic("no \{text} drawn")
+}
+
+test "chart tooltip diagram follows the viewport across md and switches theme in place" {
+  let dark = signals::signal(false)
+  let t = diagram_tree(1280.0, dark)
+  for w in [1280.0, 320.0, 390.0, 767.0, 768.0, 1440.0] {
+    t.resize(w, 520.0)
+    for night in [true, false] {
+      dark.set(night)
+      t.frame()
+      t.frame()
+      let cards = diagram_cards(t)
+      let wide = w >= 768.0
+      debug_assert(cards.length() == (if wide { 4 } else { 3 }), "card count at \{w}: \{cards.length()}")
+      let first = cards[0]
+      let last = cards[cards.length() - 1]
+      let x = first.x - 48.0
+      let y = if wide { 7.0 } else { 0.0 }
+      debug_assert((first.y + first.h / 2.0 - y - 68.5).abs() < 0.1, "first centre \{first.y}, \{first.h}")
+      debug_assert(cards[1].x - first.x == (if wide { 224.0 } else { 0.0 }), "second column")
+      debug_assert(cards[1].y + cards[1].h / 2.0 == y + (if wide { 68.5 } else { 205.5 }), "second row centre")
+      debug_assert(last.x == x + (if wide { 240.0 } else { 16.0 }) && last.y == y + (if wide { 153.0 } else { 290.0 }), "last card starts inside the padding: \{last.x}, \{last.y}")
+      debug_assert(first.w == 128.0 && cards[1].w == 128.0 && last.w == 128.0, "8rem readings")
+      if wide {
+        debug_assert(cards[2].w == 144.0 && cards[2].x == x + 40.0, "9rem reading")
+      }
+      for text in ["Page Views", "Desktop", "Mobile", "186", "80", "Chrome", "Firefox", "1,286", "1,000", "Label", "Name", "Indicator"] {
+        debug_assert(demo_has(t, text), text)
+      }
+      debug_assert(!demo_has(t, "Browser") && demo_has(t, "12,486") == wide, "hidden labels and md-only nested label")
+      let label = diagram_word(t, "Label")
+      debug_assert(label.x >= 8.0 && label.x == x - 35.0 && label.y == y + 45.0 && label.words_look.weight == 500, "Label at \{label.x}, \{label.y}")
+      if !wide {
+        let room = if w > 688.0 { 638.0 } else { w - 50.0 }
+        debug_assert(label.x == 8.0 || x + 112.0 == room / 2.0, "minimal shift within \{room}")
+        for item in cards {
+          debug_assert(item.x + item.w <= room - 8.0, "card inside right edge")
+        }
+        for word in ["Name", "Indicator"] {
+          let d = diagram_word(t, word)
+          debug_assert(d.x + d.w <= room - 8.0, word)
+        }
+      }
+      let arrows = view::array_filter(t.drawn(), fn(d : view::Drawn) -> Bool { !d.shapes.is_empty() && d.shapes[0].fill != 0L })
+      debug_assert(arrows.length() == 3, "three filled paths")
+      for a in arrows {
+        debug_assert(a.tint == docs_tokens(night).palette.foreground, "currentColor")
+      }
+      debug_assert(arrows[0].w == 50.0 && arrows[0].h == 12.0 && arrows[0].x == x + 5.0, "Label arrow")
+      debug_assert(arrows[1].w == 35.0 && arrows[1].h == 42.0 && arrows[1].shapes[0].outlines[0].0[0] > 34.0, "Name arrow mirrored")
+      debug_assert(arrows[2].w == 15.0 && arrows[2].h == 34.0 && (arrows[2].turn + 0.698132).abs() < 0.0001, "Indicator arrow rotation")
+    }
+  }
+  t.dispose()
+}
+
+test "chart tooltip diagram lifts each reading and returns without moving its callout" {
+  for reduced in [false, true] {
+    let t = diagram_tree(1280.0, signals::signal(false), reduced~)
+    let cards = diagram_cards(t)
+    let label = diagram_word(t, "Label")
+    for i in 0..<cards.length() {
+      let card = cards[i]
+      for over in [true, false] {
+        if over { t.move_to(card.x + 20.0, card.y + 12.0) } else { t.move_to(0.0, 0.0) }
+        let mut last = if !over && !reduced { 2.0 } else { 0.0 }
+        let mut between = false
+        for _ in 0..<12 {
+          t.frame(ms=16.0)
+          let now = diagram_cards(t)
+          let dy = card.y - now[i].y
+          debug_assert((dy - last).abs() < 0.8 && dy >= 0.0 && dy <= 2.0, "smooth motion: \{last} to \{dy}")
+          if reduced { debug_assert(dy == 0.0, "reduced motion") }
+          if dy > 0.0 && dy < 2.0 { between = true }
+          last = dy
+          for j in 0..<now.length() {
+            if i != j { debug_assert(now[j].y == cards[j].y, "siblings stand still") }
+          }
+          debug_assert(diagram_word(t, "Label").y == label.y, "stationary annotation")
+        }
+        debug_assert(between != reduced && last == (if over && !reduced { 2.0 } else { 0.0 }), "hover \{over}, reduced \{reduced}, dy \{last}")
+      }
+    }
+    t.dispose()
+  }
+}
+
+test "chart tooltip diagram holds a reading lifted while the pointer rests on its bottom edge" {
+  let t = diagram_tree(1280.0, signals::signal(false))
+  let cards = diagram_cards(t)
+  for i in 0..<cards.length() {
+    let card = cards[i]
+    // 1 pt inside the resting bottom edge: the lift leaves it under the 2 pt the card rose.
+    t.move_to(card.x + 20.0, card.y + card.h - 1.0)
+    let mut last = 0.0
+    let mut turns = 0
+    for _ in 0..<40 {
+      t.frame(ms=16.0)
+      let dy = card.y - diagram_cards(t)[i].y
+      if dy < last { turns += 1 }
+      last = dy
+    }
+    debug_assert(turns == 0 && last == 2.0, "card \{i}: rises once and stays up, \{turns} drops, ends at \{last}")
+    t.move_to(0.0, 0.0)
+    let mut rises = 0
+    for _ in 0..<40 {
+      t.frame(ms=16.0)
+      let dy = card.y - diagram_cards(t)[i].y
+      if dy > last { rises += 1 }
+      last = dy
+    }
+    debug_assert(rises == 0 && last == 0.0, "card \{i}: falls once, \{rises} rises, ends at \{last}")
+  }
+  t.dispose()
+}

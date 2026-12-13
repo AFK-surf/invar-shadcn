@@ -207,7 +207,6 @@ export const CASES = {
         'chart-rtl',
       ],
       skip: [
-        'chart-tooltip',
         'chart-rtl',
       ],
     },

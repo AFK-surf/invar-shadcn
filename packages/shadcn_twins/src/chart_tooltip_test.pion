@@ -1,0 +1,60 @@
+import "shadcn_tokens"
+import "view"
+
+// The illustration uses the documentation viewport even inside a 638 pt capture.
+test "chart tooltip diagram draws four readings with dot, dashed, line and dot indicators" {
+  let c = find_case("chart", "docs-chart-tooltip")
+  let t = built(ParityCase::{ ..c, h: 288.0 })
+  let dashed = shadcn_tokens::ShadcnTokens::new().scale.data.chart.dashed_w
+  let mut dots = 0
+  let mut dashes = 0
+  let mut lines = 0
+  let mut chrome = 0
+  let mut values = 0
+  for d in t.drawn() {
+    if d.w == 10.0 && d.h == 10.0 && d.ground != 0L {
+      dots += 1
+    }
+    if d.w == dashed && d.shapes.length() > 1 {
+      dashes += 1
+    }
+    if d.w == 4.0 && d.h >= 30.0 && d.ground != 0L {
+      lines += 1
+    }
+    if d.words == "Chrome" {
+      chrome += 1
+    }
+    if d.words == "1,286" {
+      values += 1
+    }
+    debug_assert(d.words != "Browser", "both Browser headings hidden")
+  }
+  debug_assert(dots == 3 && dashes == 2 && lines == 1, "marks: \{dots} dots, \{dashes} dashed, \{lines} line")
+  debug_assert(chrome == 2 && values == 2, "both Chrome readings")
+  t.dispose()
+}
+
+// The reference hovers February's Desktop bar: the twin moves the pointer there and the tooltip follows it, flipped
+// above the pointer where below would leave the plot, as Recharts places it.
+test "chart bar-hover twin reads February where its script points" {
+  let c = find_case("chart", "bar-hover")
+  debug_assert(c.script == "move 141 118", "the script points at February's Desktop bar")
+  let t = built(c)
+  t.frame()
+  let tips = fn() -> Array[view::Drawn] { view::array_filter(t.drawn(), fn(d : view::Drawn) -> Bool { d.edge.0 == 1.0 && d.w >= 100.0 }) }
+  debug_assert(tips().length() == 0, "no tooltip before the pointer comes")
+  t.move_to(141.0, 118.0)
+  for _ in 0..<4 { t.frame(ms=16.0) }
+  let found = tips()
+  debug_assert(found.length() == 1, "one tooltip")
+  let tip = found[0]
+  let words : Array[String] = []
+  for d in t.drawn() {
+    if d.words != "" { words.push(d.words) }
+  }
+  debug_assert(words.contains("February") && words.contains("305") && words.contains("200"), "February's readings")
+  // 10 pt right of February's band centre (152.5); 10 pt above the pointer would cross the plot's top (45), so it
+  // stops there, as the reference's 46 pt (a CSS pixel's rounding).
+  debug_assert(tip.x == 162.5 && tip.y == 45.0 && tip.h == 66.0, "tip at \{tip.x},\{tip.y} \{tip.w}x\{tip.h}")
+  t.dispose()
+}
