@@ -641,4 +641,54 @@ test "calendar day focus ring is keyboard-only, borderless, and paints over adja
   debug_assert(d22_bg_idx >= 0 && ring_idx > d22_bg_idx, "day 21 focus ring (\{ring_idx}) paints after day 22 ground (\{d22_bg_idx})")
   shadcn_parts::assert_craft(t, "calendar day keyboard focus ring overlay")
   t.dispose()
+
+  // 3. Inside a scrollable container, scrolling day 21 toward/past the top edge keeps the focus ring
+  // locked to day 21's y-coordinate (never clamped/pinned to viewport y=0).
+  let sc = view::Scroll::new()
+  let ts = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col height={220.0} fills_across>
+        <ui::Scroll scroll={sc}>
+          <ui::Col pad={12.0} gap={12.0}>
+            <Calendar today={cal_date(2026, 6, 22)} />
+            <ui::Box height={400.0} />
+          </ui::Col>
+        </ui::Scroll>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=400.0, h=220.0)
+  ts.frame()
+  let cell21_0 = ts.get(view::Role::GridCell, label="Sunday, June 21, 2026").rect
+  ts.tap(cell21_0.0 + cell21_0.2 * 0.5, cell21_0.1 + cell21_0.3 * 0.5)
+  ts.frame()
+  ts.key(headless_core::key_right)
+  ts.frame()
+  ts.key(headless_core::key_left)
+  ts.frame()
+  // Scroll down 80pt (day 21 moves up near top edge, still visible): focus ring MUST exist and track day 21's y.
+  sc.put(80.0)
+  ts.frame()
+  let cell21_mid = ts.get(view::Role::GridCell, label="Sunday, June 21, 2026").rect
+  debug_assert(cell21_mid.1 < cell21_0.1 - 70.0, "day 21 scrolled upward 80pt: \{cell21_0.1} -> \{cell21_mid.1}")
+  let mut ring_mid_y : Option[Double] = None
+  for d in ts.drawn() {
+    if d.ring.0 > 0.0 && (d.w - cell21_mid.2).abs() < 1.0 {
+      ring_mid_y = Some(d.y)
+    }
+  }
+  match ring_mid_y {
+    Some(ry) => debug_assert((ry - cell21_mid.1).abs() < 1.5, "mid-scroll focus ring y (\{ry}) matches day 21 y (\{cell21_mid.1})")
+    None => panic("expected focus ring on scrolled visible day 21")
+  }
+  // Scroll down 220pt so day 21 moves past the top edge (negative y): ring must never pin at y=0.
+  sc.put(220.0)
+  ts.frame()
+  let cell21_1 = ts.get(view::Role::GridCell, label="Sunday, June 21, 2026").rect
+  debug_assert(cell21_1.1 < 0.0, "day 21 scrolled above top edge: \{cell21_1.1}")
+  for d in ts.drawn() {
+    if d.ring.0 > 0.0 && (d.w - cell21_1.2).abs() < 1.0 {
+      debug_assert((d.y - cell21_1.1).abs() < 1.5, "offscreen focus ring y (\{d.y}) stays locked to day 21 y (\{cell21_1.1}), not pinned to 0")
+    }
+  }
+  ts.dispose()
 }

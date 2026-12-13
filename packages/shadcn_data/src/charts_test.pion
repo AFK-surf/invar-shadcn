@@ -111,7 +111,55 @@ test "area gradient handles empty, zero-height, debounced resize and bounded sha
   let final_max_x = shape_max_x(final_shapes)
   debug_assert(final_shapes.length() >= 24 && final_shapes.length() <= 70, "post-resize shape count bounded: \{final_shapes.length()}")
   debug_assert(final_max_x > initial_max_x + 190.0, "post-settle chart updated to final width (\{final_max_x} vs \{initial_max_x})")
+
+  // Round-trip resize (1128 -> 1020 -> 1128 within 16ms) must cancel the pending 100ms timer
+  // so the stale intermediate 1020pt width is never committed after 120ms.
+  width_sig.set(1020.0)
+  t.frame(ms=16.0)
+  width_sig.set(1128.0)
+  t.frame(ms=16.0)
+  t.frame(ms=120.0)
+  let roundtrip_x = shape_max_x(chart_shapes(t))
+  debug_assert((roundtrip_x - final_max_x).abs() < 0.5, "round-trip resize kept 1128pt width (\{roundtrip_x} vs \{final_max_x})")
+
+  // Shrinking container clips plot labels inside canvas bounds without waiting for settle.
+  width_sig.set(600.0)
+  t.frame(ms=16.0)
+  let mut saw_clipped_label_layer = false
+  for d in t.drawn() {
+    if d.clips && (d.w - 600.0).abs() < 2.0 && (d.h - 250.0).abs() < 2.0 {
+      saw_clipped_label_layer = true
+    }
+  }
+  debug_assert(saw_clipped_label_layer, "plot labels and shapes are clipped to shrinking canvas")
   t.dispose()
+
+  // Under reduced_motion, resize updates built_size immediately without 100ms delay.
+  let rm_w = signals::signal(920.0)
+  let trm = ui::Tester::tree(fn(root : view::View) -> Unit {
+    let tok = shadcn_tokens::ShadcnTokens::new(reduced_motion=true)
+    shadcn_tokens::ShadcnProvider(root, tokens=tok, ground=true, children=fn(host : view::View) -> Unit {
+      host.box(fn(box : view::View) -> Unit {
+        box.width(fn() { Some(rm_w.get()) }).height(Some(250.0))
+        ChartContainer(box, height=250.0, config=[
+          chart_series("mobile", label="Mobile", color=.Theme(1)),
+        ], children=fn(c : view::View) -> Unit {
+          AreaChart(c, data=rows, accessibility_layer=true, children=fn(p : view::View) -> Unit {
+            Area(p, data_key="mobile", gradient=true)
+          })
+          ()
+        })
+        ()
+      })
+    })
+  }, w=1200.0, h=300.0)
+  trm.frame(ms=16.0)
+  let rm_x0 = shape_max_x(chart_shapes(trm))
+  rm_w.set(1120.0)
+  trm.frame(ms=16.0)
+  let rm_x1 = shape_max_x(chart_shapes(trm))
+  debug_assert(rm_x1 > rm_x0 + 180.0, "reduced_motion resizes immediately without 100ms debounce (\{rm_x1} vs \{rm_x0})")
+  trm.dispose()
 }
 
 test "Area Line Pie Radar and RadialBar share hover, keys, live data and theme inside a mounted chart" {

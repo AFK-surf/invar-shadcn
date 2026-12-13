@@ -362,11 +362,18 @@ fn plot_node(
             if (w - bw).abs() >= 0.5 || (h - bh).abs() >= 0.5 {
               let gen = resize_gen.v + 1
               resize_gen.v = gen
-              ui::after(canvas, 100.0, fn() -> Unit {
-                if resize_gen.v == gen {
-                  built_size.set(Some((w, h)))
-                }
-              })
+              if signals::untracked(t).reduced_motion {
+                built_size.set(Some((w, h)))
+              } else {
+                ui::after(canvas, 100.0, fn() -> Unit {
+                  if resize_gen.v == gen {
+                    built_size.set(Some((w, h)))
+                  }
+                })
+              }
+            } else {
+              // Returning to the already-built size cancels any pending settle timer.
+              resize_gen.v = resize_gen.v + 1
             }
           }
         }
