@@ -238,7 +238,7 @@ export const CASES = {
         'input-invalid', 'input-file', 'input-inline', 'input-grid', 'input-required',
         'input-badge', 'input-input-group', 'input-button-group', 'input-form', 'input-rtl',
       ],
-      skip: ['input-file'],
+      skip: [],
     },
     cases: inputCases,
   },

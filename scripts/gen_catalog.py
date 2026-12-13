@@ -344,6 +344,9 @@ STATE_STATEMENT = re.compile(
     r'let dir = fn\(\) -> shadcn::Direction \{ if language(?:\(\)|\.get\(\)) == "" \{ \.Ltr \} else \{ \.Rtl \} \}$|'
     r'let t = fn\(en : String, ar : String, he : String\) -> String \{ if language(?:\(\)|\.get\(\)) == "" \{ en \} else if language(?:\(\)|\.get\(\)) == "" \{ he \} else \{ ar \} \}$|'
     r"let [a-z_][a-z0-9_]* : signals::Signal\[[\w:,\[\] ]+\] = signals::signal\(|"
+    # a helper upstream's file keeps beside its component (`parseDate`, `formatDate`): a function, no loop in it; `t` and
+    # `dir` only in the forms above
+    r"let (?!t |dir )[a-z_][a-z0-9_]* = fn\(|"
     r"let [a-z_][a-z0-9_]* = (?:signals::(signal|computed)|shadcn::FormState::new|shadcn::ControlId::new|ui::Field::new)\(|let \([a-z_][a-z0-9_]*, [a-z_][a-z0-9_]*\) = shadcn::data_table_models\(|ui::(after|after_active)\(parent, )"
 )
 
@@ -407,7 +410,7 @@ def example_problems(name, block):
     if root is None or any(not t.startswith("</") for t in tops[root + 1 :]):
         out.append(f"{name}: its body does not end with its root tag")
     for t in tops[: root if root is not None else len(tops)]:
-        if t.strip() == ")":
+        if t.strip() in (")", "}"):
             continue
         if not STATE_STATEMENT.match(t):
             out.append(f"{name}: `{t.strip()[:40]}` before the root tag: only state (a signal, a timer, a date) comes before it")
@@ -879,6 +882,11 @@ def self_test():
     expect("inline match language() in JSX is refused", example_problems("bad-match", [lang] + good[1:3] + ['    <shadcn::Button label_by=>{ match language() { "en" => "A", _ => "B" } } />'] + good[4:]))
     expect("inline if language.get() in JSX is refused", example_problems("bad-sig-if", [good[0], '  let language = signals::signal("ar")'] + good[2:3] + ['    <shadcn::Button label_by=>{ if language.get() == "en" { "A" } else { "B" } } />'] + good[4:]))
     expect("arbitrary helper fn before root is refused", example_problems("bad-helper", [lang, '  let t = fn(x : String) -> String { x }'] + good[1:]))
+    helper = ["  let parse_date = fn(raw : String) -> Option[shadcn::CalDate] {", '    if raw == "" { None } else { None }', "  }"]
+    expect("a helper beside the component", example_problems("helper", good[:1] + helper + good[1:]), 0)
+    expect("a helper's loop is refused", example_problems("helper-loop", good[:1] + helper[:1] + ["    for c in raw.split(\"\") { () }"] + helper[1:] + good[1:]))
+    expect("a helper named dir is refused", example_problems("bad-dir", [lang, '  let dir = fn(x : String) -> String { x }'] + good[1:]))
+    expect("a value before root is refused", example_problems("bad-value", good[:1] + ['  let n = 3'] + good[1:]))
     both = lang.replace(" }) -> view", " }, on_navigate~ : (String) -> Unit = fn(_s : String) -> Unit { () }) -> view")
     expect("a translated route", example_problems("route-rtl", [both] + good[1:]), 0)
     if not example_prop('import "view"\n\n' + both, "nav") or not example_prop(both, "language") or example_prop(lang, "nav"):

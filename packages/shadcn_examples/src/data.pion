@@ -69,7 +69,7 @@ fn data_stage(name : String) -> Option[Stage] {
   if name == "chart-tooltip" {
     return Some(Stage::{ ..default_stage, pad: 0.0, height: None })
   }
-  if name == "data-table-demo" {
+  if name == "data-table-demo" || name == "data-table-rtl" {
     // `items-start h-auto px-4 md:px-8`
     return Some(Stage::{ ..default_stage, pad: 32.0, align: Top, height: Some(451.0) })
   }
@@ -1412,6 +1412,43 @@ pub fn DatePickerNaturalLanguage(parent : view::View) -> view::View {
   let month = signals::signal(shadcn::cal_date(shadcn::add_days(today, 2).year, shadcn::add_days(today, 2).month, 1))
   let field = ui::Field::new(text="In 2 days")
   let id = shadcn::ControlId::new()
+  // chrono-node's `parseDate` for the phrases the field offers ("in 2 days", "next friday", a written date), any case.
+  let parse_date = fn(raw : String) -> Option[shadcn::CalDate] {
+    let base = shadcn::today_local()
+    let s = raw.trim().replace("  ", " ").replace("A", "a").replace("B", "b").replace("C", "c").replace("D", "d").replace("E", "e").replace("F", "f").replace("G", "g").replace("H", "h").replace("I", "i").replace("J", "j").replace("K", "k").replace("L", "l").replace("M", "m").replace("N", "n").replace("O", "o").replace("P", "p").replace("Q", "q").replace("R", "r").replace("S", "s").replace("T", "t").replace("U", "u").replace("V", "v").replace("W", "w").replace("X", "x").replace("Y", "y").replace("Z", "z")
+    let next = fn(day : Int) -> Option[shadcn::CalDate] { Some(shadcn::add_days(base, (day - base.weekday() + 6) % 7 + 1)) }
+    let w = s.split(" ")
+    let n : Option[Int] = if w.length() != 3 || w[0] != "in" { None } else if w[1] == "a" || w[1] == "an" || w[1] == "one" { Some(1) } else { w[1].to_int() }
+    match shadcn::parse_date(raw.trim()) {
+      Some(d) => Some(d)
+      None =>
+      match s {
+        "today" => Some(base)
+        "tomorrow" => Some(shadcn::add_days(base, 1))
+        "yesterday" => Some(shadcn::add_days(base, -1))
+        "next week" => Some(shadcn::add_days(base, 7))
+        "next month" => Some(base.add_months(1))
+        "next sunday" | "next sun" => next(0)
+        "next monday" | "next mon" => next(1)
+        "next tuesday" | "next tue" | "next tues" => next(2)
+        "next wednesday" | "next wed" => next(3)
+        "next thursday" | "next thu" | "next thurs" => next(4)
+        "next friday" | "next fri" => next(5)
+        "next saturday" | "next sat" => next(6)
+        _ =>
+        match n {
+          Some(k) if k >= 0 =>
+          match w[2] {
+            "day" | "days" => Some(shadcn::add_days(base, k))
+            "week" | "weeks" => Some(shadcn::add_days(base, k * 7))
+            "month" | "months" => Some(base.add_months(k))
+            _ => None
+          }
+          _ => None
+        }
+      }
+    }
+  }
   <ui::Col
     in={parent}
     max_width={320.0}
@@ -1434,89 +1471,7 @@ pub fn DatePickerNaturalLanguage(parent : view::View) -> view::View {
           label="Schedule Date"
           placeholder="Tomorrow or next week"
           on_value_change={fn(v : String) -> Unit {
-            let base = shadcn::today_local()
-            let raw = v.trim()
-            let parsed : Option[shadcn::CalDate] = match shadcn::parse_date(raw) {
-              Some(d) => Some(d)
-              None => {
-                let parts = raw.replace("  ", " ").split(" ")
-                if parts.length() == 1 {
-                  match parts[0] {
-                    "today" | "Today" | "TODAY" => Some(base)
-                    "tomorrow" | "Tomorrow" | "TOMORROW" => Some(shadcn::add_days(base, 1))
-                    "yesterday" | "Yesterday" | "YESTERDAY" => Some(shadcn::add_days(base, -1))
-                    _ => None
-                  }
-                } else if parts.length() == 2 {
-                  match parts[0] {
-                    "next" | "Next" | "NEXT" => {
-                      match parts[1] {
-                        "week" | "Week" | "WEEK" => Some(shadcn::add_days(base, 7))
-                        "month" | "Month" | "MONTH" => Some(base.add_months(1))
-                        "sunday" | "Sunday" | "SUNDAY" | "sun" | "Sun" | "SUN" => {
-                          let d = (0 - base.weekday() + 7) % 7
-                          Some(shadcn::add_days(base, if d == 0 { 7 } else { d }))
-                        }
-                        "monday" | "Monday" | "MONDAY" | "mon" | "Mon" | "MON" => {
-                          let d = (1 - base.weekday() + 7) % 7
-                          Some(shadcn::add_days(base, if d == 0 { 7 } else { d }))
-                        }
-                        "tuesday" | "Tuesday" | "TUESDAY" | "tue" | "Tue" | "TUE" | "tues" | "Tues" => {
-                          let d = (2 - base.weekday() + 7) % 7
-                          Some(shadcn::add_days(base, if d == 0 { 7 } else { d }))
-                        }
-                        "wednesday" | "Wednesday" | "WEDNESDAY" | "wed" | "Wed" | "WED" => {
-                          let d = (3 - base.weekday() + 7) % 7
-                          Some(shadcn::add_days(base, if d == 0 { 7 } else { d }))
-                        }
-                        "thursday" | "Thursday" | "THURSDAY" | "thu" | "Thu" | "THU" | "thurs" | "Thurs" => {
-                          let d = (4 - base.weekday() + 7) % 7
-                          Some(shadcn::add_days(base, if d == 0 { 7 } else { d }))
-                        }
-                        "friday" | "Friday" | "FRIDAY" | "fri" | "Fri" | "FRI" => {
-                          let d = (5 - base.weekday() + 7) % 7
-                          Some(shadcn::add_days(base, if d == 0 { 7 } else { d }))
-                        }
-                        "saturday" | "Saturday" | "SATURDAY" | "sat" | "Sat" | "SAT" => {
-                          let d = (6 - base.weekday() + 7) % 7
-                          Some(shadcn::add_days(base, if d == 0 { 7 } else { d }))
-                        }
-                        _ => None
-                      }
-                    }
-                    _ => None
-                  }
-                } else if parts.length() == 3 {
-                  match parts[0] {
-                    "in" | "In" | "IN" => {
-                      let n_opt : Option[Int] = match parts[1] {
-                        "a" | "A" | "an" | "An" | "one" | "One" => Some(1)
-                        _ => parts[1].to_int()
-                      }
-                      match n_opt {
-                        Some(n) => {
-                          if n < 0 {
-                            None
-                          } else {
-                            match parts[2] {
-                              "day" | "Day" | "DAY" | "days" | "Days" | "DAYS" => Some(shadcn::add_days(base, n))
-                              "week" | "Week" | "WEEK" | "weeks" | "Weeks" | "WEEKS" => Some(shadcn::add_days(base, n * 7))
-                              "month" | "Month" | "MONTH" | "months" | "Months" | "MONTHS" => Some(base.add_months(n))
-                              _ => None
-                            }
-                          }
-                        }
-                        None => None
-                      }
-                    }
-                    _ => None
-                  }
-                } else {
-                  None
-                }
-              }
-            }
-            match parsed {
+            match parse_date(v) {
               Some(d) => {
                 date.set(Some(d))
                 month.set(shadcn::cal_date(d.year, d.month, 1))
@@ -2136,7 +2091,10 @@ pub fn ChartRtl(parent : view::View, language~ : () -> String = fn() -> String {
           tick_line={false}
           axis_line={false}
           tick_margin={10.0}
-          tick_formatter={fn(v : String) -> String { shadcn::chart_tick_prefix(v, 3) }}
+          tick_formatter={fn(v : String) -> String {
+            let c = v.split("")
+            if c.length() <= 3 { v } else { c[0] + c[1] + c[2] }
+          }}
         />
         <shadcn::ChartTooltip />
         <shadcn::ChartLegend />
@@ -2177,6 +2135,19 @@ pub fn DataTableRtl(parent : view::View, language~ : () -> String = fn() -> Stri
   )
   let dir = fn() -> shadcn::Direction { if language() == "en" { .Ltr } else { .Rtl } }
   let t = fn(en : String, ar : String, he : String) -> String { if language() == "en" { en } else if language() == "he" { he } else { ar } }
+  // `Intl.NumberFormat(dir === "rtl" ? "ar-SA" : "en-US", { style: "currency", currency: "USD" })` of the rows' whole dollars (under a million).
+  let format_amount = fn(amount : Int) -> String {
+    let n = if amount < 0 { -amount } else { amount }
+    let rtl = dir() == .Rtl
+    let whole = if n < 1000 { n.to_string() } else { (n / 1000).to_string() + (if rtl { "٬" } else { "," }) + (n % 1000 + 1000).to_string().slice(1, 4) }
+    if !rtl {
+      (if amount < 0 { "-$" } else { "$" }) + whole + ".00"
+    } else {
+      let ar = whole.split("0").join("٠").split("1").join("١").split("2").join("٢").split("3").join("٣").split("4").join("٤")
+      .split("5").join("٥").split("6").join("٦").split("7").join("٧").split("8").join("٨").split("9").join("٩")
+      (if amount < 0 { "\u{061c}-" } else { "" }) + "\u{200f}" + ar + "٫٠٠\u{00a0}US$"
+    }
+  }
   <shadcn::DirectionProvider in={parent} dir_by={dir}>
     <ui::Col fills_across min_width={0.0} max_width={574.0} pad_y={24.0} gap={16.0}>
       <ui::Row align={.Middle} gap={8.0} along={.Between}>
@@ -2258,7 +2229,7 @@ pub fn DataTableRtl(parent : view::View, language~ : () -> String = fn() -> Stri
           shadcn::data_table_column(
             "amount",
             fn(c : view::View, row : () -> (String, String, String, Int)) -> Unit {
-              <shadcn::Span in={c} text_by=>{ shadcn::format_usd(row().3, locale=t("en", "ar-SA", "ar-SA")) } cls={[tw::font_medium]} />
+              <shadcn::Span in={c} text_by=>{ format_amount(row().3) } cls={[tw::font_medium]} />
             },
             header=fn(h : view::View) -> Unit {
               <shadcn::Span in={h} text_by=>{ t("Amount", "المبلغ", "סכום") } cls={[tw::font_medium]} />

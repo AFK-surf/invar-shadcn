@@ -72,9 +72,13 @@ together (`align-items: center`), as the reference draws it; the first-line rule
 - **AlertDialog's description** wraps greedily where the browser's `text-wrap: pretty` (`md:text-pretty`) keeps a short
   word from a line of its own: the basic alert's last line is "servers." where the reference's is "our servers."
   (`docs/invar-gaps.md`).
-- **Combobox's highlight** goes to the first match as something is written, as base-ui's `autoHighlight` does:
-  `headless::Selector` has no switch for it yet (an upstream need, `docs/invar-gaps.md`); base-ui's default leaves none
-  highlighted till ↓.
+- **Combobox's highlight and placement** go to the first match as something is written, as base-ui's `autoHighlight`
+  does (`headless::Selector` has no switch for it yet, `docs/invar-gaps.md`: `INK COLOUR light combobox/basic-open`,
+  `INK COLOUR dark combobox/basic-open`), and `combobox/groups-open` opens below its trigger on the parity stage where
+  the live preview viewport flipped the popup above it (`INK light combobox/groups-open`,
+  `INK COLOUR light combobox/groups-open`, `INK dark combobox/groups-open`, `INK COLOUR dark combobox/groups-open`).
+- **Command's inline empty state** (`INK light command/inline-empty`, 0.53×): sub-pixel glyph antialiasing on the
+  muted `"No results found."` copy in light mode (dark passes with 0 alarms).
 - **A chip taken out** from among others: the chips after it move along at once, as the browser moves them (the
   value's `each` is `at_once`). Invar's steadiness check does not yet mark an `at_once` change along a row as at once
   (an upstream ticket; `docs/invar-gaps.md`), so the test takes out the last chip (its ✕) and uses Backspace until that

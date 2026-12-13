@@ -1,0 +1,206 @@
+// The pointer on its way into a submenu (Radix's pointer grace, `item_look`): leaving the trigger over the menu's
+// padding, or crossing a sibling item inside the aim (`Submenu::in_corridor`), keeps the submenu open and gives the
+// sibling no keys; resting on a sibling off the aim, or the keys leaving the trigger, closes it at once.
+
+import "shadcn_parts"
+import "ui"
+import "view"
+
+fn tools(root : view::View) -> Unit {
+  <ui::Col in={root} pad={100.0}>
+    <ContextMenu>
+      <ContextMenuTrigger>
+        <ui::Box width={300.0} height={150.0} />
+      </ContextMenuTrigger>
+      <ContextMenuContent label="Page">
+        <ContextMenuItem text="Back" />
+        <ContextMenuItem text="Forward" disabled />
+        <ContextMenuItem text="Reload" />
+        <ContextMenuSub>
+          <ContextMenuSubTrigger text="More Tools" />
+          <ContextMenuSubContent label="Tools">
+            <ContextMenuItem text="Save Page..." />
+            <ContextMenuItem text="Create Shortcut..." />
+            <ContextMenuItem text="Name Window..." />
+            <ContextMenuSeparator />
+            <ContextMenuItem text="Developer Tools" />
+            <ContextMenuSeparator />
+            <ContextMenuItem text="Delete" variant={.Destructive} />
+          </ContextMenuSubContent>
+        </ContextMenuSub>
+        <ContextMenuSeparator />
+        <ContextMenuCheckboxItem text="Show Bookmarks" checked />
+        <ContextMenuCheckboxItem text="Show Full URLs" />
+      </ContextMenuContent>
+    </ContextMenu>
+  </ui::Col>
+}
+
+fn sg_row(t : ui::Tester, name : String, role~ : view::Role = view::Role::MenuItem) -> view::Drawn {
+  shadcn_parts::need(t, name, role=role)
+}
+
+fn sg_open(t : ui::Tester, name : String) -> Bool {
+  t.drawn_by_name(name, role=view::Role::MenuItem) is Some(_)
+}
+
+fn sg_keys(t : ui::Tester) -> String {
+  match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+}
+
+/// The context menu open, the pointer resting on "More Tools" till its submenu is open.
+fn sg_tools_open() -> ui::Tester {
+  let t = ui::Tester::tree(tools, w=1024.0, h=768.0)
+  t.right_click(120.0, 120.0)
+  shadcn_parts::run_ms(t, 200.0)
+  let tr = sg_row(t, "More Tools")
+  t.move_to(tr.x + tr.w * 0.6, tr.y + tr.h / 2.0)
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(sg_open(t, "Save Page...") && sg_keys(t) == "More Tools", "resting on More Tools opens it: \{sg_keys(t)}")
+  t
+}
+
+/// The pointer moved from where it is to (x, y) in `steps` frames of 16 ms, the submenu asserted open at each.
+fn sg_glide(t : ui::Tester, from : (Double, Double), to : (Double, Double), steps : Int, what : String, sibling~ : String = "") -> Unit {
+  for i in 1..=steps {
+    let k = i.to_double() / steps.to_double()
+    t.move_to(from.0 + (to.0 - from.0) * k, from.1 + (to.1 - from.1) * k)
+    t.frame(ms=16.0)
+    debug_assert(sg_open(t, "Save Page..."), "\{what}: the submenu stays open at step \{i} (keys: \{sg_keys(t)})")
+    if sibling != "" {
+      debug_assert(sg_keys(t) != sibling, "\{what}: \{sibling} takes no keys at step \{i}")
+    }
+  }
+}
+
+test "a_submenu_stays_open_as_the_pointer_crosses_the_menus_padding_into_it" {
+  let t = sg_tools_open()
+  let tr = sg_row(t, "More Tools")
+  let y = tr.y + tr.h / 2.0
+  // Slowly right, onto the menu's 4 pt padding past the row's end, resting there 32 ms.
+  sg_glide(t, (tr.x + tr.w * 0.6, y), (tr.x + tr.w + 2.0, y), 6, "to the padding")
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  debug_assert(sg_open(t, "Save Page...") && sg_keys(t) == "More Tools", "in the padding: open, the keys kept: \{sg_keys(t)}")
+  let save = sg_row(t, "Save Page...")
+  sg_glide(t, (tr.x + tr.w + 2.0, y), (save.x + 20.0, save.y + save.h / 2.0), 4, "into the submenu")
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(sg_open(t, "Save Page...") && sg_keys(t) == "Save Page...", "on Save Page...: \{sg_keys(t)}")
+  // ④ back onto its trigger: it stays open.
+  sg_glide(t, (save.x + 20.0, save.y + save.h / 2.0), (tr.x + tr.w * 0.6, y), 4, "back to More Tools")
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(sg_open(t, "Save Page...") && sg_keys(t) == "More Tools", "back on More Tools: \{sg_keys(t)}")
+  shadcn_parts::assert_craft(t, "context submenu, pointer back on its trigger")
+  t.dispose()
+}
+
+test "a_submenu_stays_open_as_the_pointer_cuts_across_a_sibling_toward_it" {
+  let t = sg_tools_open()
+  let tr = sg_row(t, "More Tools")
+  let dev = sg_row(t, "Developer Tools")
+  let from = (tr.x + tr.w * 0.6, tr.y + tr.h / 2.0)
+  let to = (dev.x + 24.0, dev.y + dev.h / 2.0)
+  // The path down and right crosses Show Bookmarks.
+  let bm = sg_row(t, "Show Bookmarks", role=view::Role::MenuItemCheckbox)
+  debug_assert(bm.y > from.1 && bm.y + bm.h < to.1, "the path crosses Show Bookmarks: \{bm.y} in \{from.1}..\{to.1}")
+  sg_glide(t, from, to, 10, "across Show Bookmarks", sibling="Show Bookmarks")
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(sg_open(t, "Save Page...") && sg_keys(t) == "Developer Tools", "on Developer Tools: \{sg_keys(t)}")
+  // Then to Delete, inside the submenu.
+  let del = sg_row(t, "Delete")
+  sg_glide(t, to, (del.x + 24.0, del.y + del.h / 2.0), 3, "to Delete")
+  debug_assert(sg_keys(t) == "Delete", "on Delete: \{sg_keys(t)}")
+  t.dispose()
+}
+
+test "a_sibling_rested_on_off_the_aim_takes_the_keys_and_closes_the_submenu" {
+  let t = sg_tools_open()
+  let tr = sg_row(t, "More Tools")
+  let bm = sg_row(t, "Show Bookmarks", role=view::Role::MenuItemCheckbox)
+  // Straight down: off the aim.
+  t.move_to(tr.x + tr.w * 0.6, bm.y + bm.h / 2.0)
+  t.frame(ms=16.0)
+  debug_assert(sg_keys(t) == "Show Bookmarks", "Show Bookmarks takes the keys at once: \{sg_keys(t)}")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(!sg_open(t, "Save Page..."), "the submenu closed")
+  let lit = sg_row(t, "Show Bookmarks", role=view::Role::MenuItemCheckbox)
+  debug_assert(lit.ground != 0L, "Show Bookmarks lit")
+  t.dispose()
+}
+
+test "a_sibling_rested_on_inside_the_aim_takes_the_keys_once_the_submenu_closes" {
+  let t = sg_tools_open()
+  let tr = sg_row(t, "More Tools")
+  let dev = sg_row(t, "Developer Tools")
+  let bm = sg_row(t, "Show Bookmarks", role=view::Role::MenuItemCheckbox)
+  let from = (tr.x + tr.w * 0.6, tr.y + tr.h / 2.0)
+  let to = (dev.x + 24.0, dev.y + dev.h / 2.0)
+  // Along the aim to Show Bookmarks' row, and resting there.
+  let k = (bm.y + bm.h / 2.0 - from.1) / (to.1 - from.1)
+  sg_glide(t, from, (from.0 + (to.0 - from.0) * k, bm.y + bm.h / 2.0), 4, "to Show Bookmarks", sibling="Show Bookmarks")
+  shadcn_parts::run_ms(t, 500.0)
+  debug_assert(!sg_open(t, "Save Page...") && sg_keys(t) == "Show Bookmarks", "rested: the submenu closed, Show Bookmarks has the keys: \{sg_keys(t)}")
+  t.dispose()
+}
+
+test "the_keys_leaving_the_trigger_close_its_submenu_at_once" {
+  let t = sg_tools_open()
+  // The pointer gone from the menu (the keys kept on the trigger while it closes), then ↓ before it has.
+  t.move_to(1000.0, 700.0)
+  t.frame(ms=16.0)
+  debug_assert(sg_open(t, "Save Page...") && sg_keys(t) == "More Tools", "the pointer gone: still open, keys kept: \{sg_keys(t)}")
+  t.key(ui::key_code_down)
+  t.frame(ms=16.0)
+  debug_assert(sg_keys(t) == "Show Bookmarks", "↓: Show Bookmarks: \{sg_keys(t)}")
+  // Closed at once: gone after its 100 ms way out, before the 150 ms the pointer's leaving would have waited.
+  shadcn_parts::run_ms(t, 112.0)
+  debug_assert(!sg_open(t, "Save Page..."), "↓: closed at once")
+  t.dispose()
+}
+
+test "a_submenu_closed_with_the_pointer_gone_gives_the_keys_to_its_menu" {
+  let t = sg_tools_open()
+  t.move_to(1000.0, 700.0)
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(!sg_open(t, "Save Page...") && sg_keys(t) == "Page", "closed after its wait, the keys on the menu: \{sg_keys(t)}")
+  t.dispose()
+}
+
+test "a_dropdown_submenu_stays_open_through_padding_and_across_a_sibling" {
+  let p = picks()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { account(root, false, p) }, w=1024.0, h=768.0)
+  t.click(view::Role::Button, label="Open")
+  shadcn_parts::run_ms(t, 200.0)
+  let tr = sg_row(t, "Invite users")
+  t.move_to(tr.x + tr.w * 0.6, tr.y + tr.h / 2.0)
+  shadcn_parts::run_ms(t, 400.0)
+  let open = fn() -> Bool { t.drawn_by_name("Email", role=view::Role::MenuItem) is Some(_) }
+  debug_assert(open(), "open")
+  let y = tr.y + tr.h / 2.0
+  for i in 1..=4 {
+    t.move_to(tr.x + tr.w * 0.6 + (tr.w * 0.4 + 2.0) * i.to_double() / 4.0, y)
+    t.frame(ms=16.0)
+    debug_assert(open(), "to the padding \{i}")
+  }
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  debug_assert(open() && keys_on(t) == "Invite users", "in the padding: \{keys_on(t)}")
+  // Back, then down and right across Log out toward Message.
+  t.move_to(tr.x + tr.w * 0.6, y)
+  shadcn_parts::run_ms(t, 100.0)
+  let msg = sg_row(t, "Message")
+  let from = (tr.x + tr.w * 0.6, y)
+  let to = (msg.x + 24.0, msg.y + msg.h - 4.0)
+  for i in 1..=8 {
+    let k = i.to_double() / 8.0
+    t.move_to(from.0 + (to.0 - from.0) * k, from.1 + (to.1 - from.1) * k)
+    t.frame(ms=16.0)
+    debug_assert(open() && keys_on(t) != "Log out", "across Log out \{i}: \{keys_on(t)}")
+  }
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(keys_on(t) == "Message", "on Message: \{keys_on(t)}")
+  t.dispose()
+}

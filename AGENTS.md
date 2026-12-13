@@ -125,7 +125,10 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   `cls`: nothing more is made or bound. Never read a node's value back to merge, keep a state's facts twice or add a box
   to take a `cls`. `tw` never holds (`gen_theme.py --check` holds its words' names): selectors of children or relations
   (`*:`, `[&>…]`, `group-*`, `has-*`: say `cls` on each part); CSS variables (a subtree's change is a `ShadcnProvider`'s
-  local tokens); breakpoints (examples take the desktop's values and say so); a caller's state variants (`hover:`); a
+  local tokens); breakpoints (examples take the desktop's values and say so); a caller's state variants (`hover:`:
+  where an upstream example sets a part's ground or edge under the pointer or the keys, `hover:bg-input/30`, the part
+  takes a narrow style of that state, `Input`'s `hover_cls` / `focus_cls`, named in its category's `fixed_props` and
+  read by `shadcn_parts::take_cls` with the fields that state may change: never a variant word in `tw`); a
   word for each palette colour and property (`bg(tw::amber_50)`, never `bg_amber_50`). A word is added only for an
   upstream example that writes it, onto a primitive that exists.
 - **A style is data.** Every measure that changes with the style (heights, paddings, radius steps, type, gaps,
@@ -260,7 +263,8 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   flex classes are `ui::Row` / `ui::Col` props (`flex-wrap items-center gap-2`: `wrap align={.Middle} gap={8.0}`), bare
   text a `<shadcn::Span>`, an icon its `lucide` tag (`<ArrowUpIcon />`: `<lucide::ArrowUp />`), a part of words alone its shorthand throughout a page: `label="..."` on a control, which is also what a screen reader calls it (Button, Toggle, a trigger), `text="..."` on content that is no control (Badge, Label, Kbd, Span); either is only the shorthand for one piece of words, and given children, the children are all it holds. Its body is the root tag, after
   only the state it needs, as upstream's hooks come before its `return` (`let x = signals::signal(...)`, `signals::computed`,
-  `ui::after(parent, ...)`: `gen_catalog.py` knows these and refuses any other statement). No view
+  `ui::after(parent, ...)`), and the helpers upstream's file keeps beside it (`formatDate`, chrono-node's `parseDate`:
+  `let parse_date = fn(raw : String) -> ... { ... }`, no loop): `gen_catalog.py` knows these and refuses any other statement. No view
   built by hand (`.box(fn`, `.row(`, `.gap(`), only the example root takes `in={parent}` and only the root of a
   `fn(p : view::View, ...) -> Unit` render callback takes `in={p}`, no loop (written out as upstream writes
   it), no closing `()`: `gen_catalog.py` refuses them. What the tags cannot say yet is not built by hand either: write
