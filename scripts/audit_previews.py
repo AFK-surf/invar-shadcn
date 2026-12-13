@@ -30,11 +30,6 @@ EXAMPLE_MARK_RE = re.compile(r"^// @example ([a-z0-9-]+)$", re.M)
 
 # Only dependencies documented on the corresponding pages.
 BLOCKED = {
-    "chart-tooltip": (
-        "The static anatomy diagram needs SVG callouts in the example layer "
-        "(c666d3cf apps/v4/examples/radix/chart-tooltip.tsx lines 13–32, 46–65 and 96–115). "
-        "The four samples use a local div renderer (lines 121–213)."
-    ),
     "calendar-hijri": "Calendar needs a non-Gregorian calendar system.",
     "date-picker-natural-language": "Date Picker needs a natural-language date parser.",
     "input-file": "Input needs a native file picker.",
@@ -120,7 +115,7 @@ def self_test():
     demo = "hover-card-demo"
     assert classify([demo, demo], [demo], {demo}) == ([demo], [], [], [demo])
     assert classify([demo, demo], [demo, demo], {demo}) == ([demo, demo], [], [], [])
-    assert classify(["chart-tooltip"], [], set()) == ([], [], ["chart-tooltip"], [])
+    assert classify(["calendar-hijri"], [], set()) == ([], [], ["calendar-hijri"], [])
     # A skip for capture (card-spacing) and an unskipped, unmarked example both remain.
     assert classify(["card-spacing", "new", "input-file", "card-rtl"], ["new"], set()) == (
         [], ["card-rtl"], ["input-file"], ["card-spacing", "new"])

@@ -1,0 +1,41 @@
+import "shadcn_parts"
+import "ui"
+import "view"
+
+test "chart tooltip diagram sits between its heading and prose without a code panel" {
+  for width in [320.0, 390.0, 767.0, 768.0, 1280.0] {
+    let state = ShowcaseState::new(route="chart")
+    let t = ui::Tester::tree(fn(p : view::View) { showcase_page(p, state) }, w=width, h=900.0, begun=fn() { ui::set_web_lines(true) })
+    for dark in [false, true] {
+      state.dark.set(dark)
+      t.frame()
+      toc_go(state, "Tooltip")
+      t.frame()
+      t.frame()
+      let (x, y, w, h) = t.get(view::Role::Group, label="Preview: chart-tooltip").rect
+      sc_assert(h == (if width < 768.0 { 411.0 } else { 288.0 }), "preview height at \{width} is \{h}")
+      let heading = t.get(view::Role::Heading, label="Tooltip").rect
+      sc_assert(heading.1 + heading.3 <= y, "heading above the diagram")
+      let mut below = false
+      for d in t.drawn() {
+        if d.words.starts_with("Put ChartTooltip") {
+          sc_assert(d.y >= y + h, "following prose below the diagram")
+          below = true
+        }
+      }
+      sc_assert(below, "prose in view")
+      for s in ["Label", "Name", "Indicator", "186", "80", "1,000", "1,286"] {
+        // The desktop navigation has its own Label link.
+        let mut found = false
+        for word in t.drawn() {
+          if word.words == s && word.x >= x && word.x + word.w <= x + w && word.y >= y && word.y + word.h <= y + h {
+            found = true
+          }
+        }
+        sc_assert(found, "\{s} inside \{width} preview")
+      }
+      shadcn_parts::assert_craft(t, "chart tooltip diagram \{width}, dark=\{dark}")
+    }
+    t.dispose()
+  }
+}

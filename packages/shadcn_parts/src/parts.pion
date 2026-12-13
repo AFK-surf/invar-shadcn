@@ -41,6 +41,24 @@ pub fn available_width(v : view::View) -> Double {
   dmax(0.0, dmin(width(), ui::window_size_now().0))
 }
 
+// The page's viewport width, for an example whose layout follows the page (`md:`) rather than its container.
+let viewport_ctx : ui::Context[Option[Double]] = ui::Context::new(fn() -> Option[Double] { None })
+
+// @facade
+/// Tell descendants the page's viewport width (a capture drawn at a documentation page's width).
+pub fn provide_viewport_width(v : view::View, width : Double) -> Unit {
+  viewport_ctx.provide_is(v, Some(width))
+}
+
+// @facade
+/// The page's viewport width: the nearest one provided, else the window's.
+pub fn viewport_width(v : view::View) -> Double {
+  match viewport_ctx.get(v) {
+    Some(w) => w
+    None => ui::window_size_now().0
+  }
+}
+
 /// `x` held to 0..1.
 pub fn clamp01(x : Double) -> Double {
   if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
@@ -427,10 +445,23 @@ fn eases_by[T : Eq](v : view::View, target : () -> T, ms : Double, mix : (T, T, 
   }
 }
 
+// CSS Color 4, interpolating with alpha. Weight RGB by each colour's share
+// of the resulting alpha, keeping the existing channel space and rounding.
+fn mix_colour(a : Int64, b : Int64, k : Double) -> Int64 {
+  if k <= 0.0 { return a }
+  if k >= 1.0 { return b }
+  let aa = (a & 0xFFL).to_double()
+  let ab = (b & 0xFFL).to_double()
+  if aa == ab { return ui::blend(a, b, k) }
+  let alpha = aa * (1.0 - k) + ab * k
+  let rgb = ui::blend(a, b, ab * k / alpha)
+  (rgb & 0xFFFFFF00L) | alpha.round().to_int64()
+}
+
 /// A colour that eases to what `target` says over `ms` (the style's `control_ms`) on Tailwind's curve as it changes
 /// (`transition-colors`), there at once where motion is reduced.
 pub fn eases_colour(v : view::View, target : () -> Int64, ms~ : Double) -> () -> Int64 {
-  eases_by(v, target, ms, fn(a : Int64, b : Int64, k : Double) -> Int64 { ui::blend(a, b, k) })
+  eases_by(v, target, ms, mix_colour)
 }
 
 /// A number that eases to what `target` says over `ms` on Tailwind's curve as it changes (`transition-*` of a size, an

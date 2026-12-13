@@ -443,20 +443,26 @@ fn tooltip_body(
   let now = shadcn_tokens::tokens_now(tip)
   let step = now.scale.data.chart.text
   let medium = now.scale.weight_medium
-  let shown_label = fn() -> String {
+  let shown_label = signals::computed(fn(_prev) -> String {
     let got = chart_tooltip_label(config(), items(), label(), label_key=label_key, hide_label=hide_label, formatter?=label_formatter)
     match got {
       Some(l) => l
       None => ""
     }
-  }
+  })
   let nest = fn() -> Bool { items().length() == 1 && indicator != Dot }
   tip
   .shrink(0.0)
   .gap(fn() -> Double { s().tooltip_gap })
   .min_width(fn() -> Option[Double] { Some(s().tooltip_min_w) })
   .width(fn() -> Option[Double] { width })
-  .padding(fn() -> (Double, Double, Double, Double) { (s().tooltip_pad_x, s().tooltip_pad_y, s().tooltip_pad_x, s().tooltip_pad_y) })
+  .padding(fn() -> (Double, Double, Double, Double) {
+    // The edge is drawn inside the box. Include it in the content inset on all four sides.
+    let border = t().scale.border
+    let x = border + s().tooltip_pad_x
+    let y = border + s().tooltip_pad_y
+    (x, y, x, y)
+  })
   .radius(fn() -> Double { t().r(s().tooltip_radius) })
   .ground(fn() -> Int64 { t().palette.background })
   .edge(fn() -> (Double, Int64) { (t().scale.border, shadcn_tokens::alpha(t().palette.border, s().tooltip_edge_alpha)) })
@@ -466,14 +472,15 @@ fn tooltip_body(
   })
   .shadow_outside(true)
   .lined_up(Some(view::Along::Start))
-  // (`font-medium`, the tooltip's `text-xs` line)
-  let label_words = fn(at : view::View) -> Unit {
-    at.show(fn() -> Bool { shown_label() != "" }, fn(w : view::View) -> Unit {
-      w.words(shown_label, look=shadcn_parts::text_look(step, weight=medium)).ink(fn() -> Int64 { t().palette.foreground })
+  // The nested label inherits leading-none from the row. Both positions share one formatted label.
+  let label_words = fn(at : view::View, nested : Bool) -> Unit {
+    at.show(fn() -> Bool { nest() == nested && shown_label.get() != "" }, fn(w : view::View) -> Unit {
+      let look = shadcn_parts::text_look(step, weight=medium)
+      w.words(fn() { shown_label.get() }, look=if nested { { ..look, line: step.size } } else { look }).ink(fn() -> Int64 { t().palette.foreground })
       ()
     }, at_once=true)
   }
-  tip.show(fn() -> Bool { !nest() }, fn(l : view::View) -> Unit { label_words(l) }, at_once=true)
+  label_words(tip, false)
   tip.box(fn(list : view::View) -> Unit {
     list.gap(fn() -> Double { s().row_gap })
     list.each(items, fn(it : ChartItem) -> String { it.key }, fn(row : view::View, held : signals::Signal[ChartItem]) -> Unit {
@@ -567,7 +574,7 @@ fn tooltip_body(
         .lines_up(fn() -> Option[view::Along] { Some(if nest() { view::Along::End } else { view::Along::Middle }) })
         body.box(fn(names : view::View) -> Unit {
           names.gap(fn() -> Double { s().row_gap })
-          names.show(fn() -> Bool { nest() }, fn(l : view::View) -> Unit { label_words(l) }, at_once=true)
+          label_words(names, true)
           let name = fn() -> String { chart_item_name(config(), now(), name_key=name_key) }
           names.box(fn(w : view::View) -> Unit {
             // (`leading-none`: a line as tall as the type)

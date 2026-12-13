@@ -69,11 +69,19 @@ fn cartesian_geometry(
   BarChartGeometry::{ plot_x, plot_y, plot_w, plot_h, y_ticks, y_positions, band_starts, band_w, bars }
 }
 
+// Flip each dimension independently. If neither side fits, keep the
+// leading edge in the plot without shrinking the tooltip contents.
+fn cartesian_tooltip_position(anchor : Double, size : Double, low : Double, high : Double, offset : Double) -> Double {
+  let forward = anchor + offset
+  let pos = if forward + size > high { anchor - size - dmath::max(0.0, offset) } else { forward }
+  dmath::max(low, pos)
+}
+
 fn cartesian_plot(
   p : ChartPlot, kind : PlotKind, ctx : PlotCtx, rows : Array[ChartDatum], series : Array[SeriesSpec],
   cfg : Array[ChartSeries], stack : SeriesStack, layout : ChartLayout, gap : Double, pct : Double,
   max_size : Option[Double], progress : Double,
-) -> Unit {
+) -> ChartPlot {
   let sc = p.tok.scale.data.chart
   let palette = p.tok.palette
   let xa = last_part(ctx.x_axes)
@@ -93,7 +101,7 @@ fn cartesian_plot(
   }
   let g = cartesian_geometry(p.width, p.height, rows, keys, margin, xh, gap,
     pct, Some(sizes), max_size, progress, layout, stack, domain, kind == Columns)
-  if g.plot_w <= 0.0 || g.plot_h <= 0.0 || g.band_w <= 0.0 || rows.length() == 0 { return }
+  if g.plot_w <= 0.0 || g.plot_h <= 0.0 || g.band_w <= 0.0 || rows.length() == 0 { return p }
   let vertical = layout == Vertical
   let x = g.plot_x
   let y = g.plot_y
@@ -103,7 +111,8 @@ fn cartesian_plot(
   for i, b in g.band_starts {
     let center = (if vertical { y } else { x }) + b + g.band_w * 0.5
     centers.push(center)
-    p.anchors[i] = if vertical { (x + g.plot_w * 0.5, center) } else { (center, y) }
+    // Default and keyboard indices use the chart size and the leading axis offset.
+    p.anchors[i] = if vertical { ((x + p.width) * 0.5, center) } else { (center, (y + p.height) * 0.5) }
     if kind == Columns {
       let (cx, cy, w, h) = if vertical { (x, y + b, g.plot_w, g.band_w) } else { (x + b, y, g.band_w, g.plot_h) }
       let outline = headless_core::rounded_rect(cx, cy, w, h, (0.0, 0.0, 0.0, 0.0))
@@ -188,6 +197,7 @@ fn cartesian_plot(
     let scale = headless_core::LinearScale::new(g.y_ticks[0], g.y_ticks[g.y_ticks.length() - 1], bottom, y)
     for j, s in series { draw_curve(p, s, j, cfg, rows, stack, centers, scale) }
   }
+  ChartPlot::{ ..p, left: x, top: y, right, bottom }
 }
 
 fn cartesian_label(p : ChartPlot, label : LabelSpec, row : ChartDatum, key : String,

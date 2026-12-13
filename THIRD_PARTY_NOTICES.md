@@ -9,6 +9,9 @@ The component measures, colours, motion and the names of components, parts and v
 `apps/v4/public/avatars/{02,10}.png` and `apps/v4/public/avatars/shadcn.jpg` at `c666d3cf`.
 The AI Elements and utility pages adapt `apps/v4/content/docs/ai-elements/radix`, `apps/v4/content/docs/utils`,
 `apps/v4/examples/radix` and the scroll masks in `packages/shadcn/src/tailwind.css` at the same revision.
+The tooltip diagram uses the three hand-drawn SVG paths in `apps/v4/examples/radix/chart-tooltip.tsx` at
+`c666d3cf`, with the second path reflected horizontally.
+
 The charts gallery adapts the datasets, examples and layout in `apps/v4/registry/new-york-v4/charts`,
 `apps/v4/app/(app)/charts` and `apps/v4/components/charts-nav.tsx` at `c666d3cf`.
 The Blocks gallery adapts `apps/v4/registry/bases/radix/blocks`, `apps/v4/app/(app)/blocks` and

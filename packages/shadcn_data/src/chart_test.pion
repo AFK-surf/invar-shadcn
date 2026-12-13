@@ -138,7 +138,7 @@ test "chart tooltip content: a label over dot rows, light and dark" {
     debug_assert(tip.shadow.0 > 0.0, "shadow-xl")
     let label = need_words(t, "February")
     debug_assert(label.ink == p.foreground && label.words_look.weight == 500 && label.words_look.size == 12.0, "font-medium text-xs")
-    debug_assert(label.x == tip.x + 10.0 && label.y == tip.y + 6.0, "px-2.5 py-1.5: \{label.x - tip.x}, \{label.y - tip.y}")
+    debug_assert(label.x == tip.x + 11.0 && label.y == tip.y + 7.0 && tip.h == 66.0, "px-2.5 py-1.5: \{label.x - tip.x}, \{label.y - tip.y}")
     let dots = grounded(t, 0x2563EBFFL)
     debug_assert(dots.length() == 1 && dots[0].w == 10.0 && dots[0].h == 10.0 && dots[0].radius == 2.0, "h-2.5 w-2.5 rounded-[2px]")
     debug_assert(grounded(t, 0x60A5FAFFL).length() == 1, "each series in its colour")
@@ -146,7 +146,7 @@ test "chart tooltip content: a label over dot rows, light and dark" {
     debug_assert(name.ink == p.muted_foreground && name.x == dots[0].x + 10.0 + 8.0, "text-muted-foreground, gap-2: \{name.x - dots[0].x}")
     let value = need_words(t, "305")
     debug_assert(value.ink == p.foreground && value.words_look.weight == 500 && value.words_look.tabular == Some(true), "font-medium tabular-nums")
-    debug_assert((value.x + value.w - (tip.x + tip.w - 10.0)).abs() < 0.5, "justify-between: the value at the end")
+    debug_assert((value.x + value.w - (tip.x + tip.w - 11.0)).abs() < 0.5, "justify-between: the value at the end")
     debug_assert((need_words(t, "200").y - value.y - (12.0 + 6.0)).abs() < 0.5, "rows gap-1.5 of leading-none lines")
     debug_assert(value.y == label.y + 16.0 + 6.0, "label then rows gap-1.5: \{value.y - label.y}")
     t.dispose()
@@ -175,18 +175,29 @@ test "chart tooltip content: line and dashed indicators nest a lone item's label
   debug_assert(line.length() == 1 && line[0].w == 4.0, "w-1")
   let desktop = need_words(t, "desktop")
   // nested: the label over the name, beside the bar, the bar as tall as both
-  debug_assert(line_tip.x == desktop.x && desktop.y - line_tip.y == 16.0 + 6.0, "the label nested over the name: \{desktop.y - line_tip.y}")
-  debug_assert(line[0].h == 16.0 + 6.0 + 12.0, "items-stretch: \{line[0].h}")
+  debug_assert(line_tip.x == desktop.x && desktop.y - line_tip.y == 12.0 + 6.0, "the label nested over the name: \{desktop.y - line_tip.y}")
+  debug_assert(line[0].h == 12.0 + 6.0 + 12.0, "items-stretch: \{line[0].h}")
   debug_assert(line_tip.x == line[0].x + 4.0 + 8.0, "gap-2")
   let fixed = pick(tips, fn(d : view::Drawn) -> Bool { d.w == 144.0 })
   debug_assert(fixed.length() == 1, "w-[9rem]")
+  debug_assert(fixed[0].h == 44.0, "nested height \{fixed[0].h}")
+  debug_assert(line_tip.words_look.line == 12.0, "nested label line \{line_tip.words_look.line}")
   debug_assert(pick(t.drawn(), fn(d : view::Drawn) -> Bool { d.words == "Browser" }).length() == 1, "hideLabel: only the third says its label")
-  let dashed = pick(t.drawn(), fn(d : view::Drawn) -> Bool { d.w == 1.5 && d.ground == 0L && d.h > 0.0 })
+  let dashed = pick(t.drawn(), fn(d : view::Drawn) -> Bool { d.w == 2.0 && d.ground == 0L && (d.h - 12.0).abs() < 0.000001 && !d.shapes.is_empty() })
   debug_assert(dashed.length() == 2, "w-0 border-[1.5px] border-dashed bg-transparent (got \{dashed.length()})")
+  debug_assert(tips[tips.length() - 2].h == 44.0, "two rows without a heading")
+  for d in dashed {
+    let segments = d.shapes
+    debug_assert(segments.length() == 2 && segments[0].stroke == segments[1].stroke, "two dashes in the series colour")
+    let a = segments[0].outlines[0].0
+    let b = segments[1].outlines[0].0
+    debug_assert(a[1] == 0.0 && (a[3] - 4.0).abs() < 0.000001 && (b[1] - 7.0).abs() < 0.000001 && (b[3] - 11.0).abs() < 0.000001, "4pt on, 3pt off: \{a[1]}, \{a[3]}, \{b[1]}, \{b[3]}")
+  }
+  debug_assert(dashed[0].shapes[0].stroke == p.chart_3 && dashed[1].shapes[0].stroke == p.chart_4, "series colours")
   let chromes = pick(t.drawn(), fn(d : view::Drawn) -> Bool { d.words == "chrome" })
   debug_assert(chromes.length() == 2, "two chrome rows")
   debug_assert(grounded(t, p.chart_1).length() == 0, "hideIndicator: no dot")
-  debug_assert(chromes[1].x == tips[tips.length() - 1].x + 10.0, "hideIndicator: the name at the start")
+  debug_assert(chromes[1].x == tips[tips.length() - 1].x + 11.0, "hideIndicator: the name at the start")
   t.dispose()
 }
 
@@ -292,4 +303,298 @@ test "ChartContainer provides config to tooltip and legend and keeps 16:9 aspect
     debug_assert(boxes.length() >= 1, "expected 320x180 aspect-video container")
     t.dispose()
   }
+}
+
+test "chart tooltip content removes empty headings across changes of reading" {
+  for kind in [ChartIndicator::Line, ChartIndicator::Dashed, ChartIndicator::Dot] {
+    let one = [chart_item("A", value=1286.0)]
+    let rows = signals::signal(one)
+    let title = signals::signal("")
+    let calls = signals::ref_new(0)
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let next = signals::ref_new(0)
+      root.on_key(fn(k : view::Key) -> Bool {
+        if k.code != ui::key_code_f2 { return false }
+        next.v = next.v + 1
+        match next.v {
+          1 => title.set("1")
+          2 => title.set("2")
+          3 => rows.set([chart_item("A", value=1286.0), chart_item("B")])
+          4 => title.set("")
+          5 => rows.set(one)
+          _ => return false
+        }
+        true
+      })
+      <shadcn_tokens::ShadcnProvider in={root} ground>
+        <ui::Col pad={20.0}>
+          <ChartTooltipContent width={128.0} indicator={kind} label_by=>{ title.get() } payload_by=>{ rows.get() }
+            label_formatter={fn(l : String) -> String { calls.v = calls.v + 1; if l == "" { "" } else { "Day " + l } }}
+            value_formatter={fn(v : Double) -> String { locale_number(v) + "%" }} />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    let verify = fn(height : Double, count : Int) -> Unit {
+      t.frame()
+      t.frame()
+      let tips = pick(t.drawn(), fn(d : view::Drawn) -> Bool { d.edge.0 == 1.0 && d.w == 128.0 })
+      debug_assert(tips.length() == 1 && tips[0].h == height, "expected \{height} high, got \{tips[0].h}")
+      debug_assert(calls.v == count, "format once per reading: \{calls.v} versus \{count}")
+      let v = need_words(t, "1,286%")
+      debug_assert((v.x + v.w - tips[0].x - 117.0).abs() < 0.5 && v.y == need_words(t, "A").y, "formatted value aligned")
+      shadcn_parts::assert_craft(t, "responsive tooltip")
+    }
+    verify(26.0, 1)
+    t.key(ui::key_code_f2)
+    verify(if kind == ChartIndicator::Dot { 48.0 } else { 44.0 }, 2)
+    debug_assert(said(t, "Day 1") is Some(_), "heading mounted")
+    t.key(ui::key_code_f2)
+    verify(if kind == ChartIndicator::Dot { 48.0 } else { 44.0 }, 3)
+    debug_assert(said(t, "Day 2") is Some(_) && said(t, "Day 1") is None, "heading updated")
+    t.key(ui::key_code_f2)
+    verify(66.0, 4)
+    debug_assert(need_words(t, "Day 2").h == 16.0, "outer label")
+    t.key(ui::key_code_f2)
+    verify(44.0, 5)
+    debug_assert(said(t, "Day 2") is None, "no empty slot")
+    t.key(ui::key_code_f2)
+    verify(26.0, 6)
+    t.dispose()
+  }
+}
+
+test "chart tooltip content respects custom edges and hidden nested labels" {
+  let base = shadcn_tokens::ShadcnTokens::new().scale
+  let scale = shadcn_tokens::ShadcnScale::{ ..base, border: 2.0, data: { ..base.data, chart: { ..base.data.chart, dashed_w: 1.0 } } }
+  for kind in [ChartIndicator::Dashed, ChartIndicator::Line] {
+    let t = ui::Tester::tree(fn(root : view::View) {
+      <shadcn_tokens::ShadcnProvider in={root} scale={scale} ground>
+        <ui::Col pad={24.0}>
+          <ChartTooltipContent label="Hidden" hide_label width={144.0} indicator={kind} payload={[chart_item("A", value=5.0)]} />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    let tip = pick(t.drawn(), fn(d : view::Drawn) -> Bool { d.edge.0 == 2.0 })[0]
+    let name = need_words(t, "A")
+    let value = need_words(t, "5")
+    debug_assert(said(t, "Hidden") is None && tip.w == 144.0 && tip.h == 28.0, "no heading gap")
+    debug_assert(name.y == tip.y + 8.0 && name.x == tip.x + 12.0 + (if kind == ChartIndicator::Line { 4.0 } else { 1.0 }) + 8.0, "custom edge and mark width")
+    debug_assert((value.x + value.w - tip.x - 132.0).abs() < 0.5, "right inset")
+    shadcn_parts::assert_craft(t, "custom tooltip")
+    t.dispose()
+  }
+}
+
+test "chart tooltip content stays inside bar, area and line plots on both edges" {
+  for kind in ["bar", "area", "line"] {
+    for mode in [shadcn_tokens::ShadcnMode::Light, .Dark] {
+      let t = mount_bar_chart(mode~, fn(p : view::View) {
+        ChartContainer(p, config=sample_bar_config(), width=400.0, height=220.0, children=fn(c : view::View) {
+          let series = fn(b : view::View) -> Unit {
+            ChartTooltip(b)
+            if kind == "bar" {
+              Bar(b, data_key="desktop")
+              Bar(b, data_key="mobile")
+            } else if kind == "area" {
+              Area(b, data_key="desktop")
+            } else {
+              Line(b, data_key="desktop")
+            }
+          }
+          if kind == "bar" {
+            BarChart(c, data=sample_bar_data(), children=series)
+          } else if kind == "area" {
+            AreaChart(c, data=sample_bar_data(), children=series)
+          } else {
+            LineChart(c, data=sample_bar_data(), children=series)
+          }
+        })
+      })
+      for pos in [(true, 130.0), (true, 215.0), (false, 215.0), (false, 130.0), (true, 130.0)] {
+        let (left, y) = pos
+        let x = if left { 40.0 } else { 405.0 }
+        t.move_to(x, y)
+        for _ in 0..<4 { t.frame(ms=16.0) }
+        let tip = pick(t.drawn(), fn(d : view::Drawn) -> Bool { d.edge.0 == 1.0 && d.w >= 128.0 })[0]
+        debug_assert(tip.x >= 24.0 && tip.y >= 24.0 && tip.x + tip.w <= 424.0 && tip.y + tip.h <= 244.0, kind + " inside plot")
+        // Bars use band centres, area and line use the endpoints. The pointer can be anywhere in the band.
+        let inset = if kind == "bar" { 390.0 / 12.0 } else { 0.0 }
+        let gap = if left { tip.x - (29.0 + inset) } else { (419.0 - inset) - (tip.x + tip.w) }
+        debug_assert((gap - 10.0).abs() < 0.01, kind + " mark gap \{gap}")
+        // Recharts offsets the pointer coordinate, flipping above it when needed.
+        if y == 130.0 {
+          debug_assert(tip.y == y + 10.0, kind + " below pointer")
+        } else {
+          debug_assert(tip.y + tip.h == y - 10.0, kind + " above pointer")
+        }
+        debug_assert(tip.h == (if kind == "bar" { 66.0 } else { 48.0 }), kind + " no wrap")
+        let name = need_words(t, "Desktop")
+        let value = need_words(t, if left { "186" } else { "214" })
+        debug_assert(name.x + name.w <= value.x && value.x + value.w <= tip.x + tip.w - 10.99, kind + " value fits")
+        shadcn_parts::assert_craft(t, kind + " tooltip")
+      }
+      t.move_to(1.0, 1.0)
+      t.frame()
+      debug_assert(said(t, "186") is None, kind + " dismiss")
+      t.dispose()
+    }
+  }
+}
+
+fn drawn_chart_tip(t : ui::Tester) -> view::Drawn {
+  let tips = pick(t.drawn(), fn(d : view::Drawn) -> Bool { d.edge.0 == 1.0 && d.w >= 128.0 })
+  debug_assert(tips.length() == 1, "one chart tooltip")
+  tips[0]
+}
+
+test "Cartesian tooltip follows the pointer along horizontal bars" {
+  let rows = [
+    chart_datum("Chrome", [("visitors", 275.0)]),
+    chart_datum("Safari", [("visitors", 200.0)]),
+    chart_datum("Firefox", [("visitors", 187.0)]),
+    chart_datum("Edge", [("visitors", 173.0)]),
+    chart_datum("Other", [("visitors", 90.0)]),
+  ]
+  let t = mount_bar_chart(fn(p : view::View) {
+    <ChartContainer in={p} width={248.0} height={140.0} config={[chart_series("visitors", label="Visitors")]}>
+      <BarChart data={rows} layout={.Vertical} accessibility_layer margin={chart_margin(left=0.0, right=0.0, top=0.0, bottom=0.0)}>
+        <YAxis tick_line={false} axis_line={false} tick_margin={10.0} />
+        <ChartTooltip cursor={false} hide_label />
+        <Bar data_key="visitors" radius={5.0} />
+      </BarChart>
+    </ChartContainer>
+  })
+  for pos in [(88.0, 100.0, 98.0, 108.0), (95.6, 101.0, 106.0, 108.0), (110.0, 101.0, 120.0, 108.0), (111.0, 100.0, 60.0, 108.0), (230.0, 125.0, 92.0, 90.0)] {
+    t.move_to(24.0 + pos.0, 24.0 + pos.1)
+    t.frame()
+    let tip = drawn_chart_tip(t)
+    let x = tip.x - 24.0
+    let y = tip.y - 24.0
+    debug_assert(said(t, if pos.1 < 112.0 { "173" } else { "90" }) is Some(_), "same band reading")
+    debug_assert(x == pos.2 && y == pos.3, "pointer (\{pos.0},\{pos.1}) expected (\{pos.2},\{pos.3}), got (\{x},\{y}) size \{tip.w}x\{tip.h}")
+    shadcn_parts::assert_craft(t, "vertical tooltip")
+  }
+  t.dispose()
+}
+
+test "Cartesian tooltip's pointer sample and a custom content's pointer_piece keep their own slots" {
+  let rows = [
+    chart_datum("Chrome", [("visitors", 275.0)]),
+    chart_datum("Safari", [("visitors", 200.0)]),
+    chart_datum("Firefox", [("visitors", 187.0)]),
+    chart_datum("Edge", [("visitors", 173.0)]),
+    chart_datum("Other", [("visitors", 90.0)]),
+  ]
+  // Shown first by its default index and then hovered in the same band, or hovered first.
+  for default_index in [Some(3), None] {
+    let seen = signals::ref_new(-2)
+    let t = mount_bar_chart(fn(p : view::View) {
+      ChartContainer(p, width=248.0, height=140.0, config=[chart_series("visitors", label="Visitors")], children=fn(c : view::View) {
+        BarChart(c, data=rows, layout=.Vertical, accessibility_layer=true, margin=chart_margin(left=0.0, right=0.0, top=0.0, bottom=0.0), children=fn(b : view::View) {
+          YAxis(b, tick_line=false, axis_line=false, tick_margin=10.0)
+          ChartTooltip(b, cursor=false, hide_label=true, default_index?=default_index, content=fn(tp, label, items) {
+            // The content's own sample of the pointer, on the node it is given: 42 wherever the pointer is.
+            tp.reacts(fn() -> Int { tp.pointer_piece(fn(_, _) { 42 }) }, fn(v : Int) -> Unit { seen.v = v })
+            ChartTooltipContent(tp, payload_by=items, label_by=label, hide_label=true)
+            ()
+          })
+          Bar(b, data_key="visitors", radius=5.0)
+        })
+      })
+    })
+    let order = if default_index is Some(_) { "default first" } else { "hover first" }
+    t.frame()
+    if default_index is Some(_) {
+      debug_assert(said(t, "173") is Some(_), "default reading")
+    } else {
+      debug_assert(said(t, "173") is None, "no reading before the pointer")
+    }
+    for pos in [(88.0, 100.0, 98.0, 108.0), (110.0, 101.0, 120.0, 108.0), (111.0, 100.0, 60.0, 108.0)] {
+      t.move_to(24.0 + pos.0, 24.0 + pos.1)
+      t.frame()
+      let tip = drawn_chart_tip(t)
+      debug_assert(said(t, "173") is Some(_), "same band reading")
+      debug_assert(tip.x - 24.0 == pos.2 && tip.y - 24.0 == pos.3, "\{order}: pointer (\{pos.0},\{pos.1}) expected (\{pos.2},\{pos.3}), got (\{tip.x - 24.0},\{tip.y - 24.0})")
+      debug_assert(seen.v == 42, "\{order}: the content's own piece, got \{seen.v}")
+    }
+    t.dispose()
+  }
+}
+
+test "Cartesian tooltip uses the tick and chart midpoint for default and keyboard readings" {
+  let ticks = signals::ref_new(0)
+  let labels = signals::ref_new(0)
+  let t = mount_bar_chart(fn(p : view::View) {
+    <ChartContainer in={p} width={400.0} height={220.0} config={sample_bar_config()}>
+      <BarChart data={sample_bar_data()} accessibility_layer animate={false}>
+        <XAxis tick_formatter={fn(v) { ticks.v = ticks.v + 1; v }} />
+        <ChartTooltip default_index={4} label_formatter={fn(v) { labels.v = labels.v + 1; v }} />
+        <Bar data_key="desktop" />
+      </BarChart>
+    </ChartContainer>
+  })
+  let check = fn(value : String, x : Double, y : Double) -> Unit {
+    t.frame()
+    let tip = drawn_chart_tip(t)
+    debug_assert(said(t, value) is Some(_), "active reading " + value)
+    debug_assert(tip.x == 24.0 + x && tip.y == 24.0 + y, "expected (\{x},\{y}) got (\{tip.x - 24.0},\{tip.y - 24.0})")
+  }
+  // The default free coordinate uses the full height and the top margin.
+  check("209", 159.5, 122.5)
+  t.tab()
+  check("209", 159.5, 122.5)
+  t.move_to(390.0, 74.0)
+  check("214", 224.5, 60.0)
+  let before = (ticks.v, labels.v)
+  let id = need_words(t, "214").id
+  // At y=127 the tooltip just fits above the X axis. One point more flips it.
+  for pos in [(150.6, 137.0), (151.6, 70.0), (174.0, 92.0)] {
+    t.move_to(388.0, pos.0)
+    check("214", 224.5, pos.1)
+    debug_assert((ticks.v, labels.v) == before && need_words(t, "214").id == id, "stable scene and tooltip body")
+  }
+  t.key(headless_core::key_left)
+  check("209", 159.5, 122.5)
+  t.move_to(388.0, 80.0)
+  check("209", 159.5, 122.5)
+  t.move_to(50.0, 84.0)
+  check("186", 47.5, 70.0)
+  t.key(ui::key_escape)
+  t.move_to(50.0, 120.0)
+  t.frame()
+  debug_assert(said(t, "186") is None, "motion in dismissed band")
+  t.move_to(1.0, 1.0)
+  t.move_to(50.0, 120.0)
+  check("186", 47.5, 106.0)
+  t.dispose()
+}
+
+test "Cartesian tooltip follows a scaled and resized chart" {
+  let t = ui::Tester::tree(fn(root : view::View) {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Box ref_view={fn(box : view::View) {
+        box.fills_across(true).scale(1.5, about=view::Pivot::At(0.0, 0.0))
+        <ChartContainer in={box} height={140.0} config={sample_bar_config()}>
+          <BarChart data={sample_bar_data()} layout={.Vertical} animate={false} margin={chart_margin(top=0.0, bottom=0.0, left=0.0, right=20.0)}>
+            <YAxis width={50.0} />
+            <ChartTooltip default_index={1} hide_label />
+            <Bar data_key="desktop" />
+          </BarChart>
+        </ChartContainer>
+      }} />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=460.0, h=280.0)
+  let check = fn(x : Double) -> Unit {
+    t.frame()
+    let tip = pick(t.drawn(), fn(d : view::Drawn) -> Bool { d.w == 192.0 && d.h == 39.0 })[0]
+    debug_assert(tip.x == 1.5 * x, "scaled tooltip expected \{1.5 * x}, got \{tip.x}")
+  }
+  check(265.0)
+  t.move_to(300.0, 60.0)
+  check(210.0)
+  t.resize(340.0, 280.0)
+  check(62.0)
+  t.resize(460.0, 280.0)
+  check(210.0)
+  t.dispose()
 }

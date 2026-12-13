@@ -1,5 +1,5 @@
 // Shared chart host. The same scene supplies marks, labels, hit regions and tooltip anchors.
-// Only the cursor layer changes when the pointer moves.
+// Within one band only the tooltip position follows the pointer.
 
 import "headless_core"
 import "motion"
@@ -301,6 +301,7 @@ fn plot_node(
   parent.box(loc=loc, fn(root : view::View) -> Unit {
     let ctx = empty_plot_ctx()
     plot_ctx.provide_is(root, Some(ctx))
+    let polar = kind == Web || kind == Slices || kind == Rings
     root.fills_across(true).grow(1.0).shrink(1.0).basis(0.0).min_width(0.0).min_height(0.0)
     // Mount declarative child parts in a zero-size holder so they register in tree order and react to `ui::Show`.
     root.box(fn(reg_host : view::View) -> Unit {
@@ -310,6 +311,9 @@ fn plot_node(
         None => ()
       }
     })
+    // The free-axis pointer sample's own node: a node keeps the first `pointer_piece` it is asked with, so this one is
+    // never the tooltip layer a custom `content` is given.
+    let free_probe = root.box(fn(probe : view::View) -> Unit { probe.width(Some(0.0)).height(Some(0.0)) })
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(root) }
     let s = fn() -> shadcn_tokens::ChartScale { t().scale.data.chart }
     let cfg = fn() -> Array[ChartSeries] { chart_config(root) }
@@ -382,12 +386,12 @@ fn plot_node(
         // share a cursor across series.
         let count = if kind == Slices { rows.length() * series.length() } else { rows.length() }
         let plot = new_plot(w, h, m, count, t())
-        if kind == Web || kind == Slices || kind == Rings {
+        if polar {
           polar_plot(plot, kind, ctx, rows, series, cfg(), stack, start_angle, end_angle, inner_radius, outer_radius)
+          plot
         } else {
           cartesian_plot(plot, kind, ctx, rows, series, cfg(), stack, layout, bar_gap.unwrap_or(sc.bar_gap), bar_category_gap_pct.unwrap_or(sc.bar_category_gap_pct), max_bar_size, progress())
         }
-        plot
       })
       let user_interacted = signals::signal(false)
       let dismissed = signals::signal(false)
@@ -556,6 +560,27 @@ fn plot_node(
             Some((tw, _)) if tw > 0.0 => tw
             _ => sc.tooltip_min_w
           }
+          let th = tip_layer.laid_size_told().unwrap_or((0.0, 0.0)).1
+          if !polar {
+            // Keep the canvas piece keyed by category. Only this overlay
+            // observes the rounded coordinate along the other axis.
+            let vertical = layout == .Vertical
+            let free = if active_mode.get() == 1 {
+              free_probe.pointer_piece(fn(_, _) {
+                // The first piece callback lives as long as the chart.
+                if active_mode.untracked() != 1 { return -1 }
+                match canvas.pointer_here() {
+                  Some((px, py)) => (if vertical { px } else { py }).round().to_int()
+                  None => -1
+                }
+              })
+            } else { -1 }
+            let ax = if vertical && free >= 0 { free.to_double() } else { band_mid_x }
+            let ay = if !vertical && free >= 0 { free.to_double() } else { g.anchors[ai].1 }
+            let tx = cartesian_tooltip_position(ax, tip_w, g.left, g.right, sc.tooltip_offset)
+            let ty = cartesian_tooltip_position(ay, th, g.top, g.bottom, sc.tooltip_offset)
+            return (Some(tx), Some(ty), None, None)
+          }
           let right_x = band_mid_x + sc.tooltip_offset
           let left_x = band_mid_x - sc.tooltip_offset - tip_w
           let max_x = g.right - tip_w
@@ -568,7 +593,6 @@ fn plot_node(
           } else {
             g.left
           }
-          let th = tip_layer.laid_size_told().unwrap_or((0.0, 0.0)).1
           let ty = clamp_plot(g.anchors[ai].1, g.top, g.bottom - th)
           (Some(tx), Some(ty), None, None)
         })

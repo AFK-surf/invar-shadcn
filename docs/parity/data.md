@@ -21,7 +21,8 @@ the Nova registry examples (`/preview/radix/carousel-example`, `/preview/radix/c
   custom day buttons are all deterministic and visible). Date Picker is a composition of `Popover`, `Button` and
   `Calendar` (no separate root component; covered by `date_picker_popover_calendar_composition_light_and_dark`).
 - **Chart** (6 cells): 3 states (`bar` resting 6-month grouped `BarChart` with `CartesianGrid` and `XAxis`, `bar-hover`
-  with `ChartTooltipContent indicator="dashed"` on February, `bar-card` full `Bar Chart - Multiple` `Card`), light and
+  with `ChartTooltipContent indicator="dashed"`, the pointer on February's Desktop bar as the reference hovers it
+  (`move 141 118`, the bar's centre), `bar-card` full `Bar Chart - Multiple` `Card`), light and
   dark.
 - **DataTable** (8 cells): 3 states (`basic` 5-row payment table, `selected` first row checked with indeterminate header
   checkbox and muted row wash, `empty` `No results.` `h-24` row) plus the live documentation preview (`docs-data-table-demo`),
@@ -47,7 +48,7 @@ All 8 `data-table` cells (`basic`, `selected`, `empty`, `docs-data-table-demo`, 
 | Caption dropdown popup | Calendar `captionLayout="dropdown"` opens shadcn's floating `Select` listbox rather than the browser's native `<select>` menu | Kept on purpose: native OS `<select>` menus do not exist in a pure-GPU UI tree; the trigger box matches `.cn-calendar-dropdown-root` + `.cn-calendar-caption-label` (0 px outside glyphs). |
 | Day-cell glyph sub-pixel seating | Calendar 16 cells: 0 px outside glyphs on 14/16 cells, ink ratio 0.84–1.11, colour delta 0.0–3.7 (12.6–12.8 on `day-focus` ring); RMSE 15.17–25.11 is concentrated inside the 35–70 small day/weekday/price glyph boxes where CoreText and Blink sub-pixel horizontal centring differ by ~0.3 pt | Platform glyph rasterisation difference; 0 `INK` / `INK COLOUR` alarms. |
 | Chart XAxis SVG baseline & implicit Y tick thinning | `chart/bar`: RMSE 7.16 dark / 8.03 light (0.50–0.60 % > 16, 0 px outside glyphs); all 12 bar rects match Recharts 3.8.0 geometry bit for bit; XAxis tick labels sit ~2 pt lower than Chrome's SVG `<text dy="0.71em">` baseline and all 5 nice Y gridlines (`0, 80, 160, 240, 320`) are drawn whereas Recharts thins the `240` line at 140 pt plot height | Kept, measured: bar positions and heights match Recharts 3.8.0 exactly via `headless_core::nice_tick_values` and `bar_positions`; SVG `dy="0.71em"` baseline offset is a minor sub-line-box difference. |
-| Chart tooltip hover anchor | `chart/bar-hover`: RMSE 17.48 dark / 17.55 light (1.56–1.59 % > 16, 0 px outside glyphs): the floating `ChartTooltipContent` anchors to the active category band (`plot_y`, `band_mid_x + 10`) while Chrome's hover step anchors to the pointer's exact bar hit point (~6 pt higher and slightly left), plus `shadow-xl` renders the larger of its two shadows (`docs/invar-gaps.md`) | Kept, measured: indicator geometry (`Dashed` vertical dashes via `headless_core::dashes`), typography, and padding match `chart.tsx` and Nova's `cn-chart-tooltip`. |
+| Chart tooltip hover | `chart/bar-hover`: RMSE 7.91 dark / 8.62 light (0.70–0.80 % > 16, 0 px outside glyphs), the twin hovered where Chrome is. | The dash ends, shadow, X-axis baseline and extra gridline below; see [Hovered tooltips](#hovered-tooltips). |
 | Chart card footer spacing | `chart/bar-card`: RMSE 11.79 dark / 13.21 light (5 598–6 397 px > 16 outside glyphs, 0.338–0.386 %, `ink 0.989..1.037`): inherits the XAxis baseline offset above plus ~2 pt difference in `CardFooter` `leading-none` block height | Kept, measured. |
 | DataTable glyph antialiasing & dark selection wash | `data-table/basic` (RMSE 6.99 dark / 7.43 light, 39–149 px > 16 outside glyphs, 0.002–0.008 %), `selected` (RMSE 7.15 dark / 7.43 light; dark muted row wash mixes at 0.505 % / 9 306 px > 16), `empty` (RMSE 14.36 dark / 14.98 light, 18–35 px > 16), `docs-data-table-demo` (RMSE 17.86 dark / 18.98 light, 615–801 px > 16, 0.024–0.031 %); `[&:has([role=checkbox])]:pr-0`, vertical row centring and 1 pt frame border inset align every column and hairline with Chrome | Platform glyph rasterisation and smooth-corner curve; 0 `INK` / `INK COLOUR` alarms across all 8 cells. |
 | Promoted data docs previews (`calendar`, `chart`, `date-picker`) | `calendar` 34 cells (0 alarms on `docs-calendar-basic`, `docs-calendar-booked-dates`, `docs-calendar-week-numbers`; kept glyph/tint/responsive-cell alarms: `INK COLOUR light calendar/docs-calendar-caption`, `INK COLOUR dark calendar/docs-calendar-caption`, `INK light calendar/docs-calendar-presets`, `INK dark calendar/docs-calendar-presets`, `INK COLOUR light calendar/docs-calendar-time`, `INK COLOUR dark calendar/docs-calendar-time`, `INK light calendar/docs-calendar-custom-days`, `INK COLOUR light calendar/docs-calendar-custom-days`, `INK dark calendar/docs-calendar-custom-days`, `INK COLOUR dark calendar/docs-calendar-custom-days`); `chart` 18 cells (0 alarms on all 5 promoted `docs-chart-example*`, 0 px outside glyphs); `date-picker` 12 cells (0 alarms on all 5 promoted `docs-date-picker-{basic,range,dob,input,time}`). | Kept, measured: CoreText vs Blink sub-pixel glyph boxes, `Select` dropdown caption icon vs native `<select>`, `CardFooter` muted tint & `InputGroup` clock icon seating, and `docs-calendar-custom-days` responsive 40 pt cell width at `< 768 pt` (638 pt parity stage) vs Chrome's desktop `md` 48 pt viewport. |
@@ -86,8 +87,8 @@ All 8 `data-table` cells (`basic`, `selected`, `empty`, `docs-data-table-demo`, 
 | `calendar/nav-next-hover` | light | 15.48 | 1.57 % | 0 |
 | `chart/bar` | dark | 7.16 | 0.60 % | 0 |
 | `chart/bar` | light | 8.03 | 0.50 % | 0 |
-| `chart/bar-hover` | dark | 17.48 | 1.59 % | 0 |
-| `chart/bar-hover` | light | 17.55 | 1.56 % | 0 |
+| `chart/bar-hover` | dark | 7.91 | 0.80 % | 0 |
+| `chart/bar-hover` | light | 8.62 | 0.70 % | 0 |
 | `chart/bar-card` | dark | 11.79 | 1.01 % | 6 397 |
 | `chart/bar-card` | light | 13.21 | 0.98 % | 5 598 |
 | `data-table/basic` | dark | 6.99 | 0.69 % | 149 |
@@ -101,7 +102,7 @@ All 8 `data-table` cells (`basic`, `selected`, `empty`, `docs-data-table-demo`, 
 
 ## Chart walkthrough previews
 
-The 3× Metal comparison for `--wave data --slugs chart` covers 18 cells with median RMSE 7.90.
+The earlier 3× Metal comparison for `--wave data --slugs chart` covered 18 cells with median RMSE 7.90.
 The light legend was recaptured in the viewport after all twelve bars settled. The other cells reuse the complete
 reference captures from the same documentation page and gallery. The five walkthrough
 examples sit inside Steps. Their preview is 589 pt wide after the step indent and rule. With 40 pt
@@ -118,10 +119,90 @@ the walkthrough sits about 5 pt lower in Invar.
 | `chart/docs-chart-example-tooltip` | 6.56 | 5.93 | 0.41 % |
 | `chart/docs-chart-example-legend` | 14.60 | 14.70 | 1.07 % |
 
-The interactive `chart-example-tooltip` and the hovered bar are both measured. The separate
-`chart-tooltip` illustration remains pending. In `apps/v4/examples/radix/chart-tooltip.tsx` at
-`c666d3cf`, lines 13–32, 46–65 and 96–115 draw annotation arrows in SVG. Lines 121–213 lay out
-static samples and labels. This illustration needs inline vector annotations and has no parity cell.
+### Tooltip anatomy
+
+The [Tooltip illustration](https://ui.shadcn.com/docs/components/radix/chart#tooltip) follows
+[chart-tooltip.tsx at c666d3cf](https://github.com/shadcn-ui/ui/blob/c666d3cf/apps/v4/examples/radix/chart-tooltip.tsx).
+It displays four fixed readings with the native `ChartTooltipContent`. The three filled paths
+use their original view boxes, with the second reflected horizontally and the last rotated −40°.
+Moving the pointer over a card lifts it by 2 pt over 150 ms. The labels and arrows stay put.
+With reduced motion the cards stay put too.
+
+The following 3× comparison covers only `chart/docs-chart-tooltip` at 638 × 288 pt on a
+1280 pt viewport. It is separate from the earlier walkthrough measurements above.
+
+| Theme | RMSE | Changed > 16 | Outside glyphs > 16 | Ink ratio | Ink colour |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| light | 8.217 | 0.556% | 509 px (0.031%) | 0.969–1.486 | 2.0 |
+| dark | 7.793 | 0.558% | 524 px (0.032%) | 0.982–1.063 | 1.5 |
+
+In the 448 × 274 pt grid, both renderers start the readings at x = 143, 367, 135 and 335 pt.
+Their widths are 128, 128, 144 and 128 pt. The first two share a centre line at y = 75.5 pt.
+The third is centred at 212.5 pt and the fourth begins at y = 160 pt.
+
+Before the shared tooltip correction, the four cards measured 64, 48, 46 and 30 pt
+high. The light and dark RMSEs were 22.754 and 22.394, with 2.363% and 2.007% of pixels
+over 16. Ink colour alarms reached 251.2 in the light Indicator text box and 66.0 in the
+dark arrow box. The two boxes overlap the fourth card’s shadow.
+Including the 1 pt border in the content inset, removing empty headings with their 6 pt
+gaps and using the 12 pt nested line now give 66, 44, 44 and 26 pt in both renderers.
+The outer heading keeps its 16 pt line. Before the correction, 8,201 light and 2,868 dark
+pixels outside glyphs differed by more than 16 (0.496% and 0.173%).
+
+Chrome reports a 2 × 12 pt dashed mark at device scales 1, 2 and 3. Its two edges
+each measure 1 CSS px. The native mark uses the same width and its existing dash
+pattern, 4 pt of stroke and 3 pt of space starting at the top.
+Both marks have the same peak colours as Chrome, `#155dfc` and `#1447e6`. At 3×, counting
+rows with blue minus red above 16, Chrome paints three dashes over 28 rows (182–190,
+195–204 and 209–217 for the first mark). The native stroke caps extend the two dashes
+to 38 rows (178–196 and 199–217). The second mark starts 54 px below the first in both
+themes. The drawing algorithm is shared with other charts. The comparison keeps its
+stroke caps, Nova's smooth corners and the larger layer of the two CSS shadows.
+The light Indicator ink ratio fell from 5.371 to 1.003. Both ink colour alarms cleared. The wave's other 28 chart cells (30 less this diagram's light and dark) were outside this capture.
+
+The breakpoint follows the page viewport, including when the preview is only 638 pt wide.
+At 768 and 1280 pt the preview is 288 pt high. At 320, 390 and 767 pt both implementations
+hide the third card and stack three 224 × 137 pt cells. Chrome centres the 411 pt column
+in a clipped 288 pt preview. The first card starts at −26 pt, Label at −16.5 pt and Indicator
+ends at 292.5 pt. Scrolling cannot reveal the top. Invar lets this preview grow
+to 411 pt, keeping the heading above it and the following paragraph below. At 320 pt Chrome
+also places Label 12 pt left of the preview. Invar moves the entire column just far enough
+to leave 8 pt at the left edge, keeping the relative positions of the cards and callouts.
+The inset measures 24 pt at 390 and 157 pt at 767. Across all five widths and both themes
+the preview clears the heading by 28 pt and the following paragraph by 18 pt.
+
+### Hovered tooltips
+
+Chrome takes `chart/bar-hover` with the pointer on the centre of February's Desktop bar
+(`scripts/cases/data.mjs`, `.recharts-bar-rectangle path` 1: 141, 118 pt in the 460 × 260 pt cell). The twin
+moves the pointer to the same point (`script="move 141 118"`) and sets no `default_index`, so the
+tooltip is placed by the pointer as Recharts places it: 10 pt right of the band centre (x = 162.5 pt),
+and above the pointer, where 10 pt below would leave the plot, held at the plot's top
+(y = 45 pt; Chrome's top edge is at 46 pt). A twin test moves the pointer there and fails with
+the pointer's coordinate taken out of the placement (the card falls back to the band's midpoint,
+y = 56.5 pt).
+
+Both sides at 3× on macOS, Chrome's capture taken afresh, the twin before (shown by
+`default_index`, no pointer) and after (the pointer, this change's commit):
+
+| Theme | RMSE before → after | Pixels over 16 before → after |
+| --- | ---: | ---: |
+| Light | 21.25 → 8.62 | 2.67% → 0.70% |
+| Dark | 21.54 → 7.91 | 2.21% → 0.80% |
+
+Both renderers show February, Desktop 305 and Mobile 200. The remaining differences are the dash
+ends, shadow, X-axis label baseline and extra gridline described above.
+
+The light `docs-chart-example-legend` reference had been taken before its bars grew in; it was taken
+again after all twelve bars settled (both themes) for this run. Every chart cell above is from that
+run: 30 cases, 0 missing, 0 alarms.
+
+A separate, earlier geometry check, not part of the run above, moved the pointer from January to June and back on 400 × 220 pt
+bar, area and line plots. In both themes the tooltip stayed inside the plot, 10 pt
+from the selected band centre or endpoint. It measured 66 pt high for the two bar
+series and 48 pt for the single area or line series. Names and values stayed on one
+line. Across twelve before/after pairs at 3×, the fraction of pixels changing by more
+than 16 in the full 448 × 724 pt three-plot frame ranged from 0.163% to 0.364%.
 
 ## Interactive documentation previews
 
