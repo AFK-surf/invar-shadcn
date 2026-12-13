@@ -3,31 +3,6 @@ import "headless_core"
 import "paint"
 import "shadcn_tokens"
 
-// Split a closed polygon along the horizontal line `y` in a single pass,
-// returning `(above, below)` where `above` holds `pt.1 <= y` and `below` holds `pt.1 >= y`.
-// Adjacent strips share the exact interpolated crossing points so no seam opens between them.
-fn split_area(path : Array[(Double, Double)], y : Double) -> (Array[(Double, Double)], Array[(Double, Double)]) {
-  let above : Array[(Double, Double)] = []
-  let below : Array[(Double, Double)] = []
-  if path.length() == 0 { return (above, below) }
-  let mut prev = path[path.length() - 1]
-  for pt in path {
-    if (prev.1 < y) != (pt.1 < y) {
-      let x = prev.0 + (pt.0 - prev.0) * (y - prev.1) / (pt.1 - prev.1)
-      let hit = (x, y)
-      above.push(hit)
-      below.push(hit)
-    }
-    if pt.1 < y {
-      above.push(pt)
-    } else {
-      below.push(pt)
-    }
-    prev = pt
-  }
-  (above, below)
-}
-
 fn is_flat_y(pts : Array[(Double, Double)]) -> Bool {
   if pts.length() < 2 { return true }
   let y0 = pts[0].1
@@ -50,40 +25,27 @@ fn fill_curve(out : Array[paint::Shape], top : Array[(Double, Double)], base : A
     out.push(paint::shape_of([headless_core::band_between(top, base)], fill=shadcn_tokens::alpha(ink, opacity)))
     return
   }
-  let path : Array[(Double, Double)] = []
-  for pt in top { path.push(pt) }
-  for i in 0..<base.length() { path.push(base[base.length() - 1 - i]) }
   let mut low = top[0].1
   let mut high = low
-  for pt in path {
+  for pt in top {
+    low = dmath::min(low, pt.1)
+    high = dmath::max(high, pt.1)
+  }
+  for pt in base {
     low = dmath::min(low, pt.1)
     high = dmath::max(high, pt.1)
   }
   if high <= low { return }
-  // Integer boundaries align on all integer device scales. Adjacent strips use
-  // the same interpolated edge. The example's stops are 80% at 5%, 10% at 95%.
-  // 16 vertical strips keep per-step alpha delta tiny while cutting rasterized
-  // shapes by 8x and peeling the polygon in O(V * S) shrinking passes.
-  let first = low.floor()
-  let extent = high.ceil() - first
-  let stride = dmath::max(1.0, (extent / 16.0).ceil())
-  let count = (extent / stride).ceil().to_int()
-  let mut rem = path
-  for i in 0..<count {
-    if rem.length() < 3 { break }
-    let y = first + i.to_double() * stride
-    let strip = if i + 1 >= count {
-      rem
-    } else {
-      let (top_half, bot_half) = split_area(rem, y + stride)
-      rem = bot_half
-      top_half
-    }
-    let fraction = clamp_plot(((y + stride * 0.5 - low) / (high - low) - 0.05) / 0.9, 0.0, 1.0)
-    if strip.length() >= 3 {
-      out.push(paint::shape_of([headless_core::polygon(strip)], fill=shadcn_tokens::alpha(ink, opacity * (0.8 - 0.7 * fraction))))
-    }
-  }
+  // One shape filled by the GPU's own linear gradient, top to bottom across the band's box: the example's
+  // stops, 80% above and 10% at the baseline, with no strips and no seams between them.
+  out.push(paint::shape_of(
+    [headless_core::band_between(top, base)],
+    fill_gradient=Some(paint::linear_gradient(
+      from=shadcn_tokens::alpha(ink, opacity * 0.8),
+      to=shadcn_tokens::alpha(ink, opacity * 0.1),
+      angle=180.0,
+    )),
+  ))
 }
 
 fn draw_curve(p : ChartPlot, s : SeriesSpec, j : Int, cfg : Array[ChartSeries],

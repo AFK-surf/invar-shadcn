@@ -27,18 +27,19 @@ test "bar slots stack per id, split signs and transpose category and numeric axe
   debug_assert(stack.lo[1][0] == 0.4 && stack.hi[1][0] == 1.0, "normalized to a whole")
 }
 
-test "area gradient stays inside the two sampled boundaries and fades toward the baseline" {
+test "area gradient is one shape the GPU fills, inside the two sampled boundaries, fading toward the baseline" {
   let out : Array[paint::Shape] = []
   fill_curve(out, [(0.0, 0.0), (100.0, 25.0)], [(0.0, 60.0), (100.0, 75.0)], 0x2563EBFFL, 1.0, true)
-  debug_assert(out.length() >= 12 && out.length() <= 20, "a bounded smooth ramp: \{out.length()}")
-  debug_assert((out[0].fill & 255L) > (out[out.length() - 1].fill & 255L), "the top is darker")
-  for s in out {
-    let path = s.outlines[0].0
-    for i in 0..<(path.length() / 2) {
-      let x = path[i * 2]
-      let y = path[i * 2 + 1]
-      debug_assert(y >= x * 0.25 - 0.001 && y <= 60.001 + x * 0.15, "strip does not bleed")
-    }
+  debug_assert(out.length() == 1, "one shape, no strips: \{out.length()}")
+  guard out[0].fill_gradient is Some(g) else { abort("the band is filled by a linear gradient") }
+  debug_assert((g.from & 255L) > (g.to & 255L), "the top is darker")
+  debug_assert((g.from & 255L) >= 203L && (g.from & 255L) <= 205L && (g.to & 255L) >= 25L && (g.to & 255L) <= 26L, "the example's 80% and 10% stops")
+  debug_assert(g.angle == 180.0 && out[0].fill == 0L, "top to bottom, no flat fill under it")
+  let path = out[0].outlines[0].0
+  for i in 0..<(path.length() / 2) {
+    let x = path[i * 2]
+    let y = path[i * 2 + 1]
+    debug_assert(y >= x * 0.25 - 0.001 && y <= 60.001 + x * 0.15, "the band does not bleed")
   }
 }
 
@@ -95,8 +96,8 @@ test "area gradient handles empty, zero-height, debounced resize and bounded sha
   t.frame(ms=16.0)
   let initial_shapes = chart_shapes(t)
   let initial_max_x = shape_max_x(initial_shapes)
-  // 2 series * <= 16 gradient strips + <= 24 stroke chunks + grid lines <= 70 shapes (down from 260+)
-  debug_assert(initial_shapes.length() >= 24 && initial_shapes.length() <= 70, "91-day 2-series shape count bounded: \{initial_shapes.length()}")
+  // 2 series * 1 gradient shape + <= 24 stroke chunks + grid lines <= 35 shapes (down from 70 with strips)
+  debug_assert(initial_shapes.length() >= 8 && initial_shapes.length() <= 35, "91-day 2-series shape count bounded: \{initial_shapes.length()}")
   // Animate width across 20 consecutive 16ms frames (matching sidebar 256pt -> 48pt collapse):
   // 100ms settle debounce must keep geometry untouched mid-animation (0 mid-animation rebuilds).
   for step in 1..<21 {
@@ -109,7 +110,7 @@ test "area gradient handles empty, zero-height, debounced resize and bounded sha
   t.frame(ms=110.0)
   let final_shapes = chart_shapes(t)
   let final_max_x = shape_max_x(final_shapes)
-  debug_assert(final_shapes.length() >= 24 && final_shapes.length() <= 70, "post-resize shape count bounded: \{final_shapes.length()}")
+  debug_assert(final_shapes.length() >= 8 && final_shapes.length() <= 35, "post-resize shape count bounded: \{final_shapes.length()}")
   debug_assert(final_max_x > initial_max_x + 190.0, "post-settle chart updated to final width (\{final_max_x} vs \{initial_max_x})")
 
   // Round-trip resize (1128 -> 1020 -> 1128 within 16ms) must cancel the pending 100ms timer
@@ -214,7 +215,12 @@ test "Area Line Pie Radar and RadialBar share hover, keys, live data and theme i
     let initial = chart_shapes(t)
     debug_assert(initial.length() >= 3, title + " must draw actual geometry")
     if kind == Areas {
-      debug_assert(initial.length() >= 16 && initial.length() <= 32 && said(t, "Y160") is Some(_), "a vertical gradient and fixed Y domain")
+      debug_assert(initial.length() >= 2 && initial.length() <= 16 && said(t, "Y160") is Some(_), "a vertical gradient and fixed Y domain: \{initial.length()}")
+      let mut gradients = 0
+      for sh in initial {
+        if sh.fill_gradient is Some(_) { gradients = gradients + 1 }
+      }
+      debug_assert(gradients == 1, "the area is one gradient shape: \{gradients}")
     }
     if kind == Lines {
       debug_assert(initial[0].outlines.length() > 5 && said(t, "L120") is Some(_), "dashed steps and data labels")
