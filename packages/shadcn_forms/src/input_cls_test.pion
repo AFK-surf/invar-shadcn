@@ -1,0 +1,121 @@
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+test "input_cls_live_colour_priority_and_hit_area" {
+  let mode = signals::signal(shadcn_tokens::ShadcnMode::Light)
+  let invalid = signals::signal(false)
+  let off = signals::signal(false)
+  let covered = signals::signal(false)
+  let f = ui::Field::new(text="18")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} mode_by=>{ mode.get() } ground>
+      <ui::Col pad={24.0} gap={12.0} width={320.0}>
+        <Input field={f} label="Price" disabled_by=>{ off.get() } invalid_by=>{ invalid.get() }
+          cls={[tw::bg_muted, tw::border(tw::amber_900), tw::dark([tw::border(tw::amber_200)])]}
+          hover_cls={[tw::bg_theme(.Input, opacity=30.0)]}
+          focus_cls={[tw::bg_theme(.Background), tw::border(0L)]} />
+        <Input label="Plain" />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    root.show(fn() { covered.get() }, fn(layer : view::View) -> Unit {
+      layer.over(true).points(true)
+    }, at_once=true)
+  })
+  let frame = fn() { frame_n(t, 0) }
+  let b = frame()
+  let over = fn(x : Double, y : Double) -> Unit { t.move_to(b.x + x, b.y + y); t.frame() }
+  let light = shadcn_tokens::ShadcnTokens::new().palette
+  let dark = shadcn_tokens::ShadcnTokens::new(mode=.Dark).palette
+  debug_assert(frame().ground == light.muted && frame().edge == (1.0, tw::amber_900), "resting colours")
+  over(-1.0, 16.0)
+  debug_assert(frame().ground == light.muted, "outside")
+  for xy in [(1.0, 16.0), (b.w - 1.0, 16.0), (32.0, 2.0), (32.0, 30.0), (32.0, 16.0)] {
+    over(xy.0, xy.1)
+    debug_assert(frame().ground == shadcn_tokens::alpha(light.input, 0.3), "hover \{xy.0},\{xy.1}")
+  }
+  debug_assert(t.cursor() == view::Cursor::IBeam, "the field keeps the text cursor")
+  covered.set(true)
+  t.frame()
+  over(33.0, 16.0)
+  debug_assert(frame().ground == light.muted, "a cover takes the pointer")
+  covered.set(false)
+  t.frame()
+  over(32.0, 16.0)
+  t.tap(b.x + 32.0, b.y + 16.0)
+  t.frame()
+  debug_assert(f.focused() && frame().ground == light.background && frame().edge == (1.0, 0L), "focus wins")
+  shadcn_parts::assert_craft(t, "light focus")
+  mode.set(.Dark)
+  t.frame()
+  debug_assert(frame().ground == dark.background, "focus follows theme")
+  invalid.set(true)
+  t.frame()
+  debug_assert(frame().edge == (1.0, shadcn_tokens::alpha(dark.destructive, 0.5)), "invalid wins over focus")
+  debug_assert(shadcn_parts::ring_on(t, frame()) == Some((3.0, shadcn_tokens::alpha(dark.destructive, 0.4))), "invalid ring")
+  shadcn_parts::assert_craft(t, "dark invalid")
+  f.let_go()
+  invalid.set(false)
+  off.set(true)
+  t.frame()
+  over(2.0, 16.0)
+  debug_assert(frame().ground == shadcn_tokens::alpha(dark.input, 0.8) && shadcn_parts::group_layers(t).0 == [0.5], "disabled wins over hover")
+  shadcn_parts::assert_craft(t, "dark disabled")
+  off.set(false)
+  t.leave()
+  t.frame()
+  let plain = frame_n(t, 1)
+  debug_assert(plain.ground == shadcn_tokens::alpha(dark.input, 0.3) && plain.edge == (1.0, dark.input), "ordinary input")
+  debug_assert(frame().ground == plain.ground && frame().edge == (1.0, tw::amber_200), "dark recipe over unqualified background")
+  t.dispose()
+}
+
+test "input_cls_keeps_group_frames_and_seats" {
+  for dark in [false, true] {
+    let mode = if dark { shadcn_tokens::ShadcnMode::Dark } else { shadcn_tokens::ShadcnMode::Light }
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={mode} ground>
+        <ui::Col pad={24.0} gap={16.0} width={400.0}>
+          <InputGroup><InputGroupInput label="Find" /></InputGroup>
+          <shadcn_actions::ButtonGroup label="Submit">
+            <shadcn_actions::Button label="Go" variant={.Outline} />
+            <Input label="Query" cls={[tw::border(tw::amber_900)]} focus_cls={[tw::border(tw::amber_200)]} />
+          </shadcn_actions::ButtonGroup>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    let p = shadcn_tokens::ShadcnTokens::new(mode~).palette
+    let g = group_n(t, 0)
+    debug_assert(g.edge == (1.0, p.input) && g.h == 32.0, "one group frame")
+    t.click(.TextField, label="Find")
+    t.frame()
+    debug_assert(group_n(t, 0).edge.1 == p.ring && shadcn_parts::ring_on(t, group_n(t, 0)).is_some(), "group keeps focus")
+    t.click(.TextField, label="Query")
+    t.frame()
+    let q = edged_after(t, shadcn_parts::need(t, "Go"))
+    debug_assert(q.corners == Some((0.0, 10.0, 10.0, 0.0)) && q.edge == (1.0, tw::amber_900), "seated resting edge")
+    debug_assert(view::array_any(t.drawn(), fn(d) { d.edge == (1.0, tw::amber_200) && d.x == q.x && d.w == q.w }), "group draws focus edge")
+    shadcn_parts::assert_craft(t, "input groups")
+    t.dispose()
+  }
+}
+
+test "input_cls_rejects_unused_properties" {
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <ui::Col in={root}>
+      <Input label="First" cls={[tw::px(1.0)]} hover_cls={[tw::border(0L)]} focus_cls={[tw::dark([tw::text_muted_foreground])]} />
+      <InputGroup><Input label="Grouped" cls={[tw::bg_muted]} /></InputGroup>
+    </ui::Col>
+  })
+  t.frame()
+  let faults = shadcn_parts::take_trigger_faults()
+  for part in ["Input takes no padding", "Input hover_cls takes no border colour", "Input focus_cls takes no dark text colour", "Input takes no background colour"] {
+    debug_assert(view::array_any(faults, fn(s) { s.contains(part) }), part)
+  }
+  debug_assert(faults.length() == 4, "only the unsupported properties")
+  t.dispose()
+}

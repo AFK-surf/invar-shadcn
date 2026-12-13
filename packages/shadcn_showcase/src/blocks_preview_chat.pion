@@ -1,0 +1,182 @@
+import "lucide"
+import "shadcn"
+import "tw"
+import "ui"
+import "view"
+
+fn preview_chat(parent : view::View, chat : PreviewChat) -> Unit {
+  let title = chat.title
+  let group = title == "Group chat"
+  let (heading, description) = match title {
+    "Group chat" => ("Saturday dinner plans", "A group chat with multiple users. Includes tinted bubbles for user messages.")
+    "Reasoning" => ("Reasoning trace", "Layered reasoning traces across multiple assistant turns.")
+    "Files" => ("File review", "Image and document file parts.")
+    _ => ("What can I help you with today?", "A simple chat example.")
+  }
+  let caption = match title {
+    "Simple chat" => "Simple Chat"
+    "Group chat" => "Group Chat"
+    _ => title
+  }
+  let panel = <ui::Col in={parent} gap={8.0} fills_across />
+  <ui::Col in={panel} pad_x={6.0}>
+    <shadcn::Span text={caption} cls={[tw::text_xs, tw::font_medium, tw::text_muted_foreground]} />
+  </ui::Col>
+  let card = <shadcn::Card in={panel}>
+    <shadcn::CardHeader>
+      <shadcn::CardTitle text={heading} />
+      <shadcn::CardDescription text={description} />
+      <shadcn::CardAction>
+        <shadcn::Button variant={.Outline} size={.Icon} label={"Start over: " + title} on_press=>{ chat.reset() }>
+          <lucide::Plus />
+        </shadcn::Button>
+      </shadcn::CardAction>
+    </shadcn::CardHeader>
+    <shadcn::CardContent cls={[tw::p(0.0), { ..tw::flex_1, basis: None }]}>
+      <shadcn::MessageScrollerProvider>
+        <shadcn::MessageScroller>
+          <shadcn::MessageScrollerViewport>
+            <shadcn::MessageScrollerContent
+              cls={[tw::p(4.0)]}
+              messages_by=>{ chat.ids.get() }
+              anchor={fn(id : String) -> Bool {
+                match chat.rows[id.to_int().unwrap_or(0)] {
+                  Post(_, text, _) => !group || lower(text.trim()).starts_with("@chat,")
+                  _ => false
+                }
+              }}
+              row={fn(slot : view::View, id : String) -> Unit {
+                let row = chat.rows[id.to_int().unwrap_or(0)]
+                <shadcn::MessageScrollerItem in={slot} message_id={id}>
+                  <ChatMessage row={row} group={group} />
+                </shadcn::MessageScrollerItem>
+                ()
+              }}
+            />
+          </shadcn::MessageScrollerViewport>
+          <shadcn::MessageScrollerButton />
+        </shadcn::MessageScroller>
+      </shadcn::MessageScrollerProvider>
+    </shadcn::CardContent>
+    <shadcn::CardFooter column gap={8.0}>
+      if group {
+        <ui::Col pad_x={4.0} fills_across>
+          <shadcn::Span cls={[tw::text_xs, tw::text_muted_foreground]} text_by=>{
+            let i = chat.next.get()
+            let sender = if i < chat.lines.length() { chat.lines[i].sender } else { "You" }
+            "Posting as " + sender + "."
+          } />
+        </ui::Col>
+      }
+      <PromptInput chat={chat} />
+    </shadcn::CardFooter>
+  </shadcn::Card>
+  card.height(560.0)
+  ()
+}
+
+fn PromptInput(parent : view::View, chat~ : PreviewChat) -> view::View {
+  let draft = chat.draft
+  let send = fn() -> Unit { chat.submit() }
+  <shadcn::FieldGroup in={parent} gap={4.0}>
+    <shadcn::InputGroup>
+      <PromptTextarea chat={chat} on_submit={send} />
+      <shadcn::InputGroupAddon align={.BlockEnd} cls={[tw::p(2.0)]}>
+        <PromptMenu title={chat.title} />
+        <ui::Show when=>{ chat.status.get() != ChatStatus::Streaming } at_once contents>
+          <shadcn::InputGroupButton
+            push label={"Send to " + chat.title} size={.IconSm} variant={.Default}
+            disabled_by=>{ chat.status.get() != ChatStatus::Ready || draft.text().trim() == "" }
+            on_press={send}
+          >
+            <lucide::ArrowUp />
+          </shadcn::InputGroupButton>
+        </ui::Show>
+        <ui::Show when=>{ chat.status.get() == ChatStatus::Streaming } at_once contents>
+          <shadcn::InputGroupButton push label={"Stop " + chat.title} size={.IconSm} variant={.Default} on_press=>{ chat.stop() }>
+            <lucide::Square />
+          </shadcn::InputGroupButton>
+        </ui::Show>
+      </shadcn::InputGroupAddon>
+    </shadcn::InputGroup>
+  </shadcn::FieldGroup>
+}
+
+// As on the registry page the menu demonstrates selection and dismissal
+// only. It does not request permissions or start external actions.
+fn PromptMenu(parent : view::View, title~ : String) -> view::View {
+  <shadcn::DropdownMenu in={parent}>
+    <shadcn::DropdownMenuTrigger as_child>
+      <shadcn::InputGroupButton label={"Add to " + title} size={.IconSm} variant={.Ghost}>
+        <lucide::Plus />
+      </shadcn::InputGroupButton>
+    </shadcn::DropdownMenuTrigger>
+    <shadcn::DropdownMenuContent width={196.0}>
+      <shadcn::DropdownMenuGroup>
+        <shadcn::DropdownMenuItem text="Add Photos and Files">
+          <lucide::Paperclip />
+          <shadcn::Span text="Add Photos and Files" />
+        </shadcn::DropdownMenuItem>
+        <shadcn::DropdownMenuItem text="Take a Screenshot">
+          <lucide::Monitor />
+          <shadcn::Span text="Take a Screenshot" />
+        </shadcn::DropdownMenuItem>
+      </shadcn::DropdownMenuGroup>
+      <shadcn::DropdownMenuSeparator />
+      <shadcn::DropdownMenuGroup>
+        <shadcn::DropdownMenuItem text="Create Image">
+          <lucide::Image />
+          <shadcn::Span text="Create Image" />
+        </shadcn::DropdownMenuItem>
+        <shadcn::DropdownMenuItem text="Deep Research">
+          <lucide::Brain />
+          <shadcn::Span text="Deep Research" />
+        </shadcn::DropdownMenuItem>
+        <shadcn::DropdownMenuItem text="Web Search">
+          <lucide::Globe />
+          <shadcn::Span text="Web Search" />
+        </shadcn::DropdownMenuItem>
+      </shadcn::DropdownMenuGroup>
+      <shadcn::DropdownMenuSeparator />
+      <shadcn::DropdownMenuGroup>
+        <shadcn::DropdownMenuSub>
+          <shadcn::DropdownMenuSubTrigger text="More">
+            <lucide::Ellipsis />
+            <shadcn::Span text="More" />
+          </shadcn::DropdownMenuSubTrigger>
+          <shadcn::DropdownMenuSubContent>
+            <shadcn::DropdownMenuItem text="Agent Mode">
+              <lucide::Bot />
+              <shadcn::Span text="Agent Mode" />
+            </shadcn::DropdownMenuItem>
+            <shadcn::DropdownMenuItem text="Add Sources">
+              <lucide::BookOpen />
+              <shadcn::Span text="Add Sources" />
+            </shadcn::DropdownMenuItem>
+            <shadcn::DropdownMenuItem text="Create Tasks">
+              <lucide::Check />
+              <shadcn::Span text="Create Tasks" />
+            </shadcn::DropdownMenuItem>
+          </shadcn::DropdownMenuSubContent>
+        </shadcn::DropdownMenuSub>
+      </shadcn::DropdownMenuGroup>
+    </shadcn::DropdownMenuContent>
+  </shadcn::DropdownMenu>
+}
+
+// Let the input grow with wrapped lines. When a pasted draft would push
+// the controls off the card, scroll the editor independently of the thread.
+fn PromptTextarea(parent : view::View, chat~ : PreviewChat, on_submit~ : () -> Unit) -> view::View {
+  let box = ui::scroll_box(parent, fill=false, fn(body : view::View) -> Unit {
+    <shadcn::InputGroupTextarea
+      in={body}
+      field={chat.draft}
+      label={chat.title + " message"}
+      placeholder="Ask me anything..."
+      min_height={40.0}
+      on_submit={fn(_) { on_submit() }}
+    />
+    ()
+  })
+  box.fills_across(true).max_height(176.0)
+}

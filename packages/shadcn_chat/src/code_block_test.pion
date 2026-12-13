@@ -329,3 +329,32 @@ test "code_block_content_node_wrap_bool_compat_and_rich_runs_and_markdown_fence"
   debug_assert(seen_ret == 2, "expected both return 42 lines")
   tc.dispose()
 }
+
+test "markdown_prose_text_formats_bold_italic_code_and_lists_light_and_dark" {
+  for dark in [false, true] {
+    let src = signals::signal("Here is **bold**, *italic*, `code`\n\n- item one\n- item two")
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={if dark { .Dark } else { .Light }} ground>
+        <ui::Col pad={16.0} width={320.0}>
+          <MarkdownProse text_by=>{ src.get() } />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    }, w=360.0, h=200.0)
+    t.frame()
+    let mut saw_bold = false
+    let mut saw_italic = false
+    let mut saw_code = false
+    let mut saw_bullet = false
+    for d in t.drawn() {
+      for r in d.runs {
+        if r.text == "bold" && r.weight == 600 { saw_bold = true }
+        if r.text == "italic" && r.italic { saw_italic = true }
+        if r.text == "code" && r.code && r.mono { saw_code = true }
+        if r.text.contains("• ") { saw_bullet = true }
+      }
+    }
+    debug_assert(saw_bold && saw_italic && saw_code && saw_bullet, "markdown prose formatting")
+    shadcn_parts::assert_craft(t, "markdown prose text")
+    t.dispose()
+  }
+}

@@ -1,0 +1,183 @@
+import "shadcn_actions"
+import "shadcn_forms"
+import "shadcn_overlays"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+fn table_hover_children(grid : Bool) -> Unit {
+  let dark = signals::signal(false)
+  let rtl = signals::signal(false)
+  let covered = signals::signal(false)
+  let selected = signals::signal(false)
+  let edits = signals::ref_new(0)
+  let picked = signals::ref_new(false)
+  let field = ui::Field::new(text="18")
+  let rows : Array[view::View] = []
+  let border = if grid { [tw::border_1] } else { [] }
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} mode_by=>{ if dark.get() { .Dark } else { .Light } } ground>
+      <shadcn_parts::DirectionProvider dir_by=>{ if rtl.get() { .Rtl } else { .Ltr } }>
+        <shadcn_overlays::TooltipProvider>
+          <ui::Col width={720.0} pad={60.0}>
+            <shadcn_actions::Button label="Reverse" on_press={fn() { rtl.set(!rtl.get()) }} />
+            <Table label="Documents">
+              <TableBody children={fn(body : view::View) -> Unit {
+                let row = <TableRow in={body} cls={border} selected_by=>{ selected.get() }>
+                  <TableCell cls={border} text="Cover" />
+                  <TableCell cls={border}>
+                    <shadcn_actions::Button label="Edit" on_press={fn() { edits.v = edits.v + 1 }} />
+                  </TableCell>
+                  <TableCell cls={border}>
+                    <ui::Box width={64.0}>
+                      <shadcn_forms::Input label="Target" field={field} hover_cls={[tw::bg_theme(.Input, opacity=30.0)]} />
+                    </ui::Box>
+                  </TableCell>
+                  <TableCell cls={border}>
+                    <shadcn_overlays::Tooltip>
+                      <shadcn_overlays::TooltipTrigger label="Help" />
+                      <shadcn_overlays::TooltipContent text="Editing help" />
+                    </shadcn_overlays::Tooltip>
+                  </TableCell>
+                  <TableCell cls={border}>
+                    <shadcn_overlays::DropdownMenu>
+                      <shadcn_overlays::DropdownMenuTrigger label="Open" />
+                      <shadcn_overlays::DropdownMenuContent>
+                        <shadcn_overlays::DropdownMenuItem text="Copy" on_select={fn() { picked.v = true }} />
+                      </shadcn_overlays::DropdownMenuContent>
+                    </shadcn_overlays::DropdownMenu>
+                  </TableCell>
+                </TableRow>
+                rows.push(row)
+                <TableRow in={body}><TableCell text="Summary" span={5} /></TableRow>
+                ()
+              }} />
+            </Table>
+          </ui::Col>
+        </shadcn_overlays::TooltipProvider>
+      </shadcn_parts::DirectionProvider>
+    </shadcn_tokens::ShadcnProvider>
+    root.show(fn() { covered.get() }, fn(layer : view::View) -> Unit { layer.over(true).points(true) }, at_once=true)
+  }, w=760.0, h=320.0)
+  let row = rows[0]
+  let over = fn(d : view::Drawn) -> Unit { t.move_to(d.x + d.w / 2.0, d.y + d.h / 2.0) }
+  for night in [false, true] {
+    dark.set(night)
+    let p = shadcn_tokens::ShadcnTokens::new(mode=if night { .Dark } else { .Light }).palette
+    let hover = shadcn_tokens::alpha(p.muted, 0.5)
+    for reverse in [false, true] {
+      if rtl.get() != reverse { t.click(.Button, label="Reverse") }
+      shadcn_parts::run_ms(t, 240.0)
+      let first = fn() { shadcn_parts::need(t, "Cover", role=.Cell) }
+      let cell = first()
+      let edit = shadcn_parts::need(t, "Edit")
+      let menu = shadcn_parts::need(t, "Open")
+      let (x, y, w, h) = t.get(.TextField, label="Target").rect
+      debug_assert((cell.x > menu.x) == reverse && w == 42.0 && h == 20.0, "direction and field size")
+      let height = cell.h + (if grid { 0.0 } else { 1.0 })
+      let wash = fn() -> Int64 {
+        for d in t.drawn() {
+          if d.w == 600.0 && d.y == cell.y && d.h == height && d.ground != 0L { return d.ground }
+        }
+        0L
+      }
+      let fade = fn(start : Int64, end : Int64) -> Unit {
+        let mut last = start & 255L
+        let mut between = false
+        for _ in 0..<15 {
+          t.frame(ms=16.0)
+          let a = wash() & 255L
+          debug_assert(if end == 0L { a <= last } else { a >= last }, "monotone row fade")
+          debug_assert(a - last < (hover & 255L) && last - a < (hover & 255L), "no one-frame jump")
+          if a > 0L && a < (hover & 255L) { between = true }
+          last = a
+        }
+        debug_assert(between && wash() == end, "row fade reaches its target")
+      }
+      let check = fn(ink : Int64, state : String) -> Unit {
+        shadcn_parts::run_ms(t, 240.0)
+        let lines = rules(t, p.border, 600.0)
+        debug_assert(lines.length() == (if grid { 2 } else { 1 }) && lines[lines.length() - 1].y == cell.y + cell.h, "row rules")
+        let now = first()
+        debug_assert(now.x == cell.x && now.w == cell.w && t.get(.TextField, label="Target").rect == (x, y, w, h), "stable columns")
+        for d in t.drawn() {
+          if d.w == 600.0 && (d.ground == p.muted || d.ground == hover) {
+            debug_assert(d.y == cell.y && d.h == height, "only the first row")
+          }
+        }
+        debug_assert(wash() == ink, state)
+        shadcn_parts::assert_craft(t, state)
+      }
+      check(0L, "rest")
+      over(edit)
+      check(hover, "button hover")
+      t.move_to(3.0, 3.0)
+      fade(hover, 0L)
+      over(edit)
+      fade(0L, hover)
+      let before = edits.v
+      t.click(.Button, label="Edit")
+      debug_assert(edits.v == before + 1, "button press")
+      selected.set(true)
+      check(p.muted, "selection wins over button hover")
+      selected.set(false)
+      for dx in [-9.0, w / 2.0, w + 9.0] {
+        t.move_to(x + dx, y + h / 2.0)
+        check(hover, "field and padding")
+      }
+      covered.set(true)
+      t.frame()
+      t.move_to(x + 1.0, y + 8.0)
+      check(0L, "an unrelated cover takes the pointer")
+      covered.set(false)
+      t.frame()
+      t.move_to(x + 2.0, y + 8.0)
+      t.tap(x + 2.0, y + 8.0)
+      t.key(ui::key_code_select_all)
+      t.type_text("37")
+      check(hover, "editing")
+      debug_assert(field.focused() && field.text() == "37", "the editor keeps the keys")
+      field.set("18")
+      t.tab()
+      let help = shadcn_parts::need(t, "Help")
+      over(help)
+      check(hover, "tooltip trigger")
+      let tip = shadcn_parts::need(t, "Editing help", role=.Tooltip)
+      debug_assert(!row.tree.holds(row.id(), tip.id), "the tooltip lives outside the row")
+      over(tip)
+      check(0L, "tooltip")
+      over(menu)
+      check(hover, "menu trigger")
+      picked.v = false
+      t.click(.Button, label="Open")
+      shadcn_parts::run_ms(t, 240.0)
+      let item = shadcn_parts::need(t, "Copy", role=.MenuItem)
+      debug_assert(!row.tree.holds(row.id(), item.id), "the menu lives outside the row")
+      let next = shadcn_parts::need(t, "Summary", role=.Cell)
+      let mid = item.y + item.h / 2.0
+      debug_assert(mid > next.y && mid < next.y + next.h, "menu covers the second row")
+      over(item)
+      debug_assert(!row.pointed_in() && t.get(.Button, label="Open").expanded == Some(true), "only the trigger is expanded")
+      check(hover, "expanded trigger over the next row")
+      selected.set(true)
+      check(p.muted, "selection wins over expansion")
+      selected.set(false)
+      t.key(ui::key_enter)
+      debug_assert(picked.v, "the menu takes Enter")
+      t.move_to(3.0, 3.0)
+      check(0L, "outside")
+    }
+  }
+  t.dispose()
+}
+
+test "table hover follows children in a plain row" {
+  table_hover_children(false)
+}
+
+test "table hover follows children in a gridded row" {
+  table_hover_children(true)
+}

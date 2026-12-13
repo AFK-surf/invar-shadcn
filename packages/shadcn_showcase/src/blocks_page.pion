@@ -198,9 +198,11 @@ fn BlockViewer::new(b : Block) -> BlockViewer {
 
 // BlockViewer shares --height between its two desktop panels. The existing
 // compact and standalone layouts size themselves from the stage instead.
-// Upstream's dashboard-01 asks for 1000; this dashboard lays out over and over
-// at 998 high, so it keeps the stage it had until its layout settles there.
 let block_default_height : Double = 930.0
+
+fn Block::viewer_height(self : Block) -> Double {
+  if self.category == "dashboard" { 1000.0 } else { block_default_height }
+}
 
 fn block_viewer(parent : view::View, state : ShowcaseState, b : Block, viewer : BlockViewer) -> Unit {
   let width = fn() -> Double {
@@ -283,7 +285,7 @@ fn block_viewer(parent : view::View, state : ShowcaseState, b : Block, viewer : 
           block_stage(slot, b, width, false)
           return
         }
-        let make = preview_builder(b.number)
+        let make = preview_builder(slot, b.number)
         slot.pick(fn() { window_w() >= bp_lg && !preview_wide(b.number, width()) }, fn(host : view::View, scroll_inside : Bool) -> Unit {
           if !scroll_inside {
             block_stage(host, b, width, false, preview=make)
@@ -294,7 +296,7 @@ fn block_viewer(parent : view::View, state : ShowcaseState, b : Block, viewer : 
             block_stage(content, b, width, false, preview=make)
           })
           panel.width(fn() { Some(width()) })
-          panel.height(block_default_height - 2.0)
+          panel.height(b.viewer_height() - 2.0)
           panel.focusable(fn() { scroll.reach() > 0.0 })
           shadcn_parts::focus_ring(panel, fn() { panel.focus_shown() })
         }, at_once=true)
@@ -324,7 +326,7 @@ fn block_stage(parent : view::View, b : Block, width : () -> Double, standalone 
     shadcn::provide_available_width(stage, width)
     let min_h = if b.category == "dashboard" { block_default_height } else { 720.0 }
     let height = fn() {
-      if standalone { shadcn_parts::dmax(min_h, ui::window_size_now().1 - 116.0) } else if window_w() >= bp_lg { block_default_height - 2.0 } else { min_h }
+      if standalone { shadcn_parts::dmax(min_h, ui::window_size_now().1 - 116.0) } else if window_w() >= bp_lg { b.viewer_height() - 2.0 } else { min_h }
     }
     stage.min_height(fn() { Some(height()) })
     if b.category == "sidebar" || b.category == "dashboard" {

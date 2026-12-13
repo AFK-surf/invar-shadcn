@@ -1,0 +1,173 @@
+import "signals"
+import "ui"
+import "view"
+
+#derive(Eq)
+enum ChatStatus {
+  Ready
+  Submitted
+  Streaming
+}
+
+enum ChatRow {
+  Post(String, String, Bool)
+  Reply(ChatReply)
+  GroupNotice(String, Bool)
+  Thinking
+}
+
+struct ChatReply {
+  line : ChatLine
+  parts : Array[signals::Signal[Int]]
+  files : signals::Signal[Bool]
+}
+
+// The scroller owns only the visible rows. Streaming and the draft belong
+// to the conversation, so scrolling a row away never cancels its reply.
+struct PreviewChat {
+  owner : view::View
+  title : String
+  lines : Array[ChatLine]
+  next : signals::Signal[Int]
+  draft : ui::Field
+  status : signals::Signal[ChatStatus]
+  ids : signals::Signal[Array[String]]
+  rows : Array[ChatRow]
+  cancel : signals::Ref[() -> Unit]
+}
+
+fn PreviewChat::new(title : String, owner : view::View) -> PreviewChat {
+  let lines = chat_script(title)
+  PreviewChat::{
+    owner, title, lines, next: signals::signal(0), draft: ui::Field::new(text=lines[0].prompt),
+    status: signals::signal(ChatStatus::Ready), ids: signals::signal([]), rows: [],
+    cancel: signals::ref_new(fn() -> Unit { () }),
+  }
+}
+
+fn PreviewChat::append(self : PreviewChat, row : ChatRow) -> Unit {
+  let ids = self.ids.get().copy()
+  ids.push(self.rows.length().to_string())
+  self.rows.push(row)
+  self.ids.set(ids)
+}
+
+fn PreviewChat::drop_status(self : PreviewChat) -> Unit {
+  let ids = self.ids.get().copy()
+  if ids.is_empty() { return }
+  match self.rows[ids[ids.length() - 1].to_int().unwrap_or(0)] {
+    Thinking | GroupNotice(_, true) => {
+      ids.pop()
+      self.ids.set(ids)
+    }
+    _ => ()
+  }
+}
+
+fn PreviewChat::suggest(self : PreviewChat) -> Unit {
+  let n = self.next.get()
+  if self.draft.text() == "" && n < self.lines.length() {
+    self.draft.set(self.lines[n].prompt, caret=0)
+  }
+}
+
+fn PreviewChat::reset(self : PreviewChat) -> Unit {
+  (self.cancel.v)()
+  self.ids.set([])
+  self.rows.clear()
+  self.next.set(0)
+  self.status.set(.Ready)
+  self.draft.set(self.lines[0].prompt, caret=0)
+}
+
+fn PreviewChat::finish(self : PreviewChat) -> Unit {
+  self.status.set(.Ready)
+  self.suggest()
+}
+
+fn PreviewChat::stop(self : PreviewChat) -> Unit {
+  if self.status.get() != ChatStatus::Streaming { return }
+  (self.cancel.v)()
+  self.finish()
+  self.draft.focus()
+}
+
+// Each part advances one word every 50 ms. Keep the original spacing,
+// including paragraph breaks and the full UTF-8 sequence of each word.
+fn PreviewChat::stream(self : PreviewChat, reply : ChatReply, part : Int, start : Int) -> Unit {
+  let trace = reply.line.trace
+  let body = if part < trace.length() { trace[part] } else { reply.line.answer }
+  let mut end = start
+  while end < body.length() && body.code_unit_at(end) != 32 && body.code_unit_at(end) != 10 { end += 1 }
+  while end < body.length() && (body.code_unit_at(end) == 32 || body.code_unit_at(end) == 10) { end += 1 }
+  reply.parts[part].set(end)
+  if end < body.length() {
+    self.cancel.v = ui::after(self.owner, 50.0, fn() { self.stream(reply, part, end) })
+  } else if part < trace.length() {
+    let delay = if part + 1 < trace.length() { 650.0 } else { 50.0 }
+    self.cancel.v = ui::after(self.owner, delay, fn() { self.stream(reply, part + 1, 0) })
+  } else {
+    reply.files.set(self.title == "Files")
+    self.finish()
+  }
+}
+
+fn PreviewChat::reply(self : PreviewChat, line : ChatLine) -> Unit {
+  self.drop_status()
+  let parts : Array[signals::Signal[Int]] = []
+  for i in 0..<(line.trace.length() + 1) { parts.push(signals::signal(0)) }
+  let reply = ChatReply::{ line, parts, files: signals::signal(false) }
+  self.append(Reply(reply))
+  self.status.set(.Streaming)
+  self.cancel.v = ui::after(self.owner, 50.0, fn() { self.stream(reply, 0, 0) })
+}
+
+fn PreviewChat::group_event(self : PreviewChat, index : Int) -> Unit {
+  match index {
+    0 | 1 => {
+      let name = self.lines[index + 1].sender
+      self.cancel.v = ui::after(self.owner, 2000.0, fn() {
+        self.append(GroupNotice(name + " joined the chat", false))
+        self.cancel.v = ui::after(self.owner, 2000.0, fn() {
+          self.append(GroupNotice(name + " is typing...", true))
+        })
+      })
+    }
+    2 => self.append(GroupNotice("Aleena joined the chat", false))
+    3 => self.append(GroupNotice("Aleena is typing...", true))
+    5 => {
+      self.cancel.v = ui::after(self.owner, 2000.0, fn() {
+        self.append(GroupNotice("Aleena left the chat", false))
+      })
+    }
+    _ => ()
+  }
+}
+
+fn PreviewChat::submit(self : PreviewChat) -> Unit {
+  let text = self.draft.text()
+  if self.status.get() != ChatStatus::Ready || text.trim() == "" { return }
+  (self.cancel.v)()
+  self.drop_status()
+  let i = self.next.get()
+  let scripted = i < self.lines.length() && text == self.lines[i].prompt
+  let sender = if scripted { self.lines[i].sender } else { "You" }
+  self.append(Post(sender, text, scripted && self.title == "Files"))
+  self.draft.set("")
+  self.draft.focus()
+  if i >= self.lines.length() { return }
+  if self.title == "Group chat" && scripted && self.lines[i].answer == "" {
+    self.next.set(i + 1)
+    self.suggest()
+    self.group_event(i)
+    return
+  }
+  // A free-form post consumes the next assistant turn, even if it skips
+  // the remaining group members' suggested lines.
+  let turn = if self.title == "Group chat" { self.lines.length() - 1 } else { i }
+  self.next.set(turn + 1)
+  self.status.set(.Submitted)
+  self.append(Thinking)
+  let delay = if self.title == "Simple chat" { 3000.0 } else { 1000.0 }
+  self.cancel.v = ui::after(self.owner, delay, fn() { self.reply(self.lines[turn]) })
+}

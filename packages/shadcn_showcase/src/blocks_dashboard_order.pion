@@ -1,0 +1,105 @@
+import "headless"
+import "headless_core"
+import "lucide"
+import "shadcn"
+import "shadcn_parts"
+import "signals"
+import "tw"
+import "view"
+
+struct DashboardOrder {
+  reorder : headless::Reorder[String]
+  slots : shadcn_parts::Registry[(String, view::View)]
+  moving : (String) -> Bool
+  delta : signals::Signal[Double]
+}
+
+// Reorder the projection on screen, then look up both endpoints in the full data by key.
+// This also keeps the hidden rows between two filtered results in their original order.
+fn dashboard_order(p : view::View, state : DashboardState, model : headless_core::TableModel[DashboardDocument, String]) -> DashboardOrder {
+  let keys = fn() -> Array[String] {
+    let ids : Array[String] = []
+    for doc in model.page_rows() { ids.push(doc.id) }
+    ids
+  }
+  let reorder = headless::Reorder::new(keys, fn(id : String, from : Int, to : Int) -> Unit {
+    let page = keys()
+    guard from < page.length() && to < page.length() && page[from] == id else { return }
+    let rows = state.rows.get()
+    let mut src = -1
+    let mut dest = -1
+    for i, row in rows {
+      if row.id == id { src = i }
+      if row.id == page[to] { dest = i }
+    }
+    if src >= 0 && dest >= 0 { state.rows.set(headless::reorder_apply(rows, src, dest)) }
+  })
+  p.reacts(keys, fn(_) { reorder.cancel() }, at_start=false)
+  let moving = p.selected(fn() -> Option[String] {
+    match reorder.active() {
+      Some(d) => Some(d.key)
+      None => None
+    }
+  })
+  DashboardOrder::{ reorder, moving, slots: shadcn_parts::Registry::new(), delta: signals::signal(0.0) }
+}
+
+fn DashboardOrder::attach(self : DashboardOrder, slot : view::View, id : String) -> Unit {
+  self.slots.add(slot, (id, slot))
+  slot.fills_across(true).shrink(0.0)
+  slot.group_alpha(fn() { if (self.moving)(id) { 0.8 } else { 1.0 } })
+  slot.offset(fn() -> (Double, Double) {
+    guard self.reorder.active() is Some(d) else { return (0.0, 0.0) }
+    let rows = self.slots.in_order()
+    guard d.to_index < rows.length() && d.from_index < rows.length() else { return (0.0, 0.0) }
+    let h = rows[d.from_index].1.laid_size_told().unwrap_or((0.0, 0.0)).1
+    if id == d.key {
+      if !d.by_keyboard { return (0.0, self.delta.get()) }
+      let mut distance = 0.0
+      for i, row in rows {
+        if i > d.from_index && i <= d.to_index { distance = distance + row.1.laid_size_told().unwrap_or((0.0, 0.0)).1 }
+        if i < d.from_index && i >= d.to_index { distance = distance - row.1.laid_size_told().unwrap_or((0.0, 0.0)).1 }
+      }
+      return (0.0, distance)
+    }
+    let i = self.slots.place_of(slot)
+    if i > d.from_index && i <= d.to_index { (0.0, -h) }
+    else if i < d.from_index && i >= d.to_index { (0.0, h) }
+    else { (0.0, 0.0) }
+  })
+}
+
+fn DashboardOrder::handle(self : DashboardOrder, p : view::View, id : String) -> Unit {
+  let handle = <shadcn::Button in={p} label="Drag to reorder" variant={.Ghost} size={.IconSm} cls={[tw::text_muted_foreground]}>
+    <lucide::GripVertical size={12.0} />
+  </shadcn::Button>
+  let order = self.reorder
+  order.item(handle, id)
+  handle.reacts(fn() { handle.focused() }, fn(focused) {
+    if !focused && order.is_dragging(id) { order.cancel() }
+  }, at_start=false)
+  let start = signals::ref_new(0.0)
+  let centers : signals::Ref[Array[Double]] = signals::ref_new([])
+  handle.on_drag(fn(d : view::Drag) -> Unit {
+    match d.kind {
+      .Down => {
+        handle.ask_focus()
+        start.v = d.wy
+        self.delta.set(0.0)
+        let ys : Array[Double] = []
+        for slot in self.slots.in_order() {
+          let r = slot.1.rect()
+          ys.push(r.1 + r.3 * 0.5)
+        }
+        centers.v = ys
+        order.start_drag(id, d.wy)
+      }
+      .Moved => {
+        self.delta.set(d.wy - start.v)
+        order.move_drag(d.wy, centers.v)
+      }
+      .Up => order.commit()
+      .Off => order.cancel()
+    }
+  }, captures=true)
+}

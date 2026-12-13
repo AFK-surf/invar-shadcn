@@ -1,0 +1,120 @@
+import "lucide"
+import "shadcn"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+fn dashboard_detail_chart(p : view::View) -> Unit {
+  let data = [
+    shadcn::chart_datum("January", [("desktop", 186.0), ("mobile", 80.0)]),
+    shadcn::chart_datum("February", [("desktop", 305.0), ("mobile", 200.0)]),
+    shadcn::chart_datum("March", [("desktop", 237.0), ("mobile", 120.0)]),
+    shadcn::chart_datum("April", [("desktop", 73.0), ("mobile", 190.0)]),
+    shadcn::chart_datum("May", [("desktop", 209.0), ("mobile", 130.0)]),
+    shadcn::chart_datum("June", [("desktop", 214.0), ("mobile", 140.0)]),
+  ]
+  <shadcn::ChartContainer in={p} config_by=>{ dashboard_series(p) }>
+    <shadcn::AreaChart data={data} accessibility_layer margin={shadcn::chart_margin(left=0.0, right=10.0)}>
+      <shadcn::CartesianGrid vertical={false} />
+      <shadcn::ChartTooltip cursor={false} indicator={.Dot} />
+      <shadcn::Area data_key="mobile" fill_opacity={0.6} stack_id="a" />
+      <shadcn::Area data_key="desktop" fill_opacity={0.4} stack_id="a" />
+    </shadcn::AreaChart>
+  </shadcn::ChartContainer>
+  <shadcn::Separator in={p} />
+  <ui::Col in={p} gap={8.0} fills_across>
+    <ui::Row align={.Middle} gap={8.0}>
+      <ui::Text text="Trending up by 5.2% this month" weight={500} />
+      <lucide::TrendingUp size={16.0} />
+    </ui::Row>
+    <shadcn::Span text="Showing total visitors for the last 6 months. This is just some random text to test the layout. It spans multiple lines and should wrap around." cls={[tw::text_muted_foreground]} />
+  </ui::Col>
+  <shadcn::Separator in={p} />
+}
+
+fn dashboard_select(p : view::View, label : String, value : signals::Signal[String], options : Array[String]) -> Unit {
+  <ui::Col in={p} gap={12.0} fill>
+    <shadcn::Label text={label} />
+    <shadcn::Select label={label} value_by=>{ value.get() } on_value_change={fn(v : String) -> Unit { value.set(v) }}>
+      <shadcn::SelectTrigger cls={[tw::w_full]}><shadcn::SelectValue placeholder={"Select a " + lower(label)} /></shadcn::SelectTrigger>
+      <shadcn::SelectContent>
+        <shadcn::SelectGroup children={fn(menu : view::View) -> Unit {
+          let initial = value.untracked()
+          if initial != "" && !options.contains(initial) {
+            <shadcn::SelectItem in={menu} value={initial} text={initial} />
+          }
+          for s in options { <shadcn::SelectItem in={menu} value={s} text={s} /> }
+        }} />
+      </shadcn::SelectContent>
+    </shadcn::Select>
+  </ui::Col>
+}
+
+fn dashboard_editor(p : view::View, state : DashboardState, mobile : () -> Bool, show_table : () -> Unit) -> Unit {
+  let header = ui::Field::new()
+  let target = ui::Field::new()
+  let limit = ui::Field::new()
+  let kind = signals::signal("")
+  let status = signals::signal("")
+  let reviewer = signals::signal("")
+  p.reacts(fn() { state.editing.get() }, fn(open) {
+    if open {
+      let doc = state.editor.untracked()
+      header.set(doc.header)
+      target.set(doc.target)
+      limit.set(doc.limit)
+      kind.set(doc.kind)
+      status.set(doc.status)
+      reviewer.set(doc.reviewer)
+    }
+  })
+  let save = fn() -> Unit {
+    let doc = DashboardDocument::{ ..state.editor.get(), header: header.text().trim(), kind: kind.get(), status: status.get(),
+      target: target.text(), limit: limit.text(), reviewer: reviewer.get() }
+    if doc.header == "" { return }
+    if doc.id == "" {
+      state.insert(doc, "")
+      show_table()
+    } else {
+      state.put(doc)
+    }
+    state.editing.set(false)
+  }
+  p.pick(mobile, fn(host : view::View, small : Bool) -> Unit {
+    host.over(true).points(false)
+    <shadcn::Drawer in={host} direction={if small { .Bottom } else { .Right }}
+      open_by=>{ state.editing.get() } on_open_change={fn(v : Bool) -> Unit { state.editing.set(v) }}>
+      <shadcn::DrawerContent>
+        <shadcn::DrawerHeader>
+          <shadcn::DrawerTitle text_by=>{ if state.editor.get().id == "" { "Add Section" } else { state.editor.get().header } } />
+          <shadcn::DrawerDescription text="Showing total visitors for the last 6 months" />
+        </shadcn::DrawerHeader>
+        <ui::Box height={if small { 376.0 } else { 750.0 }} shrink={1.0} min_height={0.0} fills_across>
+          <ui::Scroll>
+            <ui::Col pad_x={16.0} gap={16.0} fills_across>
+              <ui::Show when=>{ !small } at_once contents children={dashboard_detail_chart} />
+              <ui::Col gap={12.0} fills_across>
+                <shadcn::Label text="Header" />
+                <shadcn::Input field={header} label="Header" on_submit={fn(_v : String) -> Unit { save() }} />
+              </ui::Col>
+              <ui::Row gap={16.0} fills_across children={fn(pair : view::View) -> Unit {
+                dashboard_select(pair, "Type", kind, ["Table of Contents", "Executive Summary", "Technical Approach", "Design", "Capabilities", "Focus Documents", "Narrative", "Cover Page"])
+                dashboard_select(pair, "Status", status, ["Done", "In Progress", "Not Started"])
+              }} />
+              <ui::Row gap={16.0} fills_across>
+                <ui::Col fill gap={12.0}><shadcn::Label text="Target" /><shadcn::Input field={target} label="Target" /></ui::Col>
+                <ui::Col fill gap={12.0}><shadcn::Label text="Limit" /><shadcn::Input field={limit} label="Limit" /></ui::Col>
+              </ui::Row>
+              <ui::Row fills_across children={fn(line : view::View) -> Unit { dashboard_select(line, "Reviewer", reviewer, ["Lin", "Sam", "Jordan Lee"]) }} />
+            </ui::Col>
+          </ui::Scroll>
+        </ui::Box>
+        <shadcn::DrawerFooter>
+          <shadcn::Button full label="Submit" disabled_by=>{ header.text().trim() == "" } on_press={save} />
+          <shadcn::DrawerClose as_child><shadcn::Button full label="Done" variant={.Outline} /></shadcn::DrawerClose>
+        </shadcn::DrawerFooter>
+      </shadcn::DrawerContent>
+    </shadcn::Drawer>
+  }, at_once=true)
+}

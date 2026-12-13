@@ -453,13 +453,138 @@ pub fn markdown_prose_node(parent : view::View, runs : () -> Array[MarkdownRun],
   })
 }
 
-/// `<MarkdownProse runs_by={...} />`.
+fn markdown_text_runs(src : String, code_bg : Int64) -> Array[text::Run] {
+  if src == "" {
+    return [text::plain("")]
+  }
+  let events = markdown::parse_with_offsets(src, markdown::Options::commonmark())
+  let out : Array[text::Run] = []
+  let mut strong = 0
+  let mut em = 0
+  let mut in_item = false
+  let mut in_code = false
+  let mut need_gap = ""
+  let mut ordered : Option[Int] = None
+  let push_run = fn(s : String, weight : Int, italic : Bool, code : Bool) -> Unit {
+    if s == "" {
+      return
+    }
+    if code {
+      out.push(text::Run::{ ..text::plain(s), mono: true, code: true, scale: 0.9, bg: code_bg })
+      return
+    }
+    let last = out.length() - 1
+    if last >= 0 && !out[last].code && out[last].weight == weight && out[last].italic == italic {
+      out[last] = text::Run::{ ..out[last], text: out[last].text + s }
+    } else {
+      out.push(text::Run::{ ..text::plain(s), weight, italic })
+    }
+  }
+  let flush_gap = fn() -> Unit {
+    if need_gap != "" && !out.is_empty() {
+      push_run(need_gap, 0, false, false)
+    }
+    need_gap = ""
+  }
+  for oe in events {
+    match oe.event {
+      markdown::Event::Start(markdown::Tag::CodeBlock(_)) => in_code = true
+      markdown::Event::End(markdown::TagEnd::CodeBlock) => in_code = false
+      markdown::Event::Start(markdown::Tag::Strong) => strong = strong + 1
+      markdown::Event::End(markdown::TagEnd::Strong) => if strong > 0 { strong = strong - 1 }
+      markdown::Event::Start(markdown::Tag::Emphasis) => em = em + 1
+      markdown::Event::End(markdown::TagEnd::Emphasis) => if em > 0 { em = em - 1 }
+      markdown::Event::Start(markdown::Tag::List(start)) => ordered = start
+      markdown::Event::End(markdown::TagEnd::List(_)) => {
+        ordered = None
+        need_gap = "\n\n"
+      }
+      markdown::Event::Start(markdown::Tag::Item) => {
+        in_item = true
+        if !out.is_empty() {
+          if need_gap == "" { need_gap = "\n" }
+          flush_gap()
+        } else {
+          need_gap = ""
+        }
+        let prefix = match ordered {
+          Some(n) => {
+            ordered = Some(n + 1)
+            "\{n}. "
+          }
+          None => "• "
+        }
+        push_run(prefix, 0, false, false)
+      }
+      markdown::Event::End(markdown::TagEnd::Item) => {
+        in_item = false
+        need_gap = "\n"
+      }
+      markdown::Event::End(markdown::TagEnd::Paragraph) => {
+        if !in_item {
+          need_gap = "\n\n"
+        }
+      }
+      markdown::Event::Text(s) => {
+        if !in_code {
+          flush_gap()
+          push_run(s, if strong > 0 { 600 } else { 0 }, em > 0, false)
+        }
+      }
+      markdown::Event::Code(s) => {
+        if !in_code {
+          flush_gap()
+          push_run(s, 0, false, true)
+        }
+      }
+      markdown::Event::SoftBreak => {
+        if !in_code {
+          push_run(" ", if strong > 0 { 600 } else { 0 }, em > 0, false)
+        }
+      }
+      markdown::Event::HardBreak => {
+        if !in_code {
+          push_run("\n", 0, false, false)
+        }
+      }
+      _ => ()
+    }
+  }
+  if out.is_empty() { [text::plain("")] } else { out }
+}
+
+/// Render Markdown text (`text-sm`) with bold, italic, bullet/numbered lists and inline `code`.
+pub fn markdown_prose_text_node(parent : view::View, text : () -> String, loc~ : String = "") -> view::View {
+  parent.box(loc=loc, fn(w : view::View) -> Unit {
+    let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(w) }
+    let tk_now = shadcn_tokens::tokens_now(w)
+    w.fills_across(true).min_width(Some(0.0))
+    w
+    .words_runs(fn() -> Array[text::Run] {
+      markdown_text_runs(text(), t().palette.muted)
+    }, look=shadcn_parts::text_look(tk_now.scale.text_sm, wrap=true))
+    .ink(fn() -> Int64 { t().palette.foreground })
+    ()
+  })
+}
+
+/// `<MarkdownProse runs_by={...} />` or `<MarkdownProse text_by={...} />`.
 pub fn MarkdownProse(
   parent : view::View,
   runs? : Array[MarkdownRun],
   runs_by? : () -> Array[MarkdownRun],
+  text? : String,
+  text_by? : () -> String,
   loc~ : String = "",
 ) -> view::View {
+  match text_by {
+    Some(f) => return markdown_prose_text_node(parent, f, loc~)
+    None => ()
+  }
+  match text {
+    Some(s) => return markdown_prose_text_node(parent, fn() -> String { s }, loc~)
+    None => ()
+  }
   let get_runs = match runs_by {
     Some(f) => f
     None => match runs {

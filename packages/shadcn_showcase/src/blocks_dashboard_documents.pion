@@ -1,0 +1,168 @@
+import "headless_core"
+import "lucide"
+import "shadcn"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+fn dashboard_views(p : view::View, state : DashboardState, wide : () -> Bool) -> Unit {
+  p.pick(wide, fn(v : view::View, tabs : Bool) -> Unit {
+    if tabs {
+      let count = [tw::size(5.0), tw::rounded_full, tw::bg_theme(.MutedForeground, opacity=30.0), tw::px(1.0)]
+      <shadcn::TabsList in={v} label="View">
+        <shadcn::TabsTrigger value="Outline" label="Outline" />
+        <shadcn::TabsTrigger value="Past Performance" label="Past Performance">
+          <shadcn::Span text="Past Performance" />
+          <shadcn::Badge variant={.Secondary} cls={count} text="3" />
+        </shadcn::TabsTrigger>
+        <shadcn::TabsTrigger value="Key Personnel" label="Key Personnel">
+          <shadcn::Span text="Key Personnel" />
+          <shadcn::Badge variant={.Secondary} cls={count} text="2" />
+        </shadcn::TabsTrigger>
+        <shadcn::TabsTrigger value="Focus Documents" label="Focus Documents" />
+      </shadcn::TabsList>
+      ()
+    } else {
+      <shadcn::Select in={v} label="View" value_by=>{ state.tab.get() } on_value_change={fn(s : String) -> Unit { state.tab.set(s) }}>
+        <shadcn::SelectTrigger size={.Sm}><shadcn::SelectValue placeholder="Select a view" /></shadcn::SelectTrigger>
+        <shadcn::SelectContent>
+          <shadcn::SelectGroup>
+            <shadcn::SelectItem value="Outline" text="Outline" />
+            <shadcn::SelectItem value="Past Performance" text="Past Performance" />
+            <shadcn::SelectItem value="Key Personnel" text="Key Personnel" />
+            <shadcn::SelectItem value="Focus Documents" text="Focus Documents" />
+          </shadcn::SelectGroup>
+        </shadcn::SelectContent>
+      </shadcn::Select>
+      ()
+    }
+  }, at_once=true)
+}
+
+fn dashboard_pagination(p : view::View, model : headless_core::TableModel[DashboardDocument, String], large : () -> Bool) -> Unit {
+  let count = fn() -> String {
+    let selected = model.selected()
+    let mut n = 0
+    for doc in model.rows_shown() { if selected.contains(doc.id) { n = n + 1 } }
+    "\{n} of \{model.shown_count()} row(s) selected."
+  }
+  <ui::Row in={p} fills_across pad_x={16.0} align={.Middle} gap={32.0} wrap line_gap={8.0}>
+    <ui::Show when={large} contents at_once>
+      <ui::Box grow={1.0}><shadcn::Span text_by={count} cls={[tw::text_muted_foreground]} /></ui::Box>
+      <ui::Row align={.Middle} gap={8.0}>
+        <shadcn::Label text="Rows per page" />
+        <shadcn::Select label="Rows per page" value_by=>{ model.page_size().to_string() } on_value_change={fn(s : String) -> Unit {
+          let top = model.page() * model.page_size()
+          for n in [10, 20, 30, 40, 50] {
+            if s == n.to_string() { model.set_page_size(n); model.set_page(top / n) }
+          }
+        }}>
+        <shadcn::SelectTrigger size={.Sm} width={80.0}><shadcn::SelectValue /></shadcn::SelectTrigger>
+        <shadcn::SelectContent>
+          <shadcn::SelectGroup>
+            <shadcn::SelectItem value="10" text="10" />
+            <shadcn::SelectItem value="20" text="20" />
+            <shadcn::SelectItem value="30" text="30" />
+            <shadcn::SelectItem value="40" text="40" />
+            <shadcn::SelectItem value="50" text="50" />
+          </shadcn::SelectGroup>
+        </shadcn::SelectContent>
+        </shadcn::Select>
+      </ui::Row>
+    </ui::Show>
+    <ui::Text text_by=>{ "Page \{model.page() + 1} of \{model.page_count()}" } weight={500} />
+    <ui::Show when=>{ !large() } contents at_once><ui::Spacer /></ui::Show>
+    <ui::Row align={.Middle} gap={8.0}>
+      <ui::Show when={large} contents at_once>
+        <shadcn::Button variant={.Outline} size={.Icon} label="Go to first page" disabled_by=>{ !model.can_prev() } on_press=>{ model.set_page(0) }>
+          <lucide::ChevronsLeft />
+        </shadcn::Button>
+      </ui::Show>
+      <shadcn::Button variant={.Outline} size={.Icon} label="Go to previous page" disabled_by=>{ !model.can_prev() } on_press=>{ model.prev_page() }>
+        <lucide::ChevronLeft />
+      </shadcn::Button>
+      <shadcn::Button variant={.Outline} size={.Icon} label="Go to next page" disabled_by=>{ !model.can_next() } on_press=>{ model.next_page() }>
+        <lucide::ChevronRight />
+      </shadcn::Button>
+      <ui::Show when={large} contents at_once>
+        <shadcn::Button variant={.Outline} size={.Icon} label="Go to last page" disabled_by=>{ !model.can_next() } on_press=>{ model.set_page(model.page_count() - 1) }>
+          <lucide::ChevronsRight />
+        </shadcn::Button>
+      </ui::Show>
+    </ui::Row>
+  </ui::Row>
+}
+
+fn DashboardDocuments(body : view::View, state~ : DashboardState, room~ : () -> Double, window~ : () -> Double) -> view::View {
+  let columns = dashboard_columns(body, state)
+  let (model, cols) = shadcn::data_table_models(columns, fn() { state.rows.get() }, fn(doc) { doc.id }, page_size=10, owner=body)
+  let large = fn() { window() >= bp_lg }
+  let filter = ui::Field::new()
+  let show_table = fn() -> Unit {
+    state.tab.set("Outline")
+    cols.clear_filters()
+    filter.set("")
+    model.set_page(0)
+  }
+  dashboard_editor(body, state, fn() { window() < bp_md }, show_table)
+  let tabs = <shadcn::Tabs in={body} value_by=>{ state.tab.get() } on_value_change={fn(v : String) -> Unit { state.tab.set(v) }}>
+    <ui::Row fills_across gap={8.0} wrap line_gap={8.0} align={.Middle}
+      ref_view={fn(bar : view::View) -> Unit { bar.margin((0.0, 0.0, 0.0, 16.0)) }}>
+      <ui::Box children={fn(holder : view::View) -> Unit { dashboard_views(holder, state, fn() { room() >= 896.0 }) }} />
+      <ui::Spacer />
+      <ui::Row gap={8.0} align={.Middle}>
+        <shadcn::DropdownMenu>
+          <shadcn::DropdownMenuTrigger as_child>
+            <shadcn::Button label="Columns" size={.Sm} variant={.Outline}>
+              <lucide::Columns3 ref_view={shadcn::inline_start} />
+              <shadcn::Span text="Columns" />
+              <lucide::ChevronDown ref_view={shadcn::inline_end} />
+            </shadcn::Button>
+          </shadcn::DropdownMenuTrigger>
+          <shadcn::DropdownMenuContent align={.End} width={128.0} children={fn(menu : view::View) -> Unit {
+            for col in columns {
+              if col.can_hide {
+                <shadcn::DropdownMenuCheckboxItem in={menu} text={col.id} checked_by=>{ cols.is_visible(col.id) }
+                  on_checked_change={fn(v : Bool) -> Unit { cols.set_visible(col.id, v) }} />
+              }
+            }
+            <shadcn::DropdownMenuSeparator in={menu} />
+            <shadcn::DropdownMenuCheckboxItem in={menu} text="Filter" checked_by=>{ state.filtering.get() }
+              on_checked_change={fn(show : Bool) -> Unit {
+                state.tab.set("Outline")
+                state.filtering.set(show)
+                if !show { cols.clear_filters(); filter.set("") }
+              }} />
+          }} />
+        </shadcn::DropdownMenu>
+        <shadcn::Button label="Add Section" variant={.Outline} size={.Sm} on_press=>{ state.add() }>
+          <lucide::Plus />
+          <ui::Show when={large} contents at_once><shadcn::Span text="Add Section" /></ui::Show>
+        </shadcn::Button>
+      </ui::Row>
+    </ui::Row>
+    <shadcn::TabsContent value="Outline" label="Outline" children={fn(panel : view::View) -> Unit {
+      panel.gap(16.0)
+      <ui::Show in={panel} when=>{ state.filtering.get() } at_once>
+        <ui::Box width={184.0}>
+          <shadcn::Input label="Filter documents" field={filter} placeholder="Filter documents..."
+            on_value_change={fn(v : String) -> Unit { cols.set_filter_value("Header", v) }} />
+        </ui::Box>
+      </ui::Show>
+      dashboard_table(panel, state, columns, model, cols)
+      dashboard_pagination(panel, model, large)
+    }} />
+    <DashboardPlaceholder name="Past Performance" />
+    <DashboardPlaceholder name="Key Personnel" />
+    <DashboardPlaceholder name="Focus Documents" />
+  </shadcn::Tabs>
+  tabs.fills_across(true)
+}
+
+fn DashboardPlaceholder(parent : view::View, name~ : String) -> view::View {
+  <shadcn::TabsContent in={parent} value={name} label={name} children={fn(panel : view::View) -> Unit {
+    panel.fills_across(true).height(fn() { Some(shadcn::available_width(parent) * 9.0 / 16.0) })
+    panel.edge(fn() { (1.0, shadcn::tokens(panel).palette.border) }).edge_dashed(true).radius(fn() { shadcn::tokens(panel).radius })
+  }} />
+}
