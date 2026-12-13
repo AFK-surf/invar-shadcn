@@ -1,0 +1,119 @@
+// shadcn/tailwind.css: shimmer, with one native gradient per glyph and no duplicate text layer.
+import "color"
+import "shadcn_tokens"
+import "signals"
+import "tw"
+import "ui"
+import "view"
+
+fn shimmer_highlight(ink : Int64, dark : Bool) -> Int64 {
+  if !dark {
+    return shadcn_tokens::alpha(ink, 0.2)
+  }
+  // Raising only L in OKLCH leaves both OKLab chromatic coordinates alone.
+  let c = color::srgb_to_oklab(color::unpack_rgba8(ink))
+  color::pack_rgba8(color::oklab_to_srgb_clip({ ..c, l: dmin(1.0, dmax(0.8, c.l + 0.4)), alpha: dmin(1.0, c.alpha + 0.4) }))
+}
+
+/// Apply shimmer to the text node itself. Spread is the distance from the peak to either edge.
+pub fn shimmer(
+  node : view::View,
+  ink : () -> Int64,
+  active : () -> Bool,
+  size : Double,
+  weight~ : Int = 400,
+  highlight? : () -> Int64,
+  duration~ : Double = 2000.0,
+  spread? : Double,
+  angle~ : Double = 20.0,
+  into reverse~ : view::Live[Bool] = .Is(false),
+  once~ : Bool = false,
+) -> Unit {
+  let half = match spread {
+    Some(n) => n
+    None => 40.0 + 3.0 * ui::measure_text_width("0", size, weight~)
+  }
+  // RTL and reverse both request a right-to-left sweep. Only LTR needs a direction override.
+  let flipped = reverse.to_getter()
+  // Cache the stops by their inputs. The clock and the glyphs read only the packed colours.
+  let stops = signals::memo(fn() {
+    (ink(), match highlight { Some(get) => Some(get()) None => None }, highlight is None && shadcn_tokens::tokens(node).dark())
+  }, fn(input : (Int64, Option[Int64], Bool)) {
+    let (base, explicit, dark) = input
+    let peak = match explicit { Some(value) => value None => shimmer_highlight(base, dark) }
+    (base, peak, shadcn_tokens::mix_oklch(base, peak, 0.5))
+  })
+  node.owns(fn() { stops.dispose() })
+  ui::text_shimmer(node, fn() { stops.get().0 }, fn() { stops.get().1 }, mid=fn() { Some(stops.get().2) }, active=fn() { active() && !shadcn_tokens::tokens(node).reduced_motion }, period=duration, band_width=2.0 * half, across_box=true, linear=true, angle~, once~, reverse=fn() { flipped() && !node.dir_is_rtl() })
+}
+
+#derive(Eq)
+struct Sweep {
+  duration : Double
+  spread : Option[Double]
+  angle : Double
+  once : Bool
+  replay : Int
+  size : Double
+}
+
+/// Keep the same words as ink, theme and activity change. Replacing the sweep restarts a one-shot animation.
+pub fn shimmer_node(
+  parent : view::View,
+  text : () -> String,
+  ink? : () -> Int64,
+  highlight? : () -> Int64,
+  active~ : () -> Bool = fn() { true },
+  duration~ : () -> Double = fn() { 2000.0 },
+  spread? : () -> Double,
+  angle~ : () -> Double = fn() { 20.0 },
+  reverse~ : () -> Bool = fn() { false },
+  once~ : () -> Bool = fn() { false },
+  replay~ : () -> Int = fn() { 0 },
+  cls? : Array[tw::Style],
+  loc~ : String = "",
+) -> view::View {
+  let base = ink.unwrap_or(text_ink(parent))
+  parent.contents(loc=loc, fn(c : view::View) {
+    let step = fn() { shadcn_tokens::scale(c).text_sm }
+    c.pick(fn() {
+      Sweep::{ duration: duration(), spread: match spread { Some(f) => Some(f()) None => None }, angle: angle(), once: once(), replay: replay(), size: step().size }
+    }, fn(p, s) {
+      let w = words(p, text, step, base)
+      if take_cls(w, "Shimmer", cls, [tw::Field::Width, tw::Field::TextCenter]) is Some(c) {
+        c.apply_box(w)
+        w.words_centered(c.text_center.unwrap_or(false))
+      }
+      shimmer(w, base, active, s.size, highlight?=highlight, duration=s.duration, spread?=s.spread, angle=s.angle, reverse~, once=s.once)
+    }, at_once=true, contents=true)
+  })
+}
+
+/// A text shimmer. Duration is in milliseconds, spread in points, angle in degrees. Change replay to run once again.
+pub fn Shimmer(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  ink? : Int64,
+  ink_by? : () -> Int64,
+  highlight? : Int64,
+  highlight_by? : () -> Int64,
+  into active~ : view::Live[Bool] = .Is(true),
+  active_by? : () -> Bool,
+  into duration~ : view::Live[Double] = .Is(2000.0),
+  duration_by? : () -> Double,
+  spread? : Double,
+  spread_by? : () -> Double,
+  into angle~ : view::Live[Double] = .Is(20.0),
+  angle_by? : () -> Double,
+  into reverse~ : view::Live[Bool] = .Is(false),
+  reverse_by? : () -> Bool,
+  into once~ : view::Live[Bool] = .Is(false),
+  once_by? : () -> Bool,
+  into replay~ : view::Live[Int] = .Is(0),
+  replay_by? : () -> Int,
+  cls? : Array[tw::Style],
+  loc~ : String = "",
+) -> view::View {
+  shimmer_node(parent, live_getter(text, text_by), ink?=opt_getter(ink, ink_by), highlight?=opt_getter(highlight, highlight_by), active=live_getter(active, active_by), duration=live_getter(duration, duration_by), spread?=opt_getter(spread, spread_by), angle=live_getter(angle, angle_by), reverse=live_getter(reverse, reverse_by), once=live_getter(once, once_by), replay=live_getter(replay, replay_by), cls?=cls, loc~)
+}

@@ -534,10 +534,11 @@ pub fn carousel_node(
     carousel_ctx.provide_is(root, Some(state))
     root.says(view::said(.Region, role_description="carousel"))
     root.on_focused_key_first(fn(k : view::Key) -> Bool {
-      if k.code == KEY_LEFT {
+      let reverse = !is_vert && root.dir_is_rtl()
+      if k.code == (if reverse { KEY_RIGHT } else { KEY_LEFT }) {
         api.scroll_prev()
         true
-      } else if k.code == KEY_RIGHT {
+      } else if k.code == (if reverse { KEY_LEFT } else { KEY_RIGHT }) {
         api.scroll_next()
         true
       } else if is_vert && k.code == KEY_UP {
@@ -639,7 +640,7 @@ pub fn carousel_content_node(
           let _rev = state.motion_rev.get()
           let _lay = state.sync_snap()
           let pos = state.snap.v.value_at(t)
-          if is_vert { (0.0, -pos) } else { (-pos, 0.0) }
+          if is_vert { (0.0, -pos) } else if track.dir_is_rtl() { (pos, 0.0) } else { (-pos, 0.0) }
         },
         fn(_w : Double, _h : Double) -> Double {
           let _rev = state.motion_rev.get()
@@ -674,7 +675,7 @@ pub fn carousel_content_node(
         return
       }
       let sc = state.scale()
-      let ptr = if is_vert { d.wy } else { d.wx }
+      let ptr = if is_vert { d.wy } else if vp.dir_is_rtl() { -d.wx } else { d.wx }
       match d.kind {
         .Down => {
           start_ptr.v = ptr
@@ -707,7 +708,7 @@ pub fn carousel_content_node(
           claimed.v = false
           slop_shifted.v = false
           let cur_pos = state.snap.v.value_at(d.at)
-          let vel_ps = -(if is_vert { d.vy() } else { d.vx() }) * 1000.0
+          let vel_ps = -(if is_vert { d.vy() } else if vp.dir_is_rtl() { -d.vx() } else { d.vx() }) * 1000.0
           if lay.can_loop && lay.loop_span > 0.0 {
             if pick_loop_detent(cur_pos, vel_ps, lay, sc.drag_decel) is Some((idx, aligned_start)) {
               state.user_selected.v = true
@@ -862,7 +863,7 @@ pub fn carousel_item_node(
           let diff = center_vp - center_item
           let k = (diff / lay.loop_span).round()
           let shift = k * lay.loop_span
-          if is_vert { (0.0, shift) } else { (shift, 0.0) }
+          if is_vert { (0.0, shift) } else if item.dir_is_rtl() { (-shift, 0.0) } else { (shift, 0.0) }
         },
         fn(_w : Double, _h : Double) -> Double {
           let _rev = state.motion_rev.get()
@@ -934,6 +935,8 @@ fn carousel_nav_button(
       let ico = if is_prev { lucide::ChevronLeft(v) } else { lucide::ChevronRight(v) }
       if is_vert {
         ico.turn(QUARTER_TURN)
+      } else {
+        ico.turn(fn() { if v.dir_is_rtl() { QUARTER_TURN * 2.0 } else { 0.0 } })
       }
     }
   }
@@ -969,7 +972,7 @@ fn carousel_nav_button(
       }
     } else {
       let ty = (ph - bh) / 2.0
-      if is_prev {
+      if is_prev != btn_ref.dir_is_rtl() {
         (Some(-off), Some(ty), Option::None, Option::None)
       } else {
         (Option::None, Some(ty), Some(-off), Option::None)

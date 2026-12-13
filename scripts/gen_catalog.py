@@ -322,19 +322,32 @@ BUILDER_CALL = re.compile(
 )
 
 
-# How an example's function begins (a tag of its own: its parent in, its view out; optional defaulted `on_navigate~`
-# callback for navigation demos): one place to change as the language's rules for tags change.
+# Example props are optional in this order. Each has a usable standalone default.
 EXAMPLE_HEAD = re.compile(
-    r"^pub fn [A-Z][A-Za-z0-9]*\(parent : view::View(?:, on_navigate~ : \(String\) -> Unit = fn\(_[a-z_]* : String\) -> Unit \{ \(\) \})?\) -> view::View \{$"
+    r"^pub fn [A-Z][A-Za-z0-9]*\(parent : view::View"
+    r'(?:, (?P<language>language~ : \(\) -> String = fn\(\) -> String \{ "ar" \}))?'
+    r"(?:, (?P<nav>on_navigate~ : \(String\) -> Unit = fn\(_[a-z_]* : String\) -> Unit \{ \(\) \}))?"
+    r"\) -> view::View \{$", re.M
 )
 
+
+def example_prop(src, prop):
+    head = EXAMPLE_HEAD.search(src)
+    return head and head.group(prop)
+
+
 # The statements an example may make before its root tag: its state, as upstream's `useState` / `useEffect` come
-# before its `return` (a signal, a value derived from one, a timer or date on the tree's clock).
+# before its `return` (a signal, a value derived from one, a timer or date on the tree's clock, or a single-line
+# translation helper `let dir` / `let t`).
 STATE_STATEMENT = re.compile(
     r"^(let [a-z_][a-z0-9_]* = shadcn::today_local\(\)(?:\.year)?$|"
+    r'let dir = fn\(\) -> shadcn::Direction \{ if language(?:\(\)|\.get\(\)) == "" \{ \.Ltr \} else \{ \.Rtl \} \}$|'
+    r'let t = fn\(en : String, ar : String, he : String\) -> String \{ if language(?:\(\)|\.get\(\)) == "" \{ en \} else if language(?:\(\)|\.get\(\)) == "" \{ he \} else \{ ar \} \}$|'
     r"let [a-z_][a-z0-9_]* : signals::Signal\[[\w:,\[\] ]+\] = signals::signal\(|"
     r"let [a-z_][a-z0-9_]* = (?:signals::(signal|computed)|shadcn::FormState::new|shadcn::ControlId::new|ui::Field::new)\(|let \([a-z_][a-z0-9_]*, [a-z_][a-z0-9_]*\) = shadcn::data_table_models\(|ui::(after|after_active)\(parent, )"
 )
+
+INLINE_LANG_BRANCH = re.compile(r"\b(?:match|if)\s+language(?:\(\)|\.get\(\))")
 
 
 # Entering a prop expression suspends the surrounding tag. Only the first tag of a
@@ -388,7 +401,8 @@ def example_problems(name, block):
     if re.search(r"(^|\s)(for|while)\s", text):
         out.append(f"{name}: a loop: write each tag out, as upstream does")
     # its body at the function's own depth: state statements, then the root tag (its opening line, its closing one)
-    tops = [l[2:] for l in text.split("\n")[1:-1] if l.startswith("  ") and not l.startswith("   ") and l.strip()]
+    text_lines = text.split("\n")
+    tops = [l[2:] for l in text_lines[1:-1] if l.startswith("  ") and not l.startswith("   ") and l.strip()]
     root = next((i for i, t in enumerate(tops) if t.startswith("<")), None)
     if root is None or any(not t.startswith("</") for t in tops[root + 1 :]):
         out.append(f"{name}: its body does not end with its root tag")
@@ -397,6 +411,9 @@ def example_problems(name, block):
             continue
         if not STATE_STATEMENT.match(t):
             out.append(f"{name}: `{t.strip()[:40]}` before the root tag: only state (a signal, a timer, a date) comes before it")
+    root_line = next((i for i, l in enumerate(text_lines[1:-1], 1) if l.startswith("  <")), None)
+    if root_line is not None and INLINE_LANG_BRANCH.search("\n".join(text_lines[root_line:-1])):
+        out.append(f"{name}: inline `match`/`if language()` branch in JSX body: hoist `let dir` / `let t` before the root tag")
     if any(l.strip() == "()" for l in block):
         out.append(f"{name}: a closing `()`: the function ends with its tag")
     return out
@@ -708,7 +725,9 @@ def render_examples():
         "  match name {",
     ]
     for name, src, fn_name in found:
-        if "on_navigate~" in src:
+        if example_prop(src, "language"):
+            out.append(f'    {pion_str(name)} => example_make_language(name, fn() {{ "ar" }})')
+        elif example_prop(src, "nav"):
             out.append(f"    {pion_str(name)} => Some(fn(p : view::View) -> view::View {{ {fn_name}(p) }})")
         else:
             out.append(f"    {pion_str(name)} => Some({fn_name})")
@@ -722,12 +741,29 @@ def render_examples():
         "  match name {",
     ]
     for name, src, fn_name in found:
-        if "on_navigate~" in src:
+        if example_prop(src, "nav") and example_prop(src, "language"):
+            out.append(f'    {pion_str(name)} => example_make_language(name, fn() {{ "ar" }}, on_navigate=on_navigate)')
+        elif example_prop(src, "nav"):
             out.append(
                 f"    {pion_str(name)} => Some(fn(p : view::View) -> view::View {{ {fn_name}(p, on_navigate=on_navigate) }})"
             )
     out += [
         "    _ => example_make(name)",
+        "  }",
+        "}",
+        "",
+        "/// Bind a translated preview to its own language. None for previews without a selector.",
+        "pub fn example_make_language(name : String, language : () -> String, on_navigate~ : (String) -> Unit = fn(_s : String) -> Unit { () }) -> Option[(view::View) -> view::View] {",
+        "  match name {",
+    ]
+    for name, src, fn_name in found:
+        if example_prop(src, "language"):
+            nav = ", on_navigate=on_navigate" if example_prop(src, "nav") else ""
+            out.append(
+                f"    {pion_str(name)} => Some(fn(p : view::View) -> view::View {{ {fn_name}(language_parent(p, language), language=language{nav}) }})"
+            )
+    out += [
+        "    _ => None",
         "  }",
         "}",
         "",
@@ -830,6 +866,23 @@ def self_test():
         "}",
     ]
     expect("a well-formed example", example_problems("good", good), 0)
+    lang = 'pub fn GoodRtl(parent : view::View, language~ : () -> String = fn() -> String { "ar" }) -> view::View {'
+    dir_stmt = '  let dir = fn() -> shadcn::Direction { if language() == "en" { .Ltr } else { .Rtl } }'
+    t_stmt = '  let t = fn(en : String, ar : String, he : String) -> String { if language() == "en" { en } else if language() == "he" { he } else { ar } }'
+    dir_sig = dir_stmt.replace("language()", "language.get()")
+    t_sig = t_stmt.replace("language()", "language.get()")
+    expect("a translated example", example_problems("good-rtl", [lang, dir_stmt, t_stmt] + good[1:]), 0)
+    expect("a standalone signal-translated example", example_problems("good-sig-rtl", [good[0], '  let language = signals::signal("ar")', dir_sig, t_sig] + good[2:]), 0)
+    expect("a different default", example_problems("good-rtl", [lang.replace('"ar"', '"en"')] + good[1:]))
+    expect("a translated example still needs tags", example_problems("good-rtl", [lang] + good[1:3] + ["    ui::Box(parent)"] + good[4:]))
+    expect("inline if language() in JSX is refused", example_problems("bad-if", [lang] + good[1:3] + ['    <shadcn::Button label_by=>{ if language() == "en" { "A" } else { "B" } } />'] + good[4:]))
+    expect("inline match language() in JSX is refused", example_problems("bad-match", [lang] + good[1:3] + ['    <shadcn::Button label_by=>{ match language() { "en" => "A", _ => "B" } } />'] + good[4:]))
+    expect("inline if language.get() in JSX is refused", example_problems("bad-sig-if", [good[0], '  let language = signals::signal("ar")'] + good[2:3] + ['    <shadcn::Button label_by=>{ if language.get() == "en" { "A" } else { "B" } } />'] + good[4:]))
+    expect("arbitrary helper fn before root is refused", example_problems("bad-helper", [lang, '  let t = fn(x : String) -> String { x }'] + good[1:]))
+    both = lang.replace(" }) -> view", " }, on_navigate~ : (String) -> Unit = fn(_s : String) -> Unit { () }) -> view")
+    expect("a translated route", example_problems("route-rtl", [both] + good[1:]), 0)
+    if not example_prop('import "view"\n\n' + both, "nav") or not example_prop(both, "language") or example_prop(lang, "nav"):
+        failed.append("a translated route must accept both callbacks")
     typed = "  let date : signals::Signal[Option[shadcn::CalDate]] = "
     expect("typed signal", example_problems("date", good[:1] + [typed + "signals::signal(None)"] + good[2:]), 0)
     expect("unrelated initializer", example_problems("date", good[:1] + [typed + "other(None)"] + good[2:]))

@@ -1,0 +1,151 @@
+// Shimmer tests: 16ms frame-by-frame sweep continuity, reduced_motion stop, once + replay, reverse & RTL sweep, and
+// light/dark assert_craft.
+
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+/// Peak brightest glyph x and count of gradient-lit glyphs from `t.drawn_instances()`.
+fn shimmer_peak(t : ui::Tester) -> (Double, Int) {
+  let mut best = -1.0
+  let mut at = -1.0
+  let mut grads = 0
+  for inst in t.drawn_instances() {
+    if inst.length() >= 40 && (inst[5] == 1.0 || inst[5] == 7.0) {
+      let grad = inst[4] == 1.0
+      if grad {
+        grads = grads + 1
+      }
+      let l = inst[8]
+      let r = if grad { inst[36] } else { l }
+      let lit = if l > r { l } else { r }
+      if lit > best {
+        best = lit
+        at = inst[0]
+      }
+    }
+  }
+  (at, grads)
+}
+
+test "shimmer_sweeps_smoothly_frame_by_frame_and_stops_when_reduced_motion" {
+  let reduced = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider
+      in={root}
+      ground
+      tokens_by=>{ shadcn_tokens::ShadcnTokens::new().with_reduced_motion(reduced.get()) }
+    >
+      <ui::Row pad={24.0}>
+        <Shimmer
+          text="MMMMMMMMMMMMMMMMMMMM"
+          ink={0x000000FFL}
+          highlight={0xFFFFFFFFL}
+          duration={1000.0}
+          spread={40.0}
+        />
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=480.0, h=160.0)
+  // Step 16ms at a time across the middle of the sweep: peak moves right smoothly with bounded per-frame delta.
+  t.frame(ms=256.0)
+  let (first_x, first_grads) = shimmer_peak(t)
+  debug_assert(first_grads > 0, "shimmer emits per-glyph gradient instances: \{first_grads}")
+  let mut prev = first_x
+  let mut max_step = 0.0
+  let mut moved = 0
+  for _ in 0..<18 {
+    t.frame(ms=16.0)
+    let (cur, g) = shimmer_peak(t)
+    debug_assert(g > 0, "shimmer stays active mid-sweep")
+    let delta = cur - prev
+    debug_assert(delta >= -0.1, "LTR sweep must not jump backwards: \{prev} -> \{cur}")
+    if delta > 0.1 {
+      moved = moved + 1
+    }
+    if delta > max_step {
+      max_step = delta
+    }
+    prev = cur
+  }
+  debug_assert(prev > first_x + 20.0 && moved >= 3, "LTR peak advanced right: \{first_x} -> \{prev} (moved=\{moved})")
+  debug_assert(max_step < 32.0, "no single-frame jump on 16ms cadence: max_step=\{max_step}")
+  // Reduced motion halts the sweep completely.
+  reduced.set(true)
+  t.frame(ms=16.0)
+  let (_, reduced_grads) = shimmer_peak(t)
+  debug_assert(reduced_grads == 0, "reduced_motion stops shimmer gradients: \{reduced_grads}")
+  assert_craft(t, "shimmer reduced_motion")
+  t.dispose()
+}
+
+test "shimmer_once_finishes_and_replay_restarts_sweep" {
+  let replay = signals::signal(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={420.0}>
+        <Shimmer
+          text="MMMMMMMMMMMMMMMMMMMM"
+          ink={0x000000FFL}
+          highlight={0xFFFFFFFFL}
+          duration={400.0}
+          spread={40.0}
+          once
+          replay_by=>{ replay.get() }
+        />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=480.0, h=160.0)
+  t.frame(ms=160.0)
+  let (_, mid_grads) = shimmer_peak(t)
+  debug_assert(mid_grads > 0, "once shimmer active mid-sweep: \{mid_grads}")
+  // Advance past duration so one-shot sweep completes.
+  t.frame(ms=600.0)
+  let (_, done_grads) = shimmer_peak(t)
+  debug_assert(done_grads == 0, "once shimmer stops after completing: \{done_grads}")
+  // Bumping replay restarts the one-shot sweep.
+  replay.set(1)
+  t.frame(ms=160.0)
+  let (_, replay_grads) = shimmer_peak(t)
+  debug_assert(replay_grads > 0, "replay restarts once shimmer: \{replay_grads}")
+  t.dispose()
+}
+
+test "shimmer_reverse_and_rtl_sweep_right_to_left_and_craft_light_dark" {
+  for dark in [false, true] {
+    for rtl in [false, true] {
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+        <shadcn_tokens::ShadcnProvider
+          in={root}
+          ground
+          tokens_by=>{ shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }) }
+        >
+          <DirectionProvider dir={if rtl { .Rtl } else { .Ltr }}>
+            <ui::Row pad={24.0}>
+              <Shimmer
+                text="MMMMMMMMMMMMMMMMMMMM"
+                ink={0x000000FFL}
+                highlight={0xFFFFFFFFL}
+                duration={1000.0}
+                spread={40.0}
+                reverse={!rtl}
+              />
+            </ui::Row>
+          </DirectionProvider>
+        </shadcn_tokens::ShadcnProvider>
+        ()
+      }, w=480.0, h=160.0)
+      t.frame(ms=300.0)
+      let (a, ga) = shimmer_peak(t)
+      t.frame(ms=200.0)
+      let (b, gb) = shimmer_peak(t)
+      debug_assert(ga > 0 && gb > 0, "shimmer active rtl=\{rtl} dark=\{dark}")
+      debug_assert(b < a - 10.0, "reverse/RTL sweeps right-to-left: \{a} -> \{b} (rtl=\{rtl})")
+      assert_craft(t, "shimmer rtl=\{rtl} dark=\{dark}")
+      t.dispose()
+    }
+  }
+}

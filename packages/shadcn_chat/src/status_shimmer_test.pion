@@ -1,0 +1,116 @@
+// Chat status shimmer tests: Marker(shimmer), TraceLine(Running), and Attachment(Uploading/Processing) activate
+// per-glyph shimmer gradients while active and stop when settled, light and dark.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn gradient_glyph_count(t : ui::Tester) -> Int {
+  let mut count = 0
+  for inst in t.drawn_instances() {
+    if inst.length() >= 40 && (inst[5] == 1.0 || inst[5] == 7.0) && inst[4] == 1.0 {
+      count = count + 1
+    }
+  }
+  count
+}
+
+test "marker_shimmer_activates_and_stops_cleanly" {
+  for dark in [false, true] {
+    let active = signals::signal(true)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider
+        in={root}
+        ground
+        tokens_by=>{ shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }) }
+      >
+        <ui::Col pad={24.0} width={360.0}>
+          <Marker>
+            <MarkerContent text="Searching workspace files..." shimmer_by=>{ active.get() } />
+          </Marker>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+      ()
+    }, w=420.0, h=140.0)
+    t.frame(ms=600.0)
+    debug_assert(gradient_glyph_count(t) > 0, "Marker shimmer active dark=\{dark}")
+    shadcn_parts::assert_craft(t, "marker shimmer active dark=\{dark}")
+    active.set(false)
+    t.frame(ms=16.0)
+    debug_assert(gradient_glyph_count(t) == 0, "Marker shimmer stopped dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "trace_line_running_shimmer_sweeps_and_stops_on_done" {
+  for dark in [false, true] {
+    let status : signals::Signal[TraceStatus] = signals::signal(TraceStatus::Running)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider
+        in={root}
+        ground
+        tokens_by=>{ shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }) }
+      >
+        <ui::Col pad={24.0} width={360.0}>
+          <Trace>
+            <TraceLine status_by=>{ status.get() }>
+              <TraceTitle text="Analyzing dependencies..." />
+            </TraceLine>
+          </Trace>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+      ()
+    }, w=420.0, h=140.0)
+    t.frame(ms=600.0)
+    debug_assert(gradient_glyph_count(t) > 0, "TraceLine Running shimmer active dark=\{dark}")
+    shadcn_parts::assert_craft(t, "trace shimmer running dark=\{dark}")
+    status.set(TraceStatus::Done)
+    t.frame(ms=16.0)
+    debug_assert(gradient_glyph_count(t) == 0, "TraceLine Done stops shimmer dark=\{dark}")
+    t.dispose()
+  }
+}
+
+fn max_gradient_glyphs(t : ui::Tester) -> Int {
+  let mut best = 0
+  for _ in 0..<8 {
+    t.frame(ms=200.0)
+    let c = gradient_glyph_count(t)
+    if c > best {
+      best = c
+    }
+  }
+  best
+}
+
+test "attachment_shimmer_uploading_and_processing_sweep_and_stop_when_done" {
+  for dark in [false, true] {
+    let status : signals::Signal[AttachmentState] = signals::signal(AttachmentState::Uploading)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider
+        in={root}
+        ground
+        tokens_by=>{ shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }) }
+      >
+        <ui::Col pad={24.0} width={260.0}>
+          <Attachment state_by=>{ status.get() }>
+            <AttachmentContent>
+              <AttachmentTitle text="quarterly-report.pdf" />
+            </AttachmentContent>
+          </Attachment>
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+      ()
+    }, w=420.0, h=140.0)
+    debug_assert(max_gradient_glyphs(t) > 0, "Attachment Uploading shimmer active dark=\{dark}")
+    status.set(AttachmentState::Processing)
+    debug_assert(max_gradient_glyphs(t) > 0, "Attachment Processing shimmer active dark=\{dark}")
+    shadcn_parts::assert_craft(t, "attachment shimmer processing dark=\{dark}")
+    status.set(AttachmentState::Done)
+    t.frame(ms=16.0)
+    debug_assert(gradient_glyph_count(t) == 0, "Attachment Done stops shimmer dark=\{dark}")
+    t.dispose()
+  }
+}

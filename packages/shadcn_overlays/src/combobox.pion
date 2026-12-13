@@ -610,7 +610,7 @@ pub fn combobox_content_node(
           .clips(true)
           // `shadow-md`, its larger layer.
           popover_panel_look(panel, fn() -> shadcn_tokens::Radius { sc().radius }, fn() -> Double { sc().ring_alpha }, fn() -> shadcn_tokens::Shadow { shadow[0] })
-          // `slide-in-from-top-2` on the way in only; cap total zoom travel on wide panels so wide full-bleed comboboxes stay smooth.
+          // Cap total zoom travel on wide panels so full-bleed comboboxes stay smooth.
           let zoom_of = fn() -> Double {
             let z = sc().motion.zoom
             let w = match place.laid_size_told() {
@@ -619,7 +619,7 @@ pub fn combobox_content_node(
             }
             if w > 400.0 { 1.0 - (1.0 - z) * (400.0 / w) } else { z }
           }
-          panel_motion(panel, shown, zoom_of, fn() -> (Double, Double) { if entering() { (0.0, -sc().motion.slide * (1.0 - shown())) } else { (0.0, 0.0) } }, about=view::Pivot::At(0.0, 0.0))
+          panel_motion(panel, shown, zoom_of, fn() -> (Double, Double) { if entering() { slide_from(place, Bottom, sc().motion.slide, shown()) } else { (0.0, 0.0) } }, about=view::Pivot::At(0.0, 0.0))
           shadcn_parts::provide_text_ink(panel, fn() -> Int64 { t().palette.popover_foreground })
           s.popup(panel, in_node=true, fn(pop : view::View) -> Unit {
             pop.fills_across(true)
@@ -707,7 +707,7 @@ pub fn combobox_item_node(parent : view::View, value : String, text : () -> Stri
         .lines_up(Some(view::Along::Middle))
         .fills_across(true)
         .gap(fn() -> Double { sc().item_gap })
-        .padding(fn() -> (Double, Double, Double, Double) { (sc().item_pad_l, sc().item_pad_y, sc().item_pad_r, sc().item_pad_y) })
+        .padding_logical(fn() -> (Double, Double, Double, Double) { (sc().item_pad_y, sc().item_pad_r, sc().item_pad_y, sc().item_pad_l) })
         .radius(fn() -> Double { t().r(sc().item_radius) })
         .ground(fn() -> Int64 { if lit() { t().palette.accent } else { 0L } })
         .group_alpha(fn() -> Double { if disabled() { t().scale.disabled_alpha } else { 1.0 } })
@@ -725,7 +725,7 @@ pub fn combobox_item_node(parent : view::View, value : String, text : () -> Stri
         v.show(chosen, fn(mark : view::View) -> Unit {
           mark
           .over(true, edges=(None, Some(0.0), Some(0.0), Some(0.0)))
-          .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) { (None, Some(0.0), Some(sc().indicator_right), Some(0.0)) })
+          .over_logical(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) { (Some(0.0), Some(sc().indicator_right), Some(0.0), None) })
           .center()
           .points(false)
           lucide::Check(mark, color_by=ink)
@@ -976,7 +976,7 @@ pub fn combobox_chip_node(parent : view::View, text : () -> String, value~ : Str
     .shrink(0.0)
     .height(fn() -> Option[Double] { Some(sc().chip_h) })
     .gap(fn() -> Double { sc().chip_gap })
-    .padding(fn() -> (Double, Double, Double, Double) { (sc().chip_pad_x, 0.0, if show_remove { 0.0 } else { sc().chip_pad_x }, 0.0) })
+    .padding_logical(fn() -> (Double, Double, Double, Double) { (0.0, if show_remove { 0.0 } else { sc().chip_pad_x }, 0.0, sc().chip_pad_x) })
     .radius(fn() -> Double { t().r(sc().chip_radius) })
     .ground(fn() -> Int64 { t().palette.muted })
     // (`has-disabled:opacity-50`: faded where it holds its ✕, disabled with the combobox; the ✕ is faded again by its
@@ -1031,7 +1031,7 @@ pub fn combobox_chips_input_node(parent : view::View, placeholder~ : () -> Strin
       info.field,
       placeholder_by=placeholder,
       max_lines=1,
-      label=signals::untracked(info.label),
+      label_by=info.label,
       // (the arrows, Enter and Escape go on to the combobox: its keys)
       leaves=[ui::key_code_down, ui::key_code_up, ui::key_enter, ui::key_escape],
       size_by=fn() -> Double { step().size },
@@ -1042,6 +1042,16 @@ pub fn combobox_chips_input_node(parent : view::View, placeholder~ : () -> Strin
       },
     )
     typed.presses(fn() -> Bool { !(info.disabled)() }).focusable(fn() -> Bool { !(info.disabled)() }, keys=0)
+    // A click in the chips input opens the list, including a second click after Escape.
+    // Keep the editor's own press handler for caret placement and selection.
+    typed.reacts(fn() -> Bool { typed.pressed() }, fn(down : Bool) -> Unit {
+      if !down && !typed.window_held() && !typed.window_called_off() && !typed.window_up_moved() {
+        match selector_of(w) {
+          Some(s) => s.set_open(true)
+          None => ()
+        }
+      }
+    }, at_start=false)
     // Backspace with nothing written takes the last chip out (base-ui's).
     typed.on_focused_key_first(fn(k : view::Key) -> Bool {
       if k.mods != 0 || k.code != ui::key_code_backspace || info.field.text() != "" {

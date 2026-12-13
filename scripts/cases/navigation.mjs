@@ -137,7 +137,7 @@ export const CASES = {
     cases: tabsCases,
     docs: {
       order: ['tabs-demo', 'tabs-line', 'tabs-vertical', 'tabs-disabled', 'tabs-icons', 'tabs-rtl'],
-      skip: ['tabs-rtl'],
+      skip: [],
     },
   },
   accordion: {
@@ -145,7 +145,7 @@ export const CASES = {
     cases: accordionCases,
     docs: {
       order: ['accordion-demo', 'accordion-basic', 'accordion-multiple', 'accordion-disabled', 'accordion-borders', 'accordion-card', 'accordion-rtl'],
-      skip: ['accordion-rtl'],
+      skip: [],
     },
   },
   collapsible: {
@@ -153,7 +153,7 @@ export const CASES = {
     cases: collapsibleCases,
     docs: {
       order: ['collapsible-demo', 'collapsible-basic', 'collapsible-settings', 'collapsible-file-tree', 'collapsible-rtl'],
-      skip: ['collapsible-rtl'],
+      skip: [],
     },
   },
   breadcrumb: {
@@ -161,7 +161,7 @@ export const CASES = {
     cases: breadcrumbCases,
     docs: {
       order: ['breadcrumb-demo', 'breadcrumb-basic', 'breadcrumb-separator', 'breadcrumb-dropdown', 'breadcrumb-ellipsis', 'breadcrumb-link', 'breadcrumb-rtl'],
-      skip: ['breadcrumb-rtl'],
+      skip: [],
     },
   },
   pagination: {
@@ -169,7 +169,7 @@ export const CASES = {
     cases: paginationCases,
     docs: {
       order: ['pagination-demo', 'pagination-simple', 'pagination-icons-only', 'pagination-rtl'],
-      skip: ['pagination-rtl'],
+      skip: [],
     },
   },
   'scroll-area': {
@@ -177,7 +177,7 @@ export const CASES = {
     cases: scrollCases,
     docs: {
       order: ['scroll-area-demo', 'scroll-area-horizontal-demo', 'scroll-area-rtl'],
-      skip: ['scroll-area-rtl'],
+      skip: [],
     },
   },
   resizable: {
@@ -185,7 +185,7 @@ export const CASES = {
     cases: resizableCases,
     docs: {
       order: ['resizable-demo', 'resizable-vertical', 'resizable-handle', 'resizable-rtl'],
-      skip: ['resizable-rtl'],
+      skip: [],
     },
   },
   table: {
@@ -193,15 +193,15 @@ export const CASES = {
     cases: tableCases,
     docs: {
       order: ['table-demo', 'table-footer', 'table-actions', 'table-rtl'],
-      skip: ['table-rtl'],
+      skip: [],
     },
   },
   'navigation-menu': {
     example: 'navigation-menu-example',
     cases: navigationMenuCases,
-    docs: { order: ['navigation-menu-demo', 'navigation-menu-rtl'], skip: ['navigation-menu-rtl'] },
+    docs: { order: ['navigation-menu-demo', 'navigation-menu-rtl'], skip: [] },
   },
-  sidebar: { example: 'sidebar-example', cases: sidebarCases, docs: { order: ['sidebar-demo'], skip: [], selector: 'figure > div:has(iframe[src="/view/radix-nova/sidebar-demo"])' } },
+  sidebar: { example: 'sidebar-example', cases: sidebarCases, docs: { order: ['sidebar-demo', 'sidebar-rtl'], views: { 'sidebar-rtl': '/view/radix-nova/sidebar-rtl' }, skip: [], selector: 'figure > div:has(iframe[src="/view/radix-nova/sidebar-demo"])' } },
 };
 
 // This category's components by wave (JSON: scripts/parity_report.py reads it): a wave's report and its

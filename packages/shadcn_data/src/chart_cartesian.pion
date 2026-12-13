@@ -103,18 +103,20 @@ fn cartesian_plot(
     pct, Some(sizes), max_size, progress, layout, stack, domain, kind == Columns)
   if g.plot_w <= 0.0 || g.plot_h <= 0.0 || g.band_w <= 0.0 || rows.length() == 0 { return p }
   let vertical = layout == Vertical
+  let rev = !vertical && (match xa { Some(a) => (a.reversed)(); None => false })
   let x = g.plot_x
   let y = g.plot_y
   let right = x + g.plot_w
   let bottom = y + g.plot_h
   let centers : Array[Double] = []
   for i, b in g.band_starts {
-    let center = (if vertical { y } else { x }) + b + g.band_w * 0.5
+    let bx = if rev { right - b - g.band_w } else { x + b }
+    let center = if vertical { y + b + g.band_w * 0.5 } else { bx + g.band_w * 0.5 }
     centers.push(center)
     // Default and keyboard indices use the chart size and the leading axis offset.
     p.anchors[i] = if vertical { ((x + p.width) * 0.5, center) } else { (center, (y + p.height) * 0.5) }
     if kind == Columns {
-      let (cx, cy, w, h) = if vertical { (x, y + b, g.plot_w, g.band_w) } else { (x + b, y, g.band_w, g.plot_h) }
+      let (cx, cy, w, h) = if vertical { (x, y + b, g.plot_w, g.band_w) } else { (bx, y, g.band_w, g.plot_h) }
       let outline = headless_core::rounded_rect(cx, cy, w, h, (0.0, 0.0, 0.0, 0.0))
       p.cursor[i].push(paint::shape_of([outline], fill=palette.muted))
     } else {
@@ -123,7 +125,7 @@ fn cartesian_plot(
   }
   p.hits.push(fn(px : Double, py : Double) -> Int {
     if px < x || px > right || py < y || py > bottom { return -1 }
-    let q = if vertical { py - y } else { px - x }
+    let q = if vertical { py - y } else if rev { right - px } else { px - x }
     let i = ((q - g.band_starts[0]) / g.band_w).floor().to_int()
     if i >= rows.length() { rows.length() - 1 } else { i }
   })
@@ -148,7 +150,7 @@ fn cartesian_plot(
       let mut edge = p.width + sc.min_tick_gap + axis.min_tick_gap.unwrap_or(sc.min_tick_gap)
       // Preserve the final tick when labels compete for space.
       for offset in 0..<xs.length() {
-        let i = xs.length() - offset - 1
+        let i = if rev { offset } else { xs.length() - offset - 1 }
         let raw = if vertical { locale_number(g.y_ticks[i]) } else { rows[i].text(axis.data_key) }
         let words = formatted(raw, axis.tick_formatter)
         let tw = ui::measure_text_width(words, sc.text.size, weight=p.tok.scale.weight_normal)
@@ -183,7 +185,8 @@ fn cartesian_plot(
     let s = series[bar.series]
     guard s.mark is BarMark(style) else { continue }
     let r = style.radius
-    let outline = headless_core::rounded_rect(bar.x, bar.y, bar.w, bar.h, style.radii.unwrap_or((r, r, r, r)))
+    let bx = if rev { x + right - bar.x - bar.w } else { bar.x }
+    let outline = headless_core::rounded_rect(bx, bar.y, bar.w, bar.h, style.radii.unwrap_or((r, r, r, r)))
     let fill = chart_color(p.tok, item_color(cfg, s, bar.row).unwrap_or(.Theme(bar.series % 5 + 1)))
     if outline.0.length() > 0 {
       p.shapes.push(paint::shape_of([outline], fill=fill))
@@ -191,7 +194,7 @@ fn cartesian_plot(
         p.shapes.push(paint::shape_of([outline], stroke=palette.foreground, width=sc.series_stroke))
       }
     }
-    for label in s.labels.in_order() { cartesian_label(p, label, rows[bar.row], s.data_key, bar.x, bar.y, bar.w, bar.h, background=fill) }
+    for label in s.labels.in_order() { cartesian_label(p, label, rows[bar.row], s.data_key, bx, bar.y, bar.w, bar.h, background=fill) }
   }
   if kind == Areas || kind == Lines {
     let scale = headless_core::LinearScale::new(g.y_ticks[0], g.y_ticks[g.y_ticks.length() - 1], bottom, y)

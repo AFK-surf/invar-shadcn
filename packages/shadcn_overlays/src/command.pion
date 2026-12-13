@@ -23,7 +23,7 @@ import "view"
 /// keywords, its group's heading, whether it can be chosen, what choosing it does, and what it draws.
 struct CommandChoice {
   id : Int
-  value : String
+  value : () -> String
   keywords : Array[String]
   group : String
   disabled : () -> Bool
@@ -70,7 +70,7 @@ let command_dialog_ctx : ui::Context[Bool] = ui::Context::new(fn() -> Bool { fal
 fn command_rows(choices : shadcn_parts::Registry[CommandChoice], query : String) -> Array[headless::CmdkEntry[Int]] {
   let items : Array[headless::CmdkItem[Int]] = []
   for c in choices.in_order() {
-    items.push(headless::cmdk_item(c.id, c.value, keywords=c.keywords, group=c.group, disabled=(c.disabled)()))
+    items.push(headless::cmdk_item(c.id, (c.value)(), keywords=c.keywords, group=c.group, disabled=(c.disabled)()))
   }
   headless::cmdk_filter(items, query)
 }
@@ -152,13 +152,7 @@ pub fn command_node(
       let p = s().pad + edge_w
       (p, p, p, p)
     })
-    .radius(fn() -> Double {
-      let base = t().r(s().radius)
-      match said {
-        Some(st) => st.radius_over(base)
-        None => base
-      }
-    })
+    .radius(shadcn_parts::cls_radius(root, said, fn() -> Double { t().r(s().radius) }))
     .clips(true)
     .ground(fn() -> Int64 { t().palette.popover })
     .ink(fn() -> Int64 { t().palette.popover_foreground })
@@ -182,7 +176,7 @@ pub fn command_node(
     let choose = fn(k : Int) -> Unit {
       for c in choices.items() {
         if c.id == k && !(c.disabled)() {
-          (c.on_select)(c.value)
+          (c.on_select)((c.value)())
         }
       }
     }
@@ -265,7 +259,7 @@ pub fn command_input_node(parent : view::View, placeholder~ : () -> String = fn(
       .radius(fn() -> Double { t().r(s().input_radius) })
       .ground(fn() -> Int64 { shadcn_tokens::alpha(t().palette.input, s().input_ground) })
       .edge(fn() -> (Double, Int64) { (t().scale.border, shadcn_tokens::alpha(t().palette.input, s().input_edge)) })
-      .padding(fn() -> (Double, Double, Double, Double) { (t().scale.border + s().addon_pad, 0.0, t().scale.border, 0.0) })
+      .padding_logical(fn() -> (Double, Double, Double, Double) { (0.0, t().scale.border, 0.0, t().scale.border + s().addon_pad) })
       group.box(fn(icon : view::View) -> Unit {
         icon.shrink(0.0).group_alpha(fn() -> Double { s().icon_alpha })
         // (`size-4 shrink-0 opacity-50`: a size of its own)
@@ -286,7 +280,7 @@ pub fn command_input_node(parent : view::View, placeholder~ : () -> String = fn(
           field,
           placeholder_by=placeholder,
           max_lines=1,
-          label=signals::untracked(info.label),
+          label_by=info.label,
           size_by=fn() -> Double { step().size },
           line_by=fn() -> Double { step().line },
           // (Enter in the field chooses the highlighted choice: the field takes the key before the palette does)
@@ -320,7 +314,7 @@ fn command_row(parent : view::View, info : CommandInfo, c : CommandChoice) -> Un
   info.combo.option(
     parent,
     fn() -> Int { c.id },
-    fn() -> String { c.value },
+    c.value,
     fn(v : view::View, _o : headless::ComboOption) -> Unit {
       let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
       let s = fn() -> shadcn_tokens::CommandScale { t().scale.overlays.command }
@@ -467,6 +461,7 @@ pub fn command_item_node(
   parent : view::View,
   content : (view::View) -> Unit,
   value~ : String,
+  value_by? : () -> String,
   keywords~ : Array[String] = [],
   disabled~ : () -> Bool = fn() -> Bool { false },
   checked~ : () -> Bool = fn() -> Bool { false },
@@ -479,7 +474,7 @@ pub fn command_item_node(
   let group = command_group_ctx.untracked(parent)
   let c = CommandChoice::{
     id,
-    value,
+    value: match value_by { Some(f) => f, None => fn() -> String { value } },
     keywords,
     group: match group {
       Some((name, _)) => name
@@ -519,7 +514,7 @@ pub fn command_shortcut_node(parent : view::View, text : () -> String, loc~ : St
     sc.box(fn(w : view::View) -> Unit {
       let now = signals::untracked(s)
       // (the last letter spaced too, as CSS's letter spacing is)
-      w.padding((0.0, 0.0, now.shortcut.size * now.shortcut_tracking, 0.0)).shrink(0.0)
+      w.padding_logical((0.0, now.shortcut.size * now.shortcut_tracking, 0.0, 0.0)).shrink(0.0)
       let look = { ..shadcn_parts::text_look(now.shortcut, wrap=false), tracking: view::Spacing::Ems(now.shortcut_tracking) }
       w.words(text, look=look).ink(fn() -> Int64 { if lit() { t().palette.foreground } else { t().palette.muted_foreground } })
     })
@@ -631,12 +626,12 @@ pub fn CommandItem(
       })
     }
   }
-  // (what is searched: `value`, else its words as they are made)
-  let searched = if value.length() > 0 { value } else { signals::untracked(words) }
+  // Keep the implicit search value in step with the words as the language changes.
   command_item_node(
     parent,
     body,
-    value=searched,
+    value=value,
+    value_by=fn() -> String { if value.length() > 0 { value } else { words() } },
     keywords=keywords,
     disabled=shadcn_parts::live_getter(disabled, disabled_by),
     checked=shadcn_parts::live_getter(checked, checked_by),

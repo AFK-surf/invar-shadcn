@@ -31,6 +31,7 @@ pub use shadcn_tokens::alpha
 
 /// The date type for a Calendar selection, including an initially empty signal.
 pub use headless_core::CalDate
+pub use view::Direction
 
 pub use shadcn_actions::ButtonGroupOrientation
 pub use shadcn_actions::ButtonSize
@@ -96,11 +97,14 @@ pub use shadcn_data::chart_datum
 pub use shadcn_data::chart_item
 pub use shadcn_data::chart_margin
 pub use shadcn_data::chart_series
+pub use shadcn_data::chart_tick_prefix
 pub use shadcn_data::data_table_column
 pub use shadcn_data::data_table_column_specs
+pub use shadcn_data::data_table_includes
 pub use shadcn_data::data_table_models
 pub use shadcn_data::date_range
 pub use shadcn_data::format_date
+pub use shadcn_data::format_usd
 pub use shadcn_data::is_time_hms_prefix
 pub use shadcn_data::is_valid_time_hms
 pub use shadcn_data::locale_number
@@ -137,6 +141,7 @@ pub use shadcn_navigation::SidebarVariant
 pub use shadcn_navigation::TableAlign
 pub use shadcn_navigation::TabsListVariant
 pub use shadcn_navigation::TabsOrientation
+pub use shadcn_navigation::sidebar_menu_chevron
 pub use shadcn_navigation::use_sidebar
 pub use shadcn_overlays::AlertDialogSize
 pub use shadcn_overlays::Align
@@ -150,7 +155,6 @@ pub use shadcn_overlays::toast_dismiss
 pub use shadcn_overlays::toast_promise
 pub use shadcn_overlays::toast_reject
 pub use shadcn_overlays::toast_resolve
-pub use shadcn_parts::Direction
 pub use shadcn_parts::FadeEdge
 pub use shadcn_parts::IconSide
 pub use shadcn_parts::WordsPiece
@@ -159,6 +163,8 @@ pub use shadcn_parts::inline_end
 pub use shadcn_parts::inline_start
 pub use shadcn_parts::link_piece
 pub use shadcn_parts::provide_available_width
+pub use shadcn_parts::provide_heading_face
+pub use shadcn_parts::provide_sans_face
 pub use shadcn_parts::provide_viewport_width
 pub use shadcn_parts::role_list
 pub use shadcn_parts::role_list_item
@@ -226,15 +232,19 @@ pub fn ShadcnProvider(
 /// See `shadcn_parts::DirectionProvider`.
 pub fn DirectionProvider(
   parent : view::View,
-  dir~ : shadcn_parts::Direction = .Ltr,
-  direction? : shadcn_parts::Direction,
+  dir~ : view::Direction = .Ltr,
+  dir_by? : () -> view::Direction,
+  direction? : view::Direction,
+  direction_by? : () -> view::Direction,
   children~ : (view::View) -> Unit = fn(_v : view::View) -> Unit { () },
   loc~ : String = "",
 ) -> view::View {
   shadcn_parts::DirectionProvider(
     parent,
     dir=dir,
+    dir_by?=dir_by,
     direction?=direction,
+    direction_by?=direction_by,
     children=children,
     loc=loc,
   )
@@ -274,6 +284,8 @@ pub fn Span(
   text_by? : () -> String,
   pieces? : Array[shadcn_parts::WordsPiece],
   pieces_by? : () -> Array[shadcn_parts::WordsPiece],
+  runs? : Array[text::Run],
+  runs_by? : () -> Array[text::Run],
   cls? : Array[tw::Style],
   heading~ : Bool = false,
   loc~ : String = "",
@@ -284,6 +296,8 @@ pub fn Span(
     text_by?=text_by,
     pieces?=pieces,
     pieces_by?=pieces_by,
+    runs?=runs,
+    runs_by?=runs_by,
     cls?=cls,
     heading=heading,
     loc=loc,
@@ -303,6 +317,59 @@ pub fn ScrollFade(
     side=side,
     size?=size,
     children=children,
+    loc=loc,
+  )
+}
+
+/// See `shadcn_parts::Shimmer`.
+pub fn Shimmer(
+  parent : view::View,
+  into text~ : view::Live[String] = .Is(""),
+  text_by? : () -> String,
+  ink? : Int64,
+  ink_by? : () -> Int64,
+  highlight? : Int64,
+  highlight_by? : () -> Int64,
+  into active~ : view::Live[Bool] = .Is(true),
+  active_by? : () -> Bool,
+  into duration~ : view::Live[Double] = .Is(2000.0),
+  duration_by? : () -> Double,
+  spread? : Double,
+  spread_by? : () -> Double,
+  into angle~ : view::Live[Double] = .Is(20.0),
+  angle_by? : () -> Double,
+  into reverse~ : view::Live[Bool] = .Is(false),
+  reverse_by? : () -> Bool,
+  into once~ : view::Live[Bool] = .Is(false),
+  once_by? : () -> Bool,
+  into replay~ : view::Live[Int] = .Is(0),
+  replay_by? : () -> Int,
+  cls? : Array[tw::Style],
+  loc~ : String = "",
+) -> view::View {
+  shadcn_parts::Shimmer(
+    parent,
+    text=text,
+    text_by?=text_by,
+    ink?=ink,
+    ink_by?=ink_by,
+    highlight?=highlight,
+    highlight_by?=highlight_by,
+    active=active,
+    active_by?=active_by,
+    duration=duration,
+    duration_by?=duration_by,
+    spread?=spread,
+    spread_by?=spread_by,
+    angle=angle,
+    angle_by?=angle_by,
+    reverse=reverse,
+    reverse_by?=reverse_by,
+    once=once,
+    once_by?=once_by,
+    replay=replay,
+    replay_by?=replay_by,
+    cls?=cls,
     loc=loc,
   )
 }
@@ -913,6 +980,9 @@ pub fn Input(
   on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
   on_submit~ : (String) -> Unit = fn(_s : String) -> Unit { () },
   on_blur~ : () -> Unit = fn() -> Unit { () },
+  cls? : Array[tw::Style],
+  hover_cls? : Array[tw::Style],
+  focus_cls? : Array[tw::Style],
   id? : shadcn_forms::ControlId,
   loc~ : String = "",
 ) -> view::View {
@@ -934,6 +1004,9 @@ pub fn Input(
     on_value_change=on_value_change,
     on_submit=on_submit,
     on_blur=on_blur,
+    cls?=cls,
+    hover_cls?=hover_cls,
+    focus_cls?=focus_cls,
     id?=id,
     loc=loc,
   )
@@ -1784,6 +1857,7 @@ pub fn SelectValue(
 /// See `shadcn_forms::SelectContent`.
 pub fn SelectContent(
   parent : view::View,
+  animate~ : Bool = true,
   position~ : shadcn_forms::SelectPosition = .Popper,
   position_by? : () -> shadcn_forms::SelectPosition,
   children? : (view::View) -> Unit,
@@ -1791,6 +1865,7 @@ pub fn SelectContent(
 ) -> view::View {
   shadcn_forms::SelectContent(
     parent,
+    animate=animate,
     position=position,
     position_by?=position_by,
     children?=children,
@@ -2110,11 +2185,13 @@ pub fn AvatarFallback(
 /// See `shadcn_surfaces::AvatarBadge`.
 pub fn AvatarBadge(
   parent : view::View,
+  cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
   shadcn_surfaces::AvatarBadge(
     parent,
+    cls?=cls,
     children?=children,
     loc=loc,
   )
@@ -2464,6 +2541,7 @@ pub fn ItemTitle(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
   text_by? : () -> String,
+  cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
@@ -2471,6 +2549,7 @@ pub fn ItemTitle(
     parent,
     text=text,
     text_by?=text_by,
+    cls?=cls,
     children?=children,
     loc=loc,
   )
@@ -3347,7 +3426,8 @@ pub fn ContextMenuTrigger(
 /// See `shadcn_overlays::ContextMenuContent`.
 pub fn ContextMenuContent(
   parent : view::View,
-  side~ : shadcn_overlays::Side = .Right,
+  side? : shadcn_overlays::Side,
+  width? : Double,
   align~ : shadcn_overlays::Align = .Start,
   side_offset? : Double,
   align_offset~ : Double = 0.0,
@@ -3359,7 +3439,8 @@ pub fn ContextMenuContent(
 ) -> view::View {
   shadcn_overlays::ContextMenuContent(
     parent,
-    side=side,
+    side?=side,
+    width?=width,
     align=align,
     side_offset?=side_offset,
     align_offset=align_offset,
@@ -3586,6 +3667,7 @@ pub fn ContextMenuSubTrigger(
 /// See `shadcn_overlays::ContextMenuSubContent`.
 pub fn ContextMenuSubContent(
   parent : view::View,
+  width? : Double,
   into label~ : view::Live[String] = .Is(""),
   label_by? : () -> String,
   children? : (view::View) -> Unit,
@@ -3593,6 +3675,7 @@ pub fn ContextMenuSubContent(
 ) -> view::View {
   shadcn_overlays::ContextMenuSubContent(
     parent,
+    width?=width,
     label=label,
     label_by?=label_by,
     children?=children,
@@ -3948,7 +4031,9 @@ pub fn DropdownMenuTrigger(
 pub fn DropdownMenuContent(
   parent : view::View,
   side~ : shadcn_overlays::Side = .Bottom,
+  side_by? : () -> shadcn_overlays::Side,
   align~ : shadcn_overlays::Align = .Start,
+  align_by? : () -> shadcn_overlays::Align,
   side_offset? : Double,
   align_offset~ : Double = 0.0,
   min_width? : Double,
@@ -3962,7 +4047,9 @@ pub fn DropdownMenuContent(
   shadcn_overlays::DropdownMenuContent(
     parent,
     side=side,
+    side_by?=side_by,
     align=align,
+    align_by?=align_by,
     side_offset?=side_offset,
     align_offset=align_offset,
     min_width?=min_width,
@@ -4355,6 +4442,7 @@ pub fn MenubarContent(
   side_offset? : Double,
   align_offset? : Double,
   min_width? : Double,
+  width? : Double,
   into label~ : view::Live[String] = .Is(""),
   label_by? : () -> String,
   children? : (view::View) -> Unit,
@@ -4368,6 +4456,7 @@ pub fn MenubarContent(
     side_offset?=side_offset,
     align_offset?=align_offset,
     min_width?=min_width,
+    width?=width,
     label=label,
     label_by?=label_by,
     children?=children,
@@ -4822,6 +4911,7 @@ pub fn SheetClose(
 pub fn SheetContent(
   parent : view::View,
   side~ : shadcn_overlays::Side = .Right,
+  side_by? : () -> shadcn_overlays::Side,
   show_close_button~ : Bool = true,
   children? : (view::View) -> Unit,
   loc~ : String = "",
@@ -4829,6 +4919,7 @@ pub fn SheetContent(
   shadcn_overlays::SheetContent(
     parent,
     side=side,
+    side_by?=side_by,
     show_close_button=show_close_button,
     children?=children,
     loc=loc,
@@ -5660,6 +5751,7 @@ pub fn SidebarProvider(
 pub fn Sidebar(
   parent : view::View,
   side~ : shadcn_navigation::SidebarSide = .Left,
+  side_by? : () -> shadcn_navigation::SidebarSide,
   variant~ : shadcn_navigation::SidebarVariant = .Sidebar,
   collapsible~ : shadcn_navigation::SidebarCollapsible = .Offcanvas,
   children? : (view::View) -> Unit,
@@ -5668,6 +5760,7 @@ pub fn Sidebar(
   shadcn_navigation::Sidebar(
     parent,
     side=side,
+    side_by?=side_by,
     variant=variant,
     collapsible=collapsible,
     children?=children,
@@ -6112,6 +6205,7 @@ pub fn TableRow(
   into selected~ : view::Live[Bool] = .Is(false),
   selected_by? : () -> Bool,
   children? : (view::View) -> Unit,
+  cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
   shadcn_navigation::TableRow(
@@ -6119,6 +6213,7 @@ pub fn TableRow(
     selected=selected,
     selected_by?=selected_by,
     children?=children,
+    cls?=cls,
     loc=loc,
   )
 }
@@ -6132,6 +6227,7 @@ pub fn TableHead(
   span~ : Int = 1,
   width? : Double,
   children? : (view::View) -> Unit,
+  cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
   shadcn_navigation::TableHead(
@@ -6142,6 +6238,7 @@ pub fn TableHead(
     span=span,
     width?=width,
     children?=children,
+    cls?=cls,
     loc=loc,
   )
 }
@@ -6157,6 +6254,7 @@ pub fn TableCell(
   into medium~ : view::Live[Bool] = .Is(false),
   medium_by? : () -> Bool,
   children? : (view::View) -> Unit,
+  cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
   shadcn_navigation::TableCell(
@@ -6169,6 +6267,7 @@ pub fn TableCell(
     medium=medium,
     medium_by?=medium_by,
     children?=children,
+    cls?=cls,
     loc=loc,
   )
 }
@@ -6767,6 +6866,10 @@ pub fn MarkerContent(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
   text_by? : () -> String,
+  runs? : Array[text::Run],
+  runs_by? : () -> Array[text::Run],
+  shimmer? : Bool,
+  shimmer_by? : () -> Bool,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
@@ -6774,6 +6877,10 @@ pub fn MarkerContent(
     parent,
     text=text,
     text_by?=text_by,
+    runs?=runs,
+    runs_by?=runs_by,
+    shimmer?=shimmer,
+    shimmer_by?=shimmer_by,
     children?=children,
     loc=loc,
   )
@@ -7143,6 +7250,8 @@ pub fn XAxis(
   tick_margin? : Double,
   min_tick_gap? : Double,
   tick_formatter? : (String) -> String,
+  into reversed~ : view::Live[Bool] = .Is(false),
+  reversed_by? : () -> Bool,
   loc~ : String = "",
 ) -> view::View {
   shadcn_data::XAxis(
@@ -7153,6 +7262,8 @@ pub fn XAxis(
     tick_margin?=tick_margin,
     min_tick_gap?=min_tick_gap,
     tick_formatter?=tick_formatter,
+    reversed=reversed,
+    reversed_by?=reversed_by,
     loc=loc,
   )
 }
@@ -7212,6 +7323,8 @@ pub fn Calendar(
   parent : view::View,
   into label~ : view::Live[String] = view::Live::Is("Calendar"),
   label_by? : () -> String,
+  into locale~ : view::Live[String] = .Is("en"),
+  locale_by? : () -> String,
   mode~ : headless_core::CalendarMode = headless_core::CalendarMode::Single,
   selected? : () -> Option[headless_core::CalDate],
   on_selected? : (Option[headless_core::CalDate]) -> Unit,
@@ -7253,6 +7366,8 @@ pub fn Calendar(
     parent,
     label=label,
     label_by?=label_by,
+    locale=locale,
+    locale_by?=locale_by,
     mode=mode,
     selected?=selected,
     on_selected?=on_selected,

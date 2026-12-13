@@ -130,9 +130,9 @@ pub fn marker_icon_node(parent : view::View, content : (view::View) -> Unit, loc
   })
 }
 
-/// A marker's words: `text`, then what `content` makes; in a separator marker as wide as they need, centred between
+/// A marker's words: `runs` or `text`, then what `content` makes; in a separator marker as wide as they need, centred between
 /// its lines, else taking the rest of the row and wrapping.
-pub fn marker_content_node(parent : view::View, text : () -> String, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+pub fn marker_content_node(parent : view::View, text : () -> String, runs? : () -> Array[text::Run], shimmer? : () -> Bool, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
   let (sep, vertical, link) = match marker_ctx.untracked(parent) {
     Some(i) => (i.sep, i.vertical, i.link)
     None => (fn() -> Bool { false }, false, false)
@@ -147,18 +147,27 @@ pub fn marker_content_node(parent : view::View, text : () -> String, content? : 
     .min_width(Some(0.0))
     .grow(fn() -> Double { if sep() || vertical { 0.0 } else { 1.0 } })
     .shrink(fn() -> Double { if sep() || vertical { 0.0 } else { 1.0 } })
-    c.show(fn() -> Bool { text() != "" }, fn(w : view::View) -> Unit {
-      if link {
+    c.show(fn() -> Bool { match runs { Some(f) => f().length() > 0 None => text() != "" } }, fn(w : view::View) -> Unit {
+      if link || runs is Some(_) {
         // (`underline underline-offset-3`: the face's own offset, docs/invar-gaps.md)
         w.box(fn(x : view::View) -> Unit {
           let step = shadcn_tokens::tokens_now(x).scale.chat.marker.text
-          x.words_runs(fn() -> Array[text::Run] { [text::span(text(), color=ink(), underline=true)] }, look=shadcn_parts::text_look(step)).min_width(Some(0.0))
-          ()
+          x.words_runs(fn() -> Array[text::Run] {
+            let pieces = match runs { Some(f) => f() None => return [text::span(text(), color=ink(), underline=true)] }
+            if !link { return pieces }
+            let underlined : Array[text::Run] = []
+            for piece in pieces { underlined.push({ ..piece, underline: true }) }
+            underlined
+          }, look=shadcn_parts::text_look(step, wrap=!link)).ink(ink).min_width(Some(0.0))
+          if shimmer is Some(active) {
+            shadcn_parts::shimmer(x, ink, active, step.size)
+          }
         })
-        ()
       } else {
-        shadcn_parts::words(w, text, fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(w).chat.marker.text }, ink)
-        ()
+        let x = shadcn_parts::words(w, text, fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(w).chat.marker.text }, ink)
+        if shimmer is Some(active) {
+          shadcn_parts::shimmer(x, ink, active, shadcn_tokens::tokens_now(x).scale.chat.marker.text.size)
+        }
       }
     })
     match content {
@@ -209,7 +218,7 @@ pub fn MarkerIcon(parent : view::View, children? : (view::View) -> Unit, loc~ : 
   marker_icon_node(parent, kids(children), loc~)
 }
 
-/// `<MarkerContent text="Marcus joined the chat" />`, or anything in it as children.
-pub fn MarkerContent(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  marker_content_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+/// Styled runs share one sweep. Plain text and children can also supply the content.
+pub fn MarkerContent(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, runs? : Array[text::Run], runs_by? : () -> Array[text::Run], shimmer? : Bool, shimmer_by? : () -> Bool, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  marker_content_node(parent, shadcn_parts::live_getter(text, text_by), runs?=shadcn_parts::opt_getter(runs, runs_by), shimmer?=shadcn_parts::opt_getter(shimmer, shimmer_by), content?=children, loc~)
 }

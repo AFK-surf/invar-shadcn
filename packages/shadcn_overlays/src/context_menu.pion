@@ -55,7 +55,7 @@ pub fn context_menu_node(
   })
 }
 
-let context_menu_trigger_takes : Array[tw::Field] = [tw::Field::Width, tw::Field::MaxWidth, tw::Field::Aspect, tw::Field::Radius, tw::Field::EdgeWidth, tw::Field::Edge]
+let context_menu_trigger_takes : Array[tw::Field] = [tw::Field::Width, tw::Field::MaxWidth, tw::Field::Aspect, tw::Field::Radius, tw::Field::EdgeWidth, tw::Field::EdgeDashed, tw::Field::Edge]
 
 /// The area that asks for the nearest context menu (`<ContextMenuTrigger>…</ContextMenuTrigger>`): a box holding what
 /// `content` makes, a right click (a long press) anywhere in it asking for the menu where it is. As Radix's, it is an
@@ -89,13 +89,14 @@ pub fn context_menu_trigger_node(parent : view::View, content : (view::View) -> 
           }
           st.apply_box(v)
           if st.radius is Some(_) {
-            v.radius(st.radius_over(0.0)).clips(true)
+            v.radius(shadcn_parts::cls_radius(v, said, 0.0)).clips(true)
             ()
           }
           match st.edge_width {
             Some(bw) if bw > 0.0 => {
               let ink = shadcn_parts::colour_over(v, said, shadcn_parts::edge_of, fn() -> Int64 { shadcn_tokens::palette(v).border })
               v.edge(fn() -> (Double, Int64) { (bw, ink()) })
+              if st.edge_dashed is Some(pattern) { v.edge_dashed(pattern) }
               v.padding((bw, bw, bw, bw))
               ()
             }
@@ -116,7 +117,8 @@ pub fn context_menu_trigger_node(parent : view::View, content : (view::View) -> 
 pub fn context_menu_content_node(
   parent : view::View,
   content : (view::View) -> Unit,
-  side~ : Side = Right,
+  side? : Side,
+  width? : Double,
   align~ : Align = Start,
   side_offset? : Double,
   align_offset~ : Double = 0.0,
@@ -141,13 +143,27 @@ pub fn context_menu_content_node(
       headless::overlay(
         host,
         fn(_how : headless::OverlayDismiss) -> Unit { close() },
-        fn(place : view::View, _o : headless::Overlay) -> Unit {
+        fn(place : view::View, overlay : headless::Overlay) -> Unit {
+          // Escape in a focused submenu dismisses the whole context menu. The back
+          // arrow still belongs to the submenu, and higher layers keep priority.
+          host.on_key_first(fn(k : view::Key) -> Bool {
+            if k.code != ui::key_escape || k.mods != 0 { return false }
+            for sub in kept.items() {
+              if sub.has_focus_within() { return overlay.escape() }
+            }
+            false
+          })
           let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(place) }
           let sc = fn() -> shadcn_tokens::MenuScale { t().scale.overlays.menu }
           let now = signals::untracked(sc)
+          // Radix anchors the root to the physical right of the pointer in both directions.
+          let requested = match side {
+            Some(at) => at
+            None => Right
+          }
           place.beside(
             point.id(),
-            side=view_side(side),
+            side=view_side(requested),
             along=view_along(align),
             offset=match side_offset {
               Some(o) => o
@@ -163,10 +179,10 @@ pub fn context_menu_content_node(
             close,
             kept,
             fn() -> Double { sc().context_min_w },
-            fn() -> Option[Double] { None },
+            fn() -> Option[Double] { width },
             fn() -> shadcn_tokens::Shadow { sc().shadow[0] },
             shown,
-            fn() -> (Double, Double) { if entering() { slide_from(side, sc().motion.slide, shown()) } else { (0.0, 0.0) } },
+            fn() -> (Double, Double) { if entering() { slide_from(place, requested, sc().motion.slide, shown()) } else { (0.0, 0.0) } },
             kind=Context,
             loops=loop,
           )
@@ -200,7 +216,8 @@ pub fn ContextMenuTrigger(parent : view::View, as_child~ : Bool = false, cls? : 
 /// `<ContextMenuContent side={.Top}>…</ContextMenuContent>`
 pub fn ContextMenuContent(
   parent : view::View,
-  side~ : Side = .Right,
+  side? : Side,
+  width? : Double,
   align~ : Align = .Start,
   side_offset? : Double,
   align_offset~ : Double = 0.0,
@@ -213,7 +230,8 @@ pub fn ContextMenuContent(
   context_menu_content_node(
     parent,
     kids(children),
-    side=side,
+    side?=side,
+    width?=width,
     align=align,
     side_offset?=side_offset,
     align_offset=align_offset,
@@ -368,7 +386,7 @@ pub fn ContextMenuSubTrigger(
 }
 
 /// `<ContextMenuSubContent>…</ContextMenuSubContent>`
-pub fn ContextMenuSubContent(parent : view::View, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  menu_sub_content_node(parent, kids(children), label=shadcn_parts::live_getter(label, label_by), loc=loc)
+pub fn ContextMenuSubContent(parent : view::View, width? : Double, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  menu_sub_content_node(parent, kids(children), width?=width, label=shadcn_parts::live_getter(label, label_by), loc=loc)
   parent
 }

@@ -1,0 +1,101 @@
+// Forms RTL tests: live ui::field label_by across ar -> en -> he preserving typed value, plus Switch/Slider RTL
+// mirroring and light/dark assert_craft.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "forms_field_label_by_updates_live_across_ar_en_he_and_preserves_value" {
+  let lang = signals::signal("ar")
+  let dir = fn() -> view::Direction { if lang.get() == "en" { .Ltr } else { .Rtl } }
+  let t_fn = fn(en : String, ar : String, he : String) -> String {
+    if lang.get() == "en" { en } else if lang.get() == "he" { he } else { ar }
+  }
+  let input_field = ui::Field::new()
+  let area_field = ui::Field::new()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <shadcn_parts::DirectionProvider dir_by={dir}>
+        <ui::Col pad={24.0} width={360.0} gap={12.0}>
+          <Input
+            field={input_field}
+            label_by=>{ t_fn("Email", "البريد الإلكتروني", "אימייל") }
+            placeholder_by=>{ t_fn("Enter email", "أدخل البريد", "הזן אימייל") }
+          />
+          <Textarea
+            field={area_field}
+            label_by=>{ t_fn("Message", "الرسالة", "הודעה") }
+            placeholder_by=>{ t_fn("Write here", "اكتب هنا", "כתוב כאן") }
+          />
+        </ui::Col>
+      </shadcn_parts::DirectionProvider>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=420.0, h=300.0)
+
+  // Initial Arabic accessible names.
+  debug_assert(t.query(view::Role::TextField, label="البريد الإلكتروني") is Some(_), "ar input label")
+  debug_assert(t.query(view::Role::TextField, label="الرسالة") is Some(_), "ar textarea label")
+
+  // Type into the input, then switch ar -> en -> he -> ar: accessible names update live and typed text persists.
+  input_field.set("lin@example.com")
+  area_field.set("hello")
+  t.frame()
+
+  lang.set("en")
+  t.frame()
+  debug_assert(t.query(view::Role::TextField, label="Email") is Some(_), "en input label updated live")
+  debug_assert(t.query(view::Role::TextField, label="Message") is Some(_), "en textarea label updated live")
+  debug_assert(input_field.text() == "lin@example.com" && area_field.text() == "hello", "values preserved on ar->en")
+
+  lang.set("he")
+  t.frame()
+  debug_assert(t.query(view::Role::TextField, label="אימייל") is Some(_), "he input label updated live")
+  debug_assert(t.query(view::Role::TextField, label="הודעה") is Some(_), "he textarea label updated live")
+  debug_assert(input_field.text() == "lin@example.com" && area_field.text() == "hello", "values preserved on en->he")
+
+  shadcn_parts::assert_craft(t, "forms rtl label_by he")
+  t.dispose()
+}
+
+test "forms_rtl_slider_and_switch_mirror_horizontally_light_and_dark" {
+  for dark in [false, true] {
+    let slider_val = signals::signal([20.0])
+    let checked = signals::signal(false)
+    let dir : signals::Signal[view::Direction] = signals::signal(view::Direction::Ltr)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider
+        in={root}
+        ground
+        tokens_by=>{ shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }) }
+      >
+        <shadcn_parts::DirectionProvider dir_by=>{ dir.get() }>
+          <ui::Col pad={24.0} width={280.0} gap={16.0}>
+            <Slider label="Volume" value_by=>{ slider_val.get() } on_value_change={fn(vs) { slider_val.set(vs) }} />
+            <Switch label="Airplane" checked_by=>{ checked.get() } on_checked_change={fn(v) { checked.set(v) }} />
+          </ui::Col>
+        </shadcn_parts::DirectionProvider>
+      </shadcn_tokens::ShadcnProvider>
+      ()
+    }, w=340.0, h=180.0)
+    // In LTR at value 20/100, thumb is near the left; in RTL at value 20/100, thumb mirrors near the right.
+    let thumb_x = fn() -> Double {
+      let mut found = -1.0
+      for d in t.drawn() {
+        if (d.w - 12.0).abs() < 1.0 && (d.h - 12.0).abs() < 1.0 {
+          found = d.x
+        }
+      }
+      found
+    }
+    let ltr_x = thumb_x()
+    dir.set(view::Direction::Rtl)
+    t.frame()
+    let rtl_x = thumb_x()
+    debug_assert(ltr_x > 0.0 && rtl_x > ltr_x + 100.0, "RTL slider mirrors thumb to right: ltr=\{ltr_x}, rtl=\{rtl_x}")
+    shadcn_parts::assert_craft(t, "forms rtl slider+switch dark=\{dark}")
+    t.dispose()
+  }
+}

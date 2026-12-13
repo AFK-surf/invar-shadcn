@@ -20,15 +20,21 @@ pub struct Stage {
   pub pad : Double
   pub align : StageAlign
   pub height : Option[Double]
+  /// Height below the 640 pt viewport breakpoint (e.g. `h-80 sm:h-[32rem]`).
+  pub mobile_height : Option[Double]
   pub stacked_height : Option[Double]
   pub max_width : Option[Double]
 }
 
 /// The stage most examples have: 40 in, centred.
-pub let default_stage : Stage = Stage::{ row: false, pad: 40.0, align: Middle, height: Some(288.0), stacked_height: None, max_width: None }
+pub let default_stage : Stage = Stage::{ row: false, pad: 40.0, align: Middle, height: Some(288.0), mobile_height: None, stacked_height: None, max_width: None }
 
 /// The stage example `name` is shown on: its category's word for it (`<category>_stage`), else the default.
-pub fn stage_of(name : String) -> Stage {
+pub fn stage_of(name : String, page~ : String = "") -> Stage {
+  // Direction shows Card's live form at natural height. Card gives the same form a 30rem stage.
+  if name == "card-rtl" && page == "card" {
+    return Stage::{ ..default_stage, height: Some(480.0) }
+  }
   for f in [actions_stage, surfaces_stage, forms_stage, data_stage, navigation_stage, overlays_stage, chat_stage, ai_elements_stage, utils_stage] {
     match f(name) {
       Some(s) => return s
@@ -39,8 +45,8 @@ pub fn stage_of(name : String) -> Stage {
 }
 
 /// Example `name` on its stage: as high as its page says (288: `h-72`), as wide as what holds it.
-pub fn stage(parent : view::View, name : String, make : (view::View) -> view::View) -> view::View {
-  let st = stage_of(name)
+pub fn stage(parent : view::View, name : String, make : (view::View) -> view::View, page~ : String = "") -> view::View {
+  let st = stage_of(name, page~)
   parent.box(fn(s : view::View) -> Unit {
     s.row(st.row).fills_across(true).min_width(Some(0.0))
     // Only measure the full-width stage. The card and calendar change width as the months stack.
@@ -64,7 +70,13 @@ pub fn stage(parent : view::View, name : String, make : (view::View) -> view::Vi
           (st.pad, py, st.pad, py)
         })
       }
-      None => s.height(st.height).padding((st.pad, st.pad, st.pad, st.pad))
+      None => {
+        match st.mobile_height {
+          Some(short) => s.height(fn() -> Option[Double] { if shadcn::viewport_width(s) < 640.0 { Some(short) } else { st.height } })
+          None => s.height(st.height)
+        }
+        s.padding((st.pad, st.pad, st.pad, st.pad))
+      }
     }
     if st.align == Top {
       s.lines_up(Some(view::Along::Middle))
@@ -83,7 +95,10 @@ pub fn stage(parent : view::View, name : String, make : (view::View) -> view::Vi
         ()
       }
       None => {
-        make(s)
+        match preview_language(name) {
+          Some(language) => make(language_parent(s, fn() { language }))
+          None => make(s)
+        }
         ()
       }
     }

@@ -4,7 +4,7 @@
 //   $PIONC run packages/shadcn_showcase_app   (macOS / Linux; it links Invar's native host, so it lives outside the
 //                                              workspace like shadcn_shots)
 //
-//   (the site's typefaces, Geist and Geist Mono, are packages/shadcn_showcase/fonts, read from the repository's root;
+//   (the site's typefaces are in packages/shadcn_showcase/fonts, read from the repository's root;
 //   the examples' static demo images are packages/shadcn_showcase/assets)
 //   SHADCN_FONT_DIR=<dir>          those font files from another directory
 //   SHADCN_ASSET_DIR=<dir>         the static demo images from another directory
@@ -23,16 +23,6 @@ import "shadcn_tokens"
 import "host"
 import "ui"
 import "view"
-
-/// The site's typefaces from `dir`: whether every file was taken.
-fn use_fonts(dir : String) -> Bool {
-  let mut ok = true
-  for f in shadcn_showcase::site_fonts {
-    let face = if f.1 { hostapi::face_code } else { hostapi::face_ui }
-    ok = ui::face_add(face, "\{dir}/\{f.0}", weight=f.2) && ok
-  }
-  ok
-}
 
 /// The showcase drawn offscreen into `dir`: the whole page, then each category, light and dark. The pictures that
 /// failed.
@@ -67,7 +57,7 @@ fn shots(dir : String, fonts : String, assets : String) -> Int {
       // (a tree being drawn offscreen reads an environment of its own: its lines, faces and asset paths are set in it)
       let tree = fn(root : view::View) -> Unit {
         ui::set_web_lines(true)
-        use_fonts(fonts)
+        shadcn_showcase::load_site_fonts(fonts)
         use_assets(assets)
         shadcn_showcase::showcase_page(root, state)
       }
@@ -102,7 +92,7 @@ fn main() -> Int {
   ui::set_web_lines(true)
   let given = ui::env("SHADCN_FONT_DIR")
   let fonts = if given != "" { given } else { "packages/shadcn_showcase/fonts" }
-  if !use_fonts(fonts) {
+  if !shadcn_showcase::load_site_fonts(fonts) {
     film::say("shadcn_showcase_app: the site's fonts not loaded from \{fonts}")
   }
   let given_assets = ui::env("SHADCN_ASSET_DIR")

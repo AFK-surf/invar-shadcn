@@ -78,7 +78,7 @@ pub enum SidebarMenuSubButtonSize {
 /// side, and collapsible mode even as sidebars come and go.
 struct RegisteredSidebar {
   variant : SidebarVariant
-  side : SidebarSide
+  side : () -> SidebarSide
   collapsible : SidebarCollapsible
 }
 
@@ -135,7 +135,7 @@ pub fn use_sidebar(v : view::View) -> SidebarInfo {
 
 /// Per-`Sidebar` context read by inner parts (`SidebarContent`, `SidebarGroupLabel`, `SidebarMenuButton`, etc.).
 struct SidebarOwn {
-  side : SidebarSide
+  side : () -> SidebarSide
   variant : SidebarVariant
   collapsible : SidebarCollapsible
   /// True when desktop, collapsed, and `collapsible == Icon`.
@@ -150,7 +150,7 @@ struct SidebarOwn {
 
 fn no_sidebar_own() -> SidebarOwn {
   SidebarOwn::{
-    side: SidebarSide::Left,
+    side: fn() -> SidebarSide { .Left },
     variant: SidebarVariant::Sidebar,
     collapsible: SidebarCollapsible::Offcanvas,
     icon_collapsed: fn() -> Bool { false },
@@ -161,7 +161,7 @@ fn no_sidebar_own() -> SidebarOwn {
 }
 
 fn same_sidebar_own(a : SidebarOwn, b : SidebarOwn) -> Bool {
-  a.side == b.side && a.variant == b.variant && a.collapsible == b.collapsible && physical_equal(a.icon_collapsed, b.icon_collapsed)
+  physical_equal(a.side, b.side) && a.variant == b.variant && a.collapsible == b.collapsible && physical_equal(a.icon_collapsed, b.icon_collapsed)
 }
 
 let sidebar_own_ctx : ui::Context[SidebarOwn] = ui::Context::new(no_sidebar_own, same=same_sidebar_own)
@@ -220,6 +220,18 @@ fn sidebar_way(v : view::View, target : () -> Double) -> () -> Double {
   }
   v.reacts(target, fn(next : Double) -> Unit { way.go(v, next, spec()) }, at_start=false)
   fn() -> Double { way.shown(v) }
+}
+
+// @facade
+/// A sidebar group's ChevronRight: it points into the group when closed, down when open. The
+/// closest Collapsible drives its turn (transition-transform duration-200), including in a mobile sheet.
+pub fn sidebar_menu_chevron(v : view::View) -> Unit {
+  let group = collapsible_ctx.untracked(v)
+  let angle = fn() -> Double {
+    if (group.open)() { 1.5707963267948966 } else if v.dir_is_rtl() { 3.141592653589793 } else { 0.0 }
+  }
+  v.turn(shadcn_parts::eases(v, angle, ms=shadcn_tokens::tokens_now(v).scale.navigation.sidebar.ms))
+  ()
 }
 
 /// Sidebar-specific focus ring (`focus-visible:ring-2 ring-sidebar-ring`).
@@ -347,10 +359,15 @@ pub fn sidebar_node(
   parent : view::View,
   content : (view::View) -> Unit,
   side~ : SidebarSide = SidebarSide::Left,
+  side_by? : () -> SidebarSide,
   variant~ : SidebarVariant = SidebarVariant::Sidebar,
   collapsible~ : SidebarCollapsible = SidebarCollapsible::Offcanvas,
   loc~ : String = "",
 ) -> view::View {
+  let physical = fn() -> SidebarSide { match side_by { Some(f) => f(), None => side } }
+  let order = fn() -> Int {
+    if (physical() == SidebarSide::Right) == parent.dir_is_rtl() { 0 } else { 2 }
+  }
   let info = require_sidebar(parent, "Sidebar")
   let s_now = fn(v : view::View) -> shadcn_tokens::SidebarScale { shadcn_tokens::scale(v).navigation.sidebar }
   let expanded_w = fn(v : view::View) -> Double {
@@ -367,10 +384,10 @@ pub fn sidebar_node(
   }
   if collapsible == SidebarCollapsible::None {
     return parent.box(loc=loc, fn(sb : view::View) -> Unit {
-      info.sidebars.add(sb, RegisteredSidebar::{ variant, side, collapsible })
+      info.sidebars.add(sb, RegisteredSidebar::{ variant, side: physical, collapsible })
       let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(sb) }
       sidebar_own_ctx.provide_is(sb, SidebarOwn::{
-        side,
+        side: physical,
         variant,
         collapsible,
         icon_collapsed: fn() -> Bool { false },
@@ -379,12 +396,8 @@ pub fn sidebar_node(
         cur_w: fn() -> Double { expanded_w(sb) },
       })
       shadcn_parts::provide_text_ink(sb, fn() -> Int64 { t().palette.sidebar_foreground })
-      let ord = match side {
-        SidebarSide::Left => 0
-        SidebarSide::Right => 2
-      }
       sb
-      .order(ord)
+      .order(order)
       .shrink(0.0)
       .fills_across(true)
       .width(fn() -> Option[Double] { Some(expanded_w(sb)) })
@@ -394,20 +407,18 @@ pub fn sidebar_node(
     })
   }
   parent.box(loc=loc, fn(host : view::View) -> Unit {
-    info.sidebars.add(host, RegisteredSidebar::{ variant, side, collapsible })
-    let ord = match side {
-      SidebarSide::Left => 0
-      SidebarSide::Right => 2
-    }
+    info.sidebars.add(host, RegisteredSidebar::{ variant, side: physical, collapsible })
     host
-    .order(ord)
+    .order(order)
     .shrink(0.0)
     .fills_across(true)
     // Mobile: renders inside `shadcn_overlays::Sheet`.
     host.show(info.is_mobile, fn(mob : view::View) -> Unit {
-      let sheet_side = match side {
-        SidebarSide::Left => shadcn_overlays::Side::Left
-        SidebarSide::Right => shadcn_overlays::Side::Right
+      let sheet_side = fn() -> shadcn_overlays::Side {
+        match physical() {
+          SidebarSide::Left => shadcn_overlays::Side::Left
+          SidebarSide::Right => shadcn_overlays::Side::Right
+        }
       }
       shadcn_overlays::sheet_node(mob, fn(sh : view::View) -> Unit {
         let sc = shadcn_tokens::tokens_now(sh).scale.navigation.sidebar
@@ -416,7 +427,7 @@ pub fn sidebar_node(
           fn(panel : view::View) -> Unit {
             sidebar_ctx.provide_is(panel, info)
             sidebar_own_ctx.provide_is(panel, SidebarOwn::{
-              side,
+              side: physical,
               variant,
               collapsible,
               icon_collapsed: fn() -> Bool { false },
@@ -441,7 +452,7 @@ pub fn sidebar_node(
             })
             ()
           },
-          side=sheet_side,
+          side_by=sheet_side,
           show_close_button=false,
           panel_width=sc.width_mobile,
           panel_ground=fn() -> Int64 { shadcn_tokens::palette(sh).sidebar },
@@ -478,7 +489,7 @@ pub fn sidebar_node(
         let hi = expanded_w(desk)
         lo + (hi - lo) * k()
       }
-      sidebar_own_ctx.provide_is(desk, SidebarOwn::{ side, variant, collapsible, icon_collapsed, expand_k: k, rail_host: Some(host), cur_w })
+      sidebar_own_ctx.provide_is(desk, SidebarOwn::{ side: physical, variant, collapsible, icon_collapsed, expand_k: k, rail_host: Some(host), cur_w })
       desk
       .grow(1.0)
       .shrink(0.0)
@@ -503,10 +514,8 @@ pub fn sidebar_node(
         .offset(fn() -> (Double, Double) {
           if collapsible == SidebarCollapsible::Offcanvas {
             let hidden = expanded_w(container) - cur_w()
-            match side {
-              SidebarSide::Left => (-hidden, 0.0)
-              SidebarSide::Right => (0.0, 0.0)
-            }
+            let shift = if container.dir_is_rtl() { hidden } else { 0.0 }
+            (if physical() == SidebarSide::Left { shift - hidden } else { shift }, 0.0)
           } else {
             (0.0, 0.0)
           }
@@ -518,6 +527,9 @@ pub fn sidebar_node(
         // Inner box (`cn-sidebar-inner`): bg-sidebar; floating adds rounded-lg, ring-1, shadow-sm.
         container.box(fn(inner : view::View) -> Unit {
           let b = fn() -> Double { t().scale.border }
+          // The RTL transform turns the right panel's border-l into border-s
+          // and the left panel's border-r into border-e. The panel side stays physical.
+          let edge_left = fn() -> Bool { (physical() == SidebarSide::Right) != inner.dir_is_rtl() }
           shadcn_parts::provide_text_ink(inner, fn() -> Int64 { t().palette.sidebar_foreground })
           inner
           .shrink(0.0)
@@ -542,24 +554,21 @@ pub fn sidebar_node(
               (k_b, k_b, k_b, k_b)
             } else if variant == SidebarVariant::Sidebar {
               let k_b = b()
-              match side {
-                SidebarSide::Left => (0.0, 0.0, k_b, 0.0)
-                SidebarSide::Right => (k_b, 0.0, 0.0, 0.0)
-              }
+              if edge_left() { (k_b, 0.0, 0.0, 0.0) } else { (0.0, 0.0, k_b, 0.0) }
             } else {
               (0.0, 0.0, 0.0, 0.0)
             }
           })
-          // Default sidebar variant's single-side border (`border-r` on left, `border-l` on right).
           if variant == SidebarVariant::Sidebar {
             inner.box(fn(line : view::View) -> Unit {
               line
               .over(true)
               .points(false)
               .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
-                match side {
-                  SidebarSide::Left => (None, Some(0.0), Some(0.0), Some(0.0))
-                  SidebarSide::Right => (Some(0.0), Some(0.0), None, Some(0.0))
+                if edge_left() {
+                  (Some(0.0), Some(0.0), None, Some(0.0))
+                } else {
+                  (None, Some(0.0), Some(0.0), Some(0.0))
                 }
               })
               .width(fn() -> Option[Double] { Some(b()) })
@@ -597,7 +606,7 @@ pub fn sidebar_trigger_node(
     variant=fn() -> shadcn_actions::ButtonVariant { shadcn_actions::ButtonVariant::Ghost },
     size=shadcn_actions::ButtonSize::IconSm,
     content=fn(c : view::View) -> Unit {
-      lucide::PanelLeft(c)
+      lucide::PanelLeft(c).turn(fn() -> Double { if c.dir_is_rtl() { 3.141592653589793 } else { 0.0 } })
       ()
     },
     cls?=cls,
@@ -622,12 +631,14 @@ pub fn sidebar_rail_node(parent : view::View, loc~ : String = "") -> view::View 
           let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(rail) }
           let s = fn() -> shadcn_tokens::SidebarScale { t().scale.navigation.sidebar }
           let offcanvas_closed = fn() -> Bool { own.collapsible == SidebarCollapsible::Offcanvas && !(info.open)() }
-          let rail_w = fn() -> Double { if offcanvas_closed() { s().rail_offcanvas_out } else { s().rail_w } }
+          // The scroll viewport owns its side of the boundary. Give the other half
+          // of w-4 to the rail and keep its hover line centred on the boundary.
+          let rail_w = fn() -> Double { if offcanvas_closed() { s().rail_offcanvas_out } else { s().rail_w / 2.0 } }
           rail
           .over(true)
           .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
             let w = (own.cur_w)()
-            match own.side {
+            match (own.side)() {
               SidebarSide::Left => (Some(w), Some(0.0), None, Some(0.0))
               SidebarSide::Right => (None, Some(0.0), Some(w), Some(0.0))
             }
@@ -636,16 +647,18 @@ pub fn sidebar_rail_node(parent : view::View, loc~ : String = "") -> view::View 
           .cursor(Some(view::Cursor::ResizeX))
           .focusable(false)
           .says(fn() -> Option[view::Said] { Some(view::said(view::Role::Button, label="Toggle Sidebar")) })
-          .on_press(fn() -> Unit { (info.toggle_sidebar)() })
+          .on_press(info.toggle_sidebar)
+          .gesture(ui::touch_slop(), tap=fn(_d : view::Drag) -> Unit { (info.toggle_sidebar)() })
           // Hover indicator hairline (`after:w-[2px] hover:after:bg-sidebar-border`) along the sidebar's edge.
           rail.box(fn(bar : view::View) -> Unit {
             bar
             .over(true)
             .points(false)
             .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
-              match own.side {
-                SidebarSide::Left => (Some(0.0), Some(0.0), None, Some(0.0))
-                SidebarSide::Right => (None, Some(0.0), Some(0.0), Some(0.0))
+              let start = -s().rail_line / 2.0
+              match (own.side)() {
+                SidebarSide::Left => (Some(start), Some(0.0), None, Some(0.0))
+                SidebarSide::Right => (None, Some(0.0), Some(start), Some(0.0))
               }
             })
             .width(fn() -> Option[Double] { Some(s().rail_line) })
@@ -687,7 +700,7 @@ pub fn sidebar_inset_node(parent : view::View, content : (view::View) -> Unit, l
         Some(sb) => {
           let m = s().inset_margin
           let collapsed = !(info.open)()
-          match sb.side {
+          match (sb.side)() {
             SidebarSide::Left => (if collapsed { m } else { 0.0 }, m, m, m)
             SidebarSide::Right => (m, m, if collapsed { m } else { 0.0 }, m)
           }
@@ -892,9 +905,9 @@ pub fn sidebar_group_action_node(
     let s = fn() -> shadcn_tokens::SidebarScale { shadcn_tokens::scale(host).navigation.sidebar }
     host
     .over(true)
-    .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+    .over_logical(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
       let sc = s()
-      (None, Some(sc.group_action_top), Some(sc.group_action_right), None)
+      (Some(sc.group_action_top), Some(sc.group_action_right), None, None)
     })
     host.show(fn() -> Bool { !(own.icon_collapsed)() && (own.collapsible != SidebarCollapsible::Icon || (own.expand_k)() >= 0.9) }, fn(slot : view::View) -> Unit {
       let look = fn(v : view::View, p : shadcn_parts::Press) -> Unit {
@@ -997,7 +1010,7 @@ pub fn sidebar_menu_button_node(
       let b = fn() -> Double { t().scale.border }
       v.reacts(is_active, fn(a : Bool) -> Unit { item.active.set(a) })
       v.reacts(fn() -> Bool { p.focus_shown() }, fn(f : Bool) -> Unit { item.focused.set(f) })
-      let lit = fn() -> Bool { !p.disabled() && (p.hovered() || p.pressed() || is_active() || p.expanded()) }
+      let lit = fn() -> Bool { !p.disabled() && (p.hovered() || p.pressed() || is_active() || (p.haspopup() && p.expanded())) }
       let ground = fn() -> Int64 {
         let tk = t()
         if lit() {
@@ -1061,7 +1074,7 @@ pub fn sidebar_menu_button_node(
           })
         }
       })
-      .padding(fn() -> (Double, Double, Double, Double) {
+      .padding_logical(fn() -> (Double, Double, Double, Double) {
         let sc = s()
         if (own.icon_collapsed)() {
           if size == SidebarMenuButtonSize::Lg {
@@ -1073,7 +1086,7 @@ pub fn sidebar_menu_button_node(
         } else {
           let p_b = sc.button_pad
           let pr = if has_action() { sc.button_action_pad_r } else { p_b }
-          (p_b, p_b, pr, p_b)
+          (p_b, pr, p_b, p_b)
         }
       })
       .radius(r)
@@ -1102,6 +1115,11 @@ pub fn sidebar_menu_button_node(
     } else {
       shadcn_parts::pressable(host, label, on_press, look, disabled~, loc~)
     }
+  }
+  // Only the desktop icon variant can show a tip. In the mobile Sheet portal a
+  // standalone tip would replace the provider's keymap, including Cmd/Ctrl+B.
+  if own.collapsible != SidebarCollapsible::Icon || own.rail_host is None {
+    return make_button(parent)
   }
   match tooltip {
     Some(tip_text) =>
@@ -1155,9 +1173,9 @@ pub fn sidebar_menu_action_node(
     let s = fn() -> shadcn_tokens::SidebarScale { shadcn_tokens::scale(host).navigation.sidebar }
     host
     .over(true)
-    .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+    .over_logical(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
       let sc = s()
-      (None, Some(sidebar_accessory_top(sc, item.button_size.get())), Some(sc.item_accessory_right), None)
+      (Some(sidebar_accessory_top(sc, item.button_size.get())), Some(sc.item_accessory_right), None, None)
     })
     host.show(fn() -> Bool { !(own.icon_collapsed)() && (own.collapsible != SidebarCollapsible::Icon || (own.expand_k)() >= 0.9) }, fn(slot : view::View) -> Unit {
       let look = fn(v : view::View, p : shadcn_parts::Press) -> Unit {
@@ -1228,9 +1246,9 @@ pub fn sidebar_menu_badge_node(parent : view::View, text : () -> String, content
     host
     .over(true)
     .points(false)
-    .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+    .over_logical(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
       let sc = s()
-      (None, Some(sidebar_accessory_top(sc, item.button_size.get())), Some(sc.item_accessory_right), None)
+      (Some(sidebar_accessory_top(sc, item.button_size.get())), Some(sc.item_accessory_right), None, None)
     })
     host.show(fn() -> Bool { !(own.icon_collapsed)() && (own.collapsible != SidebarCollapsible::Icon || (own.expand_k)() >= 0.9) }, fn(badge : view::View) -> Unit {
       let ink = fn() -> Int64 {
@@ -1319,16 +1337,16 @@ pub fn sidebar_menu_sub_node(parent : view::View, content : (view::View) -> Unit
         let mx = s().sub_mx
         (mx, 0.0, mx, 0.0)
       })
-      .padding(fn() -> (Double, Double, Double, Double) {
+      .padding_logical(fn() -> (Double, Double, Double, Double) {
         let sc = s()
-        (b() + sc.sub_pad_x, sc.sub_pad_y, sc.sub_pad_x, sc.sub_pad_y)
+        (sc.sub_pad_y, sc.sub_pad_x, sc.sub_pad_y, b() + sc.sub_pad_x)
       })
-      // Left hairline (`border-l border-sidebar-border`).
+      // Hairline at inline start.
       sub.box(fn(line : view::View) -> Unit {
         line
         .over(true)
         .points(false)
-        .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) { (Some(0.0), Some(0.0), None, Some(0.0)) })
+        .over_logical(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) { (Some(0.0), None, Some(0.0), Some(0.0)) })
         .width(fn() -> Option[Double] { Some(b()) })
         .ground(fn() -> Int64 { t().palette.sidebar_border })
       })
@@ -1452,6 +1470,7 @@ pub fn SidebarProvider(
 pub fn Sidebar(
   parent : view::View,
   side~ : SidebarSide = .Left,
+  side_by? : () -> SidebarSide,
   variant~ : SidebarVariant = .Sidebar,
   collapsible~ : SidebarCollapsible = .Offcanvas,
   children? : (view::View) -> Unit,
@@ -1461,7 +1480,7 @@ pub fn Sidebar(
     Some(f) => f
     None => fn(_v : view::View) -> Unit { () }
   }
-  sidebar_node(parent, make, side~, variant~, collapsible~, loc~)
+  sidebar_node(parent, make, side~, side_by?=side_by, variant~, collapsible~, loc~)
 }
 
 /// `<SidebarTrigger />`, toggling the nearest `SidebarProvider`.

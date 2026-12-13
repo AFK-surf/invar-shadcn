@@ -2,6 +2,7 @@
 // type looks and their measure, Lucide icons, the focus ring, the press nudge, overlay presence and the layer
 // floating surfaces are hosted in, and the one craft gate every test calls. What one package alone needs stays there.
 
+import "hostapi"
 import "lucide"
 import "motion"
 import "paint"
@@ -101,8 +102,8 @@ pub fn text_look(step : shadcn_tokens::TextStep, weight~ : Int = 400, wrap~ : Bo
 }
 
 /// How wide `s` is drawn on `step` at `weight` (fractional, as a browser lays the same words out).
-pub fn text_w(s : String, step : shadcn_tokens::TextStep, weight~ : Int = 400) -> Double {
-  if s.length() == 0 { 0.0 } else { ui::measure_text_width(s, step.size, weight=weight) }
+pub fn text_w(s : String, step : shadcn_tokens::TextStep, weight~ : Int = 400, face~ : Int = 0) -> Double {
+  if s.length() == 0 { 0.0 } else { ui::measure_text_width(s, step.size, weight=weight, style_bits=hostapi::style_face(face)) }
 }
 
 fn no_ink() -> Option[() -> Int64] {
@@ -138,12 +139,38 @@ pub fn text_ink(v : view::View) -> () -> Int64 {
   }
 }
 
+// A language may change the body face while explicit font-sans and cn-font-heading
+// keep independent families. Neither overrides an app's inherited face by default.
+let sans_face : view::Lent[Int] = view::Lent::new()
+
+// @facade
+/// Set the family for parts marked font-sans in this subtree before making them.
+pub fn provide_sans_face(v : view::View, face : Int) -> Unit {
+  v.lends(sans_face, face)
+  ()
+}
+
+/// The app's explicit sans family, if it provides one.
+pub fn sans_face_of(v : view::View) -> Option[Int] {
+  v.lent(sans_face)
+}
+
+let heading_face : view::Lent[Int] = view::Lent::new()
+
+// @facade
+/// Set the face of the subtree's titles before making them. Zero selects the app's UI face.
+pub fn provide_heading_face(v : view::View, face : Int) -> Unit {
+  v.lends(heading_face, face)
+  ()
+}
+
 /// The type a part sets its words in (CSS's inherited `font-size`, `line-height`, `font-weight`, `text-decoration`): its
 /// step and weight, and whether they are underlined now (a link's `hover:underline`).
 pub struct TextStyle {
   step : () -> shadcn_tokens::TextStep
   weight : Int
   underline : Option[() -> Bool]
+  face : Option[Int]
 }
 
 fn no_style() -> Option[TextStyle] {
@@ -154,7 +181,7 @@ fn same_style(a : Option[TextStyle], b : Option[TextStyle]) -> Bool {
   match (a, b) {
     (Some(x), Some(y)) =>
     physical_equal(x.step, y.step) &&
-    x.weight == y.weight &&
+    x.weight == y.weight && x.face == y.face &&
     (match (x.underline, y.underline) {
       (Some(f), Some(g)) => physical_equal(f, g)
       (None, None) => true
@@ -197,8 +224,9 @@ pub fn note_words(v : view::View, text : () -> String) -> Unit {
 /// `v` and all it holds set their words in `step` at `weight` (a Button's `text-sm font-medium`), underlined while
 /// `underline` says so (a link variant's `hover:underline`): what a `Span` made in it takes, as text in an HTML element
 /// takes the element's type and decoration.
-pub fn provide_text_style(v : view::View, step : () -> shadcn_tokens::TextStep, weight : Int, underline? : () -> Bool) -> Unit {
-  text_style_ctx.provide_is(v, Some(TextStyle::{ step, weight, underline }))
+pub fn provide_text_style(v : view::View, step : () -> shadcn_tokens::TextStep, weight : Int, underline? : () -> Bool, heading~ : Bool = false, face? : Int) -> Unit {
+  let face = if heading { v.lent(heading_face) } else { face }
+  text_style_ctx.provide_is(v, Some(TextStyle::{ step, weight, underline, face }))
 }
 
 /// `<Span text="Generating" />`: words as the part they are in sets its own (its type: `provide_text_style`; its colour:
@@ -207,23 +235,26 @@ pub fn provide_text_style(v : view::View, step : () -> shadcn_tokens::TextStep, 
 /// (`<Button><Spinner data-icon="inline-start" />Generating</Button>`), in the order written. `cls`: what an example's
 /// `<span>` / `<div>` of words says of them (`<Span cls={[tw::leading_none, tw::font_medium]} text="shadcn/ui" />`):
 /// their colour, size, weight, line and figures over what they take from where they are, and their box.
-pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, pieces? : Array[WordsPiece], pieces_by? : () -> Array[WordsPiece], cls? : Array[tw::Style], heading~ : Bool = false, loc~ : String = "") -> view::View {
-  let pieces_of : Option[() -> Array[WordsPiece]] = match pieces_by {
-    Some(f) => Some(f)
-    None =>
-    match pieces {
-      Some(ps) => Some(fn() -> Array[WordsPiece] { ps })
-      None => None
-    }
+/// For inline styles use runs. Interactive pieces take precedence over runs, then plain text.
+pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, pieces? : Array[WordsPiece], pieces_by? : () -> Array[WordsPiece], runs? : Array[text::Run], runs_by? : () -> Array[text::Run], cls? : Array[tw::Style], heading~ : Bool = false, loc~ : String = "") -> view::View {
+  let pieces_of = opt_getter(pieces, pieces_by)
+  let styled = match (pieces_of, opt_getter(runs, runs_by)) {
+    (None, Some(read)) => Some(signals::computed(fn(_last : Option[Array[text::Run]]) { read() }))
+    _ => None
   }
-  let words_of = match pieces_of {
-    Some(by) => fn() -> String { pieces_words(by()) }
-    None => live_getter(text, text_by)
+  let words_of = match (pieces_of, styled) {
+    (Some(by), _) => fn() -> String { pieces_words(by()) }
+    (_, Some(rs)) => fn() -> String {
+      let out = StringBuilder()
+      for r in rs.get() { out.write_string(r.text) }
+      out.to_string()
+    }
+    _ => live_getter(text, text_by)
   }
   let style = text_style_ctx.untracked(parent)
-  let (step, weight, underline) = match style {
-    Some(st) => (st.step, st.weight, st.underline)
-    None => (fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).text_sm }, 400, None)
+  let (step, weight, underline, style_face) = match style {
+    Some(st) => (st.step, st.weight, st.underline, st.face)
+    None => (fn() -> shadcn_tokens::TextStep { shadcn_tokens::scale(parent).text_sm }, 400, None, None)
   }
   // (in a part, its words keep to one line, as a Button's do; on their own, a block of text: wrapping to what holds it)
   let in_part = style is Some(_)
@@ -253,10 +284,11 @@ pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text
         )
       }
     }
+    let face = if is_mono { None } else { style_face }
     let ink = colour_over(w, said, ink_of, text_ink(parent))
     match pieces_of {
       Some(by) => {
-        rich_words(w, words_of, fn() -> shadcn_tokens::TextStep { look_step }, ink, pieces=by, weight=look_weight, balance~, center~, tracking~, italic=is_italic, mono=is_mono, tabular~, wrap=!in_part, underline?=underline)
+        rich_words(w, words_of, fn() -> shadcn_tokens::TextStep { look_step }, ink, pieces=by, face?=face, weight=look_weight, balance~, center~, tracking~, italic=is_italic, mono=is_mono, tabular~, wrap=!in_part, underline?=underline)
         ()
       }
       None => {
@@ -269,14 +301,25 @@ pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text
           balance~,
           tabular=Some(tabular),
         )
-        match underline {
-          // (the words' own decoration, as a Button's label: where it sits is the text's)
-          Some(u) => w.words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(words_of()), italic: is_italic, mono: is_mono, underline: u() }] }, look~)
-          None =>
-          if is_italic || is_mono {
-            w.words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(words_of()), italic: is_italic, mono: is_mono }] }, look~)
-          } else {
-            w.words(words_of, look~)
+        if styled is Some(rs) {
+          w.words_runs(fn() -> Array[text::Run] {
+            let under = match underline { Some(u) => u() None => false }
+            let out = []
+            for r in rs.get() {
+              out.push({ ..r, face: if r.face is Some(_) { r.face } else { face }, mono: r.mono || is_mono, italic: r.italic || is_italic, underline: r.underline || under })
+            }
+            out
+          }, look~)
+        } else {
+          match underline {
+            // (the words' own decoration, as a Button's label: where it sits is the text's)
+            Some(u) => w.words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(words_of()), face, italic: is_italic, mono: is_mono, underline: u() }] }, look~)
+            None =>
+            if is_italic || is_mono || face is Some(_) {
+              w.words_runs(fn() -> Array[text::Run] { [{ ..view::words_run(words_of()), face, italic: is_italic, mono: is_mono }] }, look~)
+            } else {
+              w.words(words_of, look~)
+            }
           }
         }
         w.ink(ink)
@@ -294,7 +337,7 @@ pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text
           w.padding(c.padding_over((0.0, 0.0, 0.0, 0.0)))
         }
         if c.radius is Some(_) {
-          w.radius(c.radius_over(0.0))
+          w.radius(cls_radius(w, said, 0.0))
         }
         if c.ground is Some(_) || cls_dark_said(c, ground_of) {
           w.ground(colour_over(w, said, ground_of, fn() -> Int64 { 0L }))
@@ -372,7 +415,7 @@ pub fn inline_icons(v : view::View) -> InlineIcons {
 /// `v` is an icon on `side` of the words of the part it is made in (`data-icon="inline-start"`: a Spinner, a custom
 /// glyph): that part's padding on that side tightens, as for its own `icon_start` / `icon_end`, while `v` is there.
 pub fn inline_icon(v : view::View, side : IconSide) -> Unit {
-  mark(v, if side == Start { icon_inline_start } else { icon_inline_end })
+  mark(v, if side == IconSide::Start { icon_inline_start } else { icon_inline_end })
 }
 
 /// The focus ring round `control` while `shown`: `focus-visible:ring-3 ring-ring/50` (3 points of the ring colour at
@@ -576,7 +619,14 @@ pub fn float_layer(owner : view::View, make : (view::View) -> Unit) -> Unit {
     layer.over(true).stacked(1).points(false)
     layer.circular_corners(owner.corners_circular())
     shadcn_tokens::provide_tokens(layer, tokens_by=fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(owner) })
-    dir_ctx.provide_is(layer, use_direction(owner))
+    layer.dir(fn() -> Option[view::Direction] { Some(owner.dir_now()) })
+    layer.words_face(fn() -> Option[Int] { owner.words_face_now() })
+    if sans_face_of(owner) is Some(face) {
+      provide_sans_face(layer, face)
+    }
+    if owner.lent(heading_face) is Some(face) {
+      provide_heading_face(layer, face)
+    }
     layer.lives_with(owner)
     make(layer)
   })
@@ -607,12 +657,22 @@ pub fn tokens_weight(v : view::View) -> Int {
   shadcn_tokens::tokens_now(v).scale.weight_medium
 }
 
+/// Use plain words unless the app supplied an explicit family for this part.
+pub fn set_words(w : view::View, content : () -> String, look : view::WordsLook, face : Option[Int]) -> Unit {
+  match face {
+    Some(f) => w.words_runs(fn() { [text::span(content(), face=Some(f))] }, look~)
+    None => w.words(content, look~)
+  }
+  ()
+}
+
 /// Words on a type step in `ink`, wrapping to what holds them (a `<p>`): `weight` as said.
-pub fn words(parent : view::View, text : () -> String, step : () -> shadcn_tokens::TextStep, ink : () -> Int64, weight~ : Int = 400, wrap~ : Bool = true, loc~ : String = "") -> view::View {
+pub fn words(parent : view::View, text : () -> String, step : () -> shadcn_tokens::TextStep, ink : () -> Int64, weight~ : Int = 400, wrap~ : Bool = true, heading~ : Bool = false, loc~ : String = "") -> view::View {
   parent.box(loc=loc, fn(w : view::View) -> Unit {
     note_words(w, text)
     let s = signals::untracked(step)
-    w.words(text, look=text_look(s, weight=weight, wrap=wrap)).ink(ink).min_width(Some(0.0))
+    set_words(w, text, text_look(s, weight~, wrap~), if heading { w.lent(heading_face) } else { None })
+    w.ink(ink).min_width(Some(0.0))
   })
 }
 

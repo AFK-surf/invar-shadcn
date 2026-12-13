@@ -23,7 +23,7 @@ pub enum ResizableOrientation {
 /// none, and its least share, in percent) or a handle.
 enum GroupPart {
   Panel(view::NodeId, Double, Double)
-  Handle
+  Handle(view::View)
 }
 
 /// What a group's parts read of it: its parts (each kept while it lives, read in the order they stand), the shares
@@ -33,6 +33,7 @@ struct GroupInfo {
   parts : shadcn_parts::Registry[GroupPart]
   moved : signals::Signal[Array[(view::NodeId, Double)]]
   node : Option[view::View]
+  border : Double
 }
 
 fn no_group() -> GroupInfo {
@@ -41,6 +42,7 @@ fn no_group() -> GroupInfo {
     parts: shadcn_parts::Registry::new(),
     moved: signals::signal_by([], same=fn(a : Array[(view::NodeId, Double)], b : Array[(view::NodeId, Double)]) -> Bool { a == b }),
     node: None,
+    border: 0.0,
   }
 }
 
@@ -67,7 +69,7 @@ fn GroupInfo::shares(self : GroupInfo) -> Array[(view::NodeId, Double, Double)] 
         }
         panels.push((key, size, least))
       }
-      Handle => ()
+      Handle(_) => ()
     }
   }
   let mut said = 0.0
@@ -143,11 +145,13 @@ pub fn resizable_panel_group_node(
   parent.box(loc=loc, fn(g : view::View) -> Unit {
     let said = shadcn_parts::take_cls(g, "ResizablePanelGroup", cls, resizable_group_takes)
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(g) }
+    let border = match said { Some(c) => c.edge_width.unwrap_or(0.0); None => 0.0 }
     let info = GroupInfo::{
       orientation,
       parts: shadcn_parts::Registry::new(),
       moved: signals::signal_by([], same=fn(a : Array[(view::NodeId, Double)], b : Array[(view::NodeId, Double)]) -> Bool { a == b }),
       node: Some(g),
+      border,
     }
     g.reacts(fn() -> Array[Double] {
       let out : Array[Double] = []
@@ -156,21 +160,23 @@ pub fn resizable_panel_group_node(
       }
       out
     }, on_layout, at_start=false)
+    // Ask for the outer size before the first layout. Split only reads it on a move.
+    signals::untracked(fn() { g.laid_size_told() })
     group_ctx.provide_is(g, info)
     g.row(orientation == ResizableOrientation::Horizontal).fills_across(true).grow(1.0).shrink(1.0).min_width(Some(0.0)).min_height(Some(0.0))
     match said {
       Some(c) => {
         c.apply_box(g)
         if c.radius is Some(_) {
-          g.radius(c.radius_over(0.0)).clips(true)
+          g.radius(shadcn_parts::cls_radius(g, said, 0.0)).clips(true)
         }
         if c.ground is Some(_) || shadcn_parts::cls_dark_said(c, shadcn_parts::ground_of) {
           g.ground(shadcn_parts::colour_over(g, said, shadcn_parts::ground_of, fn() -> Int64 { 0L }))
         }
         if c.edge_width is Some(_) || c.edge is Some(_) || shadcn_parts::cls_dark_said(c, shadcn_parts::edge_of) {
-          let w = c.edge_width.unwrap_or(0.0)
           let edge_col = shadcn_parts::colour_over(g, said, shadcn_parts::edge_of, fn() -> Int64 { t().palette.border })
-          g.edge(fn() -> (Double, Int64) { (w, edge_col()) })
+          g.edge(fn() -> (Double, Int64) { (border, edge_col()) })
+          g.padding((border, border, border, border))
         }
         if c.opacity is Some(op) {
           g.group_alpha(op)
@@ -262,13 +268,18 @@ pub fn resizable_handle_node(parent : view::View, with_handle~ : Bool = false, l
       None => None
     }
   }
+  // Split reports physical window coordinates. The leading panel grows toward the left on an RTL row.
+  let from_window = fn(x : Double) -> Double {
+    if across && parent.dir_is_rtl() { 100.0 - x } else { x }
+  }
   let value = fn() -> Double {
     match pair() {
-      Some((a, _)) => a.1
+      Some((a, _)) => from_window(a.1)
       None => 0.0
     }
   }
-  let change = fn(x : Double) -> Unit {
+  let change = fn(position : Double) -> Unit {
+    let x = from_window(position)
     match signals::untracked(pair) {
       Some((a, b)) => {
         let total = a.1 + b.1
@@ -285,17 +296,22 @@ pub fn resizable_handle_node(parent : view::View, with_handle~ : Bool = false, l
       None => ()
     }
   }
+  // A move divides its pixel delta by the space flex actually shared between panels.
+  // The group's laid size includes both borders and every fixed handle, even with a grip.
   let group_len = fn() -> Double {
-    match g.node {
-      Some(n) => match n.laid_size_told() {
-        Some((w, h)) => if across { w } else { h }
-        None => 0.0
+    guard g.node is Some(n) else { return 0.0 }
+    guard n.laid_size_told() is Some((w, h)) else { return 0.0 }
+    let mut span = (if across { w } else { h }) - 2.0 * g.border
+    for part in g.parts.in_order() {
+      if part is Handle(handle) {
+        // A newly mounted handle has no size until layout publishes the whole group.
+        // Split skips this move if any dimension is still outstanding.
+        guard handle.laid_size_told() is Some((hw, hh)) else { return 0.0 }
+        span = span - (if across { hw } else { hh })
       }
-      None => 0.0
     }
+    span
   }
-  // split reads its span only on a move. Request the size before layout so the first move has it.
-  signals::untracked(group_len)
   headless::split(
     parent,
     label,
@@ -308,7 +324,8 @@ pub fn resizable_handle_node(parent : view::View, with_handle~ : Bool = false, l
     change,
     fn(h : view::View, sp : headless::Split) -> Unit {
       me.v = Some(h)
-      g.parts.add(h, Handle)
+      signals::untracked(fn() { h.laid_size_told() })
+      g.parts.add(h, Handle(h))
       let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(h) }
       let s = fn() -> shadcn_tokens::ResizableScale { t().scale.navigation.resizable }
       h

@@ -83,7 +83,7 @@ pub fn badge_node(
   let look = fn(v : view::View, hovered : () -> Bool, focused : () -> Bool, link : Bool, holds : Bool) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
     let m = shadcn_tokens::tokens_now(v).scale.surfaces.badge
-    let said = shadcn_parts::take_cls(v, "Badge", cls, [tw::Field::Ground, tw::Field::Ink])
+    let said = shadcn_parts::take_cls(v, "Badge", cls, [tw::Field::Ground, tw::Field::Ink, tw::Field::Padding, tw::Field::Radius, tw::Field::Width, tw::Field::Height])
     let paint = fn() -> BadgePaint {
       let kind = variant()
       let over = hovered()
@@ -113,20 +113,39 @@ pub fn badge_node(
     lucide::provide_size(v, fn() -> Double { m.icon })
     // a spinner too, though it says `size-4` of its own: `[&>svg]:size-3!` wins over it
     shadcn_parts::slot(v, slot_badge)
+    let st = said.unwrap_or(tw::none)
+    if st.width is Some(_) || st.height is Some(_) {
+      let box = { ..tw::none, width: st.width, height: st.height }
+      box.apply_box(v)
+    }
+    if st.height is None {
+      v.height(fn() -> Option[Double] { Some(t().scale.surfaces.badge.height) })
+    }
+    let radius = shadcn_parts::cls_radius(v, said, fn() -> Double {
+      let tk = t()
+      tk.r(tk.scale.surfaces.badge.radius)
+    }).to_getter()
     // `w-fit`: as wide as what it holds, never stretched across a column (in a row it lines up as the row says)
     v
     .row(true)
     .center()
     .shrink(0.0)
     .lined_up(fn() -> Option[view::Along] { if v.in_row() { None } else { Some(view::Along::Start) } })
-    .height(fn() -> Option[Double] { Some(t().scale.surfaces.badge.height) })
-    .padding(fn() -> (Double, Double, Double, Double) {
+    .padding_logical(fn() -> (Double, Double, Double, Double) {
       let s = t().scale.surfaces.badge
       let k = t().scale.border
-      (k + if starts() { s.pad_icon } else { s.pad_x }, 0.0, k + if ends() { s.pad_icon } else { s.pad_x }, 0.0)
+      let (start, top, end, bottom) = st.padding_over((s.pad_x, 0.0, s.pad_x, 0.0))
+      (top, k + if ends() { s.pad_icon } else { end }, bottom, k + if starts() { s.pad_icon } else { start })
     })
     .gap(fn() -> Double { t().scale.surfaces.badge.gap })
-    .radius(fn() -> Double { shadcn_parts::dmin(t().r(t().scale.surfaces.badge.radius), t().scale.surfaces.badge.height * 0.5) })
+    .radius(fn() -> Double {
+      let r = radius()
+      match st.height {
+        Some(tw::Len::Pt(h)) => shadcn_parts::dmin(r, h * 0.5)
+        None => shadcn_parts::dmin(r, t().scale.surfaces.badge.height * 0.5)
+        _ => r
+      }
+    })
     .ground(ground)
     .edge(fn() -> (Double, Int64) {
       let e = if invalid() { t().palette.destructive } else { paint().edge }

@@ -228,6 +228,8 @@ pub fn code_block_title_node(parent : view::View, text : () -> String, content? 
     .min_width(Some(0.0))
     .gap(fn() -> Double { t().scale.chat.code_block.title_icon_gap })
     shadcn_parts::provide_text_ink(w, ink)
+    let face = shadcn_parts::sans_face_of(w)
+    shadcn_parts::provide_text_style(w, fn() { step }, tk.scale.weight_medium, face?=face)
     lucide::provide_size(w, fn() -> Double { t().scale.chat.code_block.title_icon })
     match content {
       Some(make) => make(w)
@@ -235,7 +237,8 @@ pub fn code_block_title_node(parent : view::View, text : () -> String, content? 
     }
     w.box(fn(x : view::View) -> Unit {
       x.shrink(1.0).min_width(Some(0.0))
-      x.words(text, look=view::WordsLook::of(step.size, weight=tk.scale.weight_medium, line=step.line, wrap=true, max_lines=1)).ink(ink)
+      shadcn_parts::set_words(x, text, view::WordsLook::of(step.size, weight=tk.scale.weight_medium, line=step.line, wrap=true, max_lines=1), face)
+      x.ink(ink)
       ()
     })
   })
@@ -259,13 +262,13 @@ pub fn code_block_actions_node(parent : view::View, content : (view::View) -> Un
       Some(b) if floating => {
         // (`top-2 end-2` from inside its edge)
         let k = size_of_block(s, b.size).actions_inset + shadcn_tokens::tokens_now(a).scale.border
-        a.over(true, edges=(None, Some(k), Some(k), None))
+        a.over(true).over_logical((Some(k), Some(k), None, None))
         let shown = shadcn_parts::eases(a, fn() -> Double { if b.block.pointed_in() || b.block.focus_within() { 1.0 } else { 0.0 } }, ms=shadcn_tokens::tokens_now(a).scale.control_ms)
         a.group_alpha(shown)
         ()
       }
       _ => {
-        a.grow(1.0).lies_along(view::Lies::End).margin((0.0, -s.actions_pull_y, -s.actions_pull_end, -s.actions_pull_y))
+        a.grow(1.0).lies_along(view::Lies::End).margin_logical((-s.actions_pull_y, -s.actions_pull_end, -s.actions_pull_y, 0.0))
         ()
       }
     }
@@ -502,7 +505,7 @@ pub fn code_block_content_node(
     }, at_once=true)
   }
   parent.box(loc=loc, fn(c : view::View) -> Unit {
-    c.fills_across(true).min_width(Some(0.0)).min_height(Some(0.0)).shrink(1.0).focusable(true)
+    c.dir(Some(view::Direction::Ltr)).fills_across(true).min_width(Some(0.0)).min_height(Some(0.0)).shrink(1.0).focusable(true)
     c.max_height(fn() -> Option[Double] {
       match max_height() {
         Some(mh) => {
@@ -586,9 +589,11 @@ pub fn code_block_line_node(
       Some(c) if c.numbered => {
         l.box(fn(n : view::View) -> Unit {
           n.shrink(0.0).min_width(Some(s.number_least)).row(true).lies_along(view::Lies::End)
-          n.words_runs(fn() -> Array[text::Run] {
-            [{ ..text::plain((c.start + c.lines.place_of(l)).to_string()), mono: true }]
-          }, look=look).ink(fn() -> Int64 { t().palette.muted_foreground })
+          n.box(fn(number : view::View) {
+            number.words_runs(fn() -> Array[text::Run] {
+              [{ ..text::plain((c.start + c.lines.place_of(l)).to_string()), mono: true }]
+            }, look=look).ink(fn() -> Int64 { t().palette.muted_foreground })
+          })
           ()
         })
         ()

@@ -150,16 +150,9 @@ pub fn input_group_node(parent : view::View, content : (view::View) -> Unit, cls
     let invalid = fn() -> Bool { any_of(info, fn(c : GroupControl) -> Bool { (c.invalid)() }) }
     let off = fn() -> Bool { any_of(info, fn(c : GroupControl) -> Bool { (c.disabled)() }) }
     let tall = fn() -> Bool { info.tall() }
-    let radius = fn() -> Double {
-      match said {
-        Some(st) =>
-        match st.radius {
-          Some(tw::Corner::Full) => s().height / 2.0
-          Some(tw::Corner::Radius(r)) => r
-          None => t().r(s().radius)
-        }
-        None => t().r(s().radius)
-      }
+    let radius = match said {
+      Some(st) if st.radius == Some(tw::Corner::Full) => fn() -> Double { s().height / 2.0 }
+      _ => shadcn_parts::cls_radius(g, said, fn() -> Double { t().r(s().radius) }).to_getter()
     }
     let edge = fn() -> (Double, Int64) {
       let tk = t()
@@ -292,17 +285,18 @@ pub fn input_group_addon_node(parent : view::View, content : (view::View) -> Uni
         BlockStart => (k.addon_block_x, k.addon_block_y, k.addon_block_x, k.addon_pad_y)
         BlockEnd => (k.addon_block_x, k.addon_pad_y, k.addon_block_x, k.addon_block_y)
       }
+      let base = if a.dir_is_rtl() { (base.2, base.1, base.0, base.3) } else { base }
       match said {
         Some(st) => st.padding_over(base)
         None => base
       }
     })
     // Round a button, pulled out toward the edge (`has-[>button]:ml-[-0.3rem]`).
-    .margin(fn() -> (Double, Double, Double, Double) {
+    .margin_logical(fn() -> (Double, Double, Double, Double) {
       let pull = if holds_button() { s().addon_button_pull } else { 0.0 }
       match align {
-        InlineStart => (-pull, 0.0, 0.0, 0.0)
-        InlineEnd => (0.0, 0.0, -pull, 0.0)
+        InlineStart => (0.0, 0.0, 0.0, -pull)
+        InlineEnd => (0.0, -pull, 0.0, 0.0)
         _ => (0.0, 0.0, 0.0, 0.0)
       }
     })
@@ -353,24 +347,12 @@ pub fn input_group_addon_node(parent : view::View, content : (view::View) -> Uni
   })
 }
 
-/// What follows is pushed to the far end of the row `parent` (`ml-auto`): the room between taken by a box that grows,
-/// less the row's gap it adds.
-fn push_rest(parent : view::View) -> Unit {
-  parent.box(fn(sp : view::View) -> Unit {
-    sp.grow(1.0).basis(Some(0.0)).points(false).margin(fn() -> (Double, Double, Double, Double) {
-      let g = shadcn_tokens::scale(sp).forms.input_group.addon_gap
-      (-g, 0.0, 0.0, 0.0)
-    })
-  })
-}
-
-/// Words (and what `content` makes: an icon, a key, a spinner) in an addon: `text-sm` in the muted ink, 8 apart. `push`: to the far end of what holds it
-/// (`ml-auto`).
+/// Words (and what `content` makes: an icon, a key, a spinner) in an addon: `text-sm` in the muted ink, 8 apart. `push`: a physical left auto margin (`ml-auto`).
 pub fn input_group_text_node(parent : view::View, text : () -> String, push~ : Bool = false, content? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  if push {
-    push_rest(parent)
-  }
   parent.box(loc=loc, fn(w : view::View) -> Unit {
+    if push {
+      w.margin_auto((true, false, false, false))
+    }
     let s = fn() -> shadcn_tokens::InputGroupScale { shadcn_tokens::scale(w).forms.input_group }
     let ink = fn() -> Int64 { shadcn_tokens::palette(w).muted_foreground }
     w.row(true).lines_up(Some(view::Along::Middle)).shrink(0.0).gap(fn() -> Double { s().addon_gap }).points(false)
@@ -389,7 +371,7 @@ pub fn input_group_text_node(parent : view::View, text : () -> String, push~ : B
 /// A button in an addon: a `Button` (`variant`: ghost unless said, in the addon's muted words but hovered) at the group's
 /// own measures (`xs`: 24 high, `px-1.5`, its radius 3 points less than the theme's; `sm`: the default button's 32;
 /// `icon-xs` / `icon-sm`: 24 / 32 square), its words `text-sm`; `content` all it holds (an icon, a `Span`), as a
-/// Button's; `push`: to the far end (`ml-auto`); `round`: a full circle (`rounded-full`).
+/// Button's; `push`: a physical left auto margin (`ml-auto`); `round`: a full circle (`rounded-full`).
 pub fn input_group_button_node(
   parent : view::View,
   label : () -> String,
@@ -405,9 +387,6 @@ pub fn input_group_button_node(
   pressed_cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
-  if push {
-    push_rest(parent)
-  }
   // (the Button's own size says only whether it is an icon's square: the measures are the group's)
   let shape = match size {
     InputGroupButtonSize::Xs => shadcn_actions::ButtonSize::Xs
@@ -415,7 +394,7 @@ pub fn input_group_button_node(
     InputGroupButtonSize::IconXs => shadcn_actions::ButtonSize::IconXs
     InputGroupButtonSize::IconSm => shadcn_actions::ButtonSize::IconSm
   }
-  shadcn_actions::button_node(
+  let button = shadcn_actions::button_node(
     parent,
     label,
     on_press,
@@ -450,6 +429,11 @@ pub fn input_group_button_node(
     },
     loc=loc,
   )
+  if push {
+    // This example explicitly uses ml-auto, a physical margin even in RTL.
+    button.margin_auto((true, false, false, false))
+  }
+  button
 }
 
 fn ig_kids(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {

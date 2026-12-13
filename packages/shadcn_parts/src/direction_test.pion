@@ -5,11 +5,11 @@ import "ui"
 import "view"
 
 test "direction_provider_default_rtl_nested_and_float_layer" {
-  let seen_default : signals::Ref[Direction] = signals::ref_new(Direction::Rtl)
-  let seen_rtl : signals::Ref[Direction] = signals::ref_new(Direction::Ltr)
-  let seen_nested_ltr : signals::Ref[Direction] = signals::ref_new(Direction::Rtl)
-  let seen_float_rtl : signals::Ref[Direction] = signals::ref_new(Direction::Ltr)
-  let seen_float_ltr : signals::Ref[Direction] = signals::ref_new(Direction::Rtl)
+  let seen_default : signals::Ref[view::Direction] = signals::ref_new(view::Direction::Rtl)
+  let seen_rtl : signals::Ref[view::Direction] = signals::ref_new(view::Direction::Ltr)
+  let seen_nested_ltr : signals::Ref[view::Direction] = signals::ref_new(view::Direction::Rtl)
+  let seen_float_rtl : signals::Ref[view::Direction] = signals::ref_new(view::Direction::Ltr)
+  let seen_float_ltr : signals::Ref[view::Direction] = signals::ref_new(view::Direction::Rtl)
 
   // JSX tag smoke check.
   let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
@@ -22,12 +22,12 @@ test "direction_provider_default_rtl_nested_and_float_layer" {
 
   let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
     seen_default.v = use_direction(root)
-    DirectionProvider(root, dir=Direction::Rtl, children=fn(r : view::View) -> Unit {
+    DirectionProvider(root, dir=view::Direction::Rtl, children=fn(r : view::View) -> Unit {
       seen_rtl.v = use_direction(r)
       float_layer(r, fn(layer : view::View) -> Unit {
         seen_float_rtl.v = use_direction(layer)
       })
-      DirectionProvider(r, dir=Direction::Ltr, children=fn(l : view::View) -> Unit {
+      DirectionProvider(r, dir=view::Direction::Ltr, children=fn(l : view::View) -> Unit {
         seen_nested_ltr.v = use_direction(l)
         float_layer(l, fn(layer : view::View) -> Unit {
           seen_float_ltr.v = use_direction(layer)
@@ -37,23 +37,23 @@ test "direction_provider_default_rtl_nested_and_float_layer" {
     })
     ()
   }, w=400.0, h=200.0)
-  debug_assert(seen_default.v == Direction::Ltr, "default direction outside provider is Ltr")
-  debug_assert(seen_rtl.v == Direction::Rtl, "DirectionProvider dir=.Rtl provides Rtl")
-  debug_assert(seen_nested_ltr.v == Direction::Ltr, "nested DirectionProvider dir=.Ltr overrides back to Ltr")
-  debug_assert(seen_float_rtl.v == Direction::Rtl, "float_layer inherits Rtl from owner")
-  debug_assert(seen_float_ltr.v == Direction::Ltr, "float_layer inherits nested Ltr from owner")
+  debug_assert(seen_default.v == view::Direction::Ltr, "default direction outside provider is Ltr")
+  debug_assert(seen_rtl.v == view::Direction::Rtl, "DirectionProvider dir=.Rtl provides Rtl")
+  debug_assert(seen_nested_ltr.v == view::Direction::Ltr, "nested DirectionProvider dir=.Ltr overrides back to Ltr")
+  debug_assert(seen_float_rtl.v == view::Direction::Rtl, "float_layer inherits Rtl from owner")
+  debug_assert(seen_float_ltr.v == view::Direction::Ltr, "float_layer inherits nested Ltr from owner")
   t2.dispose()
 }
 
 test "direction_provider_alias_precedence_and_sibling_isolation" {
-  let seen_alias : signals::Ref[Direction] = signals::ref_new(Direction::Ltr)
-  let seen_precedence : signals::Ref[Direction] = signals::ref_new(Direction::Ltr)
-  let seen_sibling : signals::Ref[Direction] = signals::ref_new(Direction::Rtl)
+  let seen_alias : signals::Ref[view::Direction] = signals::ref_new(view::Direction::Ltr)
+  let seen_precedence : signals::Ref[view::Direction] = signals::ref_new(view::Direction::Ltr)
+  let seen_sibling : signals::Ref[view::Direction] = signals::ref_new(view::Direction::Rtl)
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
-    DirectionProvider(root, direction=Direction::Rtl, children=fn(v : view::View) -> Unit {
+    DirectionProvider(root, direction=view::Direction::Rtl, children=fn(v : view::View) -> Unit {
       seen_alias.v = use_direction(v)
     })
-    DirectionProvider(root, dir=Direction::Ltr, direction=Direction::Rtl, children=fn(v : view::View) -> Unit {
+    DirectionProvider(root, dir=view::Direction::Ltr, direction=view::Direction::Rtl, children=fn(v : view::View) -> Unit {
       seen_precedence.v = use_direction(v)
     })
     root.box(fn(sib : view::View) -> Unit {
@@ -61,8 +61,152 @@ test "direction_provider_alias_precedence_and_sibling_isolation" {
     })
     ()
   }, w=400.0, h=200.0)
-  debug_assert(seen_alias.v == Direction::Rtl, "direction alias sets Rtl")
-  debug_assert(seen_precedence.v == Direction::Rtl, "direction takes precedence over dir")
-  debug_assert(seen_sibling.v == Direction::Ltr, "sibling outside DirectionProvider keeps Ltr")
+  debug_assert(seen_alias.v == view::Direction::Rtl, "direction alias sets Rtl")
+  debug_assert(seen_precedence.v == view::Direction::Rtl, "direction takes precedence over dir")
+  debug_assert(seen_sibling.v == view::Direction::Ltr, "sibling outside DirectionProvider keeps Ltr")
+  t.dispose()
+}
+
+fn dir_word_x(t : ui::Tester, s : String) -> Double {
+  guard words_node(t, s) is Some(d) else { abort("missing word: \{s}") }
+  d.x
+}
+
+test "direction_provider_live_toggle_mirrors_row_order_and_padding_logical" {
+  let dir : signals::Signal[view::Direction] = signals::signal(view::Direction::Ltr)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <DirectionProvider dir_by=>{ dir.get() }>
+        <ui::Col pad={16.0} width={300.0} gap={12.0}>
+          <ui::Row fills_across gap={12.0}>
+            <Span text="First" />
+            <Span text="Second" />
+          </ui::Row>
+          <ui::Box
+            fills_across
+            ref_view={fn(v : view::View) -> Unit {
+              v.padding_logical(fn() -> (Double, Double, Double, Double) { (0.0, 4.0, 0.0, 40.0) })
+              ()
+            }}
+          >
+            <Span text="Padded" />
+          </ui::Box>
+        </ui::Col>
+      </DirectionProvider>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=360.0, h=200.0)
+  let ltr_first = dir_word_x(t, "First")
+  let ltr_second = dir_word_x(t, "Second")
+  let ltr_pad = dir_word_x(t, "Padded")
+  debug_assert(ltr_first < ltr_second, "LTR row puts First left of Second: \{ltr_first} vs \{ltr_second}")
+
+  dir.set(view::Direction::Rtl)
+  t.frame()
+  let rtl_first = dir_word_x(t, "First")
+  let rtl_second = dir_word_x(t, "Second")
+  let rtl_pad = dir_word_x(t, "Padded")
+  debug_assert(rtl_first > rtl_second, "RTL row mirrors First right of Second: \{rtl_first} vs \{rtl_second}")
+  debug_assert(ltr_pad == 56.0 && rtl_pad == 20.0, "RTL padding_logical swaps physical left from start(40) to end(4): ltr=\{ltr_pad}, rtl=\{rtl_pad}")
+
+  // Toggle back to LTR without remounting.
+  dir.set(view::Direction::Ltr)
+  t.frame()
+  debug_assert(dir_word_x(t, "First") < dir_word_x(t, "Second"), "toggling back to LTR restores order")
+  assert_craft(t, "direction live toggle")
+  t.dispose()
+}
+
+test "scroll_fade_horizontal_mirrors_initial_fade_in_rtl" {
+  let dir : signals::Signal[view::Direction] = signals::signal(view::Direction::Ltr)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <DirectionProvider dir_by=>{ dir.get() }>
+        <ui::Box pad={16.0} width={220.0}>
+          <ScrollFade side={.Horizontal}>
+            <ui::Row gap={8.0}>
+              <ui::Box rigid width={90.0} height={32.0}><Span text="One" /></ui::Box>
+              <ui::Box rigid width={90.0} height={32.0}><Span text="Two" /></ui::Box>
+              <ui::Box rigid width={90.0} height={32.0}><Span text="Three" /></ui::Box>
+              <ui::Box rigid width={90.0} height={32.0}><Span text="Four" /></ui::Box>
+            </ui::Row>
+          </ScrollFade>
+        </ui::Box>
+      </DirectionProvider>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=300.0, h=120.0)
+  let fade_max = fn() -> (Double, Double) {
+    let mut ml = 0.0
+    let mut mr = 0.0
+    for f in t.drawn_fades_across() {
+      if f.4 > ml {
+        ml = f.4
+      }
+      if f.6 > mr {
+        mr = f.6
+      }
+    }
+    (ml, mr)
+  }
+  t.frame()
+  let ltr_one = dir_word_x(t, "One")
+  let ltr_two = dir_word_x(t, "Two")
+  debug_assert(ltr_one < ltr_two, "LTR horizontal scroll starts left: \{ltr_one} < \{ltr_two}")
+  let (ltr_l, ltr_r) = fade_max()
+  debug_assert(ltr_l == 0.0 && ltr_r > 0.0, "LTR initial fade is on right edge: \{ltr_l}/\{ltr_r}")
+
+  dir.set(view::Direction::Rtl)
+  t.frame()
+  let rtl_one = dir_word_x(t, "One")
+  let rtl_two = dir_word_x(t, "Two")
+  debug_assert(rtl_one > rtl_two, "RTL horizontal scroll starts right: \{rtl_one} > \{rtl_two}")
+  let (rtl_l, rtl_r) = fade_max()
+  debug_assert(rtl_l > 0.0 && rtl_r == 0.0, "RTL initial fade is on left edge: \{rtl_l}/\{rtl_r}")
+  assert_craft(t, "scroll_fade rtl")
+  t.dispose()
+}
+
+test "words_face_subtree_and_float_layer_inherit_reactively_without_affecting_siblings" {
+  let lang = signals::signal("en")
+  let face_for = fn() -> Option[Int] {
+    match lang.get() {
+      "ar" => Some(4)
+      "he" => Some(5)
+      _ => None
+    }
+  }
+  let child_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let layer_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let sib_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(scoped : view::View) -> Unit {
+      scoped.words_face(face_for)
+      scoped.box(fn(child : view::View) -> Unit {
+        child_ref.v = Some(child)
+        float_layer(child, fn(layer : view::View) -> Unit {
+          layer_ref.v = Some(layer)
+        })
+      })
+      ()
+    })
+    root.box(fn(sib : view::View) -> Unit {
+      sib_ref.v = Some(sib)
+    })
+    ()
+  }, w=300.0, h=160.0)
+  guard child_ref.v is Some(child) && layer_ref.v is Some(layer) && sib_ref.v is Some(sib) else {
+    abort("missing refs")
+  }
+  debug_assert(child.words_face_now() == None && layer.words_face_now() == None && sib.words_face_now() == None, "en: all None")
+  lang.set("ar")
+  t.frame()
+  debug_assert(child.words_face_now() == Some(4) && layer.words_face_now() == Some(4) && sib.words_face_now() == None, "ar: subtree + float_layer = 4, sibling = None")
+  lang.set("he")
+  t.frame()
+  debug_assert(child.words_face_now() == Some(5) && layer.words_face_now() == Some(5) && sib.words_face_now() == None, "he: subtree + float_layer = 5, sibling = None")
+  lang.set("en")
+  t.frame()
+  debug_assert(child.words_face_now() == None && layer.words_face_now() == None && sib.words_face_now() == None, "back to en: all None")
   t.dispose()
 }

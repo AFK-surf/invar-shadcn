@@ -88,7 +88,6 @@ pub fn tabs_node(
       value,
       on_change,
       axis=if orientation == Vertical { headless::GroupAxis::Vertical } else { headless::GroupAxis::Horizontal },
-      rtl=shadcn_parts::is_rtl(v),
       disabled=disabled,
     )
     tabs_ctx.provide_is(v, TabsInfo::{ tabs: Some(tabs), orientation })
@@ -344,14 +343,14 @@ fn trigger_look(
     holder
     .over(true)
     .points(false)
-    .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+    .over_logical(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
       // An absolute box's insets count from its holder's padding edge: one border in from this box's own.
       let sc = s()
       let b = border()
       if across {
-        (Some(b), None, Some(b), Some(b - sc.line_mark_out))
+        (None, Some(b), Some(b - sc.line_mark_out), Some(b))
       } else {
-        (None, Some(b), Some(b - sc.line_mark_out_vertical), Some(b))
+        (Some(b), Some(b - sc.line_mark_out_vertical), Some(b), None)
       }
     })
     .height(fn() -> Option[Double] { if across { Some(s().line_mark) } else { None } })
@@ -391,7 +390,11 @@ pub fn tabs_content_node(
   }
   match info.tabs {
     Some(tabs) =>
-    tabs.panel(parent, value, label, fn(p : view::View, _ : headless::TabPanel) -> Unit { look(p) }, content, loc=loc)
+    tabs.panel(parent, value, label, fn(p : view::View, panel : headless::TabPanel) -> Unit {
+      // Hidden panels are absent from flex layout, including the gap on either side.
+      p.laid_nowhere(fn() -> Bool { !panel.selected() })
+      look(p)
+    }, content, loc=loc)
     None =>
     parent.box(loc=loc, fn(p : view::View) -> Unit {
       look(p)

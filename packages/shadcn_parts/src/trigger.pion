@@ -26,6 +26,34 @@ import "signals"
 import "ui"
 import "view"
 
+fn no_disclosures() -> Option[Registry[() -> Bool]] {
+  None
+}
+
+fn same_disclosures(a : Option[Registry[() -> Bool]], b : Option[Registry[() -> Bool]]) -> Bool {
+  match (a, b) {
+    (Some(x), Some(y)) => physical_equal(x, y)
+    (None, None) => true
+    _ => false
+  }
+}
+
+let disclosures_ctx : ui::Context[Option[Registry[() -> Bool]]] = ui::Context::new(no_disclosures, same=same_disclosures)
+
+/// Follow the nearest scope's controls with aria-expanded=true, excluding nested scopes and floating layers.
+pub fn watch_expanded(v : view::View) -> () -> Bool {
+  let controls : Registry[() -> Bool] = Registry::new()
+  disclosures_ctx.provide_is(v, Some(controls))
+  fn() -> Bool { controls.any(fn(open : () -> Bool) -> Bool { open() }) }
+}
+
+/// Keep the control's own expanded getter for as long as its node is present.
+pub fn note_expanded(v : view::View, open : () -> Bool) -> Unit {
+  if disclosures_ctx.untracked(v) is Some(controls) {
+    controls.add(v, open)
+  }
+}
+
 /// A trigger's slot: what a press, a key and a context press do, what it says, and the leaf as its owner reads it.
 pub struct TriggerSlot {
   on_press : Option[() -> Unit]
@@ -455,6 +483,9 @@ pub fn Leaf::made(self : Leaf, v : view::View, own~ : () -> Unit, disabled? : ()
   }
   if !self.layers.is_empty() && !signals::untracked(fn() -> Bool { self.live() }) {
     fault(v, "[TRIGGER] two pressable parts in one trigger said as_child: it hands its behaviour to one; keep one there (Radix's asChild takes one child)")
+  }
+  if self.expanded() is Some((open, _)) {
+    note_expanded(v, open)
   }
   let mut looks = 0
   for l in self.layers {

@@ -50,10 +50,21 @@ fn view_along(a : Align) -> view::Along {
   }
 }
 
-/// How far a content that slides in from `side` by `d` points is moved while it is `k` of the way in.
-fn slide_from(side : Side, d : Double, k : Double) -> (Double, Double) {
+// Start with the requested side until the first placement. A collision can reverse the slide.
+fn placed_side(place : view::View, requested : Side) -> Side {
+  match place.tree.went_over(place.id()) {
+    Some(view::Side::Left) => Left
+    Some(view::Side::Right) => Right
+    Some(view::Side::Top) => Top
+    Some(view::Side::Bottom) => Bottom
+    None => requested
+  }
+}
+
+/// How far a content that slides in toward its resting position by `d` points is moved while it is `k` of the way in.
+fn slide_from(place : view::View, requested : Side, d : Double, k : Double) -> (Double, Double) {
   let s = d * (1.0 - k)
-  match side {
+  match placed_side(place, requested) {
     // (on its trigger's foot, it comes down from above: `slide-in-from-top-2`; and so on round)
     Bottom => (0.0, -s)
     Top => (0.0, s)
@@ -283,7 +294,7 @@ pub fn popover_content_node(
             // `shadow-md`, its larger layer.
             popover_panel_look(panel, fn() -> shadcn_tokens::Radius { sc().radius }, fn() -> Double { sc().ring_alpha }, fn() -> shadcn_tokens::Shadow { sc().shadow[0] }, style?=said)
             // `slide-in-from-<side>-2` on the way in only.
-            panel_motion(panel, shown, fn() -> Double { sc().motion.zoom }, fn() -> (Double, Double) { if entering() { slide_from(side, sc().motion.slide, shown()) } else { (0.0, 0.0) } }, opacity=shadcn_parts::cls_opacity(said))
+            panel_motion(panel, shown, fn() -> Double { sc().motion.zoom }, fn() -> (Double, Double) { if entering() { slide_from(place, side, sc().motion.slide, shown()) } else { (0.0, 0.0) } }, opacity=shadcn_parts::cls_opacity(said))
             shadcn_parts::provide_text_ink(panel, fn() -> Int64 { t().palette.popover_foreground })
             content(panel)
           })

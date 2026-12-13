@@ -1,64 +1,46 @@
-// Direction: right-to-left / left-to-right reading direction context (shadcn's `DirectionProvider` / `useDirection`).
-// Provides `Direction::Ltr` (default) or `Direction::Rtl` to descendants via `ui::Context`. Controls backed by
-// `headless::*` (`Tabs`, `Slider`, `RadioGroup`, `ToggleGroup`, `Menubar`, `NavigationMenu`, menu submenus) read
-// `use_direction` as they are made to mirror keyboard arrow navigation. Retained-mode `view::View` layout/text RTL
-// mirroring is tracked in `docs/invar-gaps.md`.
-
-import "ui"
+// DirectionProvider uses the same direction as layout, text and headless input.
+import "signals"
 import "view"
 
-/// Text and control reading direction (`ltr` / `rtl`).
-// @facade
-#derive(Eq)
-pub enum Direction {
-  Ltr
-  Rtl
-}
+pub use view::Direction
 
-let dir_ctx : ui::Context[Direction] = ui::Context::new(fn() -> Direction { Direction::Ltr }, same=fn(
-  a : Direction,
-  b : Direction,
-) -> Bool {
-  a == b
-})
-
-/// Read the nearest ancestor `DirectionProvider`'s direction (`Direction::Ltr` when none is set).
+/// Read the inherited direction, following changes when called inside a binding.
 // @facade
-pub fn use_direction(v : view::View) -> Direction {
-  dir_ctx.untracked(v)
+pub fn use_direction(v : view::View) -> view::Direction {
+  if signals::active_sub().is_some() { v.dir_now() } else { signals::untracked(fn() { v.dir_now() }) }
 }
 
 /// Shorthand for `use_direction(v) == Direction::Rtl`.
 pub fn is_rtl(v : view::View) -> Bool {
-  use_direction(v) == Direction::Rtl
+  use_direction(v) == view::Direction::Rtl
 }
 
-/// Provide `direction ?? dir` (`Ltr` or `Rtl`) to every descendant built by `content`.
+/// Provide `direction ?? dir` to the subtree, without introducing a layout box.
 pub fn direction_provider_node(
   parent : view::View,
-  dir~ : Direction = Direction::Ltr,
-  direction? : Direction,
+  dir~ : view::Direction = .Ltr,
+  dir_by? : () -> view::Direction,
+  direction? : view::Direction,
+  direction_by? : () -> view::Direction,
   content : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let resolved = match direction {
-    Some(d) => d
-    None => dir
-  }
   parent.contents(loc=loc, fn(b : view::View) -> Unit {
-    dir_ctx.provide_is(b, resolved)
+    let get = opt_getter(direction, direction_by).unwrap_or(dir_by.unwrap_or(fn() { dir }))
+    b.dir(fn() -> Option[view::Direction] { Some(get()) })
     content(b)
   })
 }
 
-/// `<DirectionProvider dir={.Rtl}>...</DirectionProvider>` (or `direction={.Rtl}`, taking precedence over `dir`):
-/// sets the reading direction for its subtree.
+/// `direction` takes precedence over `dir`. Each live getter overrides its static value.
 pub fn DirectionProvider(
   parent : view::View,
-  dir~ : Direction = .Ltr,
-  direction? : Direction,
+  dir~ : view::Direction = .Ltr,
+  dir_by? : () -> view::Direction,
+  direction? : view::Direction,
+  direction_by? : () -> view::Direction,
   children~ : (view::View) -> Unit = fn(_v : view::View) -> Unit { () },
   loc~ : String = "",
 ) -> view::View {
-  direction_provider_node(parent, dir~, direction?=direction, children, loc~)
+  direction_provider_node(parent, dir~, dir_by?=dir_by, direction?=direction, direction_by?=direction_by, children, loc~)
 }

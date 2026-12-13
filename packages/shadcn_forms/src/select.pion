@@ -2,7 +2,7 @@
 // `SelectLabel`, `SelectItem`, `SelectSeparator`). The trigger is a bordered button as wide as its value (the placeholder
 // in the muted ink till something is chosen) with a chevron; the content floats 4 points under it (shadcn's popper
 // placement), at least as wide as the trigger and 144 points, on the popover colour inside a hairline ring with a
-// medium shadow, fading and zooming in from 95 % as it slides down 8 points in 100 ms, fading and zooming back out.
+// medium shadow, fading and zooming in from 95 % as it slides 8 points from the trigger in 100 ms, fading and zooming back out.
 // Items highlight on the accent wash under the pointer or the arrow keys, the chosen one carries a check at the right,
 // disabled ones sit at half opacity and take nothing. Behaviour is `headless::selector`'s: Enter / Space / ↓ / ↑ open
 // it, the arrows, Home and End move, Enter / Space choose, Escape and Tab close, letters typed on the closed trigger
@@ -216,6 +216,7 @@ pub fn select_trigger_node(parent : view::View, content : (view::View) -> Unit, 
   }
   guard selector_of(parent) is Some(s) else { return }
   let node = s.trigger(parent, fn(v : view::View, sl : headless::Selector[String]) -> Unit {
+    shadcn_parts::note_expanded(v, fn() -> Bool { sl.is_open() })
     let said = shadcn_parts::take_cls(v, "SelectTrigger", cls, select_trigger_takes)
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(v) }
     let sc = fn() -> shadcn_tokens::SelectScale { t().scale.forms.select }
@@ -262,7 +263,7 @@ pub fn select_trigger_node(parent : view::View, content : (view::View) -> Unit, 
     .shrink(0.0)
     .grow(fn() -> Double { if fill_field && !(field.across)() { 1.0 } else { 0.0 } })
     .height(fn() -> Option[Double] { Some(height() - lead().1) })
-    .padding(fn() -> (Double, Double, Double, Double) { (border() - lead().0 + sc().pad_l, 0.0, border() + sc().pad_r, 0.0) })
+    .padding_logical(fn() -> (Double, Double, Double, Double) { (0.0, border() + sc().pad_r, 0.0, border() - lead().0 + sc().pad_l) })
     .gap(fn() -> Double { sc().gap })
     .group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
     match said {
@@ -353,6 +354,7 @@ pub fn select_value_node(parent : view::View, placeholder : () -> String, loc~ :
 pub fn select_content_node(
   parent : view::View,
   content : (view::View) -> Unit,
+  animate~ : Bool = true,
   position~ : () -> SelectPosition = fn() -> SelectPosition { SelectPosition::Popper },
   loc~ : String = "",
 ) -> Unit {
@@ -368,7 +370,7 @@ pub fn select_content_node(
   guard selector_of(parent) is Some(s) else { return }
   shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
     select_ctx.provide_is(layer, { ..info, pass: Popup })
-    let ms = shadcn_tokens::tokens_now(layer).scale.forms.select.ms
+    let ms = if animate { shadcn_tokens::tokens_now(layer).scale.forms.select.ms } else { 0.0 }
     shadcn_parts::overlay_show(layer, fn() -> Bool { s.is_open() }, ms, fn(host : view::View, shown : () -> Double) -> Unit {
       let entering = fn() -> Bool { !host.leaving() }
       host.over(true).points(fn() -> Bool { !host.leaving() })
@@ -454,8 +456,10 @@ pub fn select_content_node(
           .group_alpha(shown)
           .scale(fn() -> Double { if reduced() || !entering() { 1.0 } else { sc().zoom + (1.0 - sc().zoom) * shown() } }, about=view::Pivot::At(0.5, 0.0))
           .offset(fn() -> (Double, Double) {
-            // `slide-in-from-top-2` on the way in only.
-            if reduced() || !entering() { (0.0, 0.0) } else { (0.0, -sc().slide * (1.0 - shown())) }
+            if reduced() || !entering() { return (0.0, 0.0) }
+            let d = sc().slide * (1.0 - shown())
+            // Only Popper follows data-side. ItemAligned keeps its original entrance.
+            if !aligned && place.tree.went_over(place.id()) is Some(view::Side::Top) { (0.0, d) } else { (0.0, -d) }
           })
           s.popup(panel, in_node=true, fn(pop : view::View) -> Unit {
             pop.fills_across(true).min_height(Some(0.0)).shrink(1.0)
@@ -586,7 +590,7 @@ pub fn select_item_node(parent : view::View, value : String, text : () -> String
     .lines_up(Some(view::Along::Middle))
     .fills_across(true)
     .gap(fn() -> Double { sc().item_gap })
-    .padding(fn() -> (Double, Double, Double, Double) { (sc().item_pad_l, sc().item_pad_y, sc().item_pad_r, sc().item_pad_y) })
+    .padding_logical(fn() -> (Double, Double, Double, Double) { (sc().item_pad_y, sc().item_pad_r, sc().item_pad_y, sc().item_pad_l) })
     .radius(fn() -> Double { t().r(sc().item_radius) })
     .ground(fn() -> Int64 { if active() && !disabled() { t().palette.accent } else { 0L } })
     .group_alpha(fn() -> Double { if disabled() { t().scale.disabled_alpha } else { 1.0 } })
@@ -595,7 +599,7 @@ pub fn select_item_node(parent : view::View, value : String, text : () -> String
     v.show(chosen, fn(mark : view::View) -> Unit {
       mark
       .over(true, edges=(None, Some(0.0), Some(0.0), Some(0.0)))
-      .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) { (None, Some(0.0), Some(sc().indicator_right), Some(0.0)) })
+      .over_logical(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) { (Some(0.0), Some(sc().indicator_right), Some(0.0), None) })
       .center()
       .points(false)
       lucide::Check(mark, size=signals::untracked(sc).icon, color_by=ink)
@@ -667,9 +671,10 @@ pub fn SelectValue(parent : view::View, into placeholder~ : view::Live[String] =
   parent
 }
 
-/// `<SelectContent>…</SelectContent>`
+/// `<SelectContent>…</SelectContent>`. Set `animate=false` for immediate open and close (`animate-none` on both states).
 pub fn SelectContent(
   parent : view::View,
+  animate~ : Bool = true,
   position~ : SelectPosition = .Popper,
   position_by? : () -> SelectPosition,
   children? : (view::View) -> Unit,
@@ -678,6 +683,7 @@ pub fn SelectContent(
   select_content_node(
     parent,
     kids(children),
+    animate~,
     position=match position_by {
       Some(f) => f
       None => fn() -> SelectPosition { position }

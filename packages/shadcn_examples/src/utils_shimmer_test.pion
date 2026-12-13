@@ -1,0 +1,63 @@
+// Shimmer documentation examples: every shimmer-* example mounts on its stage, animates cleanly, and passes
+// assert_craft in light and dark mode.
+
+import "shadcn_parts"
+import "shadcn_tokens"
+import "ui"
+import "view"
+
+fn shimmer_grad_count(t : ui::Tester) -> Int {
+  let mut count = 0
+  for inst in t.drawn_instances() {
+    if inst.length() >= 40 && (inst[5] == 1.0 || inst[5] == 7.0) && inst[4] == 1.0 {
+      count = count + 1
+    }
+  }
+  count
+}
+
+test "all_shimmer_examples_render_animate_and_pass_craft_light_and_dark" {
+  let names = [
+    "shimmer-demo",
+    "shimmer-marker",
+    "shimmer-color",
+    "shimmer-duration",
+    "shimmer-spread",
+    "shimmer-angle",
+    "shimmer-once",
+    "shimmer-none",
+    "shimmer-rtl",
+  ]
+  for dark in [false, true] {
+    for name in names {
+      guard example_make(name) is Some(make) else { abort("missing example \{name}") }
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+        <shadcn_tokens::ShadcnProvider
+          in={root}
+          ground
+          tokens_by=>{ shadcn_tokens::ShadcnTokens::new(mode=if dark { .Dark } else { .Light }) }
+        >
+          <ui::Col pad={16.0} width={600.0} children={fn(col : view::View) -> Unit { stage(col, name, make) }} />
+        </shadcn_tokens::ShadcnProvider>
+        ()
+      }, w=640.0, h=420.0)
+      t.frame(ms=400.0)
+      debug_assert(!t.words().is_empty(), "\{name} drew words")
+      // At w=640 (< 768) shimmer-none is active; desktop >= 768 is checked below.
+      debug_assert(shimmer_grad_count(t) > 0, "\{name} has active shimmer gradients dark=\{dark}")
+      shadcn_parts::assert_craft(t, "\{name} dark=\{dark}")
+      t.dispose()
+    }
+  }
+  // Verify shimmer-none stops at desktop viewport (>= 768).
+  guard example_make("shimmer-none") is Some(make_none) else { abort("missing shimmer-none") }
+  let t_desk = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={16.0} width={800.0} children={fn(col : view::View) -> Unit { stage(col, "shimmer-none", make_none) }} />
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=900.0, h=300.0)
+  t_desk.frame(ms=400.0)
+  debug_assert(shimmer_grad_count(t_desk) == 0, "shimmer-none is still at desktop width >= 768")
+  t_desk.dispose()
+}

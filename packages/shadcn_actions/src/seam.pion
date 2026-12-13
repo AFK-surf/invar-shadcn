@@ -208,7 +208,8 @@ pub fn Seat::corners(self : Seat, r : Double) -> (Double, Double, Double, Double
   if self.vertical() {
     (if first { r } else { 0.0 }, if first { r } else { 0.0 }, if last { r } else { 0.0 }, if last { r } else { 0.0 })
   } else {
-    (if first { r } else { 0.0 }, if last { r } else { 0.0 }, if last { r } else { 0.0 }, if first { r } else { 0.0 })
+    let (left, right) = if self.owner.dir_is_rtl() { (last, first) } else { (first, last) }
+    (if left { r } else { 0.0 }, if right { r } else { 0.0 }, if right { r } else { 0.0 }, if left { r } else { 0.0 })
   }
 }
 
@@ -263,21 +264,21 @@ pub fn seated_frame(v : view::View, s : Seat, edge : () -> Double, draw : (view:
   v.box(fn(clip : view::View) -> Unit {
     clip
     .over(true, edges=zero)
-    .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+    .over_logical(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
       let (x, y) = s.reach(edge())
       let (tx, ty) = s.trail(edge())
-      (Some(-x), Some(-y), Some(tx), Some(ty))
+      (Some(-y), Some(tx), Some(ty), Some(-x))
     })
     .points(false)
     .clips(true)
     clip.box(fn(frame : view::View) -> Unit {
       frame
       .over(true, edges=zero)
-      .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+      .over_logical(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
         let (x, y) = s.lead(edge())
         let (rx, ry) = s.reach(edge())
         let (tx, ty) = s.trail(edge())
-        (Some(rx - x), Some(ry - y), Some(-tx), Some(-ty))
+        (Some(ry - y), Some(-tx), Some(-ty), Some(rx - x))
       })
       .points(false)
       draw(frame)
@@ -355,9 +356,9 @@ pub fn seam_rings(g : view::View, s : Seam) -> Unit {
           clip.box(fn(e : view::View) -> Unit {
             e
             .over(true, edges=zero)
-            .over_at(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
+            .over_logical(fn() -> (Option[Double], Option[Double], Option[Double], Option[Double]) {
               let (x, y) = lead()
-              (Some(-x), Some(-y), Some(0.0), Some(0.0))
+              (Some(-y), Some(0.0), Some(0.0), Some(-x))
             })
             .points(false)
             .corners(corners)

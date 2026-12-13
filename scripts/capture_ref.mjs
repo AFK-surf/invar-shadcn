@@ -24,6 +24,7 @@
 // files in packages/shadcn_showcase/fonts, which the parity cells (packages/shadcn_shots) and the site both load.
 
 import { mkdirSync, existsSync, writeFileSync, readFileSync, renameSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -103,7 +104,7 @@ const HELPERS = `(() => {
     backgroundColor: c.backgroundColor, color: c.color, opacity: c.opacity, fontFamily: c.fontFamily,
     fontSize: px(c.fontSize), fontWeight: c.fontWeight, letterSpacing: c.letterSpacing, lineHeight: c.lineHeight,
     boxShadow: c.boxShadow, gap: c.columnGap, transform: c.transform } };
-  window.__metrics = (el) => {
+  window.__metrics = (el, standalone = false) => {
     const root = box(el);
     const rel = (b, origin = root) => ({ x: +(b.x - origin.x).toFixed(2), y: +(b.y - origin.y).toFixed(2), w: +b.w.toFixed(2), h: +b.h.toFixed(2) });
     const parts = [];
@@ -132,7 +133,7 @@ const HELPERS = `(() => {
           walk(c.contentDocument.body, 0, { x: origin.x - b.x - c.clientLeft, y: origin.y - b.y - c.clientTop });
           continue;
         }
-        if (origin !== root) {
+        if (origin !== root || standalone) {
           if (!visibleInFrame(c, b)) continue;
           if (b.x + b.w <= origin.x || b.x >= origin.x + root.w || b.y + b.h <= origin.y || b.y >= origin.y + root.h) continue;
           if (c.matches('button, a[href], input, [role=button]')) {
@@ -147,7 +148,7 @@ const HELPERS = `(() => {
         const s = style(c);
         if (words) parts.push({ kind: 'text', text: c.textContent.trim(), box: rel(b, origin), fontSize: s.fontSize, fontWeight: s.fontWeight, lineHeight: s.lineHeight, color: s.color });
         else if (s.backgroundColor !== 'rgba(0, 0, 0, 0)' || s.borderWidth > 0 || s.boxShadow !== 'none') parts.push({ kind: 'surface', slot: c.getAttribute('data-slot') || c.tagName.toLowerCase(), box: rel(b, origin), ...s });
-        if (depth < (origin === root ? 10 : 32)) walk(c, depth + 1, origin);
+        if (depth < (origin === root && !standalone ? 10 : 32)) walk(c, depth + 1, origin);
       }
     };
     walk(el, 0);
@@ -327,7 +328,8 @@ function docsUrl(slug) {
 }
 
 function previewUrl(slug, docs, name) {
-  if (docs.views?.[name]) return `https://ui.shadcn.com/view/new-york-v4/${docs.views[name]}`;
+  const view = docs.views?.[name];
+  if (view) return view.startsWith('/') ? pageUrl(view) : `https://ui.shadcn.com/view/new-york-v4/${view}`;
   return docs.viewBase ? `${docs.viewBase}/${name}` : (docs.url || docsUrl(slug));
 }
 
@@ -340,8 +342,11 @@ async function runDocsCase(page, slug, theme, name, docs, n) {
   const order = docs.order.filter((key) => !docs.views?.[key]);
   n = docs.order.slice(0, n).filter((key) => !docs.views?.[key]).length;
   const isView = Boolean(docs.viewBase || docs.views?.[name]);
-  const url = previewUrl(slug, docs, name);
-  const sel = isView ? 'div.bg-background' : (docs.selector || '[data-slot=component-preview]');
+  // The Typography page now redirects to Typeset and its RTL view is gone.
+  // See docs/parity/surfaces.md for the pinned upstream server render.
+  const archived = name === 'typography-rtl' && process.env.SHADCN_TYPOGRAPHY_RTL;
+  const url = archived ? docsUrl('direction') : previewUrl(slug, docs, name);
+  const sel = archived ? '[data-slot=preview][data-lang=ar] .preview' : isView ? 'div.bg-background' : (docs.selector || '[data-slot=component-preview]');
   await page.goto(url);
   await page.eval('document.fonts.ready.then(() => true)');
   await page.eval(`new Promise((r) => { const t0 = performance.now(); const tick = () => document.querySelector(${JSON.stringify(sel)}) || performance.now() - t0 > 10000 ? r(true) : requestAnimationFrame(tick); tick(); })`);
@@ -350,7 +355,27 @@ async function runDocsCase(page, slug, theme, name, docs, n) {
   if (dark !== (theme === 'dark')) throw new Error(`${slug} docs ${theme}: the page is not ${theme}`);
   await page.eval(HELPERS);
   let target;
-  if (isView) {
+  if (archived) {
+    const source = readFileSync(archived, 'utf8');
+    if (createHash('sha256').update(source).digest('hex') !== 'cf11123f6613bc1eb4628b15243410faea3100bdd0d6b4ea8e1affa20437e195') {
+      throw new Error('expected the c666d3cf Arabic TypographyRtl server render');
+    }
+    // Both MDX previews request the same auto-height frame and default language.
+    target = `document.querySelector('[data-slot=preview][data-lang=ar]')`;
+    await page.eval(`(async () => {
+      const stage = ${target}.querySelector('.preview.h-auto');
+      stage.innerHTML = ${JSON.stringify(source)};
+      const title = stage.querySelector('h1');
+      if (stage.offsetWidth !== 638 || getComputedStyle(title).fontSize !== '36px' ||
+          !getComputedStyle(title).fontFamily.includes('Arabic')) throw new Error('unexpected RTL typography styles');
+      await document.fonts.ready;
+    })()`);
+  } else if (name === 'sidebar-rtl') {
+    // The registry view owns both its selector and its fixed sidebar. Keep the full viewport.
+    target = `document.querySelector('body > div.bg-background')`;
+    const ready = await page.eval(`Boolean(${target}?.querySelector('[data-slot=sidebar-menu-button]'))`);
+    if (!ready) throw new Error('missing sidebar-rtl menu');
+  } else if (isView) {
     // Match shadcn_examples::stage / docs_case (638 x 288, or h-auto when listed in docs.autoHeight, 40 pt padding) on standalone /view/new-york-v4/<name> pages.
     const autoHeight = Boolean(docs.autoHeight && docs.autoHeight.includes(name));
     await page.eval(`(() => {
@@ -419,8 +444,8 @@ async function runDocsCase(page, slug, theme, name, docs, n) {
       await Promise.all([...frame.contentDocument.images].map(img => img.decode()));
     })()`);
   }
-  const metrics = await page.eval(`(() => window.__metrics(${target}))()`);
-  if (name === 'sidebar-demo' && !['text', 'icon', 'control'].every(kind => metrics.parts.some(p => p.kind === kind))) {
+  const metrics = await page.eval(`(() => window.__metrics(${target}, ${name === 'sidebar-rtl'}))()`);
+  if ((name === 'sidebar-demo' || name === 'sidebar-rtl') && !['text', 'icon', 'control'].every(kind => metrics.parts.some(p => p.kind === kind))) {
     throw new Error('missing sidebar frame metrics');
   }
   const rect = await page.eval(`(() => {
@@ -436,7 +461,9 @@ async function runDocsCase(page, slug, theme, name, docs, n) {
   const h = Math.round(rect[3] * SCALE) / SCALE;
   // These charts fit in the viewport. A beyond-viewport capture can restart the
   // responsive layout and leave just the grid and legend after the bars settled.
-  const png = await page.shot({ x: x + rect[4], y: y + rect[5], width: w, height: h }, !name.startsWith('chart-example'));
+  if (name === 'sidebar-rtl' && (w !== 1024 || h !== 768)) throw new Error(`sidebar-rtl: unexpected viewport ${w}x${h}`);
+  const png = await page.shot({ x: x + rect[4], y: y + rect[5], width: w, height: h }, name !== 'sidebar-rtl' && !name.startsWith('chart-example'));
+  if (archived) metrics.source = { revision: 'c666d3cf', file: 'apps/v4/examples/radix/typography-rtl.tsx', frame: url };
   metrics.cell = { w, h, controlAt: { x: 0, y: 0 }, laidAt: { x: 0, y: 0 } };
   const images = await imagesOf(page, target, true);
   metrics.images = images.map(({ png: _, ...meta }) => meta);
@@ -493,6 +520,7 @@ async function captureTheme(slug, theme, outDir, opts) {
     for (const { name, index, id } of docsCases(docs)) {
       if (opts.only ? id !== opts.only : previous[id]) continue;
       try {
+        if (name === 'sidebar-rtl') await page.size(1024, 768, SCALE);
         const { png, metrics, images } = await runDocsCase(page, slug, theme, name, docs, index);
         writeFileSync(join(outDir, `${id}.png`), png);
         if (images.length) mkdirSync(join(outDir, 'img'), { recursive: true });
@@ -503,6 +531,7 @@ async function captureTheme(slug, theme, outDir, opts) {
         out.cases[id] = { error: String(e.message || e) };
         process.stderr.write(`  ${slug}/${theme}/${id}: FAILED ${e.message}\n`);
       }
+      if (name === 'sidebar-rtl') await page.size(1280, 900, SCALE);
       checkpoint();
     }
     for (const c of spec.cases) {
