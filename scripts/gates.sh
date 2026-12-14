@@ -10,6 +10,11 @@
 # workspace, its tests, and the check and format of every package outside it (any pion.toml under packages/ or apps/
 # the workspace does not list, at any depth: packages/shadcn_shots, the showcase apps, which link the native host, so
 # `pionc check` / `test` on the workspace never sees them), whose tests run where the host links (macOS).
+#
+# Everything runs at once, in an order that does no work twice: the workspace's tests (the longest) and its format
+# start first, beside the generators, hygiene and policy checks; the workspace's check runs beside them, and only once
+# it has filled the cache do the packages outside it and the isolated snippets (which check the same packages again)
+# go, reading what it left there instead of working it out a second time in parallel.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${PIONC:?set PIONC to the Pion compiler (and PION_QBE, PION_RT_LIB)}"
@@ -22,6 +27,63 @@ else
   echo "no origin/main here: the commits are not looked over (CI's pull request job does)"
 fi
 
+# The packages outside the workspace: every directory with a pion.toml the workspace does not list.
+OUTSIDE="$(python3 - <<'PY'
+import os, re
+root = open("pion.toml", encoding="utf-8").read()
+members = set(re.findall(r'"([^"]+)"', root.split("members", 1)[1].split("]", 1)[0]))
+out = []
+for top in ("packages", "apps"):
+    for d, dirs, files in sorted(os.walk(top)):
+        dirs[:] = sorted(x for x in dirs if x not in ("node_modules", ".git", "src", "upstream"))
+        if "pion.toml" in files and d not in members:
+            out.append(d)
+print(" ".join(out))
+PY
+)"
+echo "outside the workspace: ${OUTSIDE:-none}"
+
+# Each check's output kept and printed when it fails (a failing compiler's exit does not end the step before its output
+# is shown), so a failure is never silent; every one runs to the end and the step fails if any did.
+ok() { printf '%s' "$1" | grep -q '"ok":true'; }
+(
+  OUT="$("$PIONC" test --json || true)"
+  printf '%s' "$OUT" | grep -o '"ok":[a-z]*,"total":[0-9]*,"passed":[0-9]*,"failed":[0-9]*' || printf '%s\n' "$OUT" | tail -c 2000
+  ok "$OUT" && printf '%s' "$OUT" | grep -q '"failed":0'
+) &
+P_TEST=$!
+(
+  OUT="$("$PIONC" fmt --check --json || true)"; ok "$OUT" || { printf 'fmt: %s\n' "$OUT"; exit 1; }
+) &
+P_FMT=$!
+(
+  RC=0
+  OUT="$("$PIONC" check --json || true)"; ok "$OUT" || { printf 'check: %s\n' "$OUT"; RC=1; }
+  (
+    for P in $OUTSIDE; do
+      # (a package of the browser's host is checked for wasm32 alone, and tested nowhere: it runs in a page)
+      if grep -q '^host_web *=' "$P/pion.toml"; then
+        OUT="$("$PIONC" check --target wasm32 --json "$P" || true)"; ok "$OUT" || { printf 'check %s: %s\n' "$P" "$OUT"; exit 1; }
+        OUT="$("$PIONC" fmt --check --json "$P" || true)"; ok "$OUT" || { printf 'fmt %s: %s\n' "$P" "$OUT"; exit 1; }
+        continue
+      fi
+      OUT="$("$PIONC" check --json "$P" || true)"; ok "$OUT" || { printf 'check %s: %s\n' "$P" "$OUT"; exit 1; }
+      OUT="$("$PIONC" fmt --check --json "$P" || true)"; ok "$OUT" || { printf 'fmt %s: %s\n' "$P" "$OUT"; exit 1; }
+      if [ "$(uname)" = Darwin ] && ls "$P"/src/*_test.pion >/dev/null 2>&1; then
+        OUT="$("$PIONC" test --json "$P" || true)"
+        { ok "$OUT" && printf '%s' "$OUT" | grep -q '"failed":0'; } || { printf 'test %s: %s\n' "$P" "$OUT" | tail -c 2000; exit 1; }
+      fi
+    done
+  ) &
+  P_OUT=$!
+  python3 scripts/gen_catalog.py --check-snippets || RC=1
+  wait "$P_OUT" || RC=1
+  exit "$RC"
+) &
+P_CHK=$!
+# The generators' checks, the hygiene gate and the org's CI policy, beside the compiler's work (set -e holds in here).
+(
+  set -e
 python3 scripts/gen_tokens.py --check
 python3 packages/lucide/scripts/gen_lucide.py --check
 for g in packages/*/scripts/gen_theme.py; do
@@ -73,64 +135,12 @@ echo "+ check-ci-policy.sh ${POLICY_ARGS#* } ."
 # (the arguments, one word each, as the workflow passes them)
 # shellcheck disable=SC2086
 sh "$POLICY" ${POLICY_ARGS#* } .
-
-# The packages outside the workspace: every directory with a pion.toml the workspace does not list.
-OUTSIDE="$(python3 - <<'PY'
-import os, re
-root = open("pion.toml", encoding="utf-8").read()
-members = set(re.findall(r'"([^"]+)"', root.split("members", 1)[1].split("]", 1)[0]))
-out = []
-for top in ("packages", "apps"):
-    for d, dirs, files in sorted(os.walk(top)):
-        dirs[:] = sorted(x for x in dirs if x not in ("node_modules", ".git", "src", "upstream"))
-        if "pion.toml" in files and d not in members:
-            out.append(d)
-print(" ".join(out))
-PY
-)"
-echo "outside the workspace: ${OUTSIDE:-none}"
-
-# Read-only checks side by side; each one's output kept and printed when it fails (a failing compiler's exit does not
-# end the step before its output is shown), so a failure is never silent.
-ok() { printf '%s' "$1" | grep -q '"ok":true'; }
-(
-  OUT="$("$PIONC" fmt --check --json || true)"; ok "$OUT" || { printf 'fmt: %s\n' "$OUT"; exit 1; }
 ) &
-P_FMT=$!
-(
-  OUT="$("$PIONC" check --json || true)"; ok "$OUT" || { printf 'check: %s\n' "$OUT"; exit 1; }
-) &
-P_CHK=$!
-(
-  for P in $OUTSIDE; do
-    # (a package of the browser's host is checked for wasm32 alone, and tested nowhere: it runs in a page)
-    if grep -q '^host_web *=' "$P/pion.toml"; then
-      OUT="$("$PIONC" check --target wasm32 --json "$P" || true)"; ok "$OUT" || { printf 'check %s: %s\n' "$P" "$OUT"; exit 1; }
-      OUT="$("$PIONC" fmt --check --json "$P" || true)"; ok "$OUT" || { printf 'fmt %s: %s\n' "$P" "$OUT"; exit 1; }
-      continue
-    fi
-    OUT="$("$PIONC" check --json "$P" || true)"; ok "$OUT" || { printf 'check %s: %s\n' "$P" "$OUT"; exit 1; }
-    OUT="$("$PIONC" fmt --check --json "$P" || true)"; ok "$OUT" || { printf 'fmt %s: %s\n' "$P" "$OUT"; exit 1; }
-    if [ "$(uname)" = Darwin ] && ls "$P"/src/*_test.pion >/dev/null 2>&1; then
-      OUT="$("$PIONC" test --json "$P" || true)"
-      { ok "$OUT" && printf '%s' "$OUT" | grep -q '"failed":0'; } || { printf 'test %s: %s\n' "$P" "$OUT" | tail -c 2000; exit 1; }
-    fi
-  done
-) &
-P_OUT=$!
-(
-  OUT="$("$PIONC" test --json || true)"
-  printf '%s' "$OUT" | grep -o '"ok":[a-z]*,"total":[0-9]*,"passed":[0-9]*,"failed":[0-9]*' || printf '%s\n' "$OUT" | tail -c 2000
-  ok "$OUT" && printf '%s' "$OUT" | grep -q '"failed":0'
-) &
-P_TEST=$!
-python3 scripts/gen_catalog.py --check-snippets &
-P_SNIP=$!
+P_PY=$!
 RC=0
+wait "$P_PY" || RC=1
 wait "$P_FMT" || RC=1
 wait "$P_CHK" || RC=1
-wait "$P_OUT" || RC=1
 wait "$P_TEST" || RC=1
-wait "$P_SNIP" || RC=1
 [ "$RC" -eq 0 ] && echo "gates ok"
 exit "$RC"
