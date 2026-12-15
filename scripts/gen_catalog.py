@@ -205,7 +205,444 @@ def render_catalog(items):
     return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
 
 
+def split_params(params):
+    """Split a comma-separated parameter list at top-level depth, ignoring strings, char literals and line comments."""
+    out, depth, cur = [], 0, []
+    i, n = 0, len(params)
+    while i < n:
+        ch = params[i]
+        if ch == "/" and i + 1 < n and params[i + 1] == "/":
+            nl = params.find("\n", i + 2)
+            i = n if nl < 0 else nl + 1
+            continue
+        if ch in ('"', "'"):
+            q = ch
+            cur.append(ch)
+            i += 1
+            while i < n:
+                c = params[i]
+                cur.append(c)
+                if c == "\\" and i + 1 < n:
+                    i += 1
+                    cur.append(params[i])
+                    i += 1
+                    continue
+                i += 1
+                if c == q or (c == "\n" and q == "'"):
+                    break
+            continue
+        if ch in "([{":
+            depth += 1
+            cur.append(ch)
+        elif ch in ")]}":
+            depth -= 1
+            cur.append(ch)
+        elif ch == "," and depth == 0:
+            item = "".join(cur).strip()
+            if item:
+                out.append(item)
+            cur = []
+        else:
+            cur.append(ch)
+        i += 1
+    item = "".join(cur).strip()
+    if item:
+        out.append(item)
+    return out
+
+
+def strip_line_comments(text):
+    """Strip `//...` line comments while preserving string and char literals."""
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            nl = text.find("\n", i + 2)
+            if nl < 0:
+                break
+            out.append("\n")
+            i = nl + 1
+            continue
+        if ch in ('"', "'"):
+            q = ch
+            out.append(ch)
+            i += 1
+            while i < n:
+                c = text[i]
+                out.append(c)
+                if c == "\\" and i + 1 < n:
+                    i += 1
+                    out.append(text[i])
+                    i += 1
+                    continue
+                i += 1
+                if c == q or (c == "\n" and q == "'"):
+                    break
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def parse_facade_enums(facade_text):
+    """Parse every `pub use <pkg>::<Enum>` exported by the facade into {EnumName: ['.Variant', ...]}."""
+    enums = {}
+    pkg_enums = {}
+    enum_pat = re.compile(r"^pub enum ([A-Z]\w*)\s*\{(.*?)^\}", re.M | re.S)
+    for pkg, name in re.findall(r"^pub use ([A-Za-z0-9_]+)::([A-Za-z0-9_]+)", facade_text, re.M):
+        if pkg == "view" and name == "Direction":
+            enums[name] = [".Ltr", ".Rtl"]
+            continue
+        if pkg not in pkg_enums:
+            found = {}
+            for fname, src in package_sources(pkg).items():
+                if fname.endswith("_test.pion"):
+                    continue
+                for m in enum_pat.finditer(src):
+                    variants = []
+                    for line in m.group(2).splitlines():
+                        line = re.sub(r"//.*", "", line).strip().rstrip(",")
+                        if line:
+                            variants.append("." + line)
+                    if variants:
+                        found[m.group(1)] = variants
+            pkg_enums[pkg] = found
+        if name in pkg_enums[pkg]:
+            enums[name] = pkg_enums[pkg][name]
+    return dict(sorted(enums.items()))
+
+
+def parse_facade_tags(facade_text, enum_names, tag_origins=None):
+    """Parse every PascalCase JSX tag in `shadcn.pion` into (tags, tag_pkg).
+
+    Does not depend on `/// See ...` doc comments: matches `^pub fn <Tag>(...) -> view::View {` directly via
+    `balanced_call_args`. Raises `ValueError` on any unparseable parameter instead of silently dropping it.
+    `tags[name]` omits boilerplate `parent` and `loc`, marks required named params (`x~ : T` with no default) as
+    `x!`, defaulted params as `x~`, optional params as `x?`, enum values as `:Enum`, and enum arrays as `:[Enum]`.
+    """
+    tags = {}
+    tag_pkg = {}
+    fn_pat = re.compile(r"^pub fn ([A-Z]\w*)(?:\[[^\]]*\])?\(", re.M)
+    matches = list(fn_pat.finditer(facade_text))
+    for idx, m in enumerate(matches):
+        name = m.group(1)
+        params = balanced_call_args(facade_text, m.end())
+        after_close = m.end() + len(params) + 1
+        rest_end = matches[idx + 1].start() if idx + 1 < len(matches) else len(facade_text)
+        tail = facade_text[after_close:rest_end]
+        ret_m = re.match(r"\s*->\s*view::View\s*\{", tail)
+        if not ret_m:
+            continue
+        pkg = None
+        if tag_origins and name in tag_origins:
+            pkg = tag_origins[name][0]
+        if not pkg:
+            body_m = re.search(r"\b(shadcn_[a-z_]+)::[A-Z]\w*\(", tail[ret_m.end():])
+            if body_m:
+                pkg = body_m.group(1)
+        if not pkg:
+            raise ValueError(f"facade tag {name}: cannot determine owning package")
+        tag_pkg[name] = pkg
+        props = []
+        for p in split_params(params):
+            pm = re.match(r"(into )?(\w+)([~?]?) : (.*?)(?: = (.*))?$", p, re.S)
+            if not pm:
+                raise ValueError(f"facade tag {name}: cannot parse parameter {p!r}")
+            _into, pn, mark, ty, dflt = pm.groups()
+            if pn in ("parent", "loc"):
+                continue
+            sig_mark = "!" if (mark == "~" and dflt is None) else mark
+            ty_clean = " ".join(ty.split())
+            type_suffix = ""
+            if not pn.endswith("_by") and "->" not in ty_clean:
+                arr_m = re.search(r"\bArray\[(?:[a-z_]+::)?([A-Z]\w*)\]", ty_clean)
+                if arr_m and arr_m.group(1) in enum_names:
+                    type_suffix = f":[{arr_m.group(1)}]"
+                else:
+                    for cand in re.findall(r"(?:[a-z_]+::)?([A-Z]\w*)", ty_clean):
+                        if cand in enum_names:
+                            type_suffix = f":{cand}"
+                            break
+            props.append(f"{pn}{sig_mark}{type_suffix}")
+        tags[name] = props
+    return tags, tag_pkg
+
+
+DEFAULT_REF_PREFIX = "https://ui.shadcn.com/docs/components/radix/"
+
+
+def balanced_call_args(text, open_paren_idx):
+    """Return the substring inside `(...)` starting at `open_paren_idx` (just past `(`), ignoring parens in strings,
+    char literals and line comments."""
+    depth, i, n = 1, open_paren_idx, len(text)
+    while depth and i < n:
+        ch = text[i]
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            nl = text.find("\n", i + 2)
+            i = n if nl < 0 else nl + 1
+            continue
+        if ch in ('"', "'"):
+            q = ch
+            i += 1
+            while i < n:
+                c = text[i]
+                if c == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if c == q:
+                    i += 1
+                    break
+                if c == "\n" and q == "'":
+                    break
+                i += 1
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        i += 1
+    return text[open_paren_idx : i - 1]
+
+
+def parse_tag_origins(pkgs):
+    """Map each exported PascalCase tag in `pkgs` to `(pkg, file_stem)`."""
+    origins = {}
+    pat = re.compile(r"^pub fn ([A-Z]\w*)(?:\[[^\]]*\])?\(", re.M)
+    for pkg in sorted(pkgs):
+        for fname, src in package_sources(pkg).items():
+            if fname.endswith("_test.pion"):
+                continue
+            stem = fname[: -len(".pion")]
+            for tag in pat.findall(src):
+                origins.setdefault(tag, (pkg, stem))
+    return origins
+
+
+def resolve_component_parts(done_items, tags, tag_pkg, tag_origins):
+    """Assign every exported facade tag belonging to a component in `done_items` in two strict passes:
+      Pass 1 (all components): exact `stem == slug_stem` or `stem in known_stems`.
+      Pass 2 (remaining unclaimed): same package, longest `slug_stem` where `stem.startswith(slug_stem + "_")`.
+    """
+    assigned = {}
+    claimed = set()
+    meta = []
+    for e in done_items:
+        t = e.get("tag")
+        if not t:
+            continue
+        base = [t]
+        for p in e.get("parts") or []:
+            if p not in base:
+                base.append(p)
+        claimed.update(base)
+        pkg = e["package"]
+        slug_stem = e["slug"].replace("-", "_")
+        known_stems = {
+            tag_origins[x][1]
+            for x in base
+            if x in tag_origins and tag_origins[x][0] == pkg
+        }
+        assigned[e["slug"]] = list(base)
+        meta.append((e["slug"], pkg, slug_stem, known_stems))
+
+    # Pass 1: exact stem match or same source file as an explicit tag/part.
+    for slug, pkg, slug_stem, known_stems in meta:
+        for cand in tags:
+            if cand in claimed or tag_pkg.get(cand) != pkg:
+                continue
+            origin = tag_origins.get(cand)
+            if not origin or origin[0] != pkg:
+                continue
+            stem = origin[1]
+            if stem == slug_stem or stem in known_stems:
+                assigned[slug].append(cand)
+                claimed.add(cand)
+
+    # Pass 2: prefix match (`stem.startswith(slug_stem + "_")`) picking the longest matching `slug_stem`.
+    for cand in tags:
+        if cand in claimed:
+            continue
+        pkg = tag_pkg.get(cand)
+        origin = tag_origins.get(cand)
+        if not origin or origin[0] != pkg:
+            continue
+        stem = origin[1]
+        best = None
+        for slug, cpkg, slug_stem, _known in meta:
+            if cpkg == pkg and stem.startswith(slug_stem + "_"):
+                if best is None or len(slug_stem) > len(best[1]):
+                    best = (slug, slug_stem)
+        if best is not None:
+            assigned[best[0]].append(cand)
+            claimed.add(cand)
+    return assigned, claimed
+
+
+def _extract_lets(src, top_level_only=False):
+    """Extract `let <name> ... = ...` bindings for `tw::Field` arrays and helper expressions."""
+    lets = {}
+    prefix = r"^" if top_level_only else r"^\s+"
+    for m in re.finditer(
+        prefix + r"let\s+([a-z_][a-z0-9_]*)\s*(?::\s*Array\[tw::Field\])?\s*=\s*(\[[^\]]*\])",
+        src,
+        re.M | re.S,
+    ):
+        lets[m.group(1)] = m.group(2)
+    for m in re.finditer(
+        prefix + r"let\s+([a-z_][a-z0-9_]*)\s*=\s*([^\n]+)",
+        src,
+        re.M,
+    ):
+        if m.group(1) not in lets and any(k in m.group(2) for k in ("takes", "colours", "tw::Field")):
+            lets[m.group(1)] = m.group(2)
+    return lets
+
+
+def parse_take_cls_fields(tags, tag_pkg, pkg_files=None):
+    """Resolve `shadcn_parts::take_cls(..., <param>, <takes>)` for `cls` and `*_cls` params to
+    ({(TagName, param): [Field, ...]}, [conflict_msgs])."""
+    pkg_lets = {}
+    cls_by_tag = {}
+    conflicts = []
+    fn_cls = {}
+    cls_calls = {}
+
+    def resolve_fields(pkg, local_lets, expr, seen=None):
+        if seen is None:
+            seen = set()
+        out = []
+        for f in re.findall(r"\btw::Field::([A-Za-z0-9_]+)", expr):
+            if f not in out:
+                out.append(f)
+        top_lets = pkg_lets.get(pkg, {})
+        for ident in re.findall(r"\b([a-z_][a-z0-9_]*)\b", expr):
+            if ident in seen:
+                continue
+            rhs = local_lets.get(ident) if ident in local_lets else top_lets.get(ident)
+            if rhs is not None:
+                for f in resolve_fields(pkg, local_lets, rhs, seen | {ident}):
+                    if f not in out:
+                        out.append(f)
+        return out
+
+    if pkg_files is None:
+        pkgs = sorted(set(tag_pkg.values()))
+        pkg_files = {pkg: package_sources(pkg) for pkg in pkgs}
+
+    # First pass: collect top-level package `let` bindings (comments stripped).
+    cleaned_files = {}
+    for pkg, files in pkg_files.items():
+        lets = {}
+        cleaned_pkg = {}
+        for fname, raw_src in files.items():
+            if fname.endswith("_test.pion"):
+                continue
+            src = strip_line_comments(raw_src)
+            cleaned_pkg[fname] = src
+            lets.update(_extract_lets(src, top_level_only=True))
+        pkg_lets[pkg] = lets
+        cleaned_files[pkg] = cleaned_pkg
+
+    # Second pass: scan top-level functions with function-local `let` scope for `take_cls` and `*_cls` forwarding.
+    fn_pat = re.compile(r"^(?:pub )?fn ([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\(", re.M)
+    cls_param_pat = re.compile(r"\b(?:cls|[a-z_][a-z0-9_]*_cls)\b")
+    for pkg, files in cleaned_files.items():
+        for fname, src in files.items():
+            matches = list(fn_pat.finditer(src))
+            for idx, m in enumerate(matches):
+                fn_name = m.group(1)
+                if fn_name == "take_cls":
+                    continue
+                end = matches[idx + 1].start() if idx + 1 < len(matches) else len(src)
+                body = src[m.start() : end]
+                cls_params = sorted(set(cls_param_pat.findall(body)))
+                if not cls_params:
+                    continue
+                local_lets = _extract_lets(body, top_level_only=False)
+                for cm in re.finditer(r"\btake_cls\(", body):
+                    args = split_params(balanced_call_args(body, cm.end()))
+                    if len(args) != 4:
+                        continue
+                    pname = args[2].strip()
+                    if pname != "cls" and not pname.endswith("_cls"):
+                        continue
+                    fields = resolve_fields(pkg, local_lets, args[3])
+                    if not fields:
+                        continue
+                    fn_key = (pkg, fn_name, pname)
+                    prev_fn = fn_cls.get(fn_key)
+                    if prev_fn is not None and prev_fn != fields:
+                        conflicts.append(f"{pkg}::{fn_name} ({pname}) has conflicting take_cls fields: {prev_fn} vs {fields}")
+                    else:
+                        fn_cls[fn_key] = fields
+                    for tag_lit in re.findall(r'"([A-Z][A-Za-z0-9]*)(?:\s+[a-z0-9_]+)?"', args[1]):
+                        if tag_lit not in tags:
+                            continue
+                        tag_key = (tag_lit, pname)
+                        prev_tag = cls_by_tag.get(tag_key)
+                        if prev_tag is not None and prev_tag != fields:
+                            conflicts.append(f"tag {tag_lit} ({pname}) has conflicting take_cls fields: {prev_tag} vs {fields}")
+                        else:
+                            cls_by_tag[tag_key] = fields
+                # Record forwarding edges for `cls` and `*_cls` params (keyword or positional).
+                for dm in re.finditer(r"(?:([a-z_][a-z0-9_]*)::)?([A-Za-z_][A-Za-z0-9_]*)\(", body):
+                    callee_pkg = dm.group(1) or pkg
+                    callee_fn = dm.group(2)
+                    if callee_fn in ("take_cls", fn_name):
+                        continue
+                    call_args = balanced_call_args(body, dm.end())
+                    arg_items = split_params(call_args)
+                    for pname in cls_params:
+                        if re.search(rf"\b{re.escape(pname)}\??=", call_args) or any(a.strip() == pname for a in arg_items):
+                            edges = cls_calls.setdefault((pkg, fn_name, pname), [])
+                            target = (callee_pkg, callee_fn, pname)
+                            if target not in edges:
+                                edges.append(target)
+
+    # Third pass: resolve delegating tags for `cls` and `*_cls` props.
+    for tag, props in tags.items():
+        for prop in props:
+            pname = prop.split(":", 1)[0].rstrip("?~!")
+            if pname != "cls" and not pname.endswith("_cls"):
+                continue
+            if (tag, pname) in cls_by_tag:
+                continue
+            start = (tag_pkg.get(tag, ""), tag, pname)
+            visited = {start}
+            queue = [start]
+            while queue:
+                cur = queue.pop(0)
+                if cur in fn_cls:
+                    cls_by_tag[(tag, pname)] = fn_cls[cur]
+                    break
+                for nxt in cls_calls.get(cur, ()):
+                    if nxt not in visited:
+                        visited.add(nxt)
+                        queue.append(nxt)
+    return cls_by_tag, conflicts
+
+
+def format_tag_sig(tag, tags, cls_by_tag):
+    prop_list = tags.get(tag, [])
+    props = ", ".join(prop_list)
+    cls_parts = []
+    for p in prop_list:
+        pname = p.split(":", 1)[0].rstrip("?~!")
+        if (pname == "cls" or pname.endswith("_cls")) and (tag, pname) in cls_by_tag:
+            cls_parts.append(f"{pname}[{', '.join(cls_by_tag[(tag, pname)])}]")
+    if cls_parts:
+        cls_str = "; ".join(cls_parts)
+        return f"{props}; {cls_str}" if props else cls_str
+    return props
+
+
 def render_llms(items):
+    facade_text = open(FACADE_SRC, encoding="utf-8").read()
+    enums = parse_facade_enums(facade_text)
+    tags, tag_pkg = parse_facade_tags(facade_text, set(enums.keys()))
+    cls_by_tag, _conflicts = parse_take_cls_fields(tags, tag_pkg)
+    tag_origins = parse_tag_origins(set(tag_pkg.values()))
     done = [e for e in items if e["status"] == "done"]
     planned = [e for e in items if e["status"] == "planned"]
     written = [e["name"] for e in items if e["slug"] in pages_written() and not e.get("deprecated")]
@@ -225,12 +662,24 @@ def render_llms(items):
         "## Using it",
         "",
         "- Import `shadcn` alone: it carries every tag (Pion-JSX, enum props as leading dots: `variant={.Outline}`).",
+        "  All tags accept `in={parent}` (on the root tag) and `loc~` (omitted from signatures below). In prop lists,",
+        "  `x!` is required, `x~` has a default, `x?` is optional, `x:Enum` takes leading-dot variants from `## Enums`,",
+        "  and `x:[Enum]` takes an array of them.",
         "  Each category is also a package of its own (`shadcn_actions`, `shadcn_forms`, `shadcn_surfaces`,",
         "  `shadcn_overlays`, `shadcn_navigation`, `shadcn_chat`, `shadcn_data`), with the tags and, for most of them, a",
         "  `*_node(parent, ...)` builder taking getters (a part made only inside another, as `<CardAction>`, has its tag alone).",
         "- Call `ui::set_web_lines(true)` once as the app starts: shadcn's line heights are CSS's.",
-        "- Theme a subtree with `<shadcn::ShadcnProvider in={root} mode={.Dark} ground>`: every tag reads the nearest",
-        "  provider (light by default; `mode_by` to follow a signal, `reduced_motion_by` for reduced motion).",
+        "- Theme a subtree with `<shadcn::ShadcnProvider in={root} style={.Desktop} mode={.Dark} ground fill>`: every tag",
+        "  reads the nearest provider (light and `Nova` by default; `style={.Desktop}` selects the desktop preset: 6pt",
+        "  circular corners, solid high-contrast destructive buttons, non-pill 5pt badges, 50% dialog overlay, no press",
+        "  nudge; `mode_by` / `style_by` follow signals). Wrap reactive theme switches in `view::transition(within=root,",
+        "  fn() { ... })` so palette tokens transition together on one 150ms timeline; non-palette changes (such as",
+        "  `style_by`) apply immediately (`theme_ms={0.0}` snaps; `reduced_motion_by` respects reduced motion).",
+        "- Instance overrides use `cls={[tw::...]}` (and `*_cls` where listed): each tag's `cls[...]` / `*_cls[...]` lists",
+        "  the `tw::Field`s accepted by `take_cls`; passing any other field fails `assert_craft`. Context limits:",
+        "  `ContextMenuTrigger` with `as_child=true` rejects `cls` (pass `cls` to its child); inside `<InputGroup>`,",
+        "  `Text`/`Password` `Input` accepts no `cls`/`hover_cls`/`focus_cls`, while `.File` accepts `cls` and ignores",
+        "  `hover_cls`/`focus_cls`.",
         "- Words: `label=` on a control (also what a screen reader calls it), `text=` on content (a Badge, a Label, a",
         "  Kbd), `x_by=` to follow a signal; bare words among a part's children are `<shadcn::Span text=\"…\" />`.",
         "  Presses: `on_press=`; state the caller holds goes in by `x_by=` getters and out by `on_x_change=`",
@@ -242,19 +691,37 @@ def render_llms(items):
         "  embed) lists every component.",
         f"  {written_words};",
         "  every other entry has a page saying whether it is built, linking to its reference.",
-        "- Each component's reference is its page on ui.shadcn.com.",
+        f"- Each component's reference is {DEFAULT_REF_PREFIX}<slug> (slug shown beside its package).",
         "",
-        "## Implemented",
+        "## Enums",
         "",
     ]
+    for name, variants in enums.items():
+        out.append(f"- `{name}`: `{' | '.join(variants)}`")
+    comp_parts, claimed = resolve_component_parts(done, tags, tag_pkg, tag_origins)
+    core_pkgs = ("shadcn_tokens", "shadcn_parts")
+    core_tags = [t for t in tags if t not in claimed and tag_pkg.get(t) in core_pkgs]
+    other_tags = sorted(t for t in tags if t not in claimed and tag_pkg.get(t) not in core_pkgs)
+    out += ["", "## Provider & Core Tags", ""]
+    for t in core_tags + other_tags:
+        sig = format_tag_sig(t, tags, cls_by_tag)
+        out.append(f"- `<{t}>` ({tag_pkg[t]}): {sig}" if sig else f"- `<{t}>` ({tag_pkg[t]})")
+    out += ["", "## Implemented", ""]
     for e in done:
+        default_ref = DEFAULT_REF_PREFIX + e["slug"]
+        ref_suffix = f" | Reference: {e['reference']}" if e["reference"] != default_ref else ""
         if e.get("deprecated"):
-            out.append(f"- {e['name']} (`{e['slug']}`): Deprecated; use `<Toaster>` (`sonner`) instead. Reference: {e['reference']}")
+            out.append(f"- {e['name']} (`{e['slug']}`): Deprecated; use `<Toaster>` (`sonner`) instead.{ref_suffix}")
         elif e.get("tag"):
-            parts = f" Parts: {', '.join('`<' + p + '>`' for p in e['parts'])}." if e.get("parts") else ""
-            out.append(f"- `<{e['tag']}>` ({e['package']}): {e['name']}.{parts} Reference: {e['reference']}")
+            t = e["tag"]
+            sig = format_tag_sig(t, tags, cls_by_tag)
+            head = f"- `<{t}>` ({e['package']}, {e['slug']}): {sig}" if sig else f"- `<{t}>` ({e['package']}, {e['slug']})"
+            out.append(f"{head}{ref_suffix}")
+            for p in comp_parts.get(e["slug"], ())[1:]:
+                psig = format_tag_sig(p, tags, cls_by_tag)
+                out.append(f"  - `<{p}>`: {psig}" if psig else f"  - `<{p}>`")
         else:
-            out.append(f"- {e['name']} (`{e['slug']}`): {e['description']} Reference: {e['reference']}")
+            out.append(f"- {e['name']} (`{e['slug']}`): {e['description']}{ref_suffix}")
     if planned:
         out += ["", "## Planned", ""]
     for cat in CATEGORIES:
@@ -268,6 +735,99 @@ def render_llms(items):
             out.append(f"- {e['name']} (`{e['slug']}`){note}: {e['reference']}")
         out.append("")
     return "\n".join(out).rstrip("\n") + "\n"
+
+
+def check_llms_parser(items):
+    """Self-check `llms.txt` generation: 100% facade tag coverage, enums, `cls` fields, grouping, size and determinism."""
+    facade_text = open(FACADE_SRC, encoding="utf-8").read()
+    enums = parse_facade_enums(facade_text)
+    tags, tag_pkg = parse_facade_tags(facade_text, set(enums.keys()))
+    cls_by_tag, cls_conflicts = parse_take_cls_fields(tags, tag_pkg)
+    faults = []
+
+    raw_facade_tags = re.findall(r"^pub fn ([A-Z]\w*)", facade_text, re.M)
+    if len(tags) != len(raw_facade_tags) or set(tags.keys()) != set(raw_facade_tags):
+        faults.append(f"llms parser: parsed {len(tags)} facade tags != raw {len(raw_facade_tags)} pub fn [A-Z] declarations")
+    for c in cls_conflicts:
+        faults.append(f"llms parser: {c}")
+
+    for req_enum in ("ShadcnStyle", "ShadcnMode", "ShadcnBaseColor", "Direction", "ButtonVariant", "BadgeVariant"):
+        if req_enum not in enums or not enums[req_enum]:
+            faults.append(f"llms parser: missing enum {req_enum}")
+    if ".Desktop" not in enums.get("ShadcnStyle", []):
+        faults.append("llms parser: ShadcnStyle missing .Desktop")
+
+    for p in ("style?:ShadcnStyle", "mode?:ShadcnMode", "ground~", "fill~", "theme_ms?"):
+        if p not in tags.get("ShadcnProvider", []):
+            faults.append(f"llms parser: ShadcnProvider missing prop {p}")
+    for p in ("label~", "variant~:ButtonVariant", "size~:ButtonSize", "cls?"):
+        if p not in tags.get("Button", []):
+            faults.append(f"llms parser: Button missing prop {p}")
+    for tag_name, req_prop in (
+        ("AccordionItem", "value!"),
+        ("DataTable", "columns!"),
+        ("DataTable", "row_id!"),
+        ("TabsTrigger", "value!"),
+        ("Bar", "data_key!"),
+        ("Bar", "fill?:ChartColor"),
+        ("Bar", "colors~:[ChartColor]"),
+    ):
+        if req_prop not in tags.get(tag_name, []):
+            faults.append(f"llms parser: {tag_name} missing prop {req_prop} (got {tags.get(tag_name)})")
+    want_btn_cls = ["Width", "Height", "MaxWidth", "Grow", "Shrink", "Padding", "Radius", "Ground", "Edge", "Ink", "Opacity", "Translate"]
+    if cls_by_tag.get(("Button", "cls")) != want_btn_cls:
+        faults.append(f"llms parser: Button cls fields {cls_by_tag.get(('Button', 'cls'))} != {want_btn_cls}")
+    if cls_by_tag.get(("Button", "pressed_cls")) != ["Ground", "Edge", "Ink"]:
+        faults.append(f"llms parser: Button pressed_cls fields {cls_by_tag.get(('Button', 'pressed_cls'))} != ['Ground', 'Edge', 'Ink']")
+    if cls_by_tag.get(("InputGroupButton", "pressed_cls")) != ["Ground", "Edge", "Ink"]:
+        faults.append(f"llms parser: InputGroupButton pressed_cls fields {cls_by_tag.get(('InputGroupButton', 'pressed_cls'))} != ['Ground', 'Edge', 'Ink']")
+    if cls_by_tag.get(("Input", "hover_cls")) != ["Ground"] or cls_by_tag.get(("Input", "focus_cls")) != ["Ground", "Edge"]:
+        faults.append(f"llms parser: Input hover_cls/focus_cls mismatch: {cls_by_tag.get(('Input', 'hover_cls'))}, {cls_by_tag.get(('Input', 'focus_cls'))}")
+    if cls_by_tag.get(("Calendar", "day_button_cls")) != ["EdgeWidth", "Radius"]:
+        faults.append(f"llms parser: Calendar day_button_cls fields {cls_by_tag.get(('Calendar', 'day_button_cls'))} != ['EdgeWidth', 'Radius']")
+    if "variant~:BadgeVariant" not in tags.get("Badge", []) or "cls?" not in tags.get("Badge", []):
+        faults.append("llms parser: Badge missing expected props")
+    if "open?" not in tags.get("Dialog", []) or cls_by_tag.get(("DialogContent", "cls")) != ["MaxWidth"]:
+        faults.append("llms parser: Dialog/DialogContent missing expected props or cls")
+    if "cls?" not in tags.get("Progress", []):
+        faults.append("llms parser: Progress missing cls?")
+    want_prog_cls = ["Height", "Radius", "Ground", "Ink", "Width"]
+    if cls_by_tag.get(("Progress", "cls")) != want_prog_cls:
+        faults.append(f"llms parser: Progress cls fields {cls_by_tag.get(('Progress', 'cls'))} != {want_prog_cls}")
+    for tag, props in tags.items():
+        for prop in props:
+            pname = prop.split(":", 1)[0].rstrip("?~!")
+            if (pname == "cls" or pname.endswith("_cls")) and (tag, pname) not in cls_by_tag:
+                faults.append(f"llms parser: tag {tag} takes {prop} but no take_cls fields were resolved")
+
+    first = render_llms(items)
+    second = render_llms(items)
+    if first != second:
+        faults.append("llms parser: render_llms is not deterministic")
+    emitted = re.findall(r"^(?:  )?- `<([A-Z][A-Za-z0-9]*)>`", first, re.M)
+    dups = sorted(t for t, c in Counter(emitted).items() if c > 1)
+    if dups:
+        faults.append(f"llms parser: duplicate tag entries in llms.txt: {', '.join(dups)}")
+    missing = sorted(set(tags.keys()) - set(emitted))
+    extra = sorted(set(emitted) - set(tags.keys()))
+    if missing:
+        faults.append(f"llms parser: llms.txt missing {len(missing)} facade tags: {', '.join(missing[:10])}")
+    if extra:
+        faults.append(f"llms parser: llms.txt has {len(extra)} unknown tags: {', '.join(extra[:10])}")
+    msg_block = re.search(r"^- `<Message>`[^\n]*(?:\n  - [^\n]*)*", first, re.M)
+    scroller_block = re.search(r"^- `<MessageScroller>`[^\n]*(?:\n  - [^\n]*)*", first, re.M)
+    if not msg_block or not scroller_block:
+        faults.append("llms parser: missing <Message> or <MessageScroller> block in llms.txt")
+    else:
+        for child in ("<MessageScrollerProvider>", "<MessageScrollerButton>"):
+            if child not in scroller_block.group(0):
+                faults.append(f"llms parser: {child} not grouped under <MessageScroller>")
+            if child in msg_block.group(0):
+                faults.append(f"llms parser: {child} mis-grouped under <Message>")
+    size = len(first.encode("utf-8"))
+    if size >= 45000:
+        faults.append(f"llms parser: llms.txt is {size} bytes (must be < 45000)")
+    return faults
 
 
 def pion_str(s):
@@ -1112,6 +1672,57 @@ def self_test():
         if later == text or "blocks_dashboard_cards.pion" not in (later or ""):
             failed.append("block sources: a split file added later is not taken in, so --check would not see it stale")
         expect("a missing block entry", render_block_sources(tmp, {"login": "blocks_auth.pion"})[1])
+    if balanced_call_args('("a)b", \'"\', "x\\"y)", // )\n cls)', 1) != '"a)b", \'"\', "x\\"y)", // )\n cls':
+        failed.append("balanced_call_args: failed to ignore parens in strings, char literals, or comments")
+    if split_params('a~ : String = "(,)", b~ : Int = 1') != ['a~ : String = "(,)"', "b~ : Int = 1"]:
+        failed.append("split_params: broke on default string containing parens or comma")
+    synth_facade = (
+        "/// Reworded doc comment without See line.\n"
+        "pub fn SynthTag(\n"
+        "  parent : view::View,\n"
+        "  req~ : String,\n"
+        '  opt~ : String = "(",\n'
+        "  colors~ : Array[shadcn_data::ChartColor] = [],\n"
+        "  loc~ : String = \"\",\n"
+        ") -> view::View {\n"
+        "  shadcn_data::SynthTag(parent, req=req, opt=opt, colors=colors, loc=loc)\n"
+        "}\n"
+    )
+    stags, spkg = parse_facade_tags(synth_facade, {"ChartColor"})
+    if stags.get("SynthTag") != ["req!", "opt~", "colors~:[ChartColor]"] or spkg.get("SynthTag") != "shadcn_data":
+        failed.append(f"parse_facade_tags: failed without See doc comment or with default '(': {stags}, {spkg}")
+    commented_cls, commented_conflicts = parse_take_cls_fields(
+        {"SynthTag": ["cls?"]},
+        {"SynthTag": "shadcn_data"},
+        pkg_files={"shadcn_data": {"synth.pion": 'pub fn synth() -> Unit {\n  // shadcn_parts::take_cls(v, "SynthTag", cls, [tw::Field::Width])\n}\n'}},
+    )
+    if commented_cls or commented_conflicts:
+        failed.append(f"parse_take_cls_fields: picked up commented take_cls: {commented_cls}, {commented_conflicts}")
+    _conflict_cls, conflicts = parse_take_cls_fields(
+        {"SynthTag": ["cls?"]},
+        {"SynthTag": "shadcn_data"},
+        pkg_files={"shadcn_data": {"synth.pion": 'pub fn a() -> Unit {\n  shadcn_parts::take_cls(v, "SynthTag", cls, [tw::Field::Width])\n}\npub fn b() -> Unit {\n  shadcn_parts::take_cls(v, "SynthTag", cls, [tw::Field::Height])\n}\n'}},
+    )
+    if not conflicts:
+        failed.append("parse_take_cls_fields: failed to report conflicting take_cls fields for the same tag")
+    scoped_cls, scoped_conflicts = parse_take_cls_fields(
+        {"TagA": ["cls?"], "TagB": ["cls?"]},
+        {"TagA": "shadcn_data", "TagB": "shadcn_data"},
+        pkg_files={
+            "shadcn_data": {
+                "scoped.pion": (
+                    'pub fn a() -> Unit {\n  let takes = [tw::Field::Width]\n  shadcn_parts::take_cls(v, "TagA", cls, takes)\n}\n'
+                    'pub fn b() -> Unit {\n  let takes = [tw::Field::Height]\n  shadcn_parts::take_cls(v, "TagB", cls, takes)\n}\n'
+                )
+            }
+        },
+    )
+    if scoped_conflicts or scoped_cls.get(("TagA", "cls")) != ["Width"] or scoped_cls.get(("TagB", "cls")) != ["Height"]:
+        failed.append(f"parse_take_cls_fields: function-local let takes leaked across functions: {scoped_cls}, {scoped_conflicts}")
+    with open(SOURCE, encoding="utf-8") as f:
+        live_items = json.load(f)["components"]
+    for fault in check_llms_parser(live_items):
+        failed.append(fault)
     if failed:
         print("\n".join("catalog self-test: " + f for f in failed), file=sys.stderr)
         return 1
@@ -1196,7 +1807,9 @@ def main():
     errors += upstream_problems(items, json.load(open(UPSTREAM, encoding="utf-8")))
     names = api_names()
     errors += parts_problems(items, names)
-    errors += stale_names("llms.txt", render_llms(items), names)
+    errors += check_llms_parser(items)
+    llms_text = render_llms(items)
+    errors += stale_names("llms.txt", llms_text, names)
     examples = {n for n, _, _ in example_sources()[0]}
     functions = {f for _, _, f in example_sources()[0]}
     for c in docs_present():
@@ -1227,7 +1840,7 @@ def main():
         for e in block_errors:
             print(f"catalog: {e}", file=sys.stderr)
         return 1
-    outputs = {CATALOG: render_catalog(items), LLMS: render_llms(items), SHOWCASE: render_showcase(items), EXAMPLES_GEN: render_examples(),
+    outputs = {CATALOG: render_catalog(items), LLMS: llms_text, SHOWCASE: render_showcase(items), EXAMPLES_GEN: render_examples(),
                BLOCKS_CODE_GEN: block_sources}
     if "--check" in sys.argv[1:]:
         stale = []
