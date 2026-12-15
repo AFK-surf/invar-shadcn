@@ -72,6 +72,10 @@ pub struct BadgeScale {
   /// `bg-destructive/10` (dark `/20`), as a link hovered `/20`.
   pub destructive_ground : (Double, Double)
   pub destructive_hover : Double
+  /// Mix ratio from `palette.destructive` toward `palette.foreground` for destructive badge text (0 keeps raw destructive).
+  pub destructive_ink_mix : Double
+  /// Whether Outline (link) and Ghost badges switch their text ink to `muted_foreground` on hover (`Nova`: true, `Desktop`: false).
+  pub hover_muted_ink : Bool
   /// The ghost's `dark:hover:bg-muted/50`.
   pub ghost_dark_hover : Double
 }
@@ -195,10 +199,12 @@ pub struct ItemScale {
 }
 
 /// The progress bar's `h-1 rounded-full` and its indicator's `transition-all` (Tailwind's 150 ms).
+/// `track_alpha`: when `Some((light, dark))`, draw the track as `alpha(foreground, k)` instead of `palette.muted`.
 #derive(Eq)
 pub struct ProgressScale {
   pub height : Double
   pub move_ms : Double
+  pub track_alpha : Option[(Double, Double)]
 }
 
 /// The surfaces' measures in `style`.
@@ -244,6 +250,8 @@ pub fn SurfacesScale::of(style : ShadcnStyle) -> SurfacesScale {
         link_hover: 0.8,
         destructive_ground: (0.1, 0.2),
         destructive_hover: 0.2,
+        destructive_ink_mix: 0.0,
+        hover_muted_ink: true,
         ghost_dark_hover: 0.5,
       },
       avatar: AvatarScale::{
@@ -324,7 +332,17 @@ pub fn SurfacesScale::of(style : ShadcnStyle) -> SurfacesScale {
         muted_ground: 0.5,
         hover_ms: 100.0,
       },
-      progress: ProgressScale::{ height: 4.0, move_ms: 150.0 },
+      progress: ProgressScale::{ height: 4.0, move_ms: 150.0, track_alpha: None },
+    }
+    Desktop => {
+      let nova = SurfacesScale::of(Nova)
+      {
+        ..nova,
+        card: { ..nova.card, radius: Radius::capped(1.35, 8.0) },
+        badge: { ..nova.badge, radius: Radius::capped(0.85, 5.0), destructive_ink_mix: 0.35, hover_muted_ink: false },
+        empty: { ..nova.empty, radius: Radius::capped(1.35, 8.0) },
+        progress: { ..nova.progress, track_alpha: Some((0.10, 0.14)) },
+      }
     }
   }
 }
