@@ -1629,19 +1629,16 @@ pub fn questionnaire_submit_node(
 /// `<Questionnaire>…</Questionnaire>`
 pub fn Questionnaire(
   parent : view::View,
-  item? : String,
-  item_by? : () -> String,
+  into item? : view::Live[String],
   default_item~ : String = "",
   on_item_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
-  shortcuts~ : QuestionnaireShortcuts = .Off,
-  shortcuts_by? : () -> QuestionnaireShortcuts,
+  into shortcuts~ : view::Live[QuestionnaireShortcuts] = .Is(.Off),
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   on_submit? : (Array[QuestionnaireAnswer]) -> Unit,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let (cur, change) = match shadcn_parts::opt_getter(item, item_by) {
+  let (cur, change) = match shadcn_parts::opt_live_getter(item) {
     Some(f) => (f, on_item_change)
     None => {
       let own = signals::signal(default_item)
@@ -1654,10 +1651,7 @@ pub fn Questionnaire(
       )
     }
   }
-  let sc = match shortcuts_by {
-    Some(f) => f
-    None => fn() -> QuestionnaireShortcuts { shortcuts }
-  }
+  let sc = shortcuts.to_getter()
   let submit_cb = match on_submit {
     Some(f) => f
     None => fn(_a : Array[QuestionnaireAnswer]) -> Unit { () }
@@ -1668,7 +1662,7 @@ pub fn Questionnaire(
     change,
     q_children(children),
     shortcuts=sc,
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    disabled=disabled.to_getter(),
     on_submit=submit_cb,
     loc~,
   )
@@ -1685,13 +1679,9 @@ pub fn QuestionnaireItem(
   name~ : String = "",
   animated~ : Bool = false,
   into multiple~ : view::Live[Bool] = .Is(false),
-  multiple_by? : () -> Bool,
   into required~ : view::Live[Bool] = .Is(false),
-  required_by? : () -> Bool,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   into invalid~ : view::Live[Bool] = .Is(false),
-  invalid_by? : () -> Bool,
   on_status_change? : (QuestionnaireItemStatus) -> Unit,
   children? : (view::View) -> Unit,
   loc~ : String = "",
@@ -1705,10 +1695,10 @@ pub fn QuestionnaireItem(
     name,
     q_children(children),
     animated~,
-    multiple=shadcn_parts::live_getter(multiple, multiple_by),
-    required=shadcn_parts::live_getter(required, required_by),
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
-    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    multiple=multiple.to_getter(),
+    required=required.to_getter(),
+    disabled=disabled.to_getter(),
+    invalid=invalid.to_getter(),
     on_status_change=status_cb,
     loc~,
   )
@@ -1718,22 +1708,20 @@ pub fn QuestionnaireItem(
 pub fn QuestionnaireTitle(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  questionnaire_title_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+  questionnaire_title_node(parent, text.to_getter(), content?=children, loc~)
 }
 
 /// `<QuestionnaireDescription text="…" />`
 pub fn QuestionnaireDescription(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  questionnaire_description_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+  questionnaire_description_node(parent, text.to_getter(), content?=children, loc~)
 }
 
 /// `<QuestionnaireChoices>…</QuestionnaireChoices>`
@@ -1746,12 +1734,9 @@ pub fn QuestionnaireChoice(
   parent : view::View,
   value~ : String = "",
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  checked? : Bool,
-  checked_by? : () -> Bool,
+  into checked? : view::Live[Bool],
   default_checked~ : Bool = false,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   on_checked_change~ : (Bool) -> Unit = fn(_c : Bool) -> Unit { () },
   children? : (view::View) -> Unit,
   loc~ : String = "",
@@ -1759,9 +1744,9 @@ pub fn QuestionnaireChoice(
   questionnaire_choice_node(
     parent,
     value,
-    shadcn_parts::live_getter(label, label_by),
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
-    checked?=shadcn_parts::opt_getter(checked, checked_by),
+    label.to_getter(),
+    disabled=disabled.to_getter(),
+    checked?=shadcn_parts::opt_live_getter(checked),
     default_checked~,
     on_checked_change~,
     content?=children,
@@ -1773,11 +1758,10 @@ pub fn QuestionnaireChoice(
 pub fn QuestionnaireChoiceDescription(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  questionnaire_choice_description_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+  questionnaire_choice_description_node(parent, text.to_getter(), content?=children, loc~)
 }
 
 /// `<QuestionnaireInput field={f} placeholder="…" />`
@@ -1785,11 +1769,8 @@ pub fn QuestionnaireInput(
   parent : view::View,
   field? : ui::Field,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   into placeholder~ : view::Live[String] = .Is(""),
-  placeholder_by? : () -> String,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
   loc~ : String = "",
 ) -> view::View {
@@ -1800,9 +1781,9 @@ pub fn QuestionnaireInput(
   questionnaire_input_node(
     parent,
     f,
-    label=shadcn_parts::live_getter(label, label_by),
-    placeholder=shadcn_parts::live_getter(placeholder, placeholder_by),
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    label=label.to_getter(),
+    placeholder=placeholder.to_getter(),
+    disabled=disabled.to_getter(),
     on_value_change~,
     loc~,
   )
@@ -1812,11 +1793,10 @@ pub fn QuestionnaireInput(
 pub fn QuestionnaireError(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  questionnaire_error_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+  questionnaire_error_node(parent, text.to_getter(), content?=children, loc~)
 }
 
 /// `<QuestionnaireActions>…</QuestionnaireActions>`
@@ -1828,26 +1808,20 @@ pub fn QuestionnaireActions(parent : view::View, children? : (view::View) -> Uni
 pub fn QuestionnairePrevious(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = shadcn_actions::ButtonVariant::Outline,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(shadcn_actions::ButtonVariant::Outline),
   size~ : shadcn_actions::ButtonSize = shadcn_actions::ButtonSize::Default,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   on_press~ : () -> Unit = fn() -> Unit { () },
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let vf = match variant_by {
-    Some(f) => f
-    None => fn() -> shadcn_actions::ButtonVariant { variant }
-  }
+  let vf = variant.to_getter()
   questionnaire_previous_node(
     parent,
-    label=shadcn_parts::live_getter(label, label_by),
+    label=label.to_getter(),
     variant=vf,
     size~,
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    disabled=disabled.to_getter(),
     on_press~,
     content?=children,
     loc~,
@@ -1858,26 +1832,20 @@ pub fn QuestionnairePrevious(
 pub fn QuestionnaireSkip(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = shadcn_actions::ButtonVariant::Outline,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(shadcn_actions::ButtonVariant::Outline),
   size~ : shadcn_actions::ButtonSize = shadcn_actions::ButtonSize::Default,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   on_press~ : () -> Unit = fn() -> Unit { () },
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let vf = match variant_by {
-    Some(f) => f
-    None => fn() -> shadcn_actions::ButtonVariant { variant }
-  }
+  let vf = variant.to_getter()
   questionnaire_skip_node(
     parent,
-    label=shadcn_parts::live_getter(label, label_by),
+    label=label.to_getter(),
     variant=vf,
     size~,
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    disabled=disabled.to_getter(),
     on_press~,
     content?=children,
     loc~,
@@ -1888,26 +1856,20 @@ pub fn QuestionnaireSkip(
 pub fn QuestionnaireNext(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = shadcn_actions::ButtonVariant::Default,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(shadcn_actions::ButtonVariant::Default),
   size~ : shadcn_actions::ButtonSize = shadcn_actions::ButtonSize::Default,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   on_press~ : () -> Unit = fn() -> Unit { () },
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let vf = match variant_by {
-    Some(f) => f
-    None => fn() -> shadcn_actions::ButtonVariant { variant }
-  }
+  let vf = variant.to_getter()
   questionnaire_next_node(
     parent,
-    label=shadcn_parts::live_getter(label, label_by),
+    label=label.to_getter(),
     variant=vf,
     size~,
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    disabled=disabled.to_getter(),
     on_press~,
     content?=children,
     loc~,
@@ -1918,26 +1880,20 @@ pub fn QuestionnaireNext(
 pub fn QuestionnaireSubmit(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = shadcn_actions::ButtonVariant::Default,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(shadcn_actions::ButtonVariant::Default),
   size~ : shadcn_actions::ButtonSize = shadcn_actions::ButtonSize::Default,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   on_press~ : () -> Unit = fn() -> Unit { () },
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let vf = match variant_by {
-    Some(f) => f
-    None => fn() -> shadcn_actions::ButtonVariant { variant }
-  }
+  let vf = variant.to_getter()
   questionnaire_submit_node(
     parent,
-    label=shadcn_parts::live_getter(label, label_by),
+    label=label.to_getter(),
     variant=vf,
     size~,
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    disabled=disabled.to_getter(),
     on_press~,
     content?=children,
     loc~,

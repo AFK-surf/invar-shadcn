@@ -1,4 +1,4 @@
-// Props said as values that change (`x_by`): the look follows each change (gen_facade.py's props rule).
+// Props said as values that change (`prop=>{...}`): the look follows each change (gen_facade.py's props rule).
 
 import "shadcn_parts"
 import "shadcn_tokens"
@@ -21,7 +21,7 @@ test "an_alerts_variant_followed_changes_its_ink" {
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     <shadcn_tokens::ShadcnProvider in={root} ground>
       <ui::Col pad={24.0} width={400.0}>
-        <Alert variant_by=>{ if bad.get() { .Destructive } else { .Default } }>
+        <Alert variant=>{ if bad.get() { .Destructive } else { .Default } }>
           <AlertTitle text="Heads up" />
         </Alert>
       </ui::Col>
@@ -40,7 +40,7 @@ test "a_badges_spinner_followed_comes_and_goes" {
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     <shadcn_tokens::ShadcnProvider in={root} ground>
       <ui::Row pad={24.0}>
-        <Badge text="Saving" spinner_by=>{ busy.get() } />
+        <Badge text="Saving" spinner=>{ busy.get() } />
       </ui::Row>
     </shadcn_tokens::ShadcnProvider>
   })
@@ -61,7 +61,7 @@ test "a_cards_content_text_followed_changes_its_words" {
     <shadcn_tokens::ShadcnProvider in={root} ground>
       <ui::Col pad={24.0} width={400.0}>
         <Card width={352.0}>
-          <CardContent text_by=>{ "\{n.get()} new" } />
+          <CardContent text=>{ "\{n.get()} new" } />
         </Card>
       </ui::Col>
     </shadcn_tokens::ShadcnProvider>
@@ -93,5 +93,40 @@ test "an_empty_ground_and_a_spinner_ink_said_as_values" {
   debug_assert(ground, "the empty state on the ground said")
   let s = shapes_in(t)
   debug_assert(s.length() == 1 && s[0].tint == 0xffaa0000L, "the spinner in the ink said")
+  t.dispose()
+}
+
+test "progress_live_value_forms" {
+  let sig : signals::Signal[Double] = signals::signal(25.0)
+  let dyn : signals::Signal[Option[Double]] = signals::signal(Some(65.0))
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Col pad={24.0} width={320.0} gap={12.0}>
+        <Progress label="Omitted" />
+        <Progress label="Static" value={42.0} />
+        <Progress label="Signal" value={sig} />
+        <Progress label="GetterSome" value=>{ dyn.get() } />
+        <Progress label="GetterNone" value=>{ None } />
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let val_of = fn(lbl : String) -> String {
+    match t.try_get(view::Role::ProgressBar, label=lbl) {
+      Ok(n) => n.value
+      Err(_) => "MISSING"
+    }
+  }
+  debug_assert(val_of("Omitted") == "", "omitted progress is indeterminate: \{val_of("Omitted")}")
+  debug_assert(val_of("Static") == "42%", "static progress: \{val_of("Static")}")
+  debug_assert(val_of("Signal") == "25%", "signal progress: \{val_of("Signal")}")
+  debug_assert(val_of("GetterSome") == "65%", "getter Some progress: \{val_of("GetterSome")}")
+  debug_assert(val_of("GetterNone") == "", "getter None progress is indeterminate: \{val_of("GetterNone")}")
+  shadcn_parts::assert_craft(t, "progress live value forms initial")
+  sig.set(80.0)
+  dyn.set(None)
+  shadcn_parts::run_ms(t, 250.0)
+  debug_assert(val_of("Signal") == "80%", "signal progress updated: \{val_of("Signal")}")
+  debug_assert(val_of("GetterSome") == "", "getter updated to None is indeterminate: \{val_of("GetterSome")}")
+  shadcn_parts::assert_craft(t, "progress live value forms updated")
   t.dispose()
 }

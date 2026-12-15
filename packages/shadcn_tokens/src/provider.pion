@@ -30,7 +30,7 @@ pub fn same_tokens(a : ShadcnTokens, b : ShadcnTokens) -> Bool {
 }
 
 // What reads no provider gets: light, neutral, Nova. Nothing outside the tree is followed here: follow the system's
-// appearance or reduced motion with `<ShadcnProvider mode_by=>{...} reduced_motion_by=>{...}>`.
+// appearance or reduced motion with `<ShadcnProvider mode=>{...} reduced_motion=>{...}>`.
 let default_set : ShadcnTokens = ShadcnTokens::new()
 
 fn default_tokens() -> ShadcnTokens {
@@ -164,14 +164,10 @@ pub fn mirror_tokens(layer : view::View, owner : view::View) -> Unit {
   })
 }
 
-fn pick[T](given : Option[T], by : Option[() -> T]) -> Option[() -> T] {
-  match by {
-    Some(f) => Some(f)
-    None =>
-    match given {
-      Some(x) => Some(fn() -> T { x })
-      None => None
-    }
+fn opt_live[T](v : Option[view::Live[T]]) -> Option[() -> T] {
+  match v {
+    Some(x) => Some(x.to_getter())
+    None => None
   }
 }
 
@@ -345,22 +341,16 @@ pub fn provide_tokens(
 /// `circular_corners`: opt into CSS circular-arc corners (`View::circular_corners`) for this subtree (omitted: when
 /// this provider changes the effective style relative to its parent, sets circular arcs for `Desktop` and smooth
 /// corners for `Nova`, otherwise inherits from parent; inherited by descendants at creation time — switching
-/// `style_by` dynamically does not retroactively alter already-mounted children). `fill`: fill the available space
+/// `style` dynamically does not retroactively alter already-mounted children). `fill`: fill the available space
 /// (`View::fill`). `theme_ms`: optional palette cross-fade duration under `view::transition`.
 pub fn ShadcnProvider(
   parent : view::View,
-  mode? : ShadcnMode,
-  mode_by? : () -> ShadcnMode,
-  base_color? : ShadcnBaseColor,
-  base_color_by? : () -> ShadcnBaseColor,
-  style? : ShadcnStyle,
-  style_by? : () -> ShadcnStyle,
-  reduced_motion? : Bool,
-  reduced_motion_by? : () -> Bool,
-  scale? : ShadcnScale,
-  scale_by? : () -> ShadcnScale,
-  tokens? : ShadcnTokens,
-  tokens_by? : () -> ShadcnTokens,
+  into mode? : view::Live[ShadcnMode],
+  into base_color? : view::Live[ShadcnBaseColor],
+  into style? : view::Live[ShadcnStyle],
+  into reduced_motion? : view::Live[Bool],
+  into scale? : view::Live[ShadcnScale],
+  into tokens? : view::Live[ShadcnTokens],
   circular_corners? : Bool,
   ground~ : Bool = false,
   fill~ : Bool = false,
@@ -379,12 +369,12 @@ pub fn ShadcnProvider(
     }
     provide_tokens(
       b,
-      mode?=pick(mode, mode_by),
-      base_color?=pick(base_color, base_color_by),
-      style?=pick(style, style_by),
-      reduced_motion?=pick(reduced_motion, reduced_motion_by),
-      scale_by?=pick(scale, scale_by),
-      tokens_by?=pick(tokens, tokens_by),
+      mode?=opt_live(mode),
+      base_color?=opt_live(base_color),
+      style?=opt_live(style),
+      reduced_motion?=opt_live(reduced_motion),
+      scale_by?=opt_live(scale),
+      tokens_by?=opt_live(tokens),
       theme_ms?=theme_ms,
     )
     match circular_corners {

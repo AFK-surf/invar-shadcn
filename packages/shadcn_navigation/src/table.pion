@@ -610,8 +610,8 @@ pub fn table_caption_node(parent : view::View, text : () -> String, loc~ : Strin
 }
 
 /// `<Table>…</Table>` (`label`: what it is read out as; none: read by what it holds).
-pub fn Table(parent : view::View, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  table_node(parent, children_or_none(children), label?=cell_words(label, label_by), loc=loc)
+pub fn Table(parent : view::View, into label~ : view::Live[String] = .Is(""), children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  table_node(parent, children_or_none(children), label?=cell_words(label), loc=loc)
 }
 
 /// `<TableHeader>…</TableHeader>`
@@ -630,15 +630,14 @@ pub fn TableFooter(parent : view::View, children? : (view::View) -> Unit, loc~ :
 }
 
 /// `<TableRow>…</TableRow>`; `selected` (`data-state="selected"`).
-pub fn TableRow(parent : view::View, into selected~ : view::Live[Bool] = .Is(false), selected_by? : () -> Bool, children? : (view::View) -> Unit, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
-  table_row_node(parent, children_or_none(children), selected=shadcn_parts::live_getter(selected, selected_by), cls?=cls, loc=loc)
+pub fn TableRow(parent : view::View, into selected~ : view::Live[Bool] = .Is(false), children? : (view::View) -> Unit, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
+  table_row_node(parent, children_or_none(children), selected=selected.to_getter(), cls?=cls, loc=loc)
 }
 
 /// `<TableHead text="Amount" align={.End} />`; `width={100.0}` (`w-[100px]`); or `<TableHead>…</TableHead>`.
 pub fn TableHead(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
   align~ : TableAlign = .Start,
   span~ : Int = 1,
   width? : Double,
@@ -646,7 +645,7 @@ pub fn TableHead(
   cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
-  table_head_node(parent, cls?=cls, text?=cell_words(text, text_by), content?=children, align=align, span=span, width?=width, loc=loc)
+  table_head_node(parent, cls?=cls, text?=cell_words(text), content?=children, align=align, span=span, width?=width, loc=loc)
 }
 
 /// `<TableCell text="INV001" medium />`; `span={3}` (`colSpan`), `align={.End}` (`text-right`); or
@@ -654,32 +653,26 @@ pub fn TableHead(
 pub fn TableCell(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
   align~ : TableAlign = .Start,
   span~ : Int = 1,
   width? : Double,
   into medium~ : view::Live[Bool] = .Is(false),
-  medium_by? : () -> Bool,
   children? : (view::View) -> Unit,
   cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
-  table_cell_node(parent, cls?=cls, text?=cell_words(text, text_by), content?=children, align=align, span=span, width?=width, medium=shadcn_parts::live_getter(medium, medium_by), loc=loc)
+  table_cell_node(parent, cls?=cls, text?=cell_words(text), content?=children, align=align, span=span, width?=width, medium=medium.to_getter(), loc=loc)
 }
 
-/// A cell's words where they are given (a getter, or words that are not empty).
-fn cell_words(text : view::Live[String], text_by : Option[() -> String]) -> Option[() -> String] {
-  match text_by {
-    Some(f) => Some(f)
-    None =>
-    match text {
-      view::Live::Is(w) => if w == "" { None } else { Some(fn() -> String { w }) }
-      other => Some(other.to_getter())
-    }
+/// A cell's words where they are given (a getter/signal, or words that are not empty).
+fn cell_words(text : view::Live[String]) -> Option[() -> String] {
+  match text {
+    view::Live::Is(w) => if w == "" { None } else { Some(fn() -> String { w }) }
+    other => Some(other.to_getter())
   }
 }
 
 /// `<TableCaption text="A list of your recent invoices." />`
-pub fn TableCaption(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
-  table_caption_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+pub fn TableCaption(parent : view::View, into text~ : view::Live[String] = .Is(""), loc~ : String = "") -> view::View {
+  table_caption_node(parent, text.to_getter(), loc=loc)
 }

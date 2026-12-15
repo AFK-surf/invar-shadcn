@@ -179,11 +179,11 @@ def render():
 
 # A tag's props as AGENTS.md §1 has them. Not values, so held to nothing: functions (callbacks, `content`), `children`,
 # `loc`, `parent`. Of the rest:
-#   1. an `into x` has its `x_by`;
-#   2. an `x_by` has its `x` (a plain value, an `into`, or an optional `x?`);
+#   1. no JSX tag may declare `*_by` parameters: reactive props use single-name `into x : view::Live[T]`;
+#   2. every non-exempt, non-function, non-fixed value prop must be `into x : view::Live[T]`;
 #   3. a `disabled` its `*_node` takes, the tag takes too;
-#   4. a plain value with no `x_by` is one fixed as the part is made, and only by a choice written down: a name every
-#      category's tags share (FIXED_PROPS here, `*` any run of letters), or one its package says in its own
+#   4. a plain value (not `into ... : view::Live[...]`) is fixed as the part is made, and only by a choice written down:
+#      a name every category's tags share (FIXED_PROPS here, `*` any run of letters), or one its package says in its own
 #      `fixed_props` file (`packages/shadcn_<category>/fixed_props`: a name or `Tag.prop` a line, then `#` and why). An
 #      item's identity needs neither: a `value` on a tag that takes no `on_*change` (`SelectItem`, a radio item);
 #   5. a `cls` (an instance's style, package `tw`) is `cls? : Array[tw::Style]`, only on a tag whose part draws something
@@ -241,10 +241,10 @@ def params_at(src, at):
 
 
 def prop_faults():
-    """What the tags lack of the props' rule: an `into` prop with no `_by`; a `disabled` its `*_node` takes and the
-    tag does not."""
+    """What the tags lack of the props' rule: no `*_by` props; non-fixed values must be `into ... : view::Live[...]`;
+    a `disabled` its `*_node` takes and the tag does not."""
     faults = []
-    for pkg in PACKAGES[1:]:
+    for pkg in PACKAGES:
         src_dir = os.path.join(ROOT, "packages", pkg, "src")
         if not os.path.isdir(src_dir):
             continue
@@ -265,18 +265,17 @@ def prop_faults():
                 names = {p[1] for p in params}
                 for into, pn, _mark, ty, _dflt in params:
                     if pn.endswith("_by"):
-                        if pn[:-3] not in names:
-                            faults.append(f"{pkg}::{name}: `{pn}` has no `{pn[:-3]}`")
+                        faults.append(f"{pkg}::{name}: `{pn}` is forbidden on JSX tags: use `into {pn[:-3]} : view::Live[...]` instead")
                         continue
                     if pn in PROP_EXEMPT or "->" in ty:
                         continue
-                    if into and pn + "_by" not in names:
-                        faults.append(f"{pkg}::{name}: `into {pn}` has no `{pn}_by`")
-                    elif not into and pn + "_by" not in names and not fixed_prop(said, name, pn, names):
-                        faults.append(f"{pkg}::{name}: `{pn}` is fixed as it is made: give it `{pn}_by`, or say so in "
+                    is_live = bool(into) and ty.strip().startswith("view::Live[")
+                    if not is_live and not fixed_prop(said, name, pn, names):
+                        faults.append(f"{pkg}::{name}: `{pn}` is fixed as it is made: give it `into {pn} : view::Live[...]`, or say so in "
                                       f"packages/{pkg}/fixed_props (`{name}.{pn}  # why`, or `{pn}  # why` for every tag of the package)")
-                for _into, pn, _mark, ty, _dflt in params:
-                    if not pn.endswith("_by") and pn not in PROP_EXEMPT and "->" not in ty and pn + "_by" not in names:
+                for into, pn, _mark, ty, _dflt in params:
+                    is_live = bool(into) and ty.strip().startswith("view::Live[")
+                    if not pn.endswith("_by") and pn not in PROP_EXEMPT and "->" not in ty and not is_live:
                         used.add(f"{name}.{pn}")
                         used.add(pn)
                 body = s[m.end():s.find("\n}\n", m.end())]

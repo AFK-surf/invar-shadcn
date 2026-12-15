@@ -306,17 +306,16 @@ pub fn sheet_description_node(parent : view::View, text : () -> String, loc~ : S
   node
 }
 
-/// `<Sheet open_by=>{…} on_open_change={…}>…</Sheet>` (or `default_open`).
+/// `<Sheet open=>{…} on_open_change={…}>…</Sheet>` (or `default_open`).
 pub fn Sheet(
   parent : view::View,
-  open? : Bool,
-  open_by? : () -> Bool,
+  into open? : view::Live[Bool],
   default_open~ : Bool = false,
   on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  sheet_node(parent, kids(children), open_by?=shadcn_parts::opt_getter(open, open_by), default_open=default_open, on_open_change=on_open_change, loc=loc)
+  sheet_node(parent, kids(children), open_by?=shadcn_parts::opt_live_getter(open), default_open=default_open, on_open_change=on_open_change, loc=loc)
 }
 
 /// `<SheetTrigger as_child><Button label="Open" variant={.Outline} /></SheetTrigger>`, or the shorthand
@@ -325,14 +324,12 @@ pub fn SheetTrigger(
   parent : view::View,
   as_child~ : Bool = false,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = .Outline,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(.Outline),
   size~ : shadcn_actions::ButtonSize = .Default,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let m = trigger_made(children, as_child, label, label_by, variant_getter(variant, variant_by), size)
+  let m = trigger_made(children, as_child, label, variant.to_getter(), size)
   sheet_trigger_node(parent, m.content, as_child=m.as_child, label=m.label, loc=loc)
 }
 
@@ -342,20 +339,18 @@ pub fn SheetClose(
   parent : view::View,
   as_child~ : Bool = false,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = .Outline,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(.Outline),
   on_press~ : () -> Unit = fn() -> Unit { () },
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let m = trigger_made(children, as_child, label, label_by, variant_getter(variant, variant_by), .Default, fallback="Close")
+  let m = trigger_made(children, as_child, label, variant.to_getter(), .Default, fallback="Close")
   sheet_close_node(parent, m.content, as_child=m.as_child, label=m.label, on_press=on_press, loc=loc)
 }
 
 /// `<SheetContent side={.Left} show_close_button={false}>…</SheetContent>`
-pub fn SheetContent(parent : view::View, side~ : Side = .Right, side_by? : () -> Side, show_close_button~ : Bool = true, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  sheet_content_node(parent, kids(children), side=side, side_by?=side_by, show_close_button=show_close_button, loc=loc)
+pub fn SheetContent(parent : view::View, into side~ : view::Live[Side] = .Is(.Right), show_close_button~ : Bool = true, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  sheet_content_node(parent, kids(children), side_by=side.to_getter(), show_close_button=show_close_button, loc=loc)
   parent
 }
 
@@ -370,11 +365,11 @@ pub fn SheetFooter(parent : view::View, children? : (view::View) -> Unit, loc~ :
 }
 
 /// `<SheetTitle text="Edit profile" />`
-pub fn SheetTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
-  sheet_title_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+pub fn SheetTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), loc~ : String = "") -> view::View {
+  sheet_title_node(parent, text.to_getter(), loc=loc)
 }
 
 /// `<SheetDescription text="Make changes to your profile here." />`
-pub fn SheetDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
-  sheet_description_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+pub fn SheetDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), loc~ : String = "") -> view::View {
+  sheet_description_node(parent, text.to_getter(), loc=loc)
 }

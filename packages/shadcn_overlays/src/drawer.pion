@@ -369,35 +369,28 @@ pub fn drawer_description_node(parent : view::View, text : () -> String, loc~ : 
   node
 }
 
-/// `<Drawer direction={.Right} snap_points={[0.4, 1.0]}>…</Drawer>` (open as `open_by` says, or `default_open`).
+/// `<Drawer direction={.Right} snap_points={[0.4, 1.0]}>…</Drawer>` (controlled via `open`, or `default_open`).
 pub fn Drawer(
   parent : view::View,
   direction~ : Side = .Bottom,
-  open? : Bool,
-  open_by? : () -> Bool,
+  into open? : view::Live[Bool],
   default_open~ : Bool = false,
   on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
   snap_points~ : Array[Double] = [],
-  snap? : Int,
-  snap_by? : () -> Int,
+  into snap? : view::Live[Int],
   on_snap_change~ : (Int) -> Unit = fn(_i : Int) -> Unit { () },
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let snap_get = match (snap, snap_by) {
-    (_, Some(f)) => Some(f)
-    (Some(i), None) => Some(fn() -> Int { i })
-    (None, None) => None
-  }
   drawer_node(
     parent,
     kids(children),
     direction=direction,
-    open_by?=shadcn_parts::opt_getter(open, open_by),
+    open_by?=shadcn_parts::opt_live_getter(open),
     default_open=default_open,
     on_open_change=on_open_change,
     snap_points=snap_points,
-    snap_by?=snap_get,
+    snap_by?=shadcn_parts::opt_live_getter(snap),
     on_snap_change=on_snap_change,
     loc=loc,
   )
@@ -409,14 +402,12 @@ pub fn DrawerTrigger(
   parent : view::View,
   as_child~ : Bool = false,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = .Outline,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(.Outline),
   size~ : shadcn_actions::ButtonSize = .Default,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let m = trigger_made(children, as_child, label, label_by, variant_getter(variant, variant_by), size)
+  let m = trigger_made(children, as_child, label, variant.to_getter(), size)
   drawer_trigger_node(parent, m.content, as_child=m.as_child, label=m.label, loc=loc)
 }
 
@@ -426,14 +417,12 @@ pub fn DrawerClose(
   parent : view::View,
   as_child~ : Bool = false,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = .Outline,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(.Outline),
   on_press~ : () -> Unit = fn() -> Unit { () },
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let m = trigger_made(children, as_child, label, label_by, variant_getter(variant, variant_by), .Default, fallback="Close")
+  let m = trigger_made(children, as_child, label, variant.to_getter(), .Default, fallback="Close")
   drawer_close_node(parent, m.content, as_child=m.as_child, label=m.label, on_press=on_press, loc=loc)
 }
 
@@ -454,11 +443,11 @@ pub fn DrawerFooter(parent : view::View, children? : (view::View) -> Unit, loc~ 
 }
 
 /// `<DrawerTitle text="Move Goal" />`
-pub fn DrawerTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
-  drawer_title_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+pub fn DrawerTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), loc~ : String = "") -> view::View {
+  drawer_title_node(parent, text.to_getter(), loc=loc)
 }
 
 /// `<DrawerDescription text="Set your daily activity goal." />`
-pub fn DrawerDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
-  drawer_description_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+pub fn DrawerDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), loc~ : String = "") -> view::View {
+  drawer_description_node(parent, text.to_getter(), loc=loc)
 }

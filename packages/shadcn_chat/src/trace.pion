@@ -362,20 +362,14 @@ pub fn Trace(parent : view::View, cls? : Array[tw::Style], children? : (view::Vi
 /// (`<SheetTrigger as_child><TraceLine label="Explored 4 files" on_press=>{ () }>…</TraceLine></SheetTrigger>`).
 pub fn TraceLine(
   parent : view::View,
-  status~ : TraceStatus = .Done,
-  status_by? : () -> TraceStatus,
+  into status~ : view::Live[TraceStatus] = .Is(.Done),
   on_press? : () -> Unit,
-  href? : String,
-  href_by? : () -> String,
+  into href? : view::Live[String],
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  trace_line_node(parent, kids(children), status=match status_by {
-    Some(f) => f
-    None => fn() -> TraceStatus { status }
-  }, on_press?=on_press, href?=shadcn_parts::opt_getter(href, href_by), label=shadcn_parts::live_getter(label, label_by), loc~)
+  trace_line_node(parent, kids(children), status=status.to_getter(), on_press?=on_press, href?=shadcn_parts::opt_live_getter(href), label=label.to_getter(), loc~)
 }
 
 /// `<TraceIcon><Icon name="search" /></TraceIcon>`.
@@ -384,30 +378,28 @@ pub fn TraceIcon(parent : view::View, children? : (view::View) -> Unit, loc~ : S
 }
 
 /// `<TraceTitle text="Searched the docs" />`.
-pub fn TraceTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
-  trace_title_node(parent, shadcn_parts::live_getter(text, text_by), loc~)
+pub fn TraceTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), loc~ : String = "") -> view::View {
+  trace_title_node(parent, text.to_getter(), loc~)
 }
 
 /// `<TraceDescription text="2.1s" />`.
-pub fn TraceDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
-  trace_description_node(parent, shadcn_parts::live_getter(text, text_by), cls?=cls, loc~)
+pub fn TraceDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), cls? : Array[tw::Style], loc~ : String = "") -> view::View {
+  trace_description_node(parent, text.to_getter(), cls?=cls, loc~)
 }
 
 /// `<TraceCollapsible><TraceCollapsibleTrigger>…</TraceCollapsibleTrigger><TraceCollapsibleContent>…
-/// </TraceCollapsibleContent></TraceCollapsible>`; controlled: `open={true}` or `open_by=>{ open.get() }`, with
+/// </TraceCollapsibleContent></TraceCollapsible>`; controlled: `open={true}` or `open=>{ open.get() }`, with
 /// `on_open_change={fn(o : Bool) -> Unit { open.set(o) }}`; `default_open`.
 pub fn TraceCollapsible(
   parent : view::View,
-  open? : Bool,
-  open_by? : () -> Bool,
+  into open? : view::Live[Bool],
   default_open~ : Bool = false,
   on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let (now, change) = match shadcn_parts::opt_getter(open, open_by) {
+  let (now, change) = match shadcn_parts::opt_live_getter(open) {
     Some(f) => (f, on_open_change)
     None => {
       let own = signals::signal(default_open)
@@ -420,12 +412,12 @@ pub fn TraceCollapsible(
       )
     }
   }
-  trace_collapsible_node(parent, now, change, kids(children), disabled=shadcn_parts::live_getter(disabled, disabled_by), loc~)
+  trace_collapsible_node(parent, now, change, kids(children), disabled=disabled.to_getter(), loc~)
 }
 
 /// `<TraceCollapsibleTrigger><TraceLine>…</TraceLine></TraceCollapsibleTrigger>` (called by its words, or `label`).
-pub fn TraceCollapsibleTrigger(parent : view::View, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  trace_collapsible_trigger_node(parent, kids(children), label=shadcn_parts::live_getter(label, label_by), loc~)
+pub fn TraceCollapsibleTrigger(parent : view::View, into label~ : view::Live[String] = .Is(""), children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  trace_collapsible_trigger_node(parent, kids(children), label=label.to_getter(), loc~)
 }
 
 /// `<TraceCollapsibleContent><CodeBlock>…</CodeBlock></TraceCollapsibleContent>`.

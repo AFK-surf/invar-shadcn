@@ -321,24 +321,22 @@ pub fn opening_room(r : view::View, is_open : () -> Bool, make : (view::View, ()
 }
 
 /// `<Accordion type={.Single} collapsible default_value={["item-1"]}>…</Accordion>`; controlled:
-/// `value={["item-1"]}` or `value_by=>{ open.get() }`, with `on_value_change={fn(v : Array[String]) -> Unit {
+/// `value={["item-1"]}` or `value=>{ open.get() }`, with `on_value_change={fn(v : Array[String]) -> Unit {
 /// open.set(v) }}` (the values open).
 pub fn Accordion(
   parent : view::View,
   type_~ : AccordionType = .Single,
   collapsible~ : Bool = false,
-  value? : Array[String],
-  value_by? : () -> Array[String],
+  into value? : view::Live[Array[String]],
   default_value~ : Array[String] = [],
   on_value_change~ : (Array[String]) -> Unit = fn(_v : Array[String]) -> Unit { () },
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
   let own = signals::signal_by(default_value, same=fn(a : Array[String], b : Array[String]) -> Bool { a == b })
-  let given = shadcn_parts::opt_getter(value, value_by)
+  let given = shadcn_parts::opt_live_getter(value)
   let now = match given {
     Some(f) => f
     None => fn() -> Array[String] { own.get() }
@@ -372,7 +370,7 @@ pub fn Accordion(
     toggle,
     kind=type_,
     collapsible=collapsible,
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    disabled=disabled.to_getter(),
     cls?=cls,
     loc=loc,
   )
@@ -383,34 +381,31 @@ pub fn AccordionItem(
   parent : view::View,
   value~ : String,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  accordion_item_node(parent, value, children_or_none(children), disabled=shadcn_parts::live_getter(disabled, disabled_by), cls?=cls, loc=loc)
+  accordion_item_node(parent, value, children_or_none(children), disabled=disabled.to_getter(), cls?=cls, loc=loc)
 }
 
 /// `<AccordionTrigger label="Is it accessible?" />` or `<AccordionTrigger label="…">…</AccordionTrigger>`.
 pub fn AccordionTrigger(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  accordion_trigger_node(parent, shadcn_parts::live_getter(label, label_by), content?=children, loc=loc)
+  accordion_trigger_node(parent, label.to_getter(), content?=children, loc=loc)
 }
 
 /// `<AccordionContent text="Yes. It adheres to the WAI-ARIA design pattern." />` or `<AccordionContent>…</AccordionContent>`.
 pub fn AccordionContent(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let words = shadcn_parts::live_getter(text, text_by)
+  let words = text.to_getter()
   accordion_content_node(parent, fn(b : view::View) -> Unit {
     b.show(fn() -> Bool { words() != "" }, fn(w : view::View) -> Unit {
       w.fills_across(true).shrink(0.0)

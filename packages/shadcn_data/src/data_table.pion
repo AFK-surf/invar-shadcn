@@ -427,34 +427,23 @@ pub fn DataTable[R](
   parent : view::View,
   columns~ : Array[DataTableColumn[R]],
   row_id~ : (R) -> String,
-  data~ : Array[R] = [],
-  data_by? : () -> Array[R],
+  into data~ : view::Live[Array[R]] = .Is([]),
   model? : headless_core::TableModel[R, String],
   column_model? : headless_core::TableColumns[R, String],
-  filters~ : Array[(String, String)] = [],
-  filters_by? : () -> Array[(String, String)],
+  into filters~ : view::Live[Array[(String, String)]] = .Is([]),
   page_size~ : Int = 10,
   into empty_text~ : view::Live[String] = .Is("No results."),
-  empty_text_by? : () -> String,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   loc~ : String = "",
 ) -> view::View {
-  let rows_fn = match data_by {
-    Some(f) => f
-    None => fn() -> Array[R] { data }
+  let rows_fn = data.to_getter()
+  let filters_fn : Option[() -> Array[(String, String)]] = match filters {
+    view::Live::Is(fs) => if fs.length() > 0 { Some(fn() -> Array[(String, String)] { fs }) } else { None }
+    other => Some(other.to_getter())
   }
-  let filters_fn : Option[() -> Array[(String, String)]] = match filters_by {
-    Some(f) => Some(f)
-    None => if filters.length() > 0 { Some(fn() -> Array[(String, String)] { filters }) } else { None }
-  }
-  let lbl : Option[() -> String] = match label_by {
-    Some(f) => Some(f)
-    None =>
-    match label {
-      view::Live::Is(w) => if w == "" { None } else { Some(fn() -> String { w }) }
-      other => Some(other.to_getter())
-    }
+  let lbl : Option[() -> String] = match label {
+    view::Live::Is(w) => if w == "" { None } else { Some(fn() -> String { w }) }
+    other => Some(other.to_getter())
   }
   data_table_node(
     parent,
@@ -465,7 +454,7 @@ pub fn DataTable[R](
     column_model?=column_model,
     filters?=filters_fn,
     page_size=page_size,
-    empty_text=shadcn_parts::live_getter(empty_text, empty_text_by),
+    empty_text=empty_text.to_getter(),
     label?=lbl,
     loc=loc,
   )
@@ -506,9 +495,9 @@ pub fn data_table_column_header_node[R, K](
           tr,
           variant=.Ghost,
           size=.Sm,
-          label_by=title,
+          label=title,
           children=fn(b : view::View) -> Unit {
-            shadcn_parts::Span(b, text_by=title)
+            shadcn_parts::Span(b, text=title)
             b.pick(fn() -> Option[headless_core::GridSortDir] { model.sort_of(column) }, fn(slot : view::View, dir : Option[headless_core::GridSortDir]) -> Unit {
               slot.center().shrink(0.0)
               match dir {
@@ -577,7 +566,6 @@ pub fn DataTableColumnHeader[R, K](
   model~ : headless_core::TableModel[R, K],
   column~ : String,
   into title~ : view::Live[String] = .Is(""),
-  title_by? : () -> String,
   can_sort~ : Bool = true,
   on_hide? : () -> Unit,
   loc~ : String = "",
@@ -586,7 +574,7 @@ pub fn DataTableColumnHeader[R, K](
     parent,
     model,
     column,
-    shadcn_parts::live_getter(title, title_by),
+    title.to_getter(),
     can_sort=can_sort,
     on_hide?=on_hide,
     loc=loc,
@@ -648,7 +636,7 @@ pub fn data_table_pagination_node[R, K : Eq](
         shadcn_forms::Select(
           ps,
           label="Rows per page",
-          value_by=fn() -> String { model.page_size().to_string() },
+          value=fn() -> String { model.page_size().to_string() },
           on_value_change=fn(v : String) -> Unit {
             match parse_pos_int(v) {
               Some(n) => model.set_page_size(n)
@@ -661,7 +649,7 @@ pub fn data_table_pagination_node[R, K : Eq](
               size=.Sm,
               width=signals::untracked(s).page_size_w,
               children=fn(tr : view::View) -> Unit {
-                shadcn_forms::SelectValue(tr, placeholder_by=fn() -> String { model.page_size().to_string() })
+                shadcn_forms::SelectValue(tr, placeholder=fn() -> String { model.page_size().to_string() })
                 ()
               },
             )
@@ -705,7 +693,7 @@ pub fn data_table_pagination_node[R, K : Eq](
           label="Go to first page",
           variant=.Outline,
           size=.IconSm,
-          disabled_by=fn() -> Bool { !model.can_prev() },
+          disabled=fn() -> Bool { !model.can_prev() },
           on_press=fn() -> Unit { model.set_page(0) },
           children=fn(b : view::View) -> Unit {
             lucide::ChevronsLeft(b)
@@ -717,7 +705,7 @@ pub fn data_table_pagination_node[R, K : Eq](
           label="Go to previous page",
           variant=.Outline,
           size=.IconSm,
-          disabled_by=fn() -> Bool { !model.can_prev() },
+          disabled=fn() -> Bool { !model.can_prev() },
           on_press=fn() -> Unit { model.prev_page() },
           children=fn(b : view::View) -> Unit {
             lucide::ChevronLeft(b)
@@ -729,7 +717,7 @@ pub fn data_table_pagination_node[R, K : Eq](
           label="Go to next page",
           variant=.Outline,
           size=.IconSm,
-          disabled_by=fn() -> Bool { !model.can_next() },
+          disabled=fn() -> Bool { !model.can_next() },
           on_press=fn() -> Unit { model.next_page() },
           children=fn(b : view::View) -> Unit {
             lucide::ChevronRight(b)
@@ -741,7 +729,7 @@ pub fn data_table_pagination_node[R, K : Eq](
           label="Go to last page",
           variant=.Outline,
           size=.IconSm,
-          disabled_by=fn() -> Bool { !model.can_next() },
+          disabled=fn() -> Bool { !model.can_next() },
           on_press=fn() -> Unit { model.set_page(model.page_count() - 1) },
           children=fn(b : view::View) -> Unit {
             lucide::ChevronsRight(b)
@@ -815,10 +803,10 @@ pub fn data_table_view_options_node[R, K](
           tr,
           variant=.Outline,
           size=.Sm,
-          label_by=label,
+          label=label,
           children=fn(b : view::View) -> Unit {
             lucide::Settings2(b)
-            shadcn_parts::Span(b, text_by=label)
+            shadcn_parts::Span(b, text=label)
             ()
           },
         )
@@ -834,7 +822,7 @@ pub fn data_table_view_options_node[R, K](
             shadcn_overlays::DropdownMenuCheckboxItem(
               c,
               text=text,
-              checked_by=fn() -> Bool { columns.is_visible(cid) },
+              checked=fn() -> Bool { columns.is_visible(cid) },
               on_checked_change=fn(v : Bool) -> Unit { columns.set_visible(cid, v) },
             )
             ()
@@ -852,7 +840,6 @@ pub fn DataTableViewOptions[R, K](
   parent : view::View,
   columns~ : headless_core::TableColumns[R, K],
   into label~ : view::Live[String] = .Is("View"),
-  label_by? : () -> String,
   labels~ : Array[(String, String)] = [],
   align~ : shadcn_overlays::Align = .End,
   width? : Double,
@@ -861,7 +848,7 @@ pub fn DataTableViewOptions[R, K](
   data_table_view_options_node(
     parent,
     columns,
-    label=shadcn_parts::live_getter(label, label_by),
+    label=label.to_getter(),
     labels=labels,
     align=align,
     width?=width,

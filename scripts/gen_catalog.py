@@ -672,18 +672,25 @@ def render_llms(items):
         "- Theme a subtree with `<shadcn::ShadcnProvider in={root} style={.Desktop} mode={.Dark} ground fill>`: every tag",
         "  reads the nearest provider (light and `Nova` by default; `style={.Desktop}` selects the desktop preset: 6pt",
         "  circular corners, solid high-contrast destructive buttons, non-pill 5pt badges, 50% dialog overlay, no press",
-        "  nudge; `mode_by` / `style_by` follow signals). Wrap reactive theme switches in `view::transition(within=root,",
-        "  fn() { ... })` so palette tokens transition together on one 150ms timeline; non-palette changes (such as",
-        "  `style_by`) apply immediately (`theme_ms={0.0}` snaps; `reduced_motion_by` respects reduced motion).",
+        "  nudge; `mode=>{...}` / `style=>{...}` or `mode={sig}` follow signals). Wrap reactive theme switches in",
+        "  `view::transition(within=root, fn() { ... })` so palette tokens transition together on one 150ms timeline;",
+        "  non-palette changes (such as `style=>{...}`) apply immediately (`theme_ms={0.0}` snaps; `reduced_motion=>{...}`",
+        "  respects reduced motion).",
         "- Instance overrides use `cls={[tw::...]}` (and `*_cls` where listed): each tag's `cls[...]` / `*_cls[...]` lists",
         "  the `tw::Field`s accepted by `take_cls`; passing any other field fails `assert_craft`. Context limits:",
         "  `ContextMenuTrigger` with `as_child=true` rejects `cls` (pass `cls` to its child); inside `<InputGroup>`,",
         "  `Text`/`Password` `Input` accepts no `cls`/`hover_cls`/`focus_cls`, while `.File` accepts `cls` and ignores",
         "  `hover_cls`/`focus_cls`.",
         "- Words: `label=` on a control (also what a screen reader calls it), `text=` on content (a Badge, a Label, a",
-        "  Kbd), `x_by=` to follow a signal; bare words among a part's children are `<shadcn::Span text=\"…\" />`.",
-        "  Presses: `on_press=`; state the caller holds goes in by `x_by=` getters and out by `on_x_change=`",
-        "  callbacks, as each component's doc comment says.",
+        "  Kbd); reactive props take a value, a signal (`prop={sig}`), or a getter (`prop=>{...}`) directly under the",
+        "  same prop name (for enum reactive props, a bare `.Variant`, a signal, or a `=>` getter such as",
+        "  `variant=>{ if dark { .Default } else { .Outline } }` or `variant=>{ match dark { true => .Default; false =>",
+        "  .Outline } }` infers the enum; a direct `if` value expression must qualify variants via the facade, e.g.",
+        "  `mode={if dark { shadcn::ShadcnMode::Dark } else { shadcn::ShadcnMode::Light }}`, while a `match` should use",
+        "  a `=>` getter or a typed local `let v : shadcn::ButtonVariant = match ...` passed as `variant={v}`); bare",
+        "  words among a part's children are `<shadcn::Span text=\"…\" />`. Presses: `on_press=`; state the caller holds",
+        "  goes in by `prop={sig}` / `prop=>{...}` and out by `on_x_change=` callbacks, as each component's doc comment",
+        "  says.",
         "- Icons are Lucide's tags, children of what holds them: `import \"lucide\"`, `<lucide::ChevronDown />`; an",
         "  icon at the start or end of a part's words says so with `ref_view={shadcn::inline_start}` /",
         "  `ref_view={shadcn::inline_end}`.",
@@ -1439,9 +1446,9 @@ def self_test():
     expect("a standalone signal-translated example", example_problems("good-sig-rtl", [good[0], '  let language = signals::signal("ar")', dir_sig, t_sig] + good[2:]), 0)
     expect("a different default", example_problems("good-rtl", [lang.replace('"ar"', '"en"')] + good[1:]))
     expect("a translated example still needs tags", example_problems("good-rtl", [lang] + good[1:3] + ["    ui::Box(parent)"] + good[4:]))
-    expect("inline if language() in JSX is refused", example_problems("bad-if", [lang] + good[1:3] + ['    <shadcn::Button label_by=>{ if language() == "en" { "A" } else { "B" } } />'] + good[4:]))
-    expect("inline match language() in JSX is refused", example_problems("bad-match", [lang] + good[1:3] + ['    <shadcn::Button label_by=>{ match language() { "en" => "A", _ => "B" } } />'] + good[4:]))
-    expect("inline if language.get() in JSX is refused", example_problems("bad-sig-if", [good[0], '  let language = signals::signal("ar")'] + good[2:3] + ['    <shadcn::Button label_by=>{ if language.get() == "en" { "A" } else { "B" } } />'] + good[4:]))
+    expect("inline if language() in JSX is refused", example_problems("bad-if", [lang] + good[1:3] + ['    <shadcn::Button label=>{ if language() == "en" { "A" } else { "B" } } />'] + good[4:]))
+    expect("inline match language() in JSX is refused", example_problems("bad-match", [lang] + good[1:3] + ['    <shadcn::Button label=>{ match language() { "en" => "A", _ => "B" } } />'] + good[4:]))
+    expect("inline if language.get() in JSX is refused", example_problems("bad-sig-if", [good[0], '  let language = signals::signal("ar")'] + good[2:3] + ['    <shadcn::Button label=>{ if language.get() == "en" { "A" } else { "B" } } />'] + good[4:]))
     expect("arbitrary helper fn before root is refused", example_problems("bad-helper", [lang, '  let t = fn(x : String) -> String { x }'] + good[1:]))
     helper = ["  let parse_date = fn(raw : String) -> Option[shadcn::CalDate] {", '    if raw == "" { None } else { None }', "  }"]
     expect("a helper beside the component", example_problems("helper", good[:1] + helper + good[1:]), 0)

@@ -380,25 +380,23 @@ pub fn TooltipProvider(parent : view::View, delay_duration? : Double, skip_delay
   tooltip_provider_node(parent, kids(children), delay_duration?=delay_duration, skip_delay_duration?=skip_delay_duration, loc=loc)
 }
 
-/// `<Tooltip>…</Tooltip>` (or `open_by` / `default_open`, `disabled`).
+/// `<Tooltip>…</Tooltip>` (or `open` / `default_open`, `disabled`).
 pub fn Tooltip(
   parent : view::View,
-  open? : Bool,
-  open_by? : () -> Bool,
+  into open? : view::Live[Bool],
   default_open~ : Bool = false,
   on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
   tooltip_node(
     parent,
     kids(children),
-    open_by?=shadcn_parts::opt_getter(open, open_by),
+    open_by?=shadcn_parts::opt_live_getter(open),
     default_open=default_open,
     on_open_change=on_open_change,
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    disabled=disabled.to_getter(),
     loc=loc,
   )
 }
@@ -409,15 +407,13 @@ pub fn TooltipTrigger(
   parent : view::View,
   as_child~ : Bool = false,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = .Outline,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(.Outline),
   size~ : shadcn_actions::ButtonSize = .Default,
   wraps~ : Bool = false,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let m = trigger_made(children, as_child, label, label_by, variant_getter(variant, variant_by), size)
+  let m = trigger_made(children, as_child, label, variant.to_getter(), size)
   tooltip_trigger_node(parent, m.content, as_child=m.as_child, wraps=wraps, label=m.label, loc=loc)
 }
 
@@ -425,7 +421,6 @@ pub fn TooltipTrigger(
 pub fn TooltipContent(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
   side~ : Side = .Top,
   align~ : Align = .Center,
   side_offset? : Double,
@@ -433,7 +428,7 @@ pub fn TooltipContent(
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let words = shadcn_parts::live_getter(text, text_by)
+  let words = text.to_getter()
   let body = match children {
     Some(c) => c
     None =>
@@ -447,6 +442,6 @@ pub fn TooltipContent(
 }
 
 /// `<TooltipText text="Active" />`: words as a tip sets them (`tooltip_text_node` with a `weight` for others).
-pub fn TooltipText(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
-  tooltip_text_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+pub fn TooltipText(parent : view::View, into text~ : view::Live[String] = .Is(""), loc~ : String = "") -> view::View {
+  tooltip_text_node(parent, text.to_getter(), loc=loc)
 }

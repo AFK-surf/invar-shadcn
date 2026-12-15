@@ -162,29 +162,24 @@ pub fn checkbox_node(
   node
 }
 
-/// `<Checkbox label="Accept terms" default_checked on_checked_change={…} />`, or controlled by `checked` / `checked_by`.
+/// `<Checkbox label="Accept terms" default_checked on_checked_change={…} />`, or controlled by `checked`.
 pub fn Checkbox(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  checked? : Bool,
-  checked_by? : () -> Bool,
+  into checked? : view::Live[Bool],
   default_checked~ : Bool = false,
   on_checked_change~ : (Bool) -> Unit = fn(_b : Bool) -> Unit { () },
   into indeterminate~ : view::Live[Bool] = .Is(false),
-  indeterminate_by? : () -> Bool,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   into invalid~ : view::Live[Bool] = .Is(false),
-  invalid_by? : () -> Bool,
   id? : ControlId,
   loc~ : String = "",
 ) -> view::View {
   let own = signals::signal(default_checked)
   let mixed_own = signals::signal(false)
-  let given_mixed = shadcn_parts::live_getter(indeterminate, indeterminate_by)
+  let given_mixed = indeterminate.to_getter()
   let fc = form_control_of(parent)
-  let ctl = shadcn_parts::opt_getter(checked, checked_by)
+  let ctl = shadcn_parts::opt_live_getter(checked)
   let on = match ctl {
     Some(f) => f
     None =>
@@ -205,11 +200,11 @@ pub fn Checkbox(
       }
       on_checked_change(b)
     },
-    label=shadcn_parts::live_getter(label, label_by),
+    label=label.to_getter(),
     // Uncontrolled, a press settles an indeterminate box (Radix's own state); controlled, the caller says.
     indeterminate=fn() -> Bool { given_mixed() && (ctl is Some(_) || !mixed_own.get()) },
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
-    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    disabled=disabled.to_getter(),
+    invalid=invalid.to_getter(),
     id?=id,
     loc=loc,
   )

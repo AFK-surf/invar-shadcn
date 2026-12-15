@@ -410,21 +410,19 @@ fn children_or_none(children : Option[(view::View) -> Unit]) -> (view::View) -> 
   }
 }
 
-/// `<Tabs default_value="account">…</Tabs>`; controlled: `value="account"` or `value_by=>{ tab.get() }`, with
+/// `<Tabs default_value="account">…</Tabs>`; controlled: `value="account"` or `value=>{ tab.get() }`, with
 /// `on_value_change={fn(v : String) -> Unit { tab.set(v) }}`; `orientation={.Vertical}`.
 pub fn Tabs(
   parent : view::View,
-  value? : String,
-  value_by? : () -> String,
+  into value? : view::Live[String],
   default_value~ : String = "",
   on_value_change~ : (String) -> Unit = fn(_v : String) -> Unit { () },
   orientation~ : TabsOrientation = .Horizontal,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let (now, change) = match shadcn_parts::opt_getter(value, value_by) {
+  let (now, change) = match shadcn_parts::opt_live_getter(value) {
     Some(f) => (f, on_value_change)
     None => {
       let own = signals::signal(default_value)
@@ -437,24 +435,19 @@ pub fn Tabs(
       )
     }
   }
-  tabs_node(parent, now, change, children_or_none(children), orientation=orientation, disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
+  tabs_node(parent, now, change, children_or_none(children), orientation=orientation, disabled=disabled.to_getter(), loc=loc)
 }
 
 /// `<TabsList variant={.Line}>…</TabsList>`
 pub fn TabsList(
   parent : view::View,
-  variant~ : TabsListVariant = .Default,
-  variant_by? : () -> TabsListVariant,
+  into variant~ : view::Live[TabsListVariant] = .Is(.Default),
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  tabs_list_node(parent, children_or_none(children), variant=match variant_by {
-    Some(f) => f
-    None => fn() -> TabsListVariant { variant }
-  }, label=shadcn_parts::live_getter(label, label_by), cls?=cls, loc=loc)
+  tabs_list_node(parent, children_or_none(children), variant=variant.to_getter(), label=label.to_getter(), cls?=cls, loc=loc)
 }
 
 /// `<TabsTrigger value="account" label="Account" />`; with an icon: `<TabsTrigger value="a"><lucide::AppWindow
@@ -464,17 +457,15 @@ pub fn TabsTrigger(
   parent : view::View,
   value~ : String,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
   tabs_trigger_node(
     parent,
     value,
-    shadcn_parts::live_getter(label, label_by),
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    label.to_getter(),
+    disabled=disabled.to_getter(),
     content?=children,
     loc=loc,
   )
@@ -486,14 +477,12 @@ pub fn TabsContent(
   parent : view::View,
   value~ : String,
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let words = shadcn_parts::live_getter(text, text_by)
-  let name = shadcn_parts::live_getter(label, label_by)
+  let words = text.to_getter()
+  let name = label.to_getter()
   tabs_content_node(parent, value, fn(b : view::View) -> Unit {
     b.show(fn() -> Bool { words() != "" }, fn(w : view::View) -> Unit {
       w.fills_across(true).shrink(0.0)

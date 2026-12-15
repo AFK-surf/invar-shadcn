@@ -638,17 +638,13 @@ pub fn code_block_line_node(
 /// `<CodeBlock variant={.Destructive} size={.Sm}>…</CodeBlock>`.
 pub fn CodeBlock(
   parent : view::View,
-  variant~ : CodeBlockVariant = .Default,
-  variant_by? : () -> CodeBlockVariant,
+  into variant~ : view::Live[CodeBlockVariant] = .Is(.Default),
   size~ : CodeBlockSize = .Default,
   cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  code_block_node(parent, kids(children), variant=match variant_by {
-    Some(f) => f
-    None => fn() -> CodeBlockVariant { variant }
-  }, size~, cls?=cls, loc~)
+  code_block_node(parent, kids(children), variant=variant.to_getter(), size~, cls?=cls, loc~)
 }
 
 /// `<CodeBlockHeader><CodeBlockTitle text="app.tsx" /></CodeBlockHeader>`.
@@ -657,13 +653,13 @@ pub fn CodeBlockHeader(parent : view::View, children? : (view::View) -> Unit, lo
 }
 
 /// `<CodeBlockFooter>…</CodeBlockFooter>`.
-pub fn CodeBlockFooter(parent : view::View, into center~ : view::Live[Bool] = .Is(false), center_by? : () -> Bool, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  code_block_footer_node(parent, kids(children), center=shadcn_parts::live_getter(center, center_by), loc~)
+pub fn CodeBlockFooter(parent : view::View, into center~ : view::Live[Bool] = .Is(false), children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  code_block_footer_node(parent, kids(children), center=center.to_getter(), loc~)
 }
 
 /// `<CodeBlockTitle text="app.tsx"><lucide::FileCode /></CodeBlockTitle>` (its icon before its words).
-pub fn CodeBlockTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  code_block_title_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+pub fn CodeBlockTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  code_block_title_node(parent, text.to_getter(), content?=children, loc~)
 }
 
 /// `<CodeBlockActions><CodeBlockCopyButton value={code} /></CodeBlockActions>`.
@@ -675,35 +671,24 @@ pub fn CodeBlockActions(parent : view::View, children? : (view::View) -> Unit, l
 pub fn CodeBlockCopyButton(
   parent : view::View,
   into value~ : view::Live[String] = .Is(""),
-  value_by? : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = .Ghost,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(.Ghost),
   size~ : shadcn_actions::ButtonSize = .IconXs,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   loc~ : String = "",
 ) -> view::View {
-  code_block_copy_button_node(parent, shadcn_parts::live_getter(value, value_by), variant=match variant_by {
-    Some(f) => f
-    None => fn() -> shadcn_actions::ButtonVariant { variant }
-  }, size~, disabled=shadcn_parts::live_getter(disabled, disabled_by), loc~)
+  code_block_copy_button_node(parent, value.to_getter(), variant=variant.to_getter(), size~, disabled=disabled.to_getter(), loc~)
 }
 
 /// `<CodeBlockContent text={code} line_numbers />`, or its lines as children.
 pub fn CodeBlockContent(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
   into wrap~ : view::Live[Bool] = .Is(false),
-  wrap_by? : () -> Bool,
   line_numbers~ : Bool = false,
   start_line~ : Int = 1,
-  max_height? : Double,
-  max_height_by? : () -> Option[Double],
+  into max_height~ : view::Live[Option[Double]] = .Is(None),
   into clip_y~ : view::Live[Bool] = .Is(false),
-  clip_y_by? : () -> Bool,
   into language~ : view::Live[String] = .Is(""),
-  language_by? : () -> String,
   diff~ : Bool = false,
   highlight_lines? : Array[Int],
   children? : (view::View) -> Unit,
@@ -711,43 +696,27 @@ pub fn CodeBlockContent(
 ) -> view::View {
   code_block_content_node(
     parent,
-    shadcn_parts::live_getter(text, text_by),
+    text.to_getter(),
     content?=children,
-    wrap_by=shadcn_parts::live_getter(wrap, wrap_by),
+    wrap_by=wrap.to_getter(),
     line_numbers~,
     start_line~,
-    max_height=match max_height_by {
-      Some(f) => f
-      None => fn() -> Option[Double] { max_height }
-    },
-    clip_y=shadcn_parts::live_getter(clip_y, clip_y_by),
-    language=shadcn_parts::live_getter(language, language_by),
+    max_height=max_height.to_getter(),
+    clip_y=clip_y.to_getter(),
+    language=language.to_getter(),
     diff~,
     highlight_lines?=highlight_lines,
     loc~,
   )
 }
 
-/// `<CodeBlockLine variant={.Added} text="+ const a = 1" />` or rich styled `runs` / `runs_by`.
+/// `<CodeBlockLine variant={.Added} text="+ const a = 1" />` or rich styled `runs`.
 pub fn CodeBlockLine(
   parent : view::View,
-  variant~ : CodeBlockLineVariant = .Default,
-  variant_by? : () -> CodeBlockLineVariant,
+  into variant~ : view::Live[CodeBlockLineVariant] = .Is(.Default),
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
-  runs? : Array[text::Run],
-  runs_by? : () -> Array[text::Run],
+  into runs? : view::Live[Array[text::Run]],
   loc~ : String = "",
 ) -> view::View {
-  let line_runs : Option[() -> Array[text::Run]] = match runs_by {
-    Some(f) => Some(f)
-    None => match runs {
-      Some(rs) => Some(fn() -> Array[text::Run] { rs })
-      None => None
-    }
-  }
-  code_block_line_node(parent, shadcn_parts::live_getter(text, text_by), runs?=line_runs, variant=match variant_by {
-    Some(f) => f
-    None => fn() -> CodeBlockLineVariant { variant }
-  }, loc~)
+  code_block_line_node(parent, text.to_getter(), runs?=shadcn_parts::opt_live_getter(runs), variant=variant.to_getter(), loc~)
 }

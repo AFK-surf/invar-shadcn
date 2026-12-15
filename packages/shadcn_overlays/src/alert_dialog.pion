@@ -217,17 +217,16 @@ pub fn alert_dialog_cancel_node(parent : view::View, content : (view::View) -> U
   alert_closer(parent, content, on_press, loc)
 }
 
-/// `<AlertDialog open_by=>{…} on_open_change={…}>…</AlertDialog>` (or `default_open`).
+/// `<AlertDialog open=>{…} on_open_change={…}>…</AlertDialog>` (or `default_open`).
 pub fn AlertDialog(
   parent : view::View,
-  open? : Bool,
-  open_by? : () -> Bool,
+  into open? : view::Live[Bool],
   default_open~ : Bool = false,
   on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  alert_dialog_node(parent, kids(children), open_by?=shadcn_parts::opt_getter(open, open_by), default_open=default_open, on_open_change=on_open_change, loc=loc)
+  alert_dialog_node(parent, kids(children), open_by?=shadcn_parts::opt_live_getter(open), default_open=default_open, on_open_change=on_open_change, loc=loc)
 }
 
 /// `<AlertDialogTrigger as_child><Button label="Delete" variant={.Destructive} /></AlertDialogTrigger>`, or the shorthand
@@ -236,14 +235,12 @@ pub fn AlertDialogTrigger(
   parent : view::View,
   as_child~ : Bool = false,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = .Outline,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(.Outline),
   size~ : shadcn_actions::ButtonSize = .Default,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let m = trigger_made(children, as_child, label, label_by, variant_getter(variant, variant_by), size)
+  let m = trigger_made(children, as_child, label, variant.to_getter(), size)
   alert_dialog_trigger_node(parent, m.content, as_child=m.as_child, label=m.label, loc=loc)
 }
 
@@ -271,8 +268,8 @@ pub fn AlertDialogMedia(
 }
 
 /// `<AlertDialogTitle text="Are you absolutely sure?" />`
-pub fn AlertDialogTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
-  alert_dialog_title_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+pub fn AlertDialogTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), loc~ : String = "") -> view::View {
+  alert_dialog_title_node(parent, text.to_getter(), loc=loc)
 }
 
 /// `<AlertDialogDescription text="This action cannot be undone." />`, or with a link in its words
@@ -280,12 +277,10 @@ pub fn AlertDialogTitle(parent : view::View, into text~ : view::Live[String] = .
 pub fn AlertDialogDescription(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
-  pieces? : Array[shadcn_parts::WordsPiece],
-  pieces_by? : () -> Array[shadcn_parts::WordsPiece],
+  into pieces? : view::Live[Array[shadcn_parts::WordsPiece]],
   loc~ : String = "",
 ) -> view::View {
-  alert_dialog_description_node(parent, shadcn_parts::live_getter(text, text_by), pieces?=shadcn_parts::opt_getter(pieces, pieces_by), loc=loc)
+  alert_dialog_description_node(parent, text.to_getter(), pieces?=shadcn_parts::opt_live_getter(pieces), loc=loc)
 }
 
 /// `<AlertDialogFooter>…</AlertDialogFooter>`
@@ -294,10 +289,10 @@ pub fn AlertDialogFooter(parent : view::View, children? : (view::View) -> Unit, 
 }
 
 /// The children, or a Button named `name` (`full` where its alert is size sm: as wide as its share).
-fn alert_button(parent : view::View, children : Option[(view::View) -> Unit], label : view::Live[String], label_by : Option[() -> String], fallback : String, variant : () -> shadcn_actions::ButtonVariant, size : shadcn_actions::ButtonSize) -> (view::View) -> Unit {
+fn alert_button(parent : view::View, children : Option[(view::View) -> Unit], label : view::Live[String], fallback : String, variant : () -> shadcn_actions::ButtonVariant, size : shadcn_actions::ButtonSize) -> (view::View) -> Unit {
   let full = alert_ctx.untracked(parent).size == AlertDialogSize::Sm
   // (always the leaf: a Button of the caller's, or the shorthand's)
-  shadcn_parts::tag_made(children, children is Some(_), label, label_by, fn(p : view::View, name : () -> String) -> Unit {
+  shadcn_parts::tag_made(children, children is Some(_), label, fn(p : view::View, name : () -> String) -> Unit {
     shadcn_actions::button_node(p, name, fn() -> Unit { () }, variant=variant, size=size, full=full)
     ()
   }, fallback=fallback).content
@@ -308,15 +303,13 @@ fn alert_button(parent : view::View, children : Option[(view::View) -> Unit], la
 pub fn AlertDialogAction(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = .Default,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(.Default),
   size~ : shadcn_actions::ButtonSize = .Default,
   on_press~ : () -> Unit = fn() -> Unit { () },
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  alert_dialog_action_node(parent, alert_button(parent, children, label, label_by, "Continue", variant_getter(variant, variant_by), size), on_press=on_press, loc=loc)
+  alert_dialog_action_node(parent, alert_button(parent, children, label, "Continue", variant.to_getter(), size), on_press=on_press, loc=loc)
 }
 
 /// `<AlertDialogCancel label="Cancel" />` (a Button, variant outline), or a Button of yours as its child; it closes the
@@ -324,13 +317,11 @@ pub fn AlertDialogAction(
 pub fn AlertDialogCancel(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = .Outline,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(.Outline),
   size~ : shadcn_actions::ButtonSize = .Default,
   on_press~ : () -> Unit = fn() -> Unit { () },
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  alert_dialog_cancel_node(parent, alert_button(parent, children, label, label_by, "Cancel", variant_getter(variant, variant_by), size), on_press=on_press, loc=loc)
+  alert_dialog_cancel_node(parent, alert_button(parent, children, label, "Cancel", variant.to_getter(), size), on_press=on_press, loc=loc)
 }

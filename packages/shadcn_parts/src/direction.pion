@@ -26,21 +26,26 @@ pub fn direction_provider_node(
   loc~ : String = "",
 ) -> view::View {
   parent.contents(loc=loc, fn(b : view::View) -> Unit {
-    let get = opt_getter(direction, direction_by).unwrap_or(dir_by.unwrap_or(fn() { dir }))
+    let get = match direction_by {
+      Some(f) => f
+      None =>
+      match direction {
+        Some(d) => fn() { d }
+        None => dir_by.unwrap_or(fn() { dir })
+      }
+    }
     b.dir(fn() -> Option[view::Direction] { Some(get()) })
     content(b)
   })
 }
 
-/// `direction` takes precedence over `dir`. Each live getter overrides its static value.
+/// `direction` takes precedence over `dir`.
 pub fn DirectionProvider(
   parent : view::View,
-  dir~ : view::Direction = .Ltr,
-  dir_by? : () -> view::Direction,
-  direction? : view::Direction,
-  direction_by? : () -> view::Direction,
+  into dir~ : view::Live[view::Direction] = .Is(.Ltr),
+  into direction? : view::Live[view::Direction],
   children~ : (view::View) -> Unit = fn(_v : view::View) -> Unit { () },
   loc~ : String = "",
 ) -> view::View {
-  direction_provider_node(parent, dir~, dir_by?=dir_by, direction?=direction, direction_by?=direction_by, children, loc~)
+  direction_provider_node(parent, dir_by=dir.to_getter(), direction_by?=opt_live_getter(direction), children, loc~)
 }

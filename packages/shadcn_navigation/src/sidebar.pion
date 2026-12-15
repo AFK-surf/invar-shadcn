@@ -1433,11 +1433,9 @@ pub fn sidebar_menu_sub_button_node(
 pub fn SidebarProvider(
   parent : view::View,
   default_open~ : Bool = true,
-  open? : Bool,
-  open_by? : () -> Bool,
+  into open? : view::Live[Bool],
   on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
-  mobile? : Bool,
-  mobile_by? : () -> Bool,
+  into mobile? : view::Live[Bool],
   width? : Double,
   width_icon? : Double,
   children? : (view::View) -> Unit,
@@ -1447,30 +1445,13 @@ pub fn SidebarProvider(
     Some(f) => f
     None => fn(_v : view::View) -> Unit { () }
   }
-  let ob = match open_by {
-    Some(f) => Some(f)
-    None =>
-    match open {
-      Some(o) => Some(fn() -> Bool { o })
-      None => None
-    }
-  }
-  let mb = match mobile_by {
-    Some(f) => Some(f)
-    None =>
-    match mobile {
-      Some(m) => Some(fn() -> Bool { m })
-      None => None
-    }
-  }
-  sidebar_provider_node(parent, make, default_open~, open_by?=ob, on_open_change~, mobile_by?=mb, width?=width, width_icon?=width_icon, loc~)
+  sidebar_provider_node(parent, make, default_open~, open_by?=shadcn_parts::opt_live_getter(open), on_open_change~, mobile_by?=shadcn_parts::opt_live_getter(mobile), width?=width, width_icon?=width_icon, loc~)
 }
 
 /// `<Sidebar side={.Left} variant={.Sidebar} collapsible={.Offcanvas}>…</Sidebar>`.
 pub fn Sidebar(
   parent : view::View,
-  side~ : SidebarSide = .Left,
-  side_by? : () -> SidebarSide,
+  into side~ : view::Live[SidebarSide] = .Is(.Left),
   variant~ : SidebarVariant = .Sidebar,
   collapsible~ : SidebarCollapsible = .Offcanvas,
   children? : (view::View) -> Unit,
@@ -1480,19 +1461,18 @@ pub fn Sidebar(
     Some(f) => f
     None => fn(_v : view::View) -> Unit { () }
   }
-  sidebar_node(parent, make, side~, side_by?=side_by, variant~, collapsible~, loc~)
+  sidebar_node(parent, make, side_by=side.to_getter(), variant~, collapsible~, loc~)
 }
 
 /// `<SidebarTrigger />`, toggling the nearest `SidebarProvider`.
 pub fn SidebarTrigger(
   parent : view::View,
   into label~ : view::Live[String] = .Is("Toggle Sidebar"),
-  label_by? : () -> String,
   on_press~ : () -> Unit = fn() -> Unit { () },
   cls? : Array[tw::Style],
   loc~ : String = "",
 ) -> view::View {
-  sidebar_trigger_node(parent, on_press~, label=shadcn_parts::live_getter(label, label_by), cls?=cls, loc~)
+  sidebar_trigger_node(parent, on_press~, label=label.to_getter(), cls?=cls, loc~)
 }
 
 /// `<SidebarRail />`, inside `<Sidebar>`.
@@ -1514,13 +1494,9 @@ pub fn SidebarInput(
   parent : view::View,
   field? : ui::Field,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   into placeholder~ : view::Live[String] = .Is(""),
-  placeholder_by? : () -> String,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   into invalid~ : view::Live[Bool] = .Is(false),
-  invalid_by? : () -> Bool,
   on_value_change~ : (String) -> Unit = fn(_s : String) -> Unit { () },
   on_submit~ : (String) -> Unit = fn(_s : String) -> Unit { () },
   loc~ : String = "",
@@ -1532,10 +1508,10 @@ pub fn SidebarInput(
   sidebar_input_node(
     parent,
     f,
-    label=shadcn_parts::live_getter(label, label_by),
-    placeholder=shadcn_parts::live_getter(placeholder, placeholder_by),
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
-    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    label=label.to_getter(),
+    placeholder=placeholder.to_getter(),
+    disabled=disabled.to_getter(),
+    invalid=invalid.to_getter(),
     on_value_change~,
     on_submit~,
     loc~,
@@ -1587,31 +1563,28 @@ pub fn SidebarGroup(parent : view::View, children? : (view::View) -> Unit, loc~ 
 pub fn SidebarGroupLabel(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  sidebar_group_label_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+  sidebar_group_label_node(parent, text.to_getter(), content?=children, loc~)
 }
 
 /// `<SidebarGroupAction label="Add Project" on_press={...}><lucide::Plus /></SidebarGroupAction>`.
 pub fn SidebarGroupAction(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   on_press~ : () -> Unit = fn() -> Unit { () },
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   as_child~ : Bool = false,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
   sidebar_group_action_node(
     parent,
-    shadcn_parts::live_getter(label, label_by),
+    label.to_getter(),
     on_press,
     content?=children,
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    disabled=disabled.to_getter(),
     as_child~,
     loc~,
   )
@@ -1648,43 +1621,26 @@ pub fn SidebarMenuItem(parent : view::View, children? : (view::View) -> Unit, lo
 pub fn SidebarMenuButton(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   on_press~ : () -> Unit = fn() -> Unit { () },
-  variant~ : SidebarMenuButtonVariant = .Default,
-  variant_by? : () -> SidebarMenuButtonVariant,
+  into variant~ : view::Live[SidebarMenuButtonVariant] = .Is(.Default),
   size~ : SidebarMenuButtonSize = .Default,
   into is_active~ : view::Live[Bool] = .Is(false),
-  is_active_by? : () -> Bool,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
-  tooltip? : String,
-  tooltip_by? : () -> String,
+  into tooltip? : view::Live[String],
   as_child~ : Bool = false,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let var_of = match variant_by {
-    Some(f) => f
-    None => fn() -> SidebarMenuButtonVariant { variant }
-  }
-  let tip_of = match tooltip_by {
-    Some(f) => Some(f)
-    None =>
-    match tooltip {
-      Some(s) => Some(fn() -> String { s })
-      None => None
-    }
-  }
   sidebar_menu_button_node(
     parent,
-    shadcn_parts::live_getter(label, label_by),
+    label.to_getter(),
     on_press,
     content?=children,
-    variant=var_of,
+    variant=variant.to_getter(),
     size~,
-    is_active=shadcn_parts::live_getter(is_active, is_active_by),
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
-    tooltip?=tip_of,
+    is_active=is_active.to_getter(),
+    disabled=disabled.to_getter(),
+    tooltip?=shadcn_parts::opt_live_getter(tooltip),
     as_child~,
     loc~,
   )
@@ -1694,22 +1650,20 @@ pub fn SidebarMenuButton(
 pub fn SidebarMenuAction(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   on_press~ : () -> Unit = fn() -> Unit { () },
   show_on_hover~ : Bool = false,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   as_child~ : Bool = false,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
   sidebar_menu_action_node(
     parent,
-    shadcn_parts::live_getter(label, label_by),
+    label.to_getter(),
     on_press,
     content?=children,
     show_on_hover~,
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    disabled=disabled.to_getter(),
     as_child~,
     loc~,
   )
@@ -1719,11 +1673,10 @@ pub fn SidebarMenuAction(
 pub fn SidebarMenuBadge(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  sidebar_menu_badge_node(parent, shadcn_parts::live_getter(text, text_by), content?=children, loc~)
+  sidebar_menu_badge_node(parent, text.to_getter(), content?=children, loc~)
 }
 
 /// `<SidebarMenuSkeleton show_icon />`.
@@ -1753,25 +1706,22 @@ pub fn SidebarMenuSubItem(parent : view::View, children? : (view::View) -> Unit,
 pub fn SidebarMenuSubButton(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   on_press~ : () -> Unit = fn() -> Unit { () },
   size~ : SidebarMenuSubButtonSize = .Md,
   into is_active~ : view::Live[Bool] = .Is(false),
-  is_active_by? : () -> Bool,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   as_child~ : Bool = false,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
   sidebar_menu_sub_button_node(
     parent,
-    shadcn_parts::live_getter(label, label_by),
+    label.to_getter(),
     on_press,
     content?=children,
     size~,
-    is_active=shadcn_parts::live_getter(is_active, is_active_by),
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    is_active=is_active.to_getter(),
+    disabled=disabled.to_getter(),
     as_child~,
     loc~,
   )

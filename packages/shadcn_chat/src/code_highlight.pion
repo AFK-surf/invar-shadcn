@@ -568,29 +568,20 @@ pub fn markdown_prose_text_node(parent : view::View, text : () -> String, loc~ :
   })
 }
 
-/// `<MarkdownProse runs_by={...} />` or `<MarkdownProse text_by={...} />`.
+/// `<MarkdownProse runs={...} />` or `<MarkdownProse text={...} />`.
 pub fn MarkdownProse(
   parent : view::View,
-  runs? : Array[MarkdownRun],
-  runs_by? : () -> Array[MarkdownRun],
-  text? : String,
-  text_by? : () -> String,
+  into runs? : view::Live[Array[MarkdownRun]],
+  into text? : view::Live[String],
   loc~ : String = "",
 ) -> view::View {
-  match text_by {
-    Some(f) => return markdown_prose_text_node(parent, f, loc~)
-    None => ()
-  }
   match text {
-    Some(s) => return markdown_prose_text_node(parent, fn() -> String { s }, loc~)
+    Some(t) => return markdown_prose_text_node(parent, t.to_getter(), loc~)
     None => ()
   }
-  let get_runs = match runs_by {
-    Some(f) => f
-    None => match runs {
-      Some(rs) => fn() -> Array[MarkdownRun] { rs }
-      None => fn() -> Array[MarkdownRun] { [] }
-    }
+  let get_runs = match runs {
+    Some(r) => r.to_getter()
+    None => fn() -> Array[MarkdownRun] { [] }
   }
   markdown_prose_node(parent, get_runs, loc~)
 }

@@ -35,7 +35,7 @@ fn block_menu(parent : view::View, heading : String, names : Array[String], sele
     shadcn::SidebarMenu(g, children=fn(menu : view::View) -> Unit {
       for name in names {
         shadcn::SidebarMenuItem(menu, children=fn(item : view::View) -> Unit {
-          shadcn::SidebarMenuButton(item, label=name, tooltip=name, is_active_by=fn() { active(name) },
+          shadcn::SidebarMenuButton(item, label=name, tooltip=name, is_active=fn() { active(name) },
             on_press=fn() { selected.set(name) }, children=fn(b : view::View) -> Unit {
               block_icon(b, name)
               shadcn::Span(b, text=name)
@@ -115,7 +115,7 @@ fn sidebar_block(parent : view::View, n : Int) -> Unit {
               })
               shadcn::BreadcrumbSeparator(slot)
             }, at_once=true)
-            shadcn::BreadcrumbItem(list, children=fn(item : view::View) -> Unit { shadcn::BreadcrumbPage(item, label_by=fn() { selected.get() }) })
+            shadcn::BreadcrumbItem(list, children=fn(item : view::View) -> Unit { shadcn::BreadcrumbPage(item, label=fn() { selected.get() }) })
           })
         })
       }, at_once=true)
@@ -135,8 +135,8 @@ fn sidebar_block(parent : view::View, n : Int) -> Unit {
     shadcn::Separator(host)
     ()
   }
-  shadcn::SidebarProvider(parent, width=if n == 12 || n == 15 { 288.0 } else { 256.0 }, mobile_by=mobile,
-    open_by=fn() { expanded.get() }, on_open_change=fn(v) { expanded.set(v) }, children=fn(provider : view::View) -> Unit {
+  shadcn::SidebarProvider(parent, width=if n == 12 || n == 15 { 288.0 } else { 256.0 }, mobile=mobile,
+    open=fn() { expanded.get() }, on_open_change=fn(v) { expanded.set(v) }, children=fn(provider : view::View) -> Unit {
       let shell = if n == 16 {
         provider.row(false)
         header(provider)
@@ -144,7 +144,7 @@ fn sidebar_block(parent : view::View, n : Int) -> Unit {
           row.row(true).grow(1.0).basis(0.0).min_height(0.0).fills_across(true)
         })
       } else { provider }
-      shadcn::Sidebar(shell, side=if n == 14 { .Right } else { .Left },
+      shadcn::Sidebar(shell, side=if n == 14 { shadcn::SidebarSide::Right } else { shadcn::SidebarSide::Left },
         variant=if n == 4 { .Floating } else if n == 8 { .Inset } else { .Sidebar },
         collapsible=if n == 7 { .Icon } else { .Offcanvas }, children=fn(side : view::View) -> Unit {
           if n == 12 { calendar_sidebar(side, selected) } else { sidebar_navigation(side, selected, n) }
@@ -229,12 +229,12 @@ fn sidebar_navigation(side : view::View, selected : signals::Signal[String], n :
         <shadcn::SidebarMenuItem>
           <shadcn::DropdownMenu>
             <shadcn::DropdownMenuTrigger as_child>
-              <shadcn::SidebarMenuButton size={.Lg} label_by=>{ team.get() }>
+              <shadcn::SidebarMenuButton size={.Lg} label=>{ team.get() }>
                 <ui::Box width={32.0} height={32.0} center rigid radius={8.0} bg_by=>{ shadcn::tokens(side).palette.sidebar_primary }>
                   <lucide::GalleryVerticalEnd color_by=>{ shadcn::tokens(side).palette.sidebar_primary_foreground } />
                 </ui::Box>
                 <ui::Col grow={1.0}>
-                  <shadcn::Span text_by=>{ team.get() } />
+                  <shadcn::Span text=>{ team.get() } />
                   <shadcn::Span text={if workspace { "Enterprise" } else { "v1.0.0" }} />
                 </ui::Col>
                 <ui::Box height={40.0} pad_y={2.0}><lucide::ChevronsUpDown /></ui::Box>
@@ -332,7 +332,7 @@ fn sidebar_navigation(side : view::View, selected : signals::Signal[String], n :
           slot.gap(8.0)
           say(slot, fn() { "Subscribe for updates" }, 14.0, 20.0, weight=500)
           shadcn::Input(slot, label="Email", placeholder="lin@example.com")
-          shadcn::Button(slot, full=true, label_by=fn() { if subscribed.get() { "Subscribed" } else { "Subscribe" } }, on_press=fn() { subscribed.set(true) })
+          shadcn::Button(slot, full=true, label=fn() { if subscribed.get() { "Subscribed" } else { "Subscribe" } }, on_press=fn() { subscribed.set(true) })
         })
       })
     })
@@ -346,7 +346,7 @@ fn sidebar_pages(parent : view::View, names : Array[String], selected : signals:
     shadcn::SidebarMenuSub(parent, children=fn(sub : view::View) -> Unit {
       for name in names {
         shadcn::SidebarMenuSubItem(sub, children=fn(item : view::View) -> Unit {
-          shadcn::SidebarMenuSubButton(item, label=name, is_active_by=fn() { active(name) }, on_press=fn() { selected.set(name) })
+          shadcn::SidebarMenuSubButton(item, label=name, is_active=fn() { active(name) }, on_press=fn() { selected.set(name) })
         })
       }
     })
@@ -355,7 +355,7 @@ fn sidebar_pages(parent : view::View, names : Array[String], selected : signals:
     shadcn::SidebarMenu(parent, children=fn(menu : view::View) -> Unit {
       for name in names {
         shadcn::SidebarMenuItem(menu, children=fn(item : view::View) -> Unit {
-          shadcn::SidebarMenuButton(item, label=name, is_active_by=fn() { active(name) }, on_press=fn() { selected.set(name) })
+          shadcn::SidebarMenuButton(item, label=name, is_active=fn() { active(name) }, on_press=fn() { selected.set(name) })
         })
       }
     })
@@ -365,7 +365,7 @@ fn sidebar_pages(parent : view::View, names : Array[String], selected : signals:
 
 fn sidebar_folder(parent : view::View, title : String, names : Array[String], selected : signals::Signal[String], initial : Bool, nested : Bool, icon~ : Bool = true, file~ : Bool = false) -> Unit {
   let expanded = signals::signal(initial)
-  <shadcn::Collapsible in={parent} open_by=>{ expanded.get() } on_open_change={fn(v) { expanded.set(v) }}>
+  <shadcn::Collapsible in={parent} open=>{ expanded.get() } on_open_change={fn(v) { expanded.set(v) }}>
     <shadcn::SidebarMenuItem>
       <shadcn::CollapsibleTrigger as_child>
         <shadcn::SidebarMenuButton label={title} tooltip={title}>

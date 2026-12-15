@@ -1,4 +1,4 @@
-// Props said as values that change (`x_by`): the look follows each change (gen_facade.py's props rule).
+// Props said as values that change (`prop=>{...}`): the look follows each change (gen_facade.py's props rule).
 
 import "shadcn_actions"
 import "shadcn_parts"
@@ -40,7 +40,7 @@ test "a_triggers_variant_followed_changes_its_button" {
     <shadcn_tokens::ShadcnProvider in={root} ground>
       <ui::Row pad={24.0}>
         <DropdownMenu>
-          <DropdownMenuTrigger label="Open" variant_by=>{ if solid.get() { .Default } else { .Outline } } />
+          <DropdownMenuTrigger label="Open" variant=>{ if solid.get() { .Default } else { .Outline } } />
           <DropdownMenuContent>
             <DropdownMenuItem text="One" />
           </DropdownMenuContent>
@@ -65,7 +65,7 @@ test "a_menu_items_variant_and_inset_followed" {
         <DropdownMenu default_open>
           <DropdownMenuTrigger label="Open" />
           <DropdownMenuContent>
-            <DropdownMenuItem text="Delete" variant_by=>{ if bad.get() { .Destructive } else { .Default } } inset_by=>{ inset.get() } />
+            <DropdownMenuItem text="Delete" variant=>{ if bad.get() { .Destructive } else { .Default } } inset=>{ inset.get() } />
           </DropdownMenuContent>
         </DropdownMenu>
       </ui::Row>
@@ -99,7 +99,7 @@ test "a_command_items_words_disabled_and_check_followed" {
       <ui::Col pad={24.0} width={360.0}>
         <Command>
           <CommandList>
-            <CommandItem text_by=>{ words.get() } value="calendar" disabled_by=>{ off.get() } checked_by=>{ on.get() } />
+            <CommandItem text=>{ words.get() } value="calendar" disabled=>{ off.get() } checked=>{ on.get() } />
             <CommandItem text="Other" />
           </CommandList>
         </Command>
@@ -137,7 +137,7 @@ test "a_toasters_expand_followed_spreads_them" {
   let spread = signals::signal(false)
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     <shadcn_tokens::ShadcnProvider in={root} ground>
-      <Toaster expand_by=>{ spread.get() } />
+      <Toaster expand=>{ spread.get() } />
     </shadcn_tokens::ShadcnProvider>
   }, w=1024.0, h=768.0)
   t.frame()
@@ -161,4 +161,99 @@ test "a_toasters_expand_followed_spreads_them" {
   debug_assert(full() == 2, "expanded: both full size")
   t.dispose()
   toast_dismiss()
+}
+
+test "dialog_open_omitted_vs_false_vs_signal_vs_getter" {
+  let sig_open = signals::signal(false)
+  let get_open = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Row pad={24.0} gap={8.0}>
+        <Dialog>
+          <DialogTrigger label="Uncontrolled" />
+          <DialogContent>
+            <DialogTitle text="Uncontrolled Dialog" />
+          </DialogContent>
+        </Dialog>
+        <Dialog open={false}>
+          <DialogTrigger label="LockedClosed" />
+          <DialogContent>
+            <DialogTitle text="Locked Dialog" />
+          </DialogContent>
+        </Dialog>
+        <Dialog open={sig_open}>
+          <DialogTrigger label="BySignal" />
+          <DialogContent>
+            <DialogTitle text="Signal Dialog" />
+          </DialogContent>
+        </Dialog>
+        <Dialog open=>{ get_open.get() }>
+          <DialogTrigger label="ByGetter" />
+          <DialogContent>
+            <DialogTitle text="Getter Dialog" />
+          </DialogContent>
+        </Dialog>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=800.0, h=600.0)
+  // 1. Omitted `open`: uncontrolled, clicking opens it.
+  debug_assert(t.all(view::Role::Dialog).length() == 0, "all dialogs start closed")
+  t.click(view::Role::Button, label="Uncontrolled")
+  shadcn_parts::run_ms(t, 250.0)
+  debug_assert(t.all(view::Role::Dialog, label="Uncontrolled Dialog").length() == 1, "omitted open is uncontrolled and opens on click")
+  t.key(ui::key_escape)
+  shadcn_parts::run_ms(t, 250.0)
+  debug_assert(t.all(view::Role::Dialog).length() == 0, "uncontrolled dialog closes on Escape")
+  // 2. Explicit `open={false}`: controlled closed, clicking does not open it.
+  t.click(view::Role::Button, label="LockedClosed")
+  shadcn_parts::run_ms(t, 250.0)
+  debug_assert(t.all(view::Role::Dialog).length() == 0, "open={false} stays controlled closed on click")
+  // 3. `open={sig_open}`: controlled by signal directly.
+  sig_open.set(true)
+  shadcn_parts::run_ms(t, 250.0)
+  debug_assert(t.all(view::Role::Dialog, label="Signal Dialog").length() == 1, "open={sig} opens when signal turns true")
+  sig_open.set(false)
+  shadcn_parts::run_ms(t, 250.0)
+  debug_assert(t.all(view::Role::Dialog).length() == 0, "open={sig} closes when signal turns false")
+  // 4. `open=>{ get_open.get() }`: controlled by getter.
+  get_open.set(true)
+  shadcn_parts::run_ms(t, 250.0)
+  debug_assert(t.all(view::Role::Dialog, label="Getter Dialog").length() == 1, "open=>{...} opens when getter turns true")
+  get_open.set(false)
+  shadcn_parts::run_ms(t, 250.0)
+  debug_assert(t.all(view::Role::Dialog).length() == 0, "open=>{...} closes when getter turns false")
+  t.dispose()
+}
+
+test "dialog_trigger_empty_static_vs_dynamic_label" {
+  // Empty static literal says no words; a dynamic getter (even returning "") counts as said.
+  debug_assert(!shadcn_parts::words_said(view::Live::Is("")), "empty static Live::Is is not words_said")
+  debug_assert(shadcn_parts::words_said(view::Live::Is("Go")), "non-empty static Live::Is is words_said")
+  debug_assert(shadcn_parts::words_said(view::Live::By(fn() -> String { "" })), "dynamic Live::By returning empty still counts as words_said")
+  let dyn = signals::signal("Open A")
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Row pad={24.0} gap={8.0}>
+        <Dialog>
+          <DialogTrigger label="" />
+          <DialogContent>
+            <DialogTitle text="A" />
+          </DialogContent>
+        </Dialog>
+        <Dialog>
+          <DialogTrigger label=>{ dyn.get() } />
+          <DialogContent>
+            <DialogTitle text="B" />
+          </DialogContent>
+        </Dialog>
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  // Empty static `label=""` yields no shorthand button; dynamic `label=>{ ... }` makes one and follows updates.
+  debug_assert(t.all(view::Role::Button).length() == 1, "only dynamic label makes a trigger button: \{t.all(view::Role::Button).length()}")
+  debug_assert(t.all(view::Role::Button, label="Open A").length() == 1, "dynamic trigger label starts as Open A")
+  dyn.set("Open B")
+  shadcn_parts::run_ms(t, 50.0)
+  debug_assert(t.all(view::Role::Button, label="Open B").length() == 1, "dynamic trigger label updates to Open B")
+  t.dispose()
 }

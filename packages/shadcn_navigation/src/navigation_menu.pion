@@ -354,7 +354,7 @@ fn nm_words_or(v : view::View, label : () -> String, content : Option[(view::Vie
   match content {
     Some(make) => make(v)
     None => {
-      shadcn_parts::Span(v, text_by=label)
+      shadcn_parts::Span(v, text=label)
     }
   }
 }
@@ -696,25 +696,22 @@ fn nm_children(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit 
   }
 }
 
-/// `<NavigationMenu>…</NavigationMenu>`; controlled: `value_by=>{ open.get() }` with `on_value_change={fn(v : String)
+/// `<NavigationMenu>…</NavigationMenu>`; controlled: `value=>{ open.get() }` with `on_value_change={fn(v : String)
 /// -> Unit { open.set(v) }}` ("": none open); `viewport={false}`: each content a panel under its item.
 pub fn NavigationMenu(
   parent : view::View,
-  value? : String,
-  value_by? : () -> String,
+  into value? : view::Live[String],
   default_value~ : String = "",
   on_value_change~ : (String) -> Unit = fn(_v : String) -> Unit { () },
   viewport~ : Bool = true,
   delay_duration~ : Double = 200.0,
   skip_delay_duration~ : Double = 300.0,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let (now, change) = match shadcn_parts::opt_getter(value, value_by) {
+  let (now, change) = match shadcn_parts::opt_live_getter(value) {
     Some(f) => (f, on_value_change)
     None => {
       let own = signals::signal(default_value)
@@ -727,7 +724,7 @@ pub fn NavigationMenu(
       )
     }
   }
-  let name = shadcn_parts::live_getter(label, label_by)
+  let name = label.to_getter()
   navigation_menu_node(
     parent,
     now,
@@ -740,7 +737,7 @@ pub fn NavigationMenu(
       let n = name()
       if n == "" { "Main" } else { n }
     },
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    disabled=disabled.to_getter(),
     loc~,
   )
 }
@@ -759,13 +756,11 @@ pub fn NavigationMenuItem(parent : view::View, value~ : String = "", children? :
 pub fn NavigationMenuTrigger(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  navigation_menu_trigger_node(parent, shadcn_parts::live_getter(label, label_by), disabled=shadcn_parts::live_getter(disabled, disabled_by), content?=children, loc~)
+  navigation_menu_trigger_node(parent, label.to_getter(), disabled=disabled.to_getter(), content?=children, loc~)
 }
 
 /// `<NavigationMenuContent>…</NavigationMenuContent>`
@@ -778,11 +773,8 @@ pub fn NavigationMenuContent(parent : view::View, children? : (view::View) -> Un
 pub fn NavigationMenuLink(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   into href~ : view::Live[String] = .Is(""),
-  href_by? : () -> String,
   into active~ : view::Live[Bool] = .Is(false),
-  active_by? : () -> Bool,
   on_select~ : () -> Unit = fn() -> Unit { () },
   trigger_style~ : Bool = false,
   children? : (view::View) -> Unit,
@@ -790,10 +782,10 @@ pub fn NavigationMenuLink(
 ) -> view::View {
   navigation_menu_link_node(
     parent,
-    shadcn_parts::live_getter(label, label_by),
+    label.to_getter(),
     on_select,
-    href=shadcn_parts::live_getter(href, href_by),
-    active=shadcn_parts::live_getter(active, active_by),
+    href=href.to_getter(),
+    active=active.to_getter(),
     trigger_style~,
     content?=children,
     loc~,

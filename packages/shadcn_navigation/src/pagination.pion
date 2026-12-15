@@ -219,24 +219,20 @@ pub fn pagination_ellipsis_node(parent : view::View, loc~ : String = "") -> view
   })
 }
 
-/// `<Pagination total={10} default_page={2}>…</Pagination>`; controlled: `page={2}` or `page_by=>{ page.get() }`, with
+/// `<Pagination total={10} default_page={2}>…</Pagination>`; controlled: `page={2}` or `page=>{ page.get() }`, with
 /// `on_page_change={fn(p : Int) -> Unit { page.set(p) }}`; `disabled`: no link takes a press, a key or the focus.
 pub fn Pagination(
   parent : view::View,
-  total~ : Int = 1,
-  total_by? : () -> Int,
-  page? : Int,
-  page_by? : () -> Int,
+  into total~ : view::Live[Int] = .Is(1),
+  into page? : view::Live[Int],
   default_page~ : Int = 1,
   on_page_change~ : (Int) -> Unit = fn(_p : Int) -> Unit { () },
   into label~ : view::Live[String] = .Is("pagination"),
-  label_by? : () -> String,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let (now, change) = match shadcn_parts::opt_getter(page, page_by) {
+  let (now, change) = match shadcn_parts::opt_live_getter(page) {
     Some(f) => (f, on_page_change)
     None => {
       let own = signals::signal(default_page)
@@ -249,18 +245,15 @@ pub fn Pagination(
       )
     }
   }
-  let total_f = match total_by {
-    Some(f) => f
-    None => fn() -> Int { total }
-  }
+  let total_f = total.to_getter()
   pagination_node(
     parent,
     total_f,
     now,
     change,
     children_or_none(children),
-    label=shadcn_parts::live_getter(label, label_by),
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    label=label.to_getter(),
+    disabled=disabled.to_getter(),
     loc=loc,
   )
 }
@@ -281,10 +274,9 @@ pub fn PaginationLink(
   parent : view::View,
   page~ : Int,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   loc~ : String = "",
 ) -> view::View {
-  let name = shadcn_parts::live_getter(label, label_by)
+  let name = label.to_getter()
   pagination_link_node(parent, page, label=fn() -> String {
     let n = name()
     if n == "" { page.to_string() } else { n }
@@ -292,13 +284,13 @@ pub fn PaginationLink(
 }
 
 /// `<PaginationPrevious />`
-pub fn PaginationPrevious(parent : view::View, into text~ : view::Live[String] = .Is("Previous"), text_by? : () -> String, loc~ : String = "") -> view::View {
-  pagination_previous_node(parent, text=shadcn_parts::live_getter(text, text_by), loc=loc)
+pub fn PaginationPrevious(parent : view::View, into text~ : view::Live[String] = .Is("Previous"), loc~ : String = "") -> view::View {
+  pagination_previous_node(parent, text=text.to_getter(), loc=loc)
 }
 
 /// `<PaginationNext />`
-pub fn PaginationNext(parent : view::View, into text~ : view::Live[String] = .Is("Next"), text_by? : () -> String, loc~ : String = "") -> view::View {
-  pagination_next_node(parent, text=shadcn_parts::live_getter(text, text_by), loc=loc)
+pub fn PaginationNext(parent : view::View, into text~ : view::Live[String] = .Is("Next"), loc~ : String = "") -> view::View {
+  pagination_next_node(parent, text=text.to_getter(), loc=loc)
 }
 
 /// `<PaginationEllipsis />`

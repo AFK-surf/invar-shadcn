@@ -614,47 +614,32 @@ fn kids(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {
   }
 }
 
-/// `<Select default_value="apple" on_value_change={…}>…</Select>` (or `value_by`).
+/// `<Select default_value="apple" on_value_change={…}>…</Select>` (or controlled `value`).
 pub fn Select(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  value? : String,
-  value_by? : () -> String,
+  into value? : view::Live[String],
   default_value~ : String = "",
   on_value_change~ : (String) -> Unit = fn(_v : String) -> Unit { () },
-  open? : Bool,
-  open_by? : () -> Bool,
+  into open? : view::Live[Bool],
   on_open_change? : (Bool) -> Unit,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   into invalid~ : view::Live[Bool] = .Is(false),
-  invalid_by? : () -> Bool,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  // `value` / `open` given (or followed, `_by`): the caller's, told by `on_value_change` / `on_open_change`.
-  let value_by = match (value_by, value) {
-    (Some(f), _) => Some(f)
-    (None, Some(v)) => Some(fn() -> String { v })
-    (None, None) => None
-  }
-  let open_by = match (open_by, open) {
-    (Some(f), _) => Some(f)
-    (None, Some(o)) => Some(fn() -> Bool { o })
-    (None, None) => None
-  }
+  // `value` / `open` given: the caller's, told by `on_value_change` / `on_open_change`.
   select_node(
     parent,
     kids(children),
-    label=shadcn_parts::live_getter(label, label_by),
-    value_by?=value_by,
+    label=label.to_getter(),
+    value_by?=shadcn_parts::opt_live_getter(value),
     default_value=default_value,
     on_value_change=on_value_change,
-    open_by?=open_by,
+    open_by?=shadcn_parts::opt_live_getter(open),
     on_open_change?=on_open_change,
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
-    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    disabled=disabled.to_getter(),
+    invalid=invalid.to_getter(),
     loc=loc,
   )
 }
@@ -666,8 +651,8 @@ pub fn SelectTrigger(parent : view::View, size~ : SelectSize = .Default, width? 
 }
 
 /// `<SelectValue placeholder="Select a fruit" />`
-pub fn SelectValue(parent : view::View, into placeholder~ : view::Live[String] = .Is(""), placeholder_by? : () -> String, loc~ : String = "") -> view::View {
-  select_value_node(parent, shadcn_parts::live_getter(placeholder, placeholder_by), loc=loc)
+pub fn SelectValue(parent : view::View, into placeholder~ : view::Live[String] = .Is(""), loc~ : String = "") -> view::View {
+  select_value_node(parent, placeholder.to_getter(), loc=loc)
   parent
 }
 
@@ -675,8 +660,7 @@ pub fn SelectValue(parent : view::View, into placeholder~ : view::Live[String] =
 pub fn SelectContent(
   parent : view::View,
   animate~ : Bool = true,
-  position~ : SelectPosition = .Popper,
-  position_by? : () -> SelectPosition,
+  into position~ : view::Live[SelectPosition] = .Is(.Popper),
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
@@ -684,10 +668,7 @@ pub fn SelectContent(
     parent,
     kids(children),
     animate~,
-    position=match position_by {
-      Some(f) => f
-      None => fn() -> SelectPosition { position }
-    },
+    position=position.to_getter(),
     loc=loc,
   )
   parent
@@ -700,8 +681,8 @@ pub fn SelectGroup(parent : view::View, children? : (view::View) -> Unit, loc~ :
 }
 
 /// `<SelectLabel text="Fruits" />`
-pub fn SelectLabel(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
-  select_label_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+pub fn SelectLabel(parent : view::View, into text~ : view::Live[String] = .Is(""), loc~ : String = "") -> view::View {
+  select_label_node(parent, text.to_getter(), loc=loc)
   parent
 }
 
@@ -710,12 +691,10 @@ pub fn SelectItem(
   parent : view::View,
   value~ : String,
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   loc~ : String = "",
 ) -> view::View {
-  select_item_node(parent, value, shadcn_parts::live_getter(text, text_by), disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
+  select_item_node(parent, value, text.to_getter(), disabled=disabled.to_getter(), loc=loc)
   parent
 }
 

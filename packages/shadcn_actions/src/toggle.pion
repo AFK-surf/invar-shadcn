@@ -275,49 +275,40 @@ pub fn toggle_node(
 
 /// `<Toggle label="Toggle bold" default_pressed><lucide::Bold /></Toggle>`, with words `<Toggle variant={.Outline}>
 /// <lucide::Bookmark ref_view={shadcn::inline_start} /><Span text="Bookmark" /></Toggle>` (`text` the shorthand for
-/// words alone); controlled by `pressed` / `pressed_by`.
+/// words alone); controlled by `pressed`.
 pub fn Toggle(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
-  pressed? : Bool,
-  pressed_by? : () -> Bool,
+  into pressed? : view::Live[Bool],
   default_pressed~ : Bool = false,
   on_pressed_change~ : (Bool) -> Unit = fn(_b : Bool) -> Unit { () },
-  variant~ : ToggleVariant = .Default,
-  variant_by? : () -> ToggleVariant,
+  into variant~ : view::Live[ToggleVariant] = .Is(.Default),
   size~ : ToggleSize = .Default,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   into invalid~ : view::Live[Bool] = .Is(false),
-  invalid_by? : () -> Bool,
   cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
   let own = signals::signal(default_pressed)
-  let on = match shadcn_parts::opt_getter(pressed, pressed_by) {
+  let on = match shadcn_parts::opt_live_getter(pressed) {
     Some(f) => f
     None => fn() -> Bool { own.get() }
   }
   toggle_node(
     parent,
-    shadcn_parts::live_getter(label, label_by),
+    label.to_getter(),
     on,
     fn(b : Bool) -> Unit {
       own.set(b)
       on_pressed_change(b)
     },
-    toggle_shows(text=shadcn_parts::live_getter(text, text_by), content?=children),
-    variant=match variant_by {
-      Some(f) => f
-      None => fn() -> ToggleVariant { variant }
-    },
+    toggle_shows(text=text.to_getter(), content?=children),
+    variant=variant.to_getter(),
     size=fn() -> ToggleSize { size },
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
-    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    disabled=disabled.to_getter(),
+    invalid=invalid.to_getter(),
     cls?=cls,
     loc=loc,
   )

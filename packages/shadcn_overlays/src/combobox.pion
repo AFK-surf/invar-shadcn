@@ -350,10 +350,10 @@ pub fn combobox_input_node(
         <shadcn_forms::InputGroupInput
           in={mid}
           field={active_field}
-          label_by=>{ (info.label)() }
-          placeholder_by=>{ placeholder() }
-          disabled_by=>{ (info.disabled)() }
-          invalid_by=>{ (info.invalid)() }
+          label=>{ (info.label)() }
+          placeholder=>{ placeholder() }
+          disabled=>{ (info.disabled)() }
+          invalid=>{ (info.invalid)() }
           on_submit={fn(_w : String) -> Unit { choose_highlighted(s) }} />
         // (`group-has-data-[slot=combobox-clear]:hidden`: the chevron gives way to the clear button while it shows)
         let clear_shows = fn() -> Bool { show_clear && s.selected_keys().length() > 0 }
@@ -1074,40 +1074,35 @@ pub fn combobox_chips_input_node(parent : view::View, placeholder~ : () -> Strin
   ()
 }
 
-/// `<Combobox default_value={["Next.js"]} on_value_change={…}>…</Combobox>` (or `value_by`; `multiple` for several).
+/// `<Combobox default_value={["Next.js"]} on_value_change={…}>…</Combobox>` (or controlled `value`; `multiple` for several).
 pub fn Combobox(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   multiple~ : Bool = false,
   auto_highlight~ : Bool = false,
-  value? : Array[String],
-  value_by? : () -> Array[String],
+  into value? : view::Live[Array[String]],
   default_value~ : Array[String] = [],
   on_value_change~ : (Array[String]) -> Unit = fn(_v : Array[String]) -> Unit { () },
-  open? : Bool,
-  open_by? : () -> Bool,
+  into open? : view::Live[Bool],
   on_open_change? : (Bool) -> Unit,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   into invalid~ : view::Live[Bool] = .Is(false),
-  invalid_by? : () -> Bool,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
   combobox_node(
     parent,
     kids(children),
-    label=shadcn_parts::live_getter(label, label_by),
+    label=label.to_getter(),
     multiple=multiple,
     auto_highlight=auto_highlight,
-    value_by?=shadcn_parts::opt_getter(value, value_by),
+    value_by?=shadcn_parts::opt_live_getter(value),
     default_value=default_value,
     on_value_change=on_value_change,
-    open_by?=shadcn_parts::opt_getter(open, open_by),
+    open_by?=shadcn_parts::opt_live_getter(open),
     on_open_change?=on_open_change,
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
-    invalid=shadcn_parts::live_getter(invalid, invalid_by),
+    disabled=disabled.to_getter(),
+    invalid=invalid.to_getter(),
     loc=loc,
   )
 }
@@ -1116,13 +1111,12 @@ pub fn Combobox(
 pub fn ComboboxInput(
   parent : view::View,
   into placeholder~ : view::Live[String] = .Is(""),
-  placeholder_by? : () -> String,
   show_trigger~ : Bool = true,
   show_clear~ : Bool = false,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  combobox_input_node(parent, placeholder=shadcn_parts::live_getter(placeholder, placeholder_by), show_trigger=show_trigger, show_clear=show_clear, content=kids(children), loc=loc)
+  combobox_input_node(parent, placeholder=placeholder.to_getter(), show_trigger=show_trigger, show_clear=show_clear, content=kids(children), loc=loc)
   parent
 }
 
@@ -1155,19 +1149,17 @@ pub fn ComboboxItem(
   parent : view::View,
   value~ : String,
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let words = shadcn_parts::live_getter(text, text_by)
+  let words = text.to_getter()
   // (its words are its value where none are said, as base-ui's string items are)
   let said = fn() -> String {
     let w = words()
     if w != "" { w } else { value }
   }
-  combobox_item_node(parent, value, said, content?=children, disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
+  combobox_item_node(parent, value, said, content?=children, disabled=disabled.to_getter(), loc=loc)
   parent
 }
 
@@ -1178,8 +1170,8 @@ pub fn ComboboxGroup(parent : view::View, children? : (view::View) -> Unit, loc~
 }
 
 /// `<ComboboxLabel text="Frameworks" />`
-pub fn ComboboxLabel(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
-  combobox_label_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+pub fn ComboboxLabel(parent : view::View, into text~ : view::Live[String] = .Is(""), loc~ : String = "") -> view::View {
+  combobox_label_node(parent, text.to_getter(), loc=loc)
   parent
 }
 
@@ -1190,8 +1182,8 @@ pub fn ComboboxSeparator(parent : view::View, loc~ : String = "") -> view::View 
 }
 
 /// `<ComboboxEmpty text="No items found." />`, or anything as its children.
-pub fn ComboboxEmpty(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
-  let words = shadcn_parts::live_getter(text, text_by)
+pub fn ComboboxEmpty(parent : view::View, into text~ : view::Live[String] = .Is(""), children? : (view::View) -> Unit, loc~ : String = "") -> view::View {
+  let words = text.to_getter()
   let body = match children {
     Some(c) => c
     None =>
@@ -1211,19 +1203,19 @@ pub fn ComboboxChips(parent : view::View, cls? : Array[tw::Style], children? : (
 }
 
 /// `<ComboboxValue />` (in chips: a chip each; elsewhere the chosen one's words or `placeholder`)
-pub fn ComboboxValue(parent : view::View, into placeholder~ : view::Live[String] = .Is(""), placeholder_by? : () -> String, show_remove~ : Bool = true, loc~ : String = "") -> view::View {
-  combobox_value_node(parent, placeholder=shadcn_parts::live_getter(placeholder, placeholder_by), show_remove=show_remove, loc=loc)
+pub fn ComboboxValue(parent : view::View, into placeholder~ : view::Live[String] = .Is(""), show_remove~ : Bool = true, loc~ : String = "") -> view::View {
+  combobox_value_node(parent, placeholder=placeholder.to_getter(), show_remove=show_remove, loc=loc)
   parent
 }
 
 /// `<ComboboxChip text="Next.js" value="next" />`
-pub fn ComboboxChip(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, value~ : String = "", show_remove~ : Bool = true, loc~ : String = "") -> view::View {
-  combobox_chip_node(parent, shadcn_parts::live_getter(text, text_by), value=value, show_remove=show_remove, loc=loc)
+pub fn ComboboxChip(parent : view::View, into text~ : view::Live[String] = .Is(""), value~ : String = "", show_remove~ : Bool = true, loc~ : String = "") -> view::View {
+  combobox_chip_node(parent, text.to_getter(), value=value, show_remove=show_remove, loc=loc)
   parent
 }
 
 /// `<ComboboxChipsInput placeholder="Add framework" />`
-pub fn ComboboxChipsInput(parent : view::View, into placeholder~ : view::Live[String] = .Is(""), placeholder_by? : () -> String, loc~ : String = "") -> view::View {
-  combobox_chips_input_node(parent, placeholder=shadcn_parts::live_getter(placeholder, placeholder_by), loc=loc)
+pub fn ComboboxChipsInput(parent : view::View, into placeholder~ : view::Live[String] = .Is(""), loc~ : String = "") -> view::View {
+  combobox_chips_input_node(parent, placeholder=placeholder.to_getter(), loc=loc)
   parent
 }
