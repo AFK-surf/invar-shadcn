@@ -119,11 +119,19 @@ jobs:
             bash scripts/gates.sh
           fi
 
-      - name: Prune Pion CAS before saving
+      # Keep only what this run used: CAS rows touched since the job started, and the git checkouts every tracked
+      # pion.lock pins.
+      - name: Pack Pion CAS before saving
         if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
         run: |
-          rm -rf "$HOME/.cache/pion/cas/bin"
-          PION_CACHE_DIR="$HOME/.cache/pion/cas" "$HOME/.cache/pion-toolchain/pionc" cache prune --git-max-mb 256 || true
+          set -euo pipefail
+          locks=$(git ls-files -- 'pion.lock' '**/pion.lock' | LC_ALL=C sort -u | paste -sd, -)
+          [ -n "$locks" ] || { echo "no tracked pion.lock found" >&2; exit 1; }
+          echo "locks: $locks"
+          PION_CACHE_DIR="$HOME/.cache/pion/cas" "$HOME/.cache/pion-toolchain/pionc" cache pack-ci \
+            --drop-bin \
+            --locks "$locks" \
+            --used-since "$JOB_START_EPOCH"
 
       - name: Save Pion CAS and git dependencies (main only)
         if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
@@ -233,11 +241,19 @@ jobs:
           # The one list of gates (scripts/gates.sh); here the packages outside the workspace are tested too.
           bash scripts/gates.sh
 
-      - name: Prune Pion CAS before saving
+      # Keep only what this run used: CAS rows touched since the job started, and the git checkouts every tracked
+      # pion.lock pins.
+      - name: Pack Pion CAS before saving
         if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
         run: |
-          rm -rf "$HOME/.cache/pion/cas/bin"
-          PION_CACHE_DIR="$HOME/.cache/pion/cas" "$HOME/.cache/pion-toolchain/pionc" cache prune --git-max-mb 256 || true
+          set -euo pipefail
+          locks=$(git ls-files -- 'pion.lock' '**/pion.lock' | LC_ALL=C sort -u | paste -sd, -)
+          [ -n "$locks" ] || { echo "no tracked pion.lock found" >&2; exit 1; }
+          echo "locks: $locks"
+          PION_CACHE_DIR="$HOME/.cache/pion/cas" "$HOME/.cache/pion-toolchain/pionc" cache pack-ci \
+            --drop-bin \
+            --locks "$locks" \
+            --used-since "$JOB_START_EPOCH"
 
       - name: Save Pion CAS and git dependencies (main only)
         if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
