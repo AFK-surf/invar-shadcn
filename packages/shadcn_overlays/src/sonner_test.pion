@@ -6,12 +6,23 @@ import "signals"
 import "ui"
 import "view"
 
-fn toaster_app(root : view::View, dark : Bool, position~ : ToasterPosition = .BottomRight, expand~ : Bool = false) -> Unit {
-  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { shadcn_tokens::ShadcnMode::Dark } else { shadcn_tokens::ShadcnMode::Light }} ground>
+fn toaster_app(root : view::View, dark : Bool, position~ : ToasterPosition = .BottomRight, expand~ : Bool = false, reduced~ : Bool = false, offset? : (Double, Double)) -> Unit {
+  <shadcn_tokens::ShadcnProvider in={root} mode={if dark { shadcn_tokens::ShadcnMode::Dark } else { shadcn_tokens::ShadcnMode::Light }} reduced_motion={reduced} ground>
     <ui::Col pad={24.0}>
       <shadcn_actions::Button label="Show Toast" variant={.Outline} on_press={fn() -> Unit { toast("Event has been created") }} />
     </ui::Col>
-    <Toaster position={position} expand={expand} />
+    {
+      match offset {
+        Some(o) => {
+          <Toaster position={position} expand={expand} offset={o} />
+          ()
+        }
+        None => {
+          <Toaster position={position} expand={expand} />
+          ()
+        }
+      }
+    }
   </shadcn_tokens::ShadcnProvider>
 }
 
@@ -443,4 +454,589 @@ test "sonner_update_same_id_preserves_position_and_narrow_viewport_clamps_width"
   debug_assert(c.x >= 0.0 && c.x + c.w <= 320.5, "narrow toast card fits 320pt: x=\{c.x} w=\{c.w}")
   t2.dispose()
   toasts_reset()
+}
+
+test "sonner_expand_subsequent_toast_does_not_blink_settled_toast" {
+  toasts_reset()
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false, expand=true) }, w=1024.0, h=768.0)
+  t.frame()
+  toast("First settled")
+  shadcn_parts::run_ms(t, 600.0)
+  let a0 = match card_of(t, "First settled") {
+    Some(c) => c
+    None => panic("first toast missing after settle")
+  }
+  debug_assert(shadcn_parts::group_alpha_over(t, a0) >= 0.99, "first toast settled opaque")
+  toast("Second arrival")
+  for step in 0..<40 {
+    t.frame(ms=16.0)
+    let a = match card_of(t, "First settled") {
+      Some(c) => c
+      None => panic("first toast disappeared at frame \{step}")
+    }
+    let alpha = shadcn_parts::group_alpha_over(t, a)
+    debug_assert(alpha >= 0.99, "settled toast blinked at frame \{step}: alpha=\{alpha}")
+  }
+  let a = match card_of(t, "First settled") {
+    Some(c) => c
+    None => panic("first toast missing at end")
+  }
+  let b = match card_of(t, "Second arrival") {
+    Some(c) => c
+    None => panic("second toast missing at end")
+  }
+  let gap = b.y - (a.y + a.h)
+  debug_assert((gap - 14.0).abs() < 0.5, "expanded gap 14pt: \{gap}")
+  t.dispose()
+  toasts_reset()
+}
+
+test "sonner_expand_different_heights_same_tick_no_overlap" {
+  let long_desc = "First line\nSecond line\nThird line\nFourth line\nFifth line\nSixth line"
+  for pos in [ToasterPosition::BottomRight, ToasterPosition::TopRight] {
+    for tall_first in [true, false] {
+      toasts_reset()
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false, position=pos, expand=true) }, w=1024.0, h=768.0)
+      t.frame()
+      if tall_first {
+        toast("Alpha", description=long_desc)
+        toast("Bravo")
+      } else {
+        toast("Bravo")
+        toast("Alpha", description=long_desc)
+      }
+      for _i in 0..<40 {
+        t.frame(ms=16.0)
+        debug_assert(t.words_over_now().is_empty(), "different heights same-tick words_over")
+      }
+      let a = match card_of(t, "Alpha") {
+        Some(c) => c
+        None => panic("Alpha missing")
+      }
+      let b = match card_of(t, "Bravo") {
+        Some(c) => c
+        None => panic("Bravo missing")
+      }
+      debug_assert(shadcn_parts::group_alpha_over(t, a) > 0.99 && shadcn_parts::group_alpha_over(t, b) > 0.99, "both settled opaque")
+      let gap = if a.y < b.y { b.y - (a.y + a.h) } else { a.y - (b.y + b.h) }
+      debug_assert((gap - 14.0).abs() < 0.5, "gap 14pt: \{gap}")
+      t.dispose()
+      toasts_reset()
+    }
+  }
+}
+
+test "sonner_expand_settled_then_same_tick_pair_no_overlap_and_no_blink" {
+  for pos in [ToasterPosition::BottomRight, ToasterPosition::TopRight, ToasterPosition::TopCenter] {
+    toasts_reset()
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false, position=pos, expand=true) }, w=1024.0, h=768.0)
+    t.frame()
+    toast("Alpha")
+    for _i in 0..<35 {
+      t.frame(ms=16.0)
+    }
+    toast("Bravo")
+    toast("Charlie")
+    for step in 0..<40 {
+      t.frame(ms=16.0)
+      debug_assert(t.words_over_now().is_empty(), "settled + pair words_over at frame \{step}")
+      let a = match card_of(t, "Alpha") {
+        Some(c) => c
+        None => panic("Alpha missing at frame \{step}")
+      }
+      debug_assert(shadcn_parts::group_alpha_over(t, a) >= 0.99, "Alpha blinked at frame \{step}")
+    }
+    let a = match card_of(t, "Alpha") {
+      Some(c) => c
+      None => panic("Alpha missing")
+    }
+    let b = match card_of(t, "Bravo") {
+      Some(c) => c
+      None => panic("Bravo missing")
+    }
+    let c = match card_of(t, "Charlie") {
+      Some(v) => v
+      None => panic("Charlie missing")
+    }
+    let (g1, g2) = if pos == BottomRight {
+      (b.y - (a.y + a.h), c.y - (b.y + b.h))
+    } else {
+      (b.y - (c.y + c.h), a.y - (b.y + b.h))
+    }
+    debug_assert((g1 - 14.0).abs() < 0.5 && (g2 - 14.0).abs() < 0.5, "pair gaps 14pt: \{g1}, \{g2}")
+    t.dispose()
+    toasts_reset()
+  }
+}
+
+test "sonner_expand_reduced_motion_subsequent_toast_snaps_cleanly" {
+  for pos in [ToasterPosition::BottomRight, ToasterPosition::TopRight, ToasterPosition::TopCenter] {
+    toasts_reset()
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false, position=pos, expand=true, reduced=true) }, w=1024.0, h=768.0)
+    t.frame()
+    toast("Alpha")
+    for _i in 0..<35 {
+      t.frame(ms=16.0)
+    }
+    toast("Bravo")
+    for _i in 0..<6 {
+      t.frame(ms=16.0)
+      debug_assert(t.words_over_now().is_empty(), "reduced motion words_over")
+    }
+    let a = match card_of(t, "Alpha") {
+      Some(c) => c
+      None => panic("Alpha missing")
+    }
+    let b = match card_of(t, "Bravo") {
+      Some(c) => c
+      None => panic("Bravo missing")
+    }
+    let gap = if a.y < b.y { b.y - (a.y + a.h) } else { a.y - (b.y + b.h) }
+    debug_assert((gap - 14.0).abs() < 0.5, "reduced motion gap 14pt: \{gap}")
+    t.dispose()
+    toasts_reset()
+  }
+}
+
+test "sonner_same_tick_triple_initial_monotonic_alpha" {
+  for reduced in [false, true] {
+    toasts_reset()
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false, expand=true, reduced=reduced) }, w=1024.0, h=768.0)
+    t.frame()
+    toast("One")
+    toast("Two")
+    toast("Three")
+    let prev = [0.0, 0.0, 0.0]
+    let names = ["One", "Two", "Three"]
+    for _step in 0..<40 {
+      t.frame(ms=16.0)
+      for idx in 0..<3 {
+        let cur = match card_of(t, names[idx]) {
+          Some(c) => shadcn_parts::group_alpha_over(t, c)
+          None => 0.0
+        }
+        debug_assert(cur >= prev[idx] - 0.001, "alpha decreased for \{names[idx]} (reduced=\{reduced}): \{prev[idx]} -> \{cur}")
+        prev[idx] = cur
+      }
+    }
+    for idx in 0..<3 {
+      debug_assert(prev[idx] >= 0.99, "\{names[idx]} did not settle opaque (reduced=\{reduced}): \{prev[idx]}")
+    }
+    t.dispose()
+    toasts_reset()
+  }
+}
+
+test "sonner_expand_staggered_mid_entrance_arrival_no_overlap" {
+  let cases : Array[(ToasterPosition, Int, Option[(Double, Double)])] = [
+    (ToasterPosition::BottomRight, 1, None),
+    (ToasterPosition::TopRight, 4, None),
+    (ToasterPosition::BottomRight, 8, None),
+    (ToasterPosition::BottomRight, 1, Some((24.0, 120.0))),
+    (ToasterPosition::TopRight, 4, Some((24.0, 120.0))),
+  ]
+  for entry in cases {
+    let (pos, delay_frames, off) = entry
+    toasts_reset()
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false, position=pos, expand=true, offset?=off) }, w=1024.0, h=768.0)
+    t.frame()
+    toast("Alpha")
+    toast("Bravo")
+    for _i in 0..<delay_frames {
+      t.frame(ms=16.0)
+      debug_assert(t.words_over_now().is_empty(), "staggered pre-Charlie words_over")
+    }
+    toast("Charlie")
+    for step in 0..<45 {
+      t.frame(ms=16.0)
+      debug_assert(t.words_over_now().is_empty(), "staggered post-Charlie words_over at frame \{step}")
+    }
+    for name in ["Alpha", "Bravo", "Charlie"] {
+      let c = match card_of(t, name) {
+        Some(v) => v
+        None => panic("\{name} missing after staggered arrival")
+      }
+      debug_assert(shadcn_parts::group_alpha_over(t, c) > 0.99, "\{name} settled opaque")
+    }
+    t.dispose()
+    toasts_reset()
+  }
+}
+
+test "sonner_expand_mid_entrance_dismiss_stays_smooth" {
+  let cases : Array[(ToasterPosition, Int, Option[(Double, Double)])] = [
+    (ToasterPosition::TopRight, 4, None),
+    (ToasterPosition::BottomRight, 8, None),
+    (ToasterPosition::BottomRight, 14, None),
+    (ToasterPosition::BottomRight, 8, Some((24.0, 120.0))),
+  ]
+  for entry in cases {
+    let (pos, dismiss_frame, off) = entry
+    toasts_reset()
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false, position=pos, expand=true, offset?=off) }, w=1024.0, h=768.0)
+    t.frame()
+    toast("Alpha", id="a")
+    toast("Bravo", id="b")
+    for _i in 0..<dismiss_frame {
+      t.frame(ms=16.0)
+      debug_assert(t.words_over_now().is_empty(), "pre-dismiss words_over")
+    }
+    toast_dismiss(id="b")
+    for step in 0..<45 {
+      t.frame(ms=16.0)
+      debug_assert(t.words_over_now().is_empty(), "post-dismiss words_over at frame \{step}")
+    }
+    let a = match card_of(t, "Alpha") {
+      Some(v) => v
+      None => panic("Alpha missing after dismissing Bravo")
+    }
+    debug_assert(shadcn_parts::group_alpha_over(t, a) > 0.99, "Alpha settled opaque after dismiss")
+    debug_assert(card_of(t, "Bravo").is_none(), "Bravo dismissed")
+    t.dispose()
+    toasts_reset()
+  }
+}
+
+test "sonner_dynamic_reduced_motion_toggle_stays_clean" {
+  // 1) false -> true after settled (35 frames) and mid-entrance (4 frames), then add Bravo.
+  for wait_frames in [35, 4] {
+    toasts_reset()
+    let red = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} reduced_motion=>{ red.get() } ground>
+        <Toaster position={.BottomRight} expand={true} />
+      </shadcn_tokens::ShadcnProvider>
+    }, w=1024.0, h=768.0)
+    t.frame()
+    toast("Alpha")
+    for _i in 0..<wait_frames {
+      t.frame(ms=16.0)
+    }
+    red.set(true)
+    t.frame(ms=16.0)
+    toast("Bravo")
+    for _i in 0..<10 {
+      t.frame(ms=16.0)
+      debug_assert(t.words_over_now().is_empty(), "dynamic false->true words_over")
+    }
+    let a = match card_of(t, "Alpha") {
+      Some(v) => v
+      None => panic("Alpha missing after false->true")
+    }
+    let b = match card_of(t, "Bravo") {
+      Some(v) => v
+      None => panic("Bravo missing after false->true")
+    }
+    let gap = b.y - (a.y + a.h)
+    debug_assert((gap - 14.0).abs() < 0.5, "dynamic false->true gap 14pt: \{gap}")
+    t.dispose()
+    toasts_reset()
+  }
+  // 2) true -> false, then add Bravo.
+  toasts_reset()
+  let red2 = signals::signal(true)
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion=>{ red2.get() } ground>
+      <Toaster position={.BottomRight} expand={true} />
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1024.0, h=768.0)
+  t2.frame()
+  toast("Alpha")
+  for _i in 0..<6 {
+    t2.frame(ms=16.0)
+  }
+  red2.set(false)
+  t2.frame(ms=16.0)
+  toast("Bravo")
+  for _i in 0..<45 {
+    t2.frame(ms=16.0)
+    debug_assert(t2.words_over_now().is_empty(), "dynamic true->false words_over")
+  }
+  let a2 = match card_of(t2, "Alpha") {
+    Some(v) => v
+    None => panic("Alpha missing after true->false")
+  }
+  let b2 = match card_of(t2, "Bravo") {
+    Some(v) => v
+    None => panic("Bravo missing after true->false")
+  }
+  let gap2 = b2.y - (a2.y + a2.h)
+  debug_assert((gap2 - 14.0).abs() < 0.5, "dynamic true->false gap 14pt: \{gap2}")
+  t2.dispose()
+  toasts_reset()
+}
+
+test "sonner_expand_middle_removal_and_promotion_no_overlap" {
+  // 1) Auto-expiry of middle toast (duration=800ms) in expanded 3-toast stack.
+  toasts_reset()
+  let t1 = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false, position=.BottomRight, expand=true) }, w=1024.0, h=768.0)
+  t1.frame()
+  toast("Alpha")
+  toast("Bravo", duration=800.0)
+  toast("Charlie")
+  for step in 0..<85 {
+    t1.frame(ms=16.0)
+    debug_assert(t1.words_over_now().is_empty(), "middle auto-expire words_over at frame \{step}")
+  }
+  let a1 = match card_of(t1, "Alpha") {
+    Some(v) => v
+    None => panic("Alpha missing after middle auto-expire")
+  }
+  let c1 = match card_of(t1, "Charlie") {
+    Some(v) => v
+    None => panic("Charlie missing after middle auto-expire")
+  }
+  debug_assert(card_of(t1, "Bravo").is_none(), "Bravo auto-expired")
+  debug_assert(shadcn_parts::group_alpha_over(t1, a1) > 0.99 && shadcn_parts::group_alpha_over(t1, c1) > 0.99, "remaining toasts opaque")
+  let g1 = c1.y - (a1.y + a1.h)
+  debug_assert((g1 - 14.0).abs() < 0.5, "auto-expire gap 14pt: \{g1}")
+  t1.dispose()
+  toasts_reset()
+
+  // 2) Dismiss middle toast across BottomRight / TopRight / TopCenter (plain + tall 6-line middle).
+  let tall = "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6"
+  for pos in [ToasterPosition::BottomRight, ToasterPosition::TopRight, ToasterPosition::TopCenter] {
+    for desc in ["", tall] {
+      toasts_reset()
+      let t2 = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false, position=pos, expand=true) }, w=1024.0, h=768.0)
+      t2.frame()
+      toast("Alpha", id="a")
+      toast("Bravo", id="b", description=desc)
+      toast("Charlie", id="c")
+      for _i in 0..<40 {
+        t2.frame(ms=16.0)
+      }
+      toast_dismiss(id="b")
+      for step in 0..<45 {
+        t2.frame(ms=16.0)
+        debug_assert(t2.words_over_now().is_empty(), "middle dismiss words_over at frame \{step}")
+      }
+      let a = match card_of(t2, "Alpha") {
+        Some(v) => v
+        None => panic("Alpha missing")
+      }
+      let c = match card_of(t2, "Charlie") {
+        Some(v) => v
+        None => panic("Charlie missing")
+      }
+      debug_assert(card_of(t2, "Bravo").is_none(), "Bravo dismissed")
+      debug_assert(shadcn_parts::group_alpha_over(t2, a) > 0.99 && shadcn_parts::group_alpha_over(t2, c) > 0.99, "remaining opaque")
+      let gap = if a.y < c.y { c.y - (a.y + a.h) } else { a.y - (c.y + c.h) }
+      debug_assert((gap - 14.0).abs() < 0.5, "middle dismiss gap 14pt: \{gap}")
+      t2.dispose()
+      toasts_reset()
+    }
+  }
+
+  // 3) Action button dismissal of middle, oldest, and newest toasts.
+  for target in ["DropB", "DropA", "DropC"] {
+    toasts_reset()
+    let t3 = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false, position=.BottomRight, expand=true) }, w=1024.0, h=768.0)
+    t3.frame()
+    toast("Alpha", action="DropA")
+    toast("Bravo", action="DropB")
+    toast("Charlie", action="DropC")
+    for _i in 0..<40 {
+      t3.frame(ms=16.0)
+    }
+    t3.click(view::Role::Button, label=target)
+    for step in 0..<45 {
+      t3.frame(ms=16.0)
+      debug_assert(t3.words_over_now().is_empty(), "action \{target} words_over at frame \{step}")
+    }
+    let cs = toast_cards(t3, false)
+    debug_assert(cs.length() == 2, "2 cards remain after \{target}: \{cs.length()}")
+    t3.dispose()
+    toasts_reset()
+  }
+
+  // 4) 4-toast stack: dismiss slot 2 so hidden 4th toast promotes into slot 2 cleanly.
+  toasts_reset()
+  let t4 = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false, position=.BottomRight, expand=true) }, w=1024.0, h=768.0)
+  t4.frame()
+  toast("First", id="t1")
+  toast("Second", id="t2")
+  toast("Third", id="t3")
+  toast("Fourth", id="t4")
+  for _i in 0..<40 {
+    t4.frame(ms=16.0)
+  }
+  toast_dismiss(id="t2")
+  for step in 0..<45 {
+    t4.frame(ms=16.0)
+    debug_assert(t4.words_over_now().is_empty(), "4-card promotion words_over at frame \{step}")
+  }
+  for name in ["First", "Third", "Fourth"] {
+    let c = match card_of(t4, name) {
+      Some(v) => v
+      None => panic("\{name} missing after 4-card promotion")
+    }
+    debug_assert(shadcn_parts::group_alpha_over(t4, c) > 0.99, "\{name} opaque after promotion")
+  }
+  t4.dispose()
+  toasts_reset()
+}
+
+test "sonner_expand_mixed_height_and_back_to_back_exits_no_overlap" {
+  let tall = "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6"
+  // 1) Mixed-height simultaneous auto-expiry (Alpha, 6-line Bravo, Charlie all duration=800ms).
+  for pos in [ToasterPosition::BottomRight, ToasterPosition::TopRight] {
+    toasts_reset()
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false, position=pos, expand=true) }, w=1024.0, h=768.0)
+    t.frame()
+    toast("Alpha", duration=800.0)
+    toast("Bravo", description=tall, duration=800.0)
+    toast("Charlie", duration=800.0)
+    for step in 0..<90 {
+      t.frame(ms=16.0)
+      debug_assert(t.words_over_now().is_empty(), "mixed-height auto-expire words_over at frame \{step}")
+    }
+    debug_assert(toast_cards(t, false).is_empty(), "all expired cleanly")
+    t.dispose()
+    toasts_reset()
+  }
+
+  // 2) Adjacent front near-simultaneous auto-expiry (816ms & 800ms).
+  for pos in [ToasterPosition::BottomRight, ToasterPosition::TopRight] {
+    toasts_reset()
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false, position=pos, expand=true) }, w=1024.0, h=768.0)
+    t.frame()
+    toast("Alpha", duration=816.0)
+    toast("Bravo", duration=800.0)
+    for step in 0..<90 {
+      t.frame(ms=16.0)
+      debug_assert(t.words_over_now().is_empty(), "near-simultaneous front auto-expire words_over at frame \{step}")
+    }
+    debug_assert(toast_cards(t, false).is_empty(), "both expired cleanly")
+    t.dispose()
+    toasts_reset()
+  }
+
+  // 3) Mixed-height clear all, tail pair dismiss (a+b), front+middle dismiss (c+b same-frame and 1-frame apart).
+  for mode in [0, 1, 2, 3] {
+    toasts_reset()
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false, position=.BottomRight, expand=true) }, w=1024.0, h=768.0)
+    t.frame()
+    toast("Alpha", id="a")
+    toast("Bravo", id="b", description=tall)
+    toast("Charlie", id="c")
+    for _i in 0..<40 {
+      t.frame(ms=16.0)
+    }
+    if mode == 0 {
+      toast_dismiss()
+    } else if mode == 1 {
+      toast_dismiss(id="a")
+      toast_dismiss(id="b")
+    } else if mode == 2 {
+      toast_dismiss(id="c")
+      toast_dismiss(id="b")
+    } else {
+      toast_dismiss(id="c")
+      t.frame(ms=16.0)
+      debug_assert(t.words_over_now().is_empty(), "front+mid 1-frame gap words_over")
+      toast_dismiss(id="b")
+    }
+    for step in 0..<45 {
+      t.frame(ms=16.0)
+      debug_assert(t.words_over_now().is_empty(), "mixed-height exit mode \{mode} words_over at frame \{step}")
+    }
+    t.dispose()
+    toasts_reset()
+  }
+
+  // 4) Two-card sequential front dismiss at offset=(24, 120) with 0/1-frame delay, same-tick and staggered creation.
+  for staggered_add in [false, true] {
+    for delay in [0, 1] {
+      toasts_reset()
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false, position=.BottomRight, expand=true, offset=(24.0, 120.0)) }, w=1024.0, h=768.0)
+      t.frame()
+      toast("Alpha", id="a")
+      if staggered_add {
+        for _i in 0..<40 {
+          t.frame(ms=16.0)
+        }
+      }
+      toast("Bravo", id="b")
+      for _i in 0..<40 {
+        t.frame(ms=16.0)
+      }
+      toast_dismiss(id="b")
+      for _i in 0..<delay {
+        t.frame(ms=16.0)
+        debug_assert(t.words_over_now().is_empty(), "back-to-back front dismiss gap words_over")
+      }
+      toast_dismiss(id="a")
+      for step in 0..<45 {
+        t.frame(ms=16.0)
+        debug_assert(t.words_over_now().is_empty(), "back-to-back front dismiss words_over (staggered=\{staggered_add}, delay=\{delay}, step=\{step})")
+      }
+      debug_assert(toast_cards(t, false).is_empty(), "both cards dismissed cleanly")
+      t.dispose()
+      toasts_reset()
+    }
+  }
+
+  // 5) Dismiss front Alpha then post Bravo after 0 or 2 frames (BottomRight/TopRight x expand=false/true).
+  for pos in [ToasterPosition::BottomRight, ToasterPosition::TopRight] {
+    for exp in [false, true] {
+      for delay in [0, 2] {
+        toasts_reset()
+        let t = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false, position=pos, expand=exp) }, w=1024.0, h=768.0)
+        t.frame()
+        toast("Alpha", id="a")
+        for _i in 0..<40 {
+          t.frame(ms=16.0)
+        }
+        toast_dismiss(id="a")
+        for _i in 0..<delay {
+          t.frame(ms=16.0)
+          debug_assert(t.words_over_now().is_empty(), "dismiss-then-arrive pre-Bravo words_over")
+        }
+        toast("Bravo", id="b")
+        for step in 0..<45 {
+          t.frame(ms=16.0)
+          debug_assert(t.words_over_now().is_empty(), "dismiss-then-arrive words_over (expand=\{exp}, delay=\{delay}, step=\{step})")
+        }
+        debug_assert(card_of(t, "Alpha").is_none(), "Alpha gone after Bravo arrival")
+        let b = match card_of(t, "Bravo") {
+          Some(v) => v
+          None => panic("Bravo missing after dismiss-then-arrive")
+        }
+        debug_assert(shadcn_parts::group_alpha_over(t, b) > 0.99, "Bravo settled opaque")
+        t.dispose()
+        toasts_reset()
+      }
+    }
+  }
+
+  // 6) Clear all (Alpha + Bravo) then 2 frames later post a tall 6-line Charlie (expand=true, BottomRight/TopRight).
+  for pos in [ToasterPosition::BottomRight, ToasterPosition::TopRight] {
+    toasts_reset()
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit { toaster_app(root, false, position=pos, expand=true) }, w=1024.0, h=768.0)
+    t.frame()
+    toast("Alpha", id="a")
+    toast("Bravo", id="b")
+    for _i in 0..<40 {
+      t.frame(ms=16.0)
+    }
+    toast_dismiss()
+    for _i in 0..<2 {
+      t.frame(ms=16.0)
+      debug_assert(t.words_over_now().is_empty(), "clear-then-tall pre-Charlie words_over")
+    }
+    toast("Charlie", id="c", description=tall)
+    for step in 0..<45 {
+      t.frame(ms=16.0)
+      debug_assert(t.words_over_now().is_empty(), "clear-then-tall words_over at frame \{step}")
+    }
+    debug_assert(card_of(t, "Alpha").is_none() && card_of(t, "Bravo").is_none(), "old cards gone")
+    let c = match card_of(t, "Charlie") {
+      Some(v) => v
+      None => panic("Charlie missing after clear-then-tall")
+    }
+    debug_assert(shadcn_parts::group_alpha_over(t, c) > 0.99, "Charlie settled opaque")
+    t.dispose()
+    toasts_reset()
+  }
 }

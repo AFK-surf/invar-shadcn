@@ -212,6 +212,7 @@ pub fn toaster_node(
   toasts_reduced.untracked().v = shadcn_tokens::tokens_now(parent).reduced_motion
   shadcn_parts::float_layer(parent, fn(layer : view::View) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(layer) }
+    layer.reacts(fn() -> Bool { t().reduced_motion }, fn(red : Bool) -> Unit { toasts_reduced.untracked().v = red })
     let s = fn() -> shadcn_tokens::SonnerScale { t().scale.overlays.sonner }
     let shown_most = fn() -> Int {
       match visible {
@@ -221,6 +222,69 @@ pub fn toaster_node(
     }
     // (how tall each is as laid out, by its id; the pointer over the stack)
     let heights : signals::Signal[Array[(String, Double)]] = signals::signal([])
+    // (same-tick entering toasts waiting for layout heights so they start sliding together without overlapping)
+    let pending_enter : signals::Ref[Array[(String, signals::Ref[Bool])]] = signals::ref_new([])
+    let is_pending = fn(rk : String) -> Bool {
+      for e in pending_enter.v {
+        if e.0 == rk {
+          return true
+        }
+      }
+      false
+    }
+    // (each toast's live vertical position & speed so a toast arriving mid-entrance matches the one ahead)
+    let motion_of_map : signals::Ref[Array[(String, (Double) -> (Double, Double))]] = signals::ref_new([])
+    let motion_of_id = fn(rk : String, at : Double) -> (Double, Double) {
+      for e in motion_of_map.v {
+        if e.0 == rk {
+          return (e.1)(at)
+        }
+      }
+      (0.0, 0.0)
+    }
+    // (latest exiting front toast per position so back-to-back front exits never overlap)
+    let last_front_exit : signals::Signal[Array[(ToasterPosition, String)]] = signals::signal([])
+    let set_front_exit = fn(pos : ToasterPosition, rk : String) -> Unit {
+      let out : Array[(ToasterPosition, String)] = []
+      for e in last_front_exit.untracked() {
+        if e.0 != pos {
+          out.push(e)
+        }
+      }
+      out.push((pos, rk))
+      last_front_exit.set(out)
+    }
+    let is_front_exit = fn(pos : ToasterPosition, rk : String) -> Bool {
+      for e in last_front_exit.get() {
+        if e.0 == pos {
+          return e.1 == rk
+        }
+      }
+      false
+    }
+    // (per-position arrival generation: incremented when a newly measured toast seats so exiting cards hide)
+    let arrivals : signals::Signal[Array[(ToasterPosition, Int)]] = signals::signal([])
+    let arrival_gen = fn(pos : ToasterPosition) -> Int {
+      for e in arrivals.get() {
+        if e.0 == pos {
+          return e.1
+        }
+      }
+      0
+    }
+    let bump_arrival = fn(pos : ToasterPosition) -> Unit {
+      let out : Array[(ToasterPosition, Int)] = []
+      let mut next = 1
+      for e in arrivals.untracked() {
+        if e.0 == pos {
+          next = e.1 + 1
+        } else {
+          out.push(e)
+        }
+      }
+      out.push((pos, next))
+      arrivals.set(out)
+    }
     // (each toast's pointer, kept while it is there: one under the pointer holds the stack spread)
     let pointed : shadcn_parts::Registry[() -> Bool] = shadcn_parts::Registry::new()
     let spread = fn() -> Bool { expand() || pointed.any(fn(p : () -> Bool) -> Bool { p() }) }
@@ -270,6 +334,14 @@ pub fn toaster_node(
       }
       -1
     }
+    let has_live_behind = fn(pos : ToasterPosition, my_rest : Double, at : Double) -> Bool {
+      for rk in signals::untracked(fn() -> Array[String] { order_at(pos) }) {
+        if motion_of_id(rk, at).0 > my_rest + 1.0 {
+          return true
+        }
+      }
+      false
+    }
     headless::toaster(
       layer,
       fn() -> Array[Toast] { all.get() },
@@ -284,19 +356,26 @@ pub fn toaster_node(
         let id = signals::untracked(fn() -> String { row_key(it.toast()) })
         let way = motion::NodeWay::new(0.0)
         let spec = fn() -> motion::Spec { motion::tween_to(duration=s().ms, ease=shadcn_tokens::ease_css) }
+        let pos_spec = fn() -> motion::Spec { motion::spring(ratio=1.0, stiffness=350.0, threshold=0.05) }
+        let seated = signals::ref_new(false)
+        let last_rest = signals::ref_new(0.0)
+        let exiting = signals::ref_new(false)
+        let exit_gen = signals::ref_new(-1)
         // (where motion is reduced, sonner's `transition: none; animation: none` on its toasts: in, out and along the
         // stack at once, unlike the overlays that keep their fade)
         let reduced = fn() -> Bool { t().reduced_motion }
         if signals::untracked(reduced) {
           way.put(1.0)
         } else {
-          way.go(row, 1.0, signals::untracked(spec))
-        }
-        row.reacts(fn() -> Bool { it.live() }, fn(live : Bool) -> Unit {
-          if !live {
-            if reduced() { way.put(0.0) } else { way.go(row, 0.0, spec()) }
+          let kept : Array[(String, signals::Ref[Bool])] = []
+          for e in pending_enter.v {
+            if !e.1.v {
+              kept.push(e)
+            }
           }
-        }, at_start=false)
+          kept.push((id, seated))
+          pending_enter.v = kept
+        }
         let shown = fn() -> Double {
           let k = way.shown(row)
           if k < 0.0 {
@@ -313,6 +392,7 @@ pub fn toaster_node(
           p == BottomLeft || p == BottomCenter || p == BottomRight
         }
         let i = fn() -> Int { index_of(id, row_pos()) }
+        let last_idx = signals::ref_new(signals::untracked(i))
         // How far from the front's place it rests, away from the window's edge: the front at it; stacked, those behind
         // 14 nearer the edge each; spread out, by the heights of those in front and 14 between.
         let rest = fn() -> Double {
@@ -331,9 +411,130 @@ pub fn toaster_node(
             -s().gap * n.to_double()
           }
         }
-        // (where it rests and how large, gone to over 400 ms as the stack changes: sonner's `transition: transform`)
-        let rest_way = motion::NodeWay::new(signals::untracked(rest))
-        row.reacts(rest, fn(r : Double) -> Unit { if reduced() { rest_way.put(r) } else { rest_way.go(row, r, spec()) } }, at_start=false)
+        let batch_end = fn() -> Int {
+          let o = order_at(row_pos())
+          let mut end = i()
+          for j in 0..<o.length() {
+            if j > end && is_pending(o[j]) {
+              end = j
+            }
+          }
+          end
+        }
+        let batch_measured = fn() -> Bool {
+          if height_of(id) <= 0.0 {
+            return false
+          }
+          if !spread() {
+            return true
+          }
+          let o = order_at(row_pos())
+          let end = batch_end()
+          if end < 0 || end >= o.length() {
+            return false
+          }
+          for j in 0..<(end + 1) {
+            if height_of(o[j]) <= 0.0 {
+              return false
+            }
+          }
+          true
+        }
+        // Single vertical coordinate driven by a critically-damped spring: handles entrance, stack reflow,
+        // expand/collapse, and mid-entrance dismissal continuously without coordinate switches.
+        let pos_way = motion::NodeWay::new(signals::untracked(rest))
+        motion_of_map.v.push((id, fn(at : Double) -> (Double, Double) { (pos_way.value_at(at), pos_way.speed_at(at)) }))
+        row.reacts(
+          fn() -> (Bool, Bool, Bool, Double) { (reduced(), batch_measured(), it.live(), rest()) },
+          fn(quad : (Bool, Bool, Bool, Double)) -> Unit {
+            let (red, ready, live, r) = quad
+            if !live {
+              if !exiting.v {
+                exiting.v = true
+                exit_gen.v = signals::untracked(fn() -> Int { arrival_gen(row_pos()) })
+                if red {
+                  way.put(0.0)
+                  pos_way.put(r)
+                } else if last_idx.v <= 0 {
+                  // Front card: latest front exit slides out smoothly; supersedes any earlier still-fading front exit.
+                  set_front_exit(row_pos(), id)
+                  way.go(row, 0.0, spec())
+                  let cur_u = signals::untracked(fn() -> Double { pos_way.shown(row) })
+                  pos_way.go(row, shadcn_parts::dmin(0.0, cur_u) - height_of(id), pos_spec(), marks_turn=true)
+                } else if has_live_behind(row_pos(), last_rest.v, row.cause_at()) {
+                  // A live toast behind this slot is sliding forward through it: hide immediately.
+                  way.put(0.0)
+                } else {
+                  // No live toast behind this slot (clear all, oldest card, tail pair): fade cleanly in place
+                  // so mixed-height cards exiting together never overtake each other.
+                  way.go(row, 0.0, spec())
+                  pos_way.go(row, last_rest.v, pos_spec(), marks_turn=true)
+                }
+              }
+              return
+            }
+            exit_gen.v = -1
+            let cur_i = i()
+            if cur_i < 0 {
+              return
+            }
+            last_idx.v = cur_i
+            last_rest.v = r
+            if red {
+              if ready && !seated.v {
+                seated.v = true
+                bump_arrival(row_pos())
+              }
+              way.put(1.0)
+              pos_way.put(r)
+              return
+            }
+            if !ready {
+              return
+            }
+            if !seated.v {
+              let (start_u, init_v) : (Double, Option[Double]) = if spread() {
+                let o = order_at(row_pos())
+                let n = i()
+                let end = batch_end()
+                if n >= 0 && end >= n && end < o.length() {
+                  let (u_behind, v_behind) = if end + 1 < o.length() {
+                    motion_of_id(o[end + 1], row.cause_at())
+                  } else {
+                    (0.0, 0.0)
+                  }
+                  let behind = if end + 1 < o.length() {
+                    shadcn_parts::dmin(0.0, u_behind) - s().gap
+                  } else {
+                    0.0
+                  }
+                  let iv : Option[Double] = if end + 1 < o.length() && u_behind <= 0.0 && v_behind > 0.0 {
+                    Some(v_behind)
+                  } else {
+                    None
+                  }
+                  let mut sum = 0.0
+                  for j in n..<(end + 1) {
+                    sum = sum + height_of(o[j])
+                  }
+                  (behind - sum - (end - n).to_double() * s().gap, iv)
+                } else {
+                  (r - height_of(id), None)
+                }
+              } else {
+                (r - height_of(id), None)
+              }
+              seated.v = true
+              bump_arrival(row_pos())
+              pos_way.put(start_u)
+              pos_way.go(row, r, pos_spec(), velocity?=init_v, marks_turn=true)
+              way.go(row, 1.0, spec())
+            } else {
+              pos_way.go(row, r, pos_spec(), marks_turn=true)
+            }
+          },
+          at_start=true,
+        )
         let size = fn() -> Double { if spread() || reduced() { 1.0 } else { 1.0 - s().step_scale * (if i() > 0 { i().to_double() } else { 0.0 }) } }
         let size_way = motion::NodeWay::new(signals::untracked(size))
         row.reacts(size, fn(k : Double) -> Unit { if reduced() { size_way.put(k) } else { size_way.go(row, k, spec()) } }, at_start=false)
@@ -370,16 +571,24 @@ pub fn toaster_node(
         .points(true)
         .width(fn() -> Option[Double] { Some(card_w()) })
         .group_alpha(fn() -> Double {
-          let n = i()
-          if n >= shown_most() { 0.0 } else { shown() }
+          let live = it.live()
+          let cur = i()
+          let n = if live && cur >= 0 { cur } else { last_idx.v }
+          if n >= shown_most() || (!seated.v && !batch_measured()) {
+            0.0
+          } else if !live && exit_gen.v >= 0 && arrival_gen(row_pos()) != exit_gen.v {
+            0.0
+          } else if !live && last_idx.v <= 0 && !is_front_exit(row_pos(), id) {
+            0.0
+          } else if !live && last_idx.v > 0 && order_at(row_pos()).length() > last_idx.v {
+            0.0
+          } else {
+            shown()
+          }
         })
         .scale(fn() -> Double { size_way.shown(row) })
         .offset(fn() -> (Double, Double) {
-          let h = height_of(id)
-          let d = dir()
-          // (in from its edge, a whole of itself; out the same way: sonner's `translateY(100%)`)
-          let from = if reduced() { 0.0 } else { -d * h * (1.0 - shown()) }
-          (it.dx(), d * rest_way.shown(row) + from)
+          (it.dx(), dir() * pos_way.shown(row))
         })
         row.reacts_by(
           fn() -> Double {
@@ -409,6 +618,32 @@ pub fn toaster_node(
             }
           }
           heights.set(out)
+          let kept : Array[(String, signals::Ref[Bool])] = []
+          for e in pending_enter.v {
+            if e.0 != id {
+              kept.push(e)
+            }
+          }
+          pending_enter.v = kept
+          let kept_motion : Array[(String, (Double) -> (Double, Double))] = []
+          for e in motion_of_map.v {
+            if e.0 != id {
+              kept_motion.push(e)
+            }
+          }
+          motion_of_map.v = kept_motion
+          let kept_front : Array[(ToasterPosition, String)] = []
+          let mut changed_front = false
+          for e in last_front_exit.untracked() {
+            if e.1 == id {
+              changed_front = true
+            } else {
+              kept_front.push(e)
+            }
+          }
+          if changed_front {
+            last_front_exit.set(kept_front)
+          }
         })
         toast_look(row, it, fn() -> Bool { i() == 0 || spread() })
       },

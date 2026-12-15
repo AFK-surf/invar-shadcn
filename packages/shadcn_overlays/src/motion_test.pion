@@ -45,7 +45,10 @@ fn alpha_of(t : ui::Tester, d : view::Drawn) -> Double {
       let y = sc.inst[b + 1].to_double()
       let w = sc.inst[b + 2].to_double()
       let h = sc.inst[b + 3].to_double()
-      if (x - d.x).abs() <= 1.5 && (w - d.w).abs() <= 1.0 && (h - d.h).abs() <= 1.0 && (y - d.y).abs() <= 16.0 {
+      // A panel with a flush outer ring seals its ground out to the ring's edge (+2 * ring_w);
+      // require fill/shadow alpha > 0 so ring-only boxes with ground=0L do not count as drawn.
+      let ring_pad = d.ring.0
+      if sc.inst[b + 11].to_double() > 0.0 && (x - d.x).abs() <= 1.5 + ring_pad && (w - d.w).abs() <= 1.0 + 2.0 * ring_pad && (h - d.h).abs() <= 1.0 + 2.0 * ring_pad && (y - d.y).abs() <= 16.0 {
         own = true
       }
     }
@@ -543,6 +546,32 @@ test "command_dialog_motion_in_and_out_frame_by_frame" {
     }, w=1024.0, h=768.0)
     t.frame()
     check_motion("command dialog reduced=\{reduced}", t, fn() -> Unit { open.set(true) }, escape(t), dialog_panel, .Bottom, reduced, centred=true)
+    t.dispose()
+  }
+}
+
+test "alpha_of_ignores_ring_only_boxes_with_no_ground" {
+  for ring_w in [0.0, 1.0] {
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} ground>
+        <ui::Box ref_view={fn(b : view::View) -> Unit {
+          b.width(Some(120.0)).height(Some(48.0)).radius(10.0).ground(0L)
+          if ring_w > 0.0 {
+            b.ring((ring_w, 0.0, 0x00000019L))
+          }
+          ()
+        }} />
+      </shadcn_tokens::ShadcnProvider>
+    }, w=400.0, h=300.0)
+    t.frame()
+    let mut found = false
+    for d in t.drawn() {
+      if (d.w - 120.0).abs() < 0.5 && (d.h - 48.0).abs() < 0.5 && d.radius == 10.0 {
+        found = true
+        debug_assert(alpha_of(t, d) == 0.0, "ring_w=\{ring_w} ground=0L must report alpha 0")
+      }
+    }
+    debug_assert(found, "ring_w=\{ring_w} test box drawn")
     t.dispose()
   }
 }
