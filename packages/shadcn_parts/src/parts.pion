@@ -65,33 +65,20 @@ pub fn clamp01(x : Double) -> Double {
   if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
 }
 
-/// The getter a JSX prop pair (`x` / `x_by`) stands for: `by` when given, else the value.
-pub fn live_getter[T](v : view::Live[T], by : Option[() -> T]) -> () -> T {
-  match by {
-    Some(f) => f
-    None => v.to_getter()
+/// A getter for an optional live prop (`into x? : view::Live[T]`), none when omitted.
+pub fn opt_live_getter[T](v : Option[view::Live[T]]) -> Option[() -> T] {
+  match v {
+    Some(x) => Some(x.to_getter())
+    None => None
   }
 }
 
-/// Whether words were said for a prop (a getter, or words not empty): a trigger's `label` shorthand stands only where
-/// they were.
-pub fn words_said(v : view::Live[String], by : Option[() -> String]) -> Bool {
-  by is Some(_) ||
-  (match v {
+/// Whether words were said for a prop (a getter/signal, or words not empty): a trigger's `label` shorthand stands only
+/// where they were.
+pub fn words_said(v : view::Live[String]) -> Bool {
+  match v {
     view::Live::Is(s) => s != ""
     _ => true
-  })
-}
-
-/// A getter for a prop given as a value (`given`) or a getter (`by`), none where neither is.
-pub fn opt_getter[T](given : Option[T], by : Option[() -> T]) -> Option[() -> T] {
-  match by {
-    Some(f) => Some(f)
-    None =>
-    match given {
-      Some(x) => Some(fn() -> T { x })
-      None => None
-    }
   }
 }
 
@@ -236,9 +223,9 @@ pub fn provide_text_style(v : view::View, step : () -> shadcn_tokens::TextStep, 
 /// `<span>` / `<div>` of words says of them (`<Span cls={[tw::leading_none, tw::font_medium]} text="shadcn/ui" />`):
 /// their colour, size, weight, line and figures over what they take from where they are, and their box.
 /// For inline styles use runs. Interactive pieces take precedence over runs, then plain text.
-pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, pieces? : Array[WordsPiece], pieces_by? : () -> Array[WordsPiece], runs? : Array[text::Run], runs_by? : () -> Array[text::Run], cls? : Array[tw::Style], heading~ : Bool = false, loc~ : String = "") -> view::View {
-  let pieces_of = opt_getter(pieces, pieces_by)
-  let styled = match (pieces_of, opt_getter(runs, runs_by)) {
+pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), into pieces? : view::Live[Array[WordsPiece]], into runs? : view::Live[Array[text::Run]], cls? : Array[tw::Style], heading~ : Bool = false, loc~ : String = "") -> view::View {
+  let pieces_of = opt_live_getter(pieces)
+  let styled = match (pieces_of, opt_live_getter(runs)) {
     (None, Some(read)) => Some(signals::computed(fn(_last : Option[Array[text::Run]]) { read() }))
     _ => None
   }
@@ -249,7 +236,7 @@ pub fn Span(parent : view::View, into text~ : view::Live[String] = .Is(""), text
       for r in rs.get() { out.write_string(r.text) }
       out.to_string()
     }
-    _ => live_getter(text, text_by)
+    _ => text.to_getter()
   }
   let style = text_style_ctx.untracked(parent)
   let (step, weight, underline, style_face) = match style {

@@ -245,13 +245,11 @@ pub fn slider_node(
 }
 
 /// `<Slider default_value={[50.0]} max={100.0} step={1.0} />`, a range with two values, multiple thumbs with three or more,
-/// or controlled by `value_by`.
+/// or controlled by `value`.
 pub fn Slider(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  value? : Array[Double],
-  value_by? : () -> Array[Double],
+  into value? : view::Live[Array[Double]],
   default_value~ : Array[Double] = [],
   on_value_change~ : (Array[Double]) -> Unit = fn(_v : Array[Double]) -> Unit { () },
   min~ : Double = 0.0,
@@ -260,7 +258,6 @@ pub fn Slider(
   min_steps_between_thumbs~ : Int = 0,
   orientation~ : SliderOrientation = .Horizontal,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   id? : ControlId,
   loc~ : String = "",
 ) -> view::View {
@@ -268,7 +265,7 @@ pub fn Slider(
   let own = signals::signal(if default_value.length() > 0 { default_value } else { [min, max] })
   slider_node(
     parent,
-    match shadcn_parts::opt_getter(value, value_by) {
+    match shadcn_parts::opt_live_getter(value) {
       Some(f) => f
       None => fn() -> Array[Double] { own.get() }
     },
@@ -276,13 +273,13 @@ pub fn Slider(
       own.set(v)
       on_value_change(v)
     },
-    label=shadcn_parts::live_getter(label, label_by),
+    label=label.to_getter(),
     min=min,
     max=max,
     step=step,
     min_steps_between_thumbs=min_steps_between_thumbs,
     orientation=orientation,
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    disabled=disabled.to_getter(),
     id?=id,
     loc=loc,
   )

@@ -423,18 +423,14 @@ pub fn attachment_trigger_node(
 /// `<Attachment state={.Uploading}><AttachmentMedia>…</AttachmentMedia><AttachmentContent>…</AttachmentContent></Attachment>`.
 pub fn Attachment(
   parent : view::View,
-  state~ : AttachmentState = .Done,
-  state_by? : () -> AttachmentState,
+  into state~ : view::Live[AttachmentState] = .Is(.Done),
   size~ : AttachmentSize = .Default,
   orientation~ : AttachmentOrientation = .Horizontal,
   cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  attachment_node(parent, kids(children), state=match state_by {
-    Some(f) => f
-    None => fn() -> AttachmentState { state }
-  }, size~, vertical=orientation == AttachmentOrientation::Vertical, cls?=cls, loc~)
+  attachment_node(parent, kids(children), state=state.to_getter(), size~, vertical=orientation == AttachmentOrientation::Vertical, cls?=cls, loc~)
 }
 
 /// `<AttachmentMedia><lucide::FileText /></AttachmentMedia>`, or a picture as children (`variant={.Image}`).
@@ -448,13 +444,13 @@ pub fn AttachmentContent(parent : view::View, children? : (view::View) -> Unit, 
 }
 
 /// `<AttachmentTitle text="report.pdf" />`.
-pub fn AttachmentTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
-  attachment_title_node(parent, shadcn_parts::live_getter(text, text_by), loc~)
+pub fn AttachmentTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), loc~ : String = "") -> view::View {
+  attachment_title_node(parent, text.to_getter(), loc~)
 }
 
 /// `<AttachmentDescription text="2.4 MB" />`.
-pub fn AttachmentDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
-  attachment_description_node(parent, shadcn_parts::live_getter(text, text_by), loc~)
+pub fn AttachmentDescription(parent : view::View, into text~ : view::Live[String] = .Is(""), loc~ : String = "") -> view::View {
+  attachment_description_node(parent, text.to_getter(), loc~)
 }
 
 /// `<AttachmentActions><AttachmentAction label="Remove"><lucide::X /></AttachmentAction></AttachmentActions>`.
@@ -467,27 +463,21 @@ pub fn AttachmentActions(parent : view::View, children? : (view::View) -> Unit, 
 pub fn AttachmentAction(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   on_press~ : () -> Unit = fn() -> Unit { () },
-  variant~ : shadcn_actions::ButtonVariant = .Ghost,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(.Ghost),
   size~ : shadcn_actions::ButtonSize = .IconXs,
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
   shadcn_actions::button_node(
     parent,
-    shadcn_parts::live_getter(label, label_by),
+    label.to_getter(),
     on_press,
-    variant=match variant_by {
-      Some(f) => f
-      None => fn() -> shadcn_actions::ButtonVariant { variant }
-    },
+    variant=variant.to_getter(),
     size~,
     content?=children,
-    disabled=shadcn_parts::live_getter(disabled, disabled_by),
+    disabled=disabled.to_getter(),
     loc~,
   )
 }
@@ -495,8 +485,7 @@ pub fn AttachmentAction(
 /// `<AttachmentGroup><Attachment>…</Attachment>…</AttachmentGroup>`.
 pub fn AttachmentGroup(
   parent : view::View,
-  items~ : Array[String] = [],
-  items_by? : () -> Array[String],
+  into items~ : view::Live[Array[String]] = .Is([]),
   row? : (view::View, String, Int) -> Unit,
   cls? : Array[tw::Style],
   children? : (view::View) -> Unit,
@@ -506,10 +495,11 @@ pub fn AttachmentGroup(
   attachment_group_node(parent, fn(group : view::View) -> Unit {
     content(group)
     if row is Some(render) {
+      let get_items = items.to_getter()
       // Pair each file with its position. Two picks of the same name can be removed separately.
       group.each_of(fn() -> Array[(Int, String)] {
         let entries : Array[(Int, String)] = []
-        let names = match items_by { Some(get) => get() None => items }
+        let names = get_items()
         for i, name in names {
           entries.push((i, name))
         }
@@ -539,11 +529,9 @@ pub fn pick_attachment_names(on_name : (String) -> Unit) -> Unit {
 pub fn AttachmentTrigger(
   parent : view::View,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   on_press~ : () -> Unit = fn() -> Unit { () },
-  href? : String,
-  href_by? : () -> String,
+  into href? : view::Live[String],
   loc~ : String = "",
 ) -> view::View {
-  attachment_trigger_node(parent, shadcn_parts::live_getter(label, label_by), on_press~, href?=shadcn_parts::opt_getter(href, href_by), loc~)
+  attachment_trigger_node(parent, label.to_getter(), on_press~, href?=shadcn_parts::opt_live_getter(href), loc~)
 }

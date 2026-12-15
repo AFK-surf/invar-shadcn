@@ -84,20 +84,18 @@ pub fn collapsible_content_node(parent : view::View, content : (view::View) -> U
   })
 }
 
-/// `<Collapsible>…</Collapsible>`; controlled: `open={true}` or `open_by=>{ open.get() }`, with
+/// `<Collapsible>…</Collapsible>`; controlled: `open={true}` or `open=>{ open.get() }`, with
 /// `on_open_change={fn(o : Bool) -> Unit { open.set(o) }}`; `default_open`.
 pub fn Collapsible(
   parent : view::View,
-  open? : Bool,
-  open_by? : () -> Bool,
+  into open? : view::Live[Bool],
   default_open~ : Bool = false,
   on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
   into disabled~ : view::Live[Bool] = .Is(false),
-  disabled_by? : () -> Bool,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let (now, change) = match shadcn_parts::opt_getter(open, open_by) {
+  let (now, change) = match shadcn_parts::opt_live_getter(open) {
     Some(f) => (f, on_open_change)
     None => {
       let own = signals::signal(default_open)
@@ -110,7 +108,7 @@ pub fn Collapsible(
       )
     }
   }
-  collapsible_node(parent, now, change, children_or_none(children), disabled=shadcn_parts::live_getter(disabled, disabled_by), loc=loc)
+  collapsible_node(parent, now, change, children_or_none(children), disabled=disabled.to_getter(), loc=loc)
 }
 
 /// `<CollapsibleTrigger as_child><Button label="Toggle" variant={.Ghost} /></CollapsibleTrigger>` (the Button opens
@@ -120,19 +118,14 @@ pub fn CollapsibleTrigger(
   parent : view::View,
   as_child~ : Bool = false,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = .Ghost,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(.Ghost),
   size~ : shadcn_actions::ButtonSize = .Default,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let look = match variant_by {
-    Some(f) => f
-    None => fn() -> shadcn_actions::ButtonVariant { variant }
-  }
+  let look = variant.to_getter()
   // (the shorthand a Button, the leaf; `as_child` with none holds no control: `shadcn_parts::tag_made`)
-  let m = shadcn_parts::tag_made(children, as_child, label, label_by, fn(p : view::View, name : () -> String) -> Unit {
+  let m = shadcn_parts::tag_made(children, as_child, label, fn(p : view::View, name : () -> String) -> Unit {
     shadcn_actions::button_node(p, name, fn() -> Unit { () }, variant=look, size=size)
     ()
   })

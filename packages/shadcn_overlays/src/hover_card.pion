@@ -175,11 +175,10 @@ pub fn hover_card_text_node(parent : view::View, text : () -> String, weight~ : 
   )
 }
 
-/// `<HoverCard open_delay={100.0} close_delay={100.0}>…</HoverCard>` (or `open_by` / `default_open`).
+/// `<HoverCard open_delay={100.0} close_delay={100.0}>…</HoverCard>` (or `open` / `default_open`).
 pub fn HoverCard(
   parent : view::View,
-  open? : Bool,
-  open_by? : () -> Bool,
+  into open? : view::Live[Bool],
   default_open~ : Bool = false,
   on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
   open_delay? : Double,
@@ -190,7 +189,7 @@ pub fn HoverCard(
   hover_card_node(
     parent,
     kids(children),
-    open_by?=shadcn_parts::opt_getter(open, open_by),
+    open_by?=shadcn_parts::opt_live_getter(open),
     default_open=default_open,
     on_open_change=on_open_change,
     open_delay?=open_delay,
@@ -205,14 +204,12 @@ pub fn HoverCardTrigger(
   parent : view::View,
   as_child~ : Bool = false,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = .Outline,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(.Outline),
   size~ : shadcn_actions::ButtonSize = .Default,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let m = trigger_made(children, as_child, label, label_by, variant_getter(variant, variant_by), size)
+  let m = trigger_made(children, as_child, label, variant.to_getter(), size)
   hover_card_trigger_node(parent, m.content, as_child=m.as_child, label=m.label, loc=loc)
 }
 
@@ -225,7 +222,6 @@ pub fn HoverCardContent(
   align_offset~ : Double = 0.0,
   width? : Double,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
@@ -237,13 +233,13 @@ pub fn HoverCardContent(
     side_offset?=side_offset,
     align_offset=align_offset,
     width?=width,
-    label=shadcn_parts::live_getter(label, label_by),
+    label=label.to_getter(),
     loc=loc,
   )
   parent
 }
 
 /// `<HoverCardText text="Hover Card" />`: words as the card sets them.
-pub fn HoverCardText(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
-  hover_card_text_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+pub fn HoverCardText(parent : view::View, into text~ : view::Live[String] = .Is(""), loc~ : String = "") -> view::View {
+  hover_card_text_node(parent, text.to_getter(), loc=loc)
 }

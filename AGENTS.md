@@ -102,11 +102,18 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   attributes may come between): a function that makes a prop's value (`text_piece(...)` for a `pieces` prop), a type
   an app names. An app imports `shadcn` alone. A tag's props, held by `gen_facade.py --check` (functions, `children`,
   `loc` and `parent` are no values and are held to nothing):
-  1. words and state are `into x~ : view::Live[T]` with `x_by? : () -> T`; a choice like `variant` may be a plain
-     value with its `variant_by`;
-  2. an `x_by` has its `x` (a plain value, an `into`, or an optional `x?`: given, the caller's, as `Dialog`'s `open`);
+  1. JSX tags never declare `*_by` parameters: reactive props take a single-name `into x~ : view::Live[T] = .Is(dflt)`
+     (or `into x? : view::Live[T]` when omission carries uncontrolled/inherited semantics, as `Dialog`'s `open`),
+     accepting static values, signals, and `=>` getters under one name while `*_node` builders keep getter parameters.
+     For enum `into ... : view::Live[E]` props, a bare leading-dot variant (`variant={.Outline}`), a signal, or a `=>`
+     getter (`variant=>{ if dark { .Default } else { .Outline } }`, `variant=>{ match dark { true => .Default; false =>
+     .Outline } }`) infers `E`. For a direct `if` value expression (`variant={if dark { ... }}`), qualify variants via
+     the facade (`shadcn::ButtonVariant::Default` / `shadcn::ShadcnMode::Dark`) or use a `=>` getter; for a `match`
+     expression, use a `=>` getter or bind a typed local (`let v : shadcn::ButtonVariant = match ...` then
+     `variant={v}`);
+  2. every non-exempt, non-function, non-fixed value prop is `into x : view::Live[T]`;
   3. a `disabled` the `*_node` takes, the tag takes too;
-  4. a plain value with no `x_by` is fixed as the part is made, and only by a choice written down: a name every
+  4. a plain value (not `into ... : view::Live[...]`) is fixed as the part is made, and only by a choice written down: a name every
      category shares (the script's `FIXED_PROPS`: sizes, sides and their offsets, icon names, delays, `default_*`),
      or one the category says in its own `packages/shadcn_<category>/fixed_props` (`Tag.prop` or a name for all its
      tags, a line each, then `# why`); an item's identity (`value` on a tag that tells no `on_*change`) needs neither;
@@ -276,7 +283,7 @@ shows by default (the Nova style on the Radix base, neutral). Read this before a
   go one way: `shadcn_showcase`, `shadcn_twins` and `shadcn_shots` depend on `shadcn_examples`, which depends on the `shadcn` facade,
   `tw` (an instance's `cls`) and `view` / `ui` only; no component package depends on any of them.
 - **Translated previews.** The example takes `language~ : () -> String = fn() -> String { "ar" }`. Bind its root
-  `DirectionProvider` with `dir_by` and each translated part through its live props. Keep state across changes. The
+  `DirectionProvider` with `dir` and each translated part through its live props. Keep state across changes. The
   preview gets its own language selector through `example_make_language`. A standalone example with its own selector
   keeps it inside the example. Run `python3 scripts/gen_catalog.py --check-snippets` with `PIONC` set to verify the
   complete source of each example in isolation.

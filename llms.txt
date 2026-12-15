@@ -17,18 +17,25 @@
 - Theme a subtree with `<shadcn::ShadcnProvider in={root} style={.Desktop} mode={.Dark} ground fill>`: every tag
   reads the nearest provider (light and `Nova` by default; `style={.Desktop}` selects the desktop preset: 6pt
   circular corners, solid high-contrast destructive buttons, non-pill 5pt badges, 50% dialog overlay, no press
-  nudge; `mode_by` / `style_by` follow signals). Wrap reactive theme switches in `view::transition(within=root,
-  fn() { ... })` so palette tokens transition together on one 150ms timeline; non-palette changes (such as
-  `style_by`) apply immediately (`theme_ms={0.0}` snaps; `reduced_motion_by` respects reduced motion).
+  nudge; `mode=>{...}` / `style=>{...}` or `mode={sig}` follow signals). Wrap reactive theme switches in
+  `view::transition(within=root, fn() { ... })` so palette tokens transition together on one 150ms timeline;
+  non-palette changes (such as `style=>{...}`) apply immediately (`theme_ms={0.0}` snaps; `reduced_motion=>{...}`
+  respects reduced motion).
 - Instance overrides use `cls={[tw::...]}` (and `*_cls` where listed): each tag's `cls[...]` / `*_cls[...]` lists
   the `tw::Field`s accepted by `take_cls`; passing any other field fails `assert_craft`. Context limits:
   `ContextMenuTrigger` with `as_child=true` rejects `cls` (pass `cls` to its child); inside `<InputGroup>`,
   `Text`/`Password` `Input` accepts no `cls`/`hover_cls`/`focus_cls`, while `.File` accepts `cls` and ignores
   `hover_cls`/`focus_cls`.
 - Words: `label=` on a control (also what a screen reader calls it), `text=` on content (a Badge, a Label, a
-  Kbd), `x_by=` to follow a signal; bare words among a part's children are `<shadcn::Span text="…" />`.
-  Presses: `on_press=`; state the caller holds goes in by `x_by=` getters and out by `on_x_change=`
-  callbacks, as each component's doc comment says.
+  Kbd); reactive props take a value, a signal (`prop={sig}`), or a getter (`prop=>{...}`) directly under the
+  same prop name (for enum reactive props, a bare `.Variant`, a signal, or a `=>` getter such as
+  `variant=>{ if dark { .Default } else { .Outline } }` or `variant=>{ match dark { true => .Default; false =>
+  .Outline } }` infers the enum; a direct `if` value expression must qualify variants via the facade, e.g.
+  `mode={if dark { shadcn::ShadcnMode::Dark } else { shadcn::ShadcnMode::Light }}`, while a `match` should use
+  a `=>` getter or a typed local `let v : shadcn::ButtonVariant = match ...` passed as `variant={v}`); bare
+  words among a part's children are `<shadcn::Span text="…" />`. Presses: `on_press=`; state the caller holds
+  goes in by `prop={sig}` / `prop=>{...}` and out by `on_x_change=` callbacks, as each component's doc comment
+  says.
 - Icons are Lucide's tags, children of what holds them: `import "lucide"`, `<lucide::ChevronDown />`; an
   icon at the start or end of a part's words says so with `ref_view={shadcn::inline_start}` /
   `ref_view={shadcn::inline_end}`.
@@ -123,392 +130,392 @@
 
 ## Provider & Core Tags
 
-- `<ShadcnProvider>` (shadcn_tokens): mode?:ShadcnMode, mode_by?, base_color?:ShadcnBaseColor, base_color_by?, style?:ShadcnStyle, style_by?, reduced_motion?, reduced_motion_by?, scale?, scale_by?, tokens?, tokens_by?, circular_corners?, ground~, fill~, theme_ms?, children?
-- `<Link>` (shadcn_parts): label~, label_by?, href~, href_by?, on_press~, disabled~, disabled_by?, children?
-- `<Span>` (shadcn_parts): text~, text_by?, pieces?, pieces_by?, runs?, runs_by?, cls?, heading~; cls[Width, Height, MaxWidth, Grow, Shrink, Basis, Padding, Margin, Radius, Ground, Ink, TextSize, Weight, Leading, Tracking, Italic, Mono, Balance, TextCenter, Tabular, Opacity]
+- `<ShadcnProvider>` (shadcn_tokens): mode?:ShadcnMode, base_color?:ShadcnBaseColor, style?:ShadcnStyle, reduced_motion?, scale?, tokens?, circular_corners?, ground~, fill~, theme_ms?, children?
+- `<Link>` (shadcn_parts): label~, href~, on_press~, disabled~, children?
+- `<Span>` (shadcn_parts): text~, pieces?, runs?, cls?, heading~; cls[Width, Height, MaxWidth, Grow, Shrink, Basis, Padding, Margin, Radius, Ground, Ink, TextSize, Weight, Leading, Tracking, Italic, Mono, Balance, TextCenter, Tabular, Opacity]
 - `<ScrollFade>` (shadcn_parts): side~:FadeEdge, size?, children!
-- `<Shimmer>` (shadcn_parts): text~, text_by?, ink?, ink_by?, highlight?, highlight_by?, active~, active_by?, duration~, duration_by?, spread?, spread_by?, angle~, angle_by?, reverse~, reverse_by?, once~, once_by?, replay~, replay_by?, cls?; cls[Width, TextCenter]
-- `<MarkdownProse>` (shadcn_chat): runs?, runs_by?, text?, text_by?
+- `<Shimmer>` (shadcn_parts): text~, ink?, highlight?, active~, duration~, spread?, angle~, reverse~, once~, replay~, cls?; cls[Width, TextCenter]
+- `<MarkdownProse>` (shadcn_chat): runs?, text?
 
 ## Implemented
 
-- `<Accordion>` (shadcn_navigation, accordion): type_~:AccordionType, collapsible~, value?, value_by?, default_value~, on_value_change~, disabled~, disabled_by?, cls?, children?; cls[Width, MaxWidth, Radius, EdgeWidth, Edge]
-  - `<AccordionItem>`: value!, disabled~, disabled_by?, cls?, children?; cls[Padding]
-  - `<AccordionTrigger>`: label~, label_by?, children?
-  - `<AccordionContent>`: text~, text_by?, children?
-- `<Alert>` (shadcn_surfaces, alert): variant~:AlertVariant, variant_by?, cls?, children?; cls[Width, MaxWidth, Padding, Ground, Edge, Ink]
-  - `<AlertTitle>`: text~, text_by?, pieces?, pieces_by?
-  - `<AlertDescription>`: text~, text_by?, pieces?, pieces_by?, children?
+- `<Accordion>` (shadcn_navigation, accordion): type_~:AccordionType, collapsible~, value?, default_value~, on_value_change~, disabled~, cls?, children?; cls[Width, MaxWidth, Radius, EdgeWidth, Edge]
+  - `<AccordionItem>`: value!, disabled~, cls?, children?; cls[Padding]
+  - `<AccordionTrigger>`: label~, children?
+  - `<AccordionContent>`: text~, children?
+- `<Alert>` (shadcn_surfaces, alert): variant~:AlertVariant, cls?, children?; cls[Width, MaxWidth, Padding, Ground, Edge, Ink]
+  - `<AlertTitle>`: text~, pieces?
+  - `<AlertDescription>`: text~, pieces?, children?
   - `<AlertAction>`: children?
-- `<AlertDialog>` (shadcn_overlays, alert-dialog): open?, open_by?, default_open~, on_open_change~, children?
-  - `<AlertDialogTrigger>`: as_child~, label~, label_by?, variant~:ButtonVariant, variant_by?, size~:ButtonSize, children?
+- `<AlertDialog>` (shadcn_overlays, alert-dialog): open?, default_open~, on_open_change~, children?
+  - `<AlertDialogTrigger>`: as_child~, label~, variant~:ButtonVariant, size~:ButtonSize, children?
   - `<AlertDialogContent>`: size~:AlertDialogSize, children?
   - `<AlertDialogHeader>`: children?
-  - `<AlertDialogTitle>`: text~, text_by?
-  - `<AlertDialogDescription>`: text~, text_by?, pieces?, pieces_by?
+  - `<AlertDialogTitle>`: text~
+  - `<AlertDialogDescription>`: text~, pieces?
   - `<AlertDialogFooter>`: children?
-  - `<AlertDialogAction>`: label~, label_by?, variant~:ButtonVariant, variant_by?, size~:ButtonSize, on_press~, children?
-  - `<AlertDialogCancel>`: label~, label_by?, variant~:ButtonVariant, variant_by?, size~:ButtonSize, on_press~, children?
+  - `<AlertDialogAction>`: label~, variant~:ButtonVariant, size~:ButtonSize, on_press~, children?
+  - `<AlertDialogCancel>`: label~, variant~:ButtonVariant, size~:ButtonSize, on_press~, children?
   - `<AlertDialogMedia>`: ground?, ink?, children?
-- `<AspectRatio>` (shadcn_surfaces, aspect-ratio): ratio~, ratio_by?, children?
-- `<Attachment>` (shadcn_chat, attachment): state~:AttachmentState, state_by?, size~:AttachmentSize, orientation~:AttachmentOrientation, cls?, children?; cls[Width, MaxWidth, Grow, Shrink, Basis, Margin]
+- `<AspectRatio>` (shadcn_surfaces, aspect-ratio): ratio~, children?
+- `<Attachment>` (shadcn_chat, attachment): state~:AttachmentState, size~:AttachmentSize, orientation~:AttachmentOrientation, cls?, children?; cls[Width, MaxWidth, Grow, Shrink, Basis, Margin]
   - `<AttachmentMedia>`: variant~:AttachmentMediaVariant, children?
   - `<AttachmentContent>`: children?
-  - `<AttachmentTitle>`: text~, text_by?
-  - `<AttachmentDescription>`: text~, text_by?
+  - `<AttachmentTitle>`: text~
+  - `<AttachmentDescription>`: text~
   - `<AttachmentActions>`: children?
-  - `<AttachmentAction>`: label~, label_by?, on_press~, variant~:ButtonVariant, variant_by?, size~:ButtonSize, disabled~, disabled_by?, children?
-  - `<AttachmentGroup>`: items~, items_by?, row?, cls?, children?; cls[Width, MaxWidth, Margin]
-  - `<AttachmentTrigger>`: label~, label_by?, on_press~, href?, href_by?
-- `<Avatar>` (shadcn_surfaces, avatar): size~:AvatarSize, label~, label_by?, children?
-  - `<AvatarImage>`: src~, src_by?
-  - `<AvatarFallback>`: text~, text_by?
+  - `<AttachmentAction>`: label~, on_press~, variant~:ButtonVariant, size~:ButtonSize, disabled~, children?
+  - `<AttachmentGroup>`: items~, row?, cls?, children?; cls[Width, MaxWidth, Margin]
+  - `<AttachmentTrigger>`: label~, on_press~, href?
+- `<Avatar>` (shadcn_surfaces, avatar): size~:AvatarSize, label~, children?
+  - `<AvatarImage>`: src~
+  - `<AvatarFallback>`: text~
   - `<AvatarBadge>`: cls?, children?; cls[Ground]
   - `<AvatarGroup>`: children?
-  - `<AvatarGroupCount>`: text~, text_by?, children?
-- `<Badge>` (shadcn_surfaces, badge): text~, text_by?, variant~:BadgeVariant, variant_by?, spinner~, spinner_by?, on_press?, invalid~, invalid_by?, cls?, as_child~, children?; cls[Ground, Ink, Padding, Radius, Width, Height]
-- `<Breadcrumb>` (shadcn_navigation, breadcrumb): label~, label_by?, children?
+  - `<AvatarGroupCount>`: text~, children?
+- `<Badge>` (shadcn_surfaces, badge): text~, variant~:BadgeVariant, spinner~, on_press?, invalid~, cls?, as_child~, children?; cls[Ground, Ink, Padding, Radius, Width, Height]
+- `<Breadcrumb>` (shadcn_navigation, breadcrumb): label~, children?
   - `<BreadcrumbList>`: children?
   - `<BreadcrumbItem>`: children?
-  - `<BreadcrumbLink>`: label~, label_by?, href~, href_by?, on_press~
-  - `<BreadcrumbPage>`: label~, label_by?
+  - `<BreadcrumbLink>`: label~, href~, on_press~
+  - `<BreadcrumbPage>`: label~
   - `<BreadcrumbSeparator>`: children?
   - `<BreadcrumbEllipsis>`
-- `<Bubble>` (shadcn_chat, bubble): variant~:BubbleVariant, variant_by?, align~:BubbleAlign, align_by?, children?
+- `<Bubble>` (shadcn_chat, bubble): variant~:BubbleVariant, align~:BubbleAlign, children?
   - `<BubbleGroup>`: children?
-  - `<BubbleContent>`: text~, text_by?, on_press?, href?, href_by?, label~, label_by?, children?
-  - `<BubbleReactions>`: side~:BubbleSide, align~:BubbleAlign, label~, label_by?, children?
-- `<Button>` (shadcn_actions, button): label~, label_by?, on_press~, variant~:ButtonVariant, variant_by?, size~:ButtonSize, disabled~, disabled_by?, invalid~, invalid_by?, full~, as_child~, pressed?, pressed_by?, cls?, pressed_cls?, expanded_cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Padding, Radius, Ground, Edge, Ink, Opacity, Translate]; pressed_cls[Ground, Edge, Ink]; expanded_cls[Ground, Edge, Ink]
-- `<ButtonGroup>` (shadcn_actions, button-group): orientation~:ButtonGroupOrientation, label~, label_by?, children?
+  - `<BubbleContent>`: text~, on_press?, href?, label~, children?
+  - `<BubbleReactions>`: side~:BubbleSide, align~:BubbleAlign, label~, children?
+- `<Button>` (shadcn_actions, button): label~, on_press~, variant~:ButtonVariant, size~:ButtonSize, disabled~, invalid~, full~, as_child~, pressed?, cls?, pressed_cls?, expanded_cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Padding, Radius, Ground, Edge, Ink, Opacity, Translate]; pressed_cls[Ground, Edge, Ink]; expanded_cls[Ground, Edge, Ink]
+- `<ButtonGroup>` (shadcn_actions, button-group): orientation~:ButtonGroupOrientation, label~, children?
   - `<ButtonGroupSeparator>`: orientation~:ButtonGroupOrientation
-  - `<ButtonGroupText>`: text~, text_by?, children?
-- `<Calendar>` (shadcn_data, calendar): label~, label_by?, locale~, locale_by?, mode~, selected?, on_selected?, range?, on_range?, many?, on_many?, month?, on_month?, default_month?, today?, number_of_months~, caption_layout~:CalendarCaptionLayout, month_format~:CalendarMonthFormat, button_variant~:ButtonVariant, show_outside_days~, show_week_number~, iso_week~, fixed_weeks~, calendar~, week_start?, start_month?, end_month?, min_date?, max_date?, is_disabled?, required?, max_selected~, range_min_days~, range_max_days~, cell_size?, modifiers~, day_button?, day_button_cls?, disabled~, disabled_by?, cls?; day_button_cls[EdgeWidth, Radius]; cls[Width, Height, MaxWidth, Grow, Shrink, Basis, Padding, Radius, Ground, EdgeWidth, Edge, Opacity]
+  - `<ButtonGroupText>`: text~, children?
+- `<Calendar>` (shadcn_data, calendar): label~, locale~, mode~, selected?, on_selected?, range?, on_range?, many?, on_many?, month?, on_month?, default_month?, today?, number_of_months~, caption_layout~:CalendarCaptionLayout, month_format~:CalendarMonthFormat, button_variant~:ButtonVariant, show_outside_days~, show_week_number~, iso_week~, fixed_weeks~, calendar~, week_start?, start_month?, end_month?, min_date?, max_date?, is_disabled?, required?, max_selected~, range_min_days~, range_max_days~, cell_size?, modifiers~, day_button?, day_button_cls?, disabled~, cls?; day_button_cls[EdgeWidth, Radius]; cls[Width, Height, MaxWidth, Grow, Shrink, Basis, Padding, Radius, Ground, EdgeWidth, Edge, Opacity]
 - `<Card>` (shadcn_surfaces, card): size~:CardSize, width?, max_width?, cls?, children?; cls[Width, Padding]
   - `<CardHeader>`: border~, action?, children?
-  - `<CardTitle>`: text~, text_by?
-  - `<CardDescription>`: text~, text_by?
+  - `<CardTitle>`: text~
+  - `<CardDescription>`: text~
   - `<CardAction>`: children?
-  - `<CardContent>`: text~, text_by?, cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Aspect, Margin, Padding, Opacity]
+  - `<CardContent>`: text~, cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Aspect, Margin, Padding, Opacity]
   - `<CardFooter>`: column~, gap~, children?
 - `<Carousel>` (shadcn_data, carousel): orientation~:CarouselOrientation, opts?, set_api?, on_hover_change?, cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Basis, Padding, Opacity]
   - `<CarouselContent>`: gap?, height?, cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Padding]
   - `<CarouselItem>`: share~, cls?, children?; cls[Basis, Padding, Opacity]
-  - `<CarouselPrevious>`: variant~:ButtonVariant, variant_by?, size~:ButtonSize, label~, label_by?, cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Padding, Radius, Ground, Edge, Ink, Opacity, Translate]
-  - `<CarouselNext>`: variant~:ButtonVariant, variant_by?, size~:ButtonSize, label~, label_by?, cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Padding, Radius, Ground, Edge, Ink, Opacity, Translate]
-- `<ChartContainer>` (shadcn_data, chart): config~, config_by?, width?, height?, min_height?, aspect_video~, children?
+  - `<CarouselPrevious>`: variant~:ButtonVariant, size~:ButtonSize, label~, cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Padding, Radius, Ground, Edge, Ink, Opacity, Translate]
+  - `<CarouselNext>`: variant~:ButtonVariant, size~:ButtonSize, label~, cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Padding, Radius, Ground, Edge, Ink, Opacity, Translate]
+- `<ChartContainer>` (shadcn_data, chart): config~, width?, height?, min_height?, aspect_video~, children?
   - `<ChartTooltip>`: cursor~, default_index?, content?, indicator~:ChartIndicator, hide_label~, hide_indicator~, name_key~, label_key~, label_formatter?, color?:ChartColor
-  - `<ChartTooltipContent>`: label~, label_by?, payload~, payload_by?, config~, config_by?, indicator~:ChartIndicator, hide_label~, hide_indicator~, name_key~, label_key~, label_formatter?, color?:ChartColor, value_formatter?, width?
+  - `<ChartTooltipContent>`: label~, payload~, config~, indicator~:ChartIndicator, hide_label~, hide_indicator~, name_key~, label_key~, label_formatter?, color?:ChartColor, value_formatter?, width?
   - `<ChartLegend>`: vertical_align~:ChartVerticalAlign, hide_icon~, name_key~, content?
-  - `<ChartLegendContent>`: payload~, payload_by?, config~, config_by?, hide_icon~, vertical_align~:ChartVerticalAlign, name_key~
+  - `<ChartLegendContent>`: payload~, config~, hide_icon~, vertical_align~:ChartVerticalAlign, name_key~
   - `<CartesianGrid>`: vertical~, horizontal~, stroke_dasharray~
-  - `<XAxis>`: data_key~, tick_line~, axis_line~, tick_margin?, min_tick_gap?, tick_formatter?, reversed~, reversed_by?
-  - `<BarChart>`: data~, data_by?, margin?, accessibility_layer~, layout~:ChartLayout, bar_gap?, bar_category_gap_pct?, max_bar_size?, animate~, children?
-  - `<LineChart>`: data~, data_by?, margin?, accessibility_layer~, children?
-  - `<AreaChart>`: data~, data_by?, margin?, accessibility_layer~, stack_offset~:ChartStackOffset, children?
-  - `<PieChart>`: data~, data_by?, margin?, accessibility_layer~, children?
-  - `<RadarChart>`: data~, data_by?, margin?, accessibility_layer~, children?
-  - `<RadialBarChart>`: data~, data_by?, margin?, accessibility_layer~, start_angle~, end_angle~, inner_radius?, outer_radius?, children?
-  - `<Bar>`: data_key!, fill?:ChartColor, stack_id~, colors~:[ChartColor], active_index~, active_index_by?, radius~, radii?, bar_size?, children?
+  - `<XAxis>`: data_key~, tick_line~, axis_line~, tick_margin?, min_tick_gap?, tick_formatter?, reversed~
+  - `<BarChart>`: data~, margin?, accessibility_layer~, layout~:ChartLayout, bar_gap?, bar_category_gap_pct?, max_bar_size?, animate~, children?
+  - `<LineChart>`: data~, margin?, accessibility_layer~, children?
+  - `<AreaChart>`: data~, margin?, accessibility_layer~, stack_offset~:ChartStackOffset, children?
+  - `<PieChart>`: data~, margin?, accessibility_layer~, children?
+  - `<RadarChart>`: data~, margin?, accessibility_layer~, children?
+  - `<RadialBarChart>`: data~, margin?, accessibility_layer~, start_angle~, end_angle~, inner_radius?, outer_radius?, children?
+  - `<Bar>`: data_key!, fill?:ChartColor, stack_id~, colors~:[ChartColor], active_index~, radius~, radii?, bar_size?, children?
   - `<Line>`: data_key!, colors~:[ChartColor], curve~:ChartCurveType, stroke?:ChartColor, stroke_width?, stroke_dasharray~, dot~, active_dot~, dot_radius?, dot_content?, children?
   - `<Area>`: data_key!, fill?:ChartColor, stack_id~, fill_opacity?, gradient~, curve~:ChartCurveType, stroke?:ChartColor, stroke_width?, stroke_dasharray~, dot~, active_dot~, children?
-  - `<Pie>`: data_key!, fill?:ChartColor, colors~:[ChartColor], active_index~, active_index_by?, name_key~, inner_radius~, outer_radius?, start_angle~, end_angle~, padding_angle~, corner_radius~, stroke_width?, children?
+  - `<Pie>`: data_key!, fill?:ChartColor, colors~:[ChartColor], active_index~, name_key~, inner_radius~, outer_radius?, start_angle~, end_angle~, padding_angle~, corner_radius~, stroke_width?, children?
   - `<Radar>`: data_key!, fill?:ChartColor, stroke?:ChartColor, stroke_width?, stroke_dasharray~, fill_opacity?, dot~, active_dot~, children?
   - `<RadialBar>`: data_key!, fill?:ChartColor, colors~:[ChartColor], stack_id~, background~, corner_radius~, children?
   - `<YAxis>`: data_key~, tick_line~, axis_line~, tick_margin?, width?, domain?, tick_formatter?, hide~
   - `<PolarGrid>`: grid_type~:ChartGridType, radial_lines~, fill~, stroke_dasharray~, polar_radius~
   - `<PolarAngleAxis>`: data_key~, tick_formatter?, hide~
   - `<PolarRadiusAxis>`: domain?, tick_formatter?, axis_line~, tick~
-  - `<PieLabel>`: value~, value_by?, subtitle~, subtitle_by?
+  - `<PieLabel>`: value~, subtitle~
   - `<LabelList>`: data_key~, label_line~, position~:ChartLabelPosition, offset?, formatter?, fill?:ChartColor
-- `<Checkbox>` (shadcn_forms, checkbox): label~, label_by?, checked?, checked_by?, default_checked~, on_checked_change~, indeterminate~, indeterminate_by?, disabled~, disabled_by?, invalid~, invalid_by?, id?
-- `<CodeBlock>` (shadcn_chat, code-block): variant~:CodeBlockVariant, variant_by?, size~:CodeBlockSize, cls?, children?; cls[Width, MaxWidth, Margin]
+- `<Checkbox>` (shadcn_forms, checkbox): label~, checked?, default_checked~, on_checked_change~, indeterminate~, disabled~, invalid~, id?
+- `<CodeBlock>` (shadcn_chat, code-block): variant~:CodeBlockVariant, size~:CodeBlockSize, cls?, children?; cls[Width, MaxWidth, Margin]
   - `<CodeBlockHeader>`: children?
-  - `<CodeBlockFooter>`: center~, center_by?, children?
-  - `<CodeBlockTitle>`: text~, text_by?, children?
+  - `<CodeBlockFooter>`: center~, children?
+  - `<CodeBlockTitle>`: text~, children?
   - `<CodeBlockActions>`: children?
-  - `<CodeBlockCopyButton>`: value~, value_by?, variant~:ButtonVariant, variant_by?, size~:ButtonSize, disabled~, disabled_by?
-  - `<CodeBlockContent>`: text~, text_by?, wrap~, wrap_by?, line_numbers~, start_line~, max_height?, max_height_by?, clip_y~, clip_y_by?, language~, language_by?, diff~, highlight_lines?, children?
-  - `<CodeBlockLine>`: variant~:CodeBlockLineVariant, variant_by?, text~, text_by?, runs?, runs_by?
-- `<Collapsible>` (shadcn_navigation, collapsible): open?, open_by?, default_open~, on_open_change~, disabled~, disabled_by?, children?
-  - `<CollapsibleTrigger>`: as_child~, label~, label_by?, variant~:ButtonVariant, variant_by?, size~:ButtonSize, children?
+  - `<CodeBlockCopyButton>`: value~, variant~:ButtonVariant, size~:ButtonSize, disabled~
+  - `<CodeBlockContent>`: text~, wrap~, line_numbers~, start_line~, max_height~, clip_y~, language~, diff~, highlight_lines?, children?
+  - `<CodeBlockLine>`: variant~:CodeBlockLineVariant, text~, runs?
+- `<Collapsible>` (shadcn_navigation, collapsible): open?, default_open~, on_open_change~, disabled~, children?
+  - `<CollapsibleTrigger>`: as_child~, label~, variant~:ButtonVariant, size~:ButtonSize, children?
   - `<CollapsibleContent>`: children?
-- `<Combobox>` (shadcn_overlays, combobox): label~, label_by?, multiple~, auto_highlight~, value?, value_by?, default_value~, on_value_change~, open?, open_by?, on_open_change?, disabled~, disabled_by?, invalid~, invalid_by?, children?
-  - `<ComboboxInput>`: placeholder~, placeholder_by?, show_trigger~, show_clear~, children?
+- `<Combobox>` (shadcn_overlays, combobox): label~, multiple~, auto_highlight~, value?, default_value~, on_value_change~, open?, on_open_change?, disabled~, invalid~, children?
+  - `<ComboboxInput>`: placeholder~, show_trigger~, show_clear~, children?
   - `<ComboboxTrigger>`: as_child~, children?
   - `<ComboboxClear>`
   - `<ComboboxContent>`: align_offset~, cls?, children?; cls[Width, MaxWidth]
   - `<ComboboxList>`: children?
-  - `<ComboboxItem>`: value!, text~, text_by?, disabled~, disabled_by?, children?
+  - `<ComboboxItem>`: value!, text~, disabled~, children?
   - `<ComboboxGroup>`: children?
-  - `<ComboboxLabel>`: text~, text_by?
+  - `<ComboboxLabel>`: text~
   - `<ComboboxSeparator>`
-  - `<ComboboxEmpty>`: text~, text_by?, children?
+  - `<ComboboxEmpty>`: text~, children?
   - `<ComboboxChips>`: cls?, children?; cls[Width, MaxWidth]
-  - `<ComboboxValue>`: placeholder~, placeholder_by?, show_remove~
-  - `<ComboboxChip>`: text~, text_by?, value~, show_remove~
-  - `<ComboboxChipsInput>`: placeholder~, placeholder_by?
-- `<Command>` (shadcn_overlays, command): label~, label_by?, should_filter~, loop~, cls?, children?; cls[Width, MaxWidth, Radius, EdgeWidth, Edge]
-  - `<CommandInput>`: placeholder~, placeholder_by?, field?
+  - `<ComboboxValue>`: placeholder~, show_remove~
+  - `<ComboboxChip>`: text~, value~, show_remove~
+  - `<ComboboxChipsInput>`: placeholder~
+- `<Command>` (shadcn_overlays, command): label~, should_filter~, loop~, cls?, children?; cls[Width, MaxWidth, Radius, EdgeWidth, Edge]
+  - `<CommandInput>`: placeholder~, field?
   - `<CommandList>`: children?
-  - `<CommandEmpty>`: text~, text_by?, children?
-  - `<CommandGroup>`: heading~, heading_by?, children?
-  - `<CommandItem>`: text~, text_by?, value~, keywords~, disabled~, disabled_by?, checked~, checked_by?, on_select~, children?
+  - `<CommandEmpty>`: text~, children?
+  - `<CommandGroup>`: heading~, children?
+  - `<CommandItem>`: text~, value~, keywords~, disabled~, checked~, on_select~, children?
   - `<CommandSeparator>`
-  - `<CommandShortcut>`: text~, text_by?
-  - `<CommandDialog>`: title~, title_by?, description~, description_by?, open?, open_by?, default_open~, on_open_change~, show_close_button~, children?
-- `<ContextMenu>` (shadcn_overlays, context-menu): on_open_change~, disabled~, disabled_by?, children?
+  - `<CommandShortcut>`: text~
+  - `<CommandDialog>`: title~, description~, open?, default_open~, on_open_change~, show_close_button~, children?
+- `<ContextMenu>` (shadcn_overlays, context-menu): on_open_change~, disabled~, children?
   - `<ContextMenuTrigger>`: as_child~, cls?, children?; cls[Width, MaxWidth, Aspect, Radius, EdgeWidth, EdgeDashed, Edge]
-  - `<ContextMenuContent>`: side?:Side, width?, align~:Align, side_offset?, align_offset~, label~, label_by?, children?, loop~
-  - `<ContextMenuItem>`: text~, text_by?, inset~, inset_by?, variant~:MenuItemVariant, variant_by?, disabled~, disabled_by?, on_select~, children?
-  - `<ContextMenuCheckboxItem>`: text~, text_by?, checked~, checked_by?, on_checked_change~, inset~, inset_by?, disabled~, disabled_by?, children?
-  - `<ContextMenuRadioItem>`: value!, text~, text_by?, inset~, inset_by?, disabled~, disabled_by?, children?
-  - `<ContextMenuLabel>`: text~, text_by?, inset~, inset_by?
+  - `<ContextMenuContent>`: side?:Side, width?, align~:Align, side_offset?, align_offset~, label~, children?, loop~
+  - `<ContextMenuItem>`: text~, inset~, variant~:MenuItemVariant, disabled~, on_select~, children?
+  - `<ContextMenuCheckboxItem>`: text~, checked~, on_checked_change~, inset~, disabled~, children?
+  - `<ContextMenuRadioItem>`: value!, text~, inset~, disabled~, children?
+  - `<ContextMenuLabel>`: text~, inset~
   - `<ContextMenuSeparator>`
-  - `<ContextMenuShortcut>`: text~, text_by?
-  - `<ContextMenuSub>`: open?, open_by?, default_open~, on_open_change~, children?
+  - `<ContextMenuShortcut>`: text~
+  - `<ContextMenuSub>`: open?, default_open~, on_open_change~, children?
   - `<ContextMenuGroup>`: children?
-  - `<ContextMenuRadioGroup>`: value~, value_by?, on_value_change~, children?
-  - `<ContextMenuSubTrigger>`: text~, text_by?, inset~, inset_by?, disabled~, disabled_by?, children?
-  - `<ContextMenuSubContent>`: width?, label~, label_by?, children?
-- `<DataTable>` (shadcn_data, data-table): columns!, row_id!, data~, data_by?, model?, column_model?, filters~, filters_by?, page_size~, empty_text~, empty_text_by?, label~, label_by?
-  - `<DataTableColumnHeader>`: model!, column!, title~, title_by?, can_sort~, on_hide?
+  - `<ContextMenuRadioGroup>`: value~, on_value_change~, children?
+  - `<ContextMenuSubTrigger>`: text~, inset~, disabled~, children?
+  - `<ContextMenuSubContent>`: width?, label~, children?
+- `<DataTable>` (shadcn_data, data-table): columns!, row_id!, data~, model?, column_model?, filters~, page_size~, empty_text~, label~
+  - `<DataTableColumnHeader>`: model!, column!, title~, can_sort~, on_hide?
   - `<DataTablePagination>`: model!, page_sizes~, selected_count?
-  - `<DataTableViewOptions>`: columns!, label~, label_by?, labels~, align~:Align, width?
+  - `<DataTableViewOptions>`: columns!, label~, labels~, align~:Align, width?
 - Date Picker (`date-picker`): A date picker component with range and presets.
-- `<Dialog>` (shadcn_overlays, dialog): open?, open_by?, default_open~, on_open_change~, children?
-  - `<DialogTrigger>`: as_child~, label~, label_by?, variant~:ButtonVariant, variant_by?, size~:ButtonSize, children?
+- `<Dialog>` (shadcn_overlays, dialog): open?, default_open~, on_open_change~, children?
+  - `<DialogTrigger>`: as_child~, label~, variant~:ButtonVariant, size~:ButtonSize, children?
   - `<DialogContent>`: show_close_button~, cls?, children?; cls[MaxWidth]
   - `<DialogHeader>`: children?
-  - `<DialogTitle>`: text~, text_by?
-  - `<DialogDescription>`: text~, text_by?, pieces?, pieces_by?
+  - `<DialogTitle>`: text~
+  - `<DialogDescription>`: text~, pieces?
   - `<DialogFooter>`: children?
-  - `<DialogClose>`: as_child~, label~, label_by?, variant~:ButtonVariant, variant_by?, on_press~, children?
-- `<DirectionProvider>` (shadcn_parts, direction): dir~:Direction, dir_by?, direction?:Direction, direction_by?, children~
-- `<Drawer>` (shadcn_overlays, drawer): direction~:Side, open?, open_by?, default_open~, on_open_change~, snap_points~, snap?, snap_by?, on_snap_change~, children?
-  - `<DrawerTrigger>`: as_child~, label~, label_by?, variant~:ButtonVariant, variant_by?, size~:ButtonSize, children?
+  - `<DialogClose>`: as_child~, label~, variant~:ButtonVariant, on_press~, children?
+- `<DirectionProvider>` (shadcn_parts, direction): dir~:Direction, direction?:Direction, children~
+- `<Drawer>` (shadcn_overlays, drawer): direction~:Side, open?, default_open~, on_open_change~, snap_points~, snap?, on_snap_change~, children?
+  - `<DrawerTrigger>`: as_child~, label~, variant~:ButtonVariant, size~:ButtonSize, children?
   - `<DrawerContent>`: children?
   - `<DrawerHeader>`: children?
-  - `<DrawerTitle>`: text~, text_by?
-  - `<DrawerDescription>`: text~, text_by?
+  - `<DrawerTitle>`: text~
+  - `<DrawerDescription>`: text~
   - `<DrawerFooter>`: children?
-  - `<DrawerClose>`: as_child~, label~, label_by?, variant~:ButtonVariant, variant_by?, on_press~, children?
-- `<DropdownMenu>` (shadcn_overlays, dropdown-menu): open?, open_by?, default_open~, on_open_change~, children?
-  - `<DropdownMenuTrigger>`: as_child~, label~, label_by?, variant~:ButtonVariant, variant_by?, size~:ButtonSize, children?
-  - `<DropdownMenuContent>`: side~:Side, side_by?, align~:Align, align_by?, side_offset?, align_offset~, min_width?, width?, label~, label_by?, children?, loop~
-  - `<DropdownMenuItem>`: text~, text_by?, inset~, inset_by?, variant~:MenuItemVariant, variant_by?, disabled~, disabled_by?, on_select~, children?
-  - `<DropdownMenuCheckboxItem>`: text~, text_by?, checked~, checked_by?, on_checked_change~, inset~, inset_by?, disabled~, disabled_by?, children?
-  - `<DropdownMenuRadioGroup>`: value~, value_by?, on_value_change~, children?
-  - `<DropdownMenuRadioItem>`: value!, text~, text_by?, inset~, inset_by?, disabled~, disabled_by?, children?
-  - `<DropdownMenuLabel>`: text~, text_by?, inset~, inset_by?
+  - `<DrawerClose>`: as_child~, label~, variant~:ButtonVariant, on_press~, children?
+- `<DropdownMenu>` (shadcn_overlays, dropdown-menu): open?, default_open~, on_open_change~, children?
+  - `<DropdownMenuTrigger>`: as_child~, label~, variant~:ButtonVariant, size~:ButtonSize, children?
+  - `<DropdownMenuContent>`: side~:Side, align~:Align, side_offset?, align_offset~, min_width?, width?, label~, children?, loop~
+  - `<DropdownMenuItem>`: text~, inset~, variant~:MenuItemVariant, disabled~, on_select~, children?
+  - `<DropdownMenuCheckboxItem>`: text~, checked~, on_checked_change~, inset~, disabled~, children?
+  - `<DropdownMenuRadioGroup>`: value~, on_value_change~, children?
+  - `<DropdownMenuRadioItem>`: value!, text~, inset~, disabled~, children?
+  - `<DropdownMenuLabel>`: text~, inset~
   - `<DropdownMenuSeparator>`
-  - `<DropdownMenuShortcut>`: text~, text_by?
+  - `<DropdownMenuShortcut>`: text~
   - `<DropdownMenuGroup>`: children?
-  - `<DropdownMenuSub>`: open?, open_by?, default_open~, on_open_change~, children?
-  - `<DropdownMenuSubTrigger>`: text~, text_by?, inset~, inset_by?, disabled~, disabled_by?, children?
-  - `<DropdownMenuSubContent>`: label~, label_by?, children?
-- `<Empty>` (shadcn_surfaces, empty): border~, ground?, ground_by?, min_height?, children?
+  - `<DropdownMenuSub>`: open?, default_open~, on_open_change~, children?
+  - `<DropdownMenuSubTrigger>`: text~, inset~, disabled~, children?
+  - `<DropdownMenuSubContent>`: label~, children?
+- `<Empty>` (shadcn_surfaces, empty): border~, ground?, min_height?, children?
   - `<EmptyHeader>`: children?
   - `<EmptyMedia>`: variant~:EmptyMediaVariant, children?
-  - `<EmptyTitle>`: text~, text_by?
-  - `<EmptyDescription>`: text~, text_by?, pieces?, pieces_by?
+  - `<EmptyTitle>`: text~
+  - `<EmptyDescription>`: text~, pieces?
   - `<EmptyContent>`: children?
-- `<Field>` (shadcn_forms, field): orientation~:FieldOrientation, disabled~, disabled_by?, invalid~, invalid_by?, cls?, for_?, children?; cls[Width, MaxWidth]
-  - `<FieldSet>`: label~, label_by?, disabled~, disabled_by?, children?
-  - `<FieldLegend>`: text~, text_by?, variant~:FieldLegendVariant, variant_by?
+- `<Field>` (shadcn_forms, field): orientation~:FieldOrientation, disabled~, invalid~, cls?, for_?, children?; cls[Width, MaxWidth]
+  - `<FieldSet>`: label~, disabled~, children?
+  - `<FieldLegend>`: text~, variant~:FieldLegendVariant
   - `<FieldGroup>`: checkbox_group~, gap?, children?
-  - `<FieldLabel>`: text~, text_by?, full~, for_?, font_normal~, font_normal_by?, children?
-  - `<FieldDescription>`: text~, text_by?, pieces?, pieces_by?
-  - `<FieldError>`: text~, text_by?, errors?, errors_by?
-  - `<FieldSeparator>`: text~, text_by?
+  - `<FieldLabel>`: text~, full~, for_?, font_normal~, children?
+  - `<FieldDescription>`: text~, pieces?
+  - `<FieldError>`: text~, errors?
+  - `<FieldSeparator>`: text~
   - `<FieldContent>`: children?
-  - `<FieldTitle>`: text~, text_by?
-- `<Form>` (shadcn_forms, form): form?, label~, label_by?, disabled~, disabled_by?, on_submit?, validate?, gap?, children?
-  - `<FormField>`: name!, default_value~, value?, value_by?, on_value_change~, validate~, disabled~, disabled_by?, children?
+  - `<FieldTitle>`: text~
+- `<Form>` (shadcn_forms, form): form?, label~, disabled~, on_submit?, validate?, gap?, children?
+  - `<FormField>`: name!, default_value~, value?, on_value_change~, validate~, disabled~, children?
   - `<FormItem>`: children?
-  - `<FormLabel>`: text~, text_by?, disabled~, disabled_by?, font_normal~, font_normal_by?, children?
+  - `<FormLabel>`: text~, disabled~, font_normal~, children?
   - `<FormControl>`: children?
-  - `<FormDescription>`: text~, text_by?
-  - `<FormMessage>`: text~, text_by?
-- `<HoverCard>` (shadcn_overlays, hover-card): open?, open_by?, default_open~, on_open_change~, open_delay?, close_delay?, children?
-  - `<HoverCardTrigger>`: as_child~, label~, label_by?, variant~:ButtonVariant, variant_by?, size~:ButtonSize, children?
-  - `<HoverCardContent>`: side~:Side, align~:Align, side_offset?, align_offset~, width?, label~, label_by?, children?
-  - `<HoverCardText>`: text~, text_by?
-- `<Input>` (shadcn_forms, input): field?, label~, label_by?, placeholder~, placeholder_by?, default_value~, type_~:InputType, disabled~, disabled_by?, read_only~, read_only_by?, invalid~, invalid_by?, on_value_change~, on_submit~, on_blur~, on_files_change~, cls?, hover_cls?, focus_cls?, id?; cls[Ground, Edge]; hover_cls[Ground]; focus_cls[Ground, Edge]
+  - `<FormDescription>`: text~
+  - `<FormMessage>`: text~
+- `<HoverCard>` (shadcn_overlays, hover-card): open?, default_open~, on_open_change~, open_delay?, close_delay?, children?
+  - `<HoverCardTrigger>`: as_child~, label~, variant~:ButtonVariant, size~:ButtonSize, children?
+  - `<HoverCardContent>`: side~:Side, align~:Align, side_offset?, align_offset~, width?, label~, children?
+  - `<HoverCardText>`: text~
+- `<Input>` (shadcn_forms, input): field?, label~, placeholder~, default_value~, type_~:InputType, disabled~, read_only~, invalid~, on_value_change~, on_submit~, on_blur~, on_files_change~, cls?, hover_cls?, focus_cls?, id?; cls[Ground, Edge]; hover_cls[Ground]; focus_cls[Ground, Edge]
 - `<InputGroup>` (shadcn_forms, input-group): cls?, children?; cls[Ground, Edge, Radius, Width, MaxWidth]
   - `<InputGroupAddon>`: align~:InputGroupAlign, border~, cls?, children?; cls[Padding]
-  - `<InputGroupButton>`: label~, label_by?, on_press~, variant~:ButtonVariant, variant_by?, size~:InputGroupButtonSize, push~, round~, disabled~, disabled_by?, pressed?, pressed_by?, cls?, pressed_cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Padding, Radius, Ground, Edge, Ink, Opacity, Translate]; pressed_cls[Ground, Edge, Ink]
-  - `<InputGroupInput>`: field?, label~, label_by?, placeholder~, placeholder_by?, default_value~, type_~:InputType, disabled~, disabled_by?, read_only~, read_only_by?, invalid~, invalid_by?, on_value_change~, on_submit~, on_blur~, id?
-  - `<InputGroupText>`: text~, text_by?, push~, children?
-  - `<InputGroupTextarea>`: field?, label~, label_by?, placeholder~, placeholder_by?, default_value~, disabled~, disabled_by?, invalid~, invalid_by?, on_value_change~, on_submit?, min_height?, id?
-- `<InputOTP>` (shadcn_forms, input-otp): max_length~, label~, label_by?, default_value~, value?, value_by?, on_change~, on_complete~, pattern~:InputOTPPattern, disabled~, disabled_by?, id?, children?
+  - `<InputGroupButton>`: label~, on_press~, variant~:ButtonVariant, size~:InputGroupButtonSize, push~, round~, disabled~, pressed?, cls?, pressed_cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Padding, Radius, Ground, Edge, Ink, Opacity, Translate]; pressed_cls[Ground, Edge, Ink]
+  - `<InputGroupInput>`: field?, label~, placeholder~, default_value~, type_~:InputType, disabled~, read_only~, invalid~, on_value_change~, on_submit~, on_blur~, id?
+  - `<InputGroupText>`: text~, push~, children?
+  - `<InputGroupTextarea>`: field?, label~, placeholder~, default_value~, disabled~, invalid~, on_value_change~, on_submit?, min_height?, id?
+- `<InputOTP>` (shadcn_forms, input-otp): max_length~, label~, default_value~, value?, on_change~, on_complete~, pattern~:InputOTPPattern, disabled~, id?, children?
   - `<InputOTPGroup>`: children?
-  - `<InputOTPSlot>`: index!, invalid~, invalid_by?, cls?; cls[Width, Height, TextSize]
+  - `<InputOTPSlot>`: index!, invalid~, cls?; cls[Width, Height, TextSize]
   - `<InputOTPSeparator>`: cls?; cls[Margin]
-- `<Item>` (shadcn_surfaces, item): variant~:ItemVariant, variant_by?, size~:ItemSize, on_press?, label~, label_by?, as_child~, children?
-  - `<ItemMedia>`: variant~:ItemMediaVariant, full~, src~, src_by?, children?
+- `<Item>` (shadcn_surfaces, item): variant~:ItemVariant, size~:ItemSize, on_press?, label~, as_child~, children?
+  - `<ItemMedia>`: variant~:ItemMediaVariant, full~, src~, children?
   - `<ItemContent>`: children?
-  - `<ItemTitle>`: text~, text_by?, cls?, children?; cls[LineClamp]
-  - `<ItemDescription>`: text~, text_by?, pieces?, pieces_by?
+  - `<ItemTitle>`: text~, cls?, children?; cls[LineClamp]
+  - `<ItemDescription>`: text~, pieces?
   - `<ItemActions>`: children?
   - `<ItemHeader>`: children?
   - `<ItemFooter>`: children?
   - `<ItemGroup>`: children?, equal_columns~
   - `<ItemSeparator>`
-- `<Kbd>` (shadcn_surfaces, kbd): text~, text_by?, data_icon?:IconSide, children?
+- `<Kbd>` (shadcn_surfaces, kbd): text~, data_icon?:IconSide, children?
   - `<KbdGroup>`: children?
-- `<Label>` (shadcn_forms, label): text~, text_by?, for_?, disabled~, disabled_by?, font_normal~, font_normal_by?, children?
-- `<Marker>` (shadcn_chat, marker): variant~:MarkerVariant, variant_by?, vertical~, on_press?, href?, href_by?, label~, label_by?, status~, status_by?, children?
+- `<Label>` (shadcn_forms, label): text~, for_?, disabled~, font_normal~, children?
+- `<Marker>` (shadcn_chat, marker): variant~:MarkerVariant, vertical~, on_press?, href?, label~, status~, children?
   - `<MarkerIcon>`: children?
-  - `<MarkerContent>`: text~, text_by?, runs?, runs_by?, shimmer?, shimmer_by?, children?
-- `<Menubar>` (shadcn_overlays, menubar): label~, label_by?, cls?, children?; cls[Width, MaxWidth]
+  - `<MarkerContent>`: text~, runs?, shimmer?, children?
+- `<Menubar>` (shadcn_overlays, menubar): label~, cls?, children?; cls[Width, MaxWidth]
   - `<MenubarMenu>`: children?
-  - `<MenubarTrigger>`: text~, text_by?, disabled~, disabled_by?
-  - `<MenubarContent>`: side~:Side, align~:Align, side_offset?, align_offset?, min_width?, width?, label~, label_by?, children?, loop~
-  - `<MenubarItem>`: text~, text_by?, inset~, inset_by?, variant~:MenuItemVariant, variant_by?, disabled~, disabled_by?, on_select~, children?
+  - `<MenubarTrigger>`: text~, disabled~
+  - `<MenubarContent>`: side~:Side, align~:Align, side_offset?, align_offset?, min_width?, width?, label~, children?, loop~
+  - `<MenubarItem>`: text~, inset~, variant~:MenuItemVariant, disabled~, on_select~, children?
   - `<MenubarSeparator>`
-  - `<MenubarShortcut>`: text~, text_by?
-  - `<MenubarSub>`: open?, open_by?, default_open~, on_open_change~, children?
+  - `<MenubarShortcut>`: text~
+  - `<MenubarSub>`: open?, default_open~, on_open_change~, children?
   - `<MenubarGroup>`: children?
-  - `<MenubarCheckboxItem>`: text~, text_by?, checked~, checked_by?, on_checked_change~, inset~, inset_by?, disabled~, disabled_by?, children?
-  - `<MenubarRadioGroup>`: value~, value_by?, on_value_change~, children?
-  - `<MenubarRadioItem>`: value!, text~, text_by?, inset~, inset_by?, disabled~, disabled_by?, children?
-  - `<MenubarLabel>`: text~, text_by?, inset~, inset_by?
-  - `<MenubarSubTrigger>`: text~, text_by?, inset~, inset_by?, disabled~, disabled_by?, children?
-  - `<MenubarSubContent>`: label~, label_by?, children?
-- `<Message>` (shadcn_chat, message): align~:MessageAlign, align_by?, children?
+  - `<MenubarCheckboxItem>`: text~, checked~, on_checked_change~, inset~, disabled~, children?
+  - `<MenubarRadioGroup>`: value~, on_value_change~, children?
+  - `<MenubarRadioItem>`: value!, text~, inset~, disabled~, children?
+  - `<MenubarLabel>`: text~, inset~
+  - `<MenubarSubTrigger>`: text~, inset~, disabled~, children?
+  - `<MenubarSubContent>`: label~, children?
+- `<Message>` (shadcn_chat, message): align~:MessageAlign, children?
   - `<MessageGroup>`: children?
   - `<MessageAvatar>`: children?
   - `<MessageContent>`: children?
-  - `<MessageHeader>`: text~, text_by?, children?
-  - `<MessageFooter>`: text~, text_by?, children?
+  - `<MessageHeader>`: text~, children?
+  - `<MessageFooter>`: text~, children?
 - `<MessageScroller>` (shadcn_chat, message-scroller): cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Padding, Opacity]
-  - `<MessageScrollerProvider>`: auto_scroll~, auto_scroll_by?, default_scroll_position~:MessageScrollerPosition, scroll_previous_item_peek?, scroll_previous_item_peek_by?, children?
+  - `<MessageScrollerProvider>`: auto_scroll~, default_scroll_position~:MessageScrollerPosition, scroll_previous_item_peek?, children?
   - `<MessageScrollerViewport>`: children?
-  - `<MessageScrollerContent>`: messages~, messages_by?, row!, anchor~, cls?; cls[Padding]
+  - `<MessageScrollerContent>`: messages~, row!, anchor~, cls?; cls[Padding]
   - `<MessageScrollerItem>`: message_id!, children?
-  - `<MessageScrollerButton>`: direction~:MessageScrollerDirection, variant~:ButtonVariant, variant_by?, size~:ButtonSize
-- `<NativeSelect>` (shadcn_forms, native-select): label~, label_by?, value?, value_by?, default_value~, on_value_change~, size~:NativeSelectSize, disabled~, disabled_by?, invalid~, invalid_by?, id?, children?
-  - `<NativeSelectOption>`: value!, text~, text_by?, disabled~, disabled_by?
-  - `<NativeSelectOptGroup>`: label~, label_by?, children?
-- `<NavigationMenu>` (shadcn_navigation, navigation-menu): value?, value_by?, default_value~, on_value_change~, viewport~, delay_duration~, skip_delay_duration~, label~, label_by?, disabled~, disabled_by?, children?
+  - `<MessageScrollerButton>`: direction~:MessageScrollerDirection, variant~:ButtonVariant, size~:ButtonSize
+- `<NativeSelect>` (shadcn_forms, native-select): label~, value?, default_value~, on_value_change~, size~:NativeSelectSize, disabled~, invalid~, id?, children?
+  - `<NativeSelectOption>`: value!, text~, disabled~
+  - `<NativeSelectOptGroup>`: label~, children?
+- `<NavigationMenu>` (shadcn_navigation, navigation-menu): value?, default_value~, on_value_change~, viewport~, delay_duration~, skip_delay_duration~, label~, disabled~, children?
   - `<NavigationMenuList>`: children?
   - `<NavigationMenuItem>`: value~, children?
-  - `<NavigationMenuTrigger>`: label~, label_by?, disabled~, disabled_by?, children?
+  - `<NavigationMenuTrigger>`: label~, disabled~, children?
   - `<NavigationMenuContent>`: children?
-  - `<NavigationMenuLink>`: label~, label_by?, href~, href_by?, active~, active_by?, on_select~, trigger_style~, children?
+  - `<NavigationMenuLink>`: label~, href~, active~, on_select~, trigger_style~, children?
   - `<NavigationMenuIndicator>`
   - `<NavigationMenuViewport>`
-- `<Pagination>` (shadcn_navigation, pagination): total~, total_by?, page?, page_by?, default_page~, on_page_change~, label~, label_by?, disabled~, disabled_by?, children?
+- `<Pagination>` (shadcn_navigation, pagination): total~, page?, default_page~, on_page_change~, label~, disabled~, children?
   - `<PaginationContent>`: children?
   - `<PaginationItem>`: children?
-  - `<PaginationLink>`: page!, label~, label_by?
-  - `<PaginationPrevious>`: text~, text_by?
-  - `<PaginationNext>`: text~, text_by?
+  - `<PaginationLink>`: page!, label~
+  - `<PaginationPrevious>`: text~
+  - `<PaginationNext>`: text~
   - `<PaginationEllipsis>`
-- `<Popover>` (shadcn_overlays, popover): open?, open_by?, default_open~, on_open_change~, children?
-  - `<PopoverTrigger>`: as_child~, label~, label_by?, variant~:ButtonVariant, variant_by?, size~:ButtonSize, children?
+- `<Popover>` (shadcn_overlays, popover): open?, default_open~, on_open_change~, children?
+  - `<PopoverTrigger>`: as_child~, label~, variant~:ButtonVariant, size~:ButtonSize, children?
   - `<PopoverContent>`: side~:Side, align~:Align, side_offset?, align_offset~, width?, cls?, children?; cls[Width, MaxWidth, Padding, Margin, Radius, Ground, Edge, EdgeWidth, Opacity]
   - `<PopoverAnchor>`: children?
   - `<PopoverHeader>`: children?
-  - `<PopoverTitle>`: text~, text_by?
-  - `<PopoverDescription>`: text~, text_by?
-  - `<PopoverText>`: text~, text_by?
-- `<Progress>` (shadcn_surfaces, progress): value?, value_by?, max~, label~, label_by?, cls?; cls[Height, Radius, Ground, Ink, Width]
-- `<Questionnaire>` (shadcn_forms, questionnaire): item?, item_by?, default_item~, on_item_change~, shortcuts~:QuestionnaireShortcuts, shortcuts_by?, disabled~, disabled_by?, on_submit?, children?
+  - `<PopoverTitle>`: text~
+  - `<PopoverDescription>`: text~
+  - `<PopoverText>`: text~
+- `<Progress>` (shadcn_surfaces, progress): value~, max~, label~, cls?; cls[Height, Radius, Ground, Ink, Width]
+- `<Questionnaire>` (shadcn_forms, questionnaire): item?, default_item~, on_item_change~, shortcuts~:QuestionnaireShortcuts, disabled~, on_submit?, children?
   - `<QuestionnaireProgress>`: segmented~, format?, children?
-  - `<QuestionnaireItem>`: name~, animated~, multiple~, multiple_by?, required~, required_by?, disabled~, disabled_by?, invalid~, invalid_by?, on_status_change?, children?
-  - `<QuestionnaireTitle>`: text~, text_by?, children?
-  - `<QuestionnaireDescription>`: text~, text_by?, children?
+  - `<QuestionnaireItem>`: name~, animated~, multiple~, required~, disabled~, invalid~, on_status_change?, children?
+  - `<QuestionnaireTitle>`: text~, children?
+  - `<QuestionnaireDescription>`: text~, children?
   - `<QuestionnaireChoices>`: children?
-  - `<QuestionnaireChoice>`: value~, label~, label_by?, checked?, checked_by?, default_checked~, disabled~, disabled_by?, on_checked_change~, children?
-  - `<QuestionnaireChoiceDescription>`: text~, text_by?, children?
-  - `<QuestionnaireInput>`: field?, label~, label_by?, placeholder~, placeholder_by?, disabled~, disabled_by?, on_value_change~
-  - `<QuestionnaireError>`: text~, text_by?, children?
+  - `<QuestionnaireChoice>`: value~, label~, checked?, default_checked~, disabled~, on_checked_change~, children?
+  - `<QuestionnaireChoiceDescription>`: text~, children?
+  - `<QuestionnaireInput>`: field?, label~, placeholder~, disabled~, on_value_change~
+  - `<QuestionnaireError>`: text~, children?
   - `<QuestionnaireActions>`: children?
-  - `<QuestionnairePrevious>`: label~, label_by?, variant~:ButtonVariant, variant_by?, size~:ButtonSize, disabled~, disabled_by?, on_press~, children?
-  - `<QuestionnaireSkip>`: label~, label_by?, variant~:ButtonVariant, variant_by?, size~:ButtonSize, disabled~, disabled_by?, on_press~, children?
-  - `<QuestionnaireNext>`: label~, label_by?, variant~:ButtonVariant, variant_by?, size~:ButtonSize, disabled~, disabled_by?, on_press~, children?
-  - `<QuestionnaireSubmit>`: label~, label_by?, variant~:ButtonVariant, variant_by?, size~:ButtonSize, disabled~, disabled_by?, on_press~, children?
-- `<RadioGroup>` (shadcn_forms, radio-group): label~, label_by?, value?, value_by?, default_value~, on_value_change~, disabled~, disabled_by?, children?
-  - `<RadioGroupItem>`: value!, label~, label_by?, disabled~, disabled_by?, invalid~, invalid_by?, id?
+  - `<QuestionnairePrevious>`: label~, variant~:ButtonVariant, size~:ButtonSize, disabled~, on_press~, children?
+  - `<QuestionnaireSkip>`: label~, variant~:ButtonVariant, size~:ButtonSize, disabled~, on_press~, children?
+  - `<QuestionnaireNext>`: label~, variant~:ButtonVariant, size~:ButtonSize, disabled~, on_press~, children?
+  - `<QuestionnaireSubmit>`: label~, variant~:ButtonVariant, size~:ButtonSize, disabled~, on_press~, children?
+- `<RadioGroup>` (shadcn_forms, radio-group): label~, value?, default_value~, on_value_change~, disabled~, children?
+  - `<RadioGroupItem>`: value!, label~, disabled~, invalid~, id?
 - `<ResizablePanelGroup>` (shadcn_navigation, resizable): orientation~:ResizableOrientation, on_layout~, cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Radius, Ground, EdgeWidth, Edge, Opacity]
   - `<ResizablePanel>`: default_size?, min_size~, children?
-  - `<ResizableHandle>`: with_handle~, label~, label_by?, disabled~, disabled_by?
+  - `<ResizableHandle>`: with_handle~, label~, disabled~
 - `<ScrollArea>` (shadcn_navigation, scroll-area): width?, height?, cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Padding, Radius, Ground, EdgeWidth, Edge, Opacity]
   - `<ScrollBar>`: orientation~:ScrollOrientation
-- `<Select>` (shadcn_forms, select): label~, label_by?, value?, value_by?, default_value~, on_value_change~, open?, open_by?, on_open_change?, disabled~, disabled_by?, invalid~, invalid_by?, children?
+- `<Select>` (shadcn_forms, select): label~, value?, default_value~, on_value_change~, open?, on_open_change?, disabled~, invalid~, children?
   - `<SelectTrigger>`: size~:SelectSize, width?, cls?, children?; cls[Width, MaxWidth]
-  - `<SelectValue>`: placeholder~, placeholder_by?
-  - `<SelectContent>`: animate~, position~:SelectPosition, position_by?, children?
+  - `<SelectValue>`: placeholder~
+  - `<SelectContent>`: animate~, position~:SelectPosition, children?
   - `<SelectGroup>`: children?
-  - `<SelectLabel>`: text~, text_by?
-  - `<SelectItem>`: value!, text~, text_by?, disabled~, disabled_by?
+  - `<SelectLabel>`: text~
+  - `<SelectItem>`: value!, text~, disabled~
   - `<SelectSeparator>`
 - `<Separator>` (shadcn_surfaces, separator): orientation~:SeparatorOrientation, decorative~
-- `<Sheet>` (shadcn_overlays, sheet): open?, open_by?, default_open~, on_open_change~, children?
-  - `<SheetTrigger>`: as_child~, label~, label_by?, variant~:ButtonVariant, variant_by?, size~:ButtonSize, children?
-  - `<SheetContent>`: side~:Side, side_by?, show_close_button~, children?
+- `<Sheet>` (shadcn_overlays, sheet): open?, default_open~, on_open_change~, children?
+  - `<SheetTrigger>`: as_child~, label~, variant~:ButtonVariant, size~:ButtonSize, children?
+  - `<SheetContent>`: side~:Side, show_close_button~, children?
   - `<SheetHeader>`: children?
-  - `<SheetTitle>`: text~, text_by?
-  - `<SheetDescription>`: text~, text_by?
+  - `<SheetTitle>`: text~
+  - `<SheetDescription>`: text~
   - `<SheetFooter>`: children?
-  - `<SheetClose>`: as_child~, label~, label_by?, variant~:ButtonVariant, variant_by?, on_press~, children?
-- `<Sidebar>` (shadcn_navigation, sidebar): side~:SidebarSide, side_by?, variant~:SidebarVariant, collapsible~:SidebarCollapsible, children?
-  - `<SidebarProvider>`: default_open~, open?, open_by?, on_open_change~, mobile?, mobile_by?, width?, width_icon?, children?
-  - `<SidebarTrigger>`: label~, label_by?, on_press~, cls?; cls[Width, Height, MaxWidth, Grow, Shrink, Padding, Radius, Ground, Edge, Ink, Opacity, Translate]
+  - `<SheetClose>`: as_child~, label~, variant~:ButtonVariant, on_press~, children?
+- `<Sidebar>` (shadcn_navigation, sidebar): side~:SidebarSide, variant~:SidebarVariant, collapsible~:SidebarCollapsible, children?
+  - `<SidebarProvider>`: default_open~, open?, on_open_change~, mobile?, width?, width_icon?, children?
+  - `<SidebarTrigger>`: label~, on_press~, cls?; cls[Width, Height, MaxWidth, Grow, Shrink, Padding, Radius, Ground, Edge, Ink, Opacity, Translate]
   - `<SidebarContent>`: children?
   - `<SidebarGroup>`: children?
   - `<SidebarMenu>`: children?
   - `<SidebarMenuItem>`: children?
-  - `<SidebarMenuButton>`: label~, label_by?, on_press~, variant~:SidebarMenuButtonVariant, variant_by?, size~:SidebarMenuButtonSize, is_active~, is_active_by?, disabled~, disabled_by?, tooltip?, tooltip_by?, as_child~, children?
+  - `<SidebarMenuButton>`: label~, on_press~, variant~:SidebarMenuButtonVariant, size~:SidebarMenuButtonSize, is_active~, disabled~, tooltip?, as_child~, children?
   - `<SidebarRail>`
   - `<SidebarInset>`: children?
-  - `<SidebarInput>`: field?, label~, label_by?, placeholder~, placeholder_by?, disabled~, disabled_by?, invalid~, invalid_by?, on_value_change~, on_submit~
+  - `<SidebarInput>`: field?, label~, placeholder~, disabled~, invalid~, on_value_change~, on_submit~
   - `<SidebarHeader>`: children?
   - `<SidebarFooter>`: children?
   - `<SidebarSeparator>`
-  - `<SidebarGroupLabel>`: text~, text_by?, children?
-  - `<SidebarGroupAction>`: label~, label_by?, on_press~, disabled~, disabled_by?, as_child~, children?
+  - `<SidebarGroupLabel>`: text~, children?
+  - `<SidebarGroupAction>`: label~, on_press~, disabled~, as_child~, children?
   - `<SidebarGroupContent>`: children?
-  - `<SidebarMenuAction>`: label~, label_by?, on_press~, show_on_hover~, disabled~, disabled_by?, as_child~, children?
-  - `<SidebarMenuBadge>`: text~, text_by?, children?
+  - `<SidebarMenuAction>`: label~, on_press~, show_on_hover~, disabled~, as_child~, children?
+  - `<SidebarMenuBadge>`: text~, children?
   - `<SidebarMenuSkeleton>`: show_icon~, width_share~
   - `<SidebarMenuSub>`: children?
   - `<SidebarMenuSubItem>`: children?
-  - `<SidebarMenuSubButton>`: label~, label_by?, on_press~, size~:SidebarMenuSubButtonSize, is_active~, is_active_by?, disabled~, disabled_by?, as_child~, children?
+  - `<SidebarMenuSubButton>`: label~, on_press~, size~:SidebarMenuSubButtonSize, is_active~, disabled~, as_child~, children?
 - `<Skeleton>` (shadcn_surfaces, skeleton): width?, height?, share?, full~, grow~, aspect?, round~, cls?; cls[Width, Height, MaxWidth, Grow, Shrink, Basis, Aspect, Radius, Ground, Opacity]
-- `<Slider>` (shadcn_forms, slider): label~, label_by?, value?, value_by?, default_value~, on_value_change~, min~, max~, step~, min_steps_between_thumbs~, orientation~:SliderOrientation, disabled~, disabled_by?, id?
-- `<Toaster>` (shadcn_overlays, sonner): position~:ToasterPosition, expand~, expand_by?, visible?, offset?
-- `<Spinner>` (shadcn_surfaces, spinner): size?, ink?, ink_by?, label~, label_by?, data_icon?:IconSide, children?
-- `<Switch>` (shadcn_forms, switch): label~, label_by?, checked?, checked_by?, default_checked~, on_checked_change~, size~:SwitchSize, disabled~, disabled_by?, invalid~, invalid_by?, id?
-- `<Table>` (shadcn_navigation, table): label~, label_by?, children?
+- `<Slider>` (shadcn_forms, slider): label~, value?, default_value~, on_value_change~, min~, max~, step~, min_steps_between_thumbs~, orientation~:SliderOrientation, disabled~, id?
+- `<Toaster>` (shadcn_overlays, sonner): position~:ToasterPosition, expand~, visible?, offset?
+- `<Spinner>` (shadcn_surfaces, spinner): size?, ink?, label~, data_icon?:IconSide, children?
+- `<Switch>` (shadcn_forms, switch): label~, checked?, default_checked~, on_checked_change~, size~:SwitchSize, disabled~, invalid~, id?
+- `<Table>` (shadcn_navigation, table): label~, children?
   - `<TableHeader>`: children?
   - `<TableBody>`: children?
   - `<TableFooter>`: children?
-  - `<TableRow>`: selected~, selected_by?, children?, cls?; cls[Ground, EdgeWidth]
-  - `<TableHead>`: text~, text_by?, align~:TableAlign, span~, width?, children?, cls?; cls[Padding, TextSize, Weight, EdgeWidth]
-  - `<TableCell>`: text~, text_by?, align~:TableAlign, span~, width?, medium~, medium_by?, children?, cls?; cls[Padding, TextSize, Weight, EdgeWidth]
-  - `<TableCaption>`: text~, text_by?
-- `<Tabs>` (shadcn_navigation, tabs): value?, value_by?, default_value~, on_value_change~, orientation~:TabsOrientation, disabled~, disabled_by?, children?
-  - `<TabsList>`: variant~:TabsListVariant, variant_by?, label~, label_by?, cls?, children?; cls[Width, MaxWidth, Grow, Shrink, Margin, Opacity]
-  - `<TabsTrigger>`: value!, label~, label_by?, disabled~, disabled_by?, children?
-  - `<TabsContent>`: value!, text~, text_by?, label~, label_by?, children?
-- `<Textarea>` (shadcn_forms, textarea): field?, label~, label_by?, placeholder~, placeholder_by?, default_value~, disabled~, disabled_by?, invalid~, invalid_by?, on_value_change~, on_submit?, min_height?, id?
+  - `<TableRow>`: selected~, children?, cls?; cls[Ground, EdgeWidth]
+  - `<TableHead>`: text~, align~:TableAlign, span~, width?, children?, cls?; cls[Padding, TextSize, Weight, EdgeWidth]
+  - `<TableCell>`: text~, align~:TableAlign, span~, width?, medium~, children?, cls?; cls[Padding, TextSize, Weight, EdgeWidth]
+  - `<TableCaption>`: text~
+- `<Tabs>` (shadcn_navigation, tabs): value?, default_value~, on_value_change~, orientation~:TabsOrientation, disabled~, children?
+  - `<TabsList>`: variant~:TabsListVariant, label~, cls?, children?; cls[Width, MaxWidth, Grow, Shrink, Margin, Opacity]
+  - `<TabsTrigger>`: value!, label~, disabled~, children?
+  - `<TabsContent>`: value!, text~, label~, children?
+- `<Textarea>` (shadcn_forms, textarea): field?, label~, placeholder~, default_value~, disabled~, invalid~, on_value_change~, on_submit?, min_height?, id?
 - Toast (`toast`): Deprecated; use `<Toaster>` (`sonner`) instead.
-- `<Toggle>` (shadcn_actions, toggle): label~, label_by?, text~, text_by?, pressed?, pressed_by?, default_pressed~, on_pressed_change~, variant~:ToggleVariant, variant_by?, size~:ToggleSize, disabled~, disabled_by?, invalid~, invalid_by?, cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Padding, Radius, Ground, Edge, Ink, Opacity]
-- `<ToggleGroup>` (shadcn_actions, toggle-group): label~, label_by?, type_~:ToggleGroupType, value?, value_by?, default_value~, on_value_change~, variant?:ToggleVariant, variant_by?, size?:ToggleSize, spacing~, orientation~:ToggleGroupOrientation, disabled~, disabled_by?, children?
-  - `<ToggleGroupItem>`: value!, label~, label_by?, text~, text_by?, variant~:ToggleVariant, variant_by?, size~:ToggleSize, disabled~, disabled_by?, invalid~, invalid_by?, cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Padding, Radius, Ground, Edge, Ink, Opacity]
-- `<Tooltip>` (shadcn_overlays, tooltip): open?, open_by?, default_open~, on_open_change~, disabled~, disabled_by?, children?
-  - `<TooltipTrigger>`: as_child~, label~, label_by?, variant~:ButtonVariant, variant_by?, size~:ButtonSize, wraps~, children?
-  - `<TooltipContent>`: text~, text_by?, side~:Side, align~:Align, side_offset?, align_offset~, children?
+- `<Toggle>` (shadcn_actions, toggle): label~, text~, pressed?, default_pressed~, on_pressed_change~, variant~:ToggleVariant, size~:ToggleSize, disabled~, invalid~, cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Padding, Radius, Ground, Edge, Ink, Opacity]
+- `<ToggleGroup>` (shadcn_actions, toggle-group): label~, type_~:ToggleGroupType, value?, default_value~, on_value_change~, variant?:ToggleVariant, size?:ToggleSize, spacing~, orientation~:ToggleGroupOrientation, disabled~, children?
+  - `<ToggleGroupItem>`: value!, label~, text~, variant~:ToggleVariant, size~:ToggleSize, disabled~, invalid~, cls?, children?; cls[Width, Height, MaxWidth, Grow, Shrink, Padding, Radius, Ground, Edge, Ink, Opacity]
+- `<Tooltip>` (shadcn_overlays, tooltip): open?, default_open~, on_open_change~, disabled~, children?
+  - `<TooltipTrigger>`: as_child~, label~, variant~:ButtonVariant, size~:ButtonSize, wraps~, children?
+  - `<TooltipContent>`: text~, side~:Side, align~:Align, side_offset?, align_offset~, children?
   - `<TooltipProvider>`: delay_duration?, skip_delay_duration?, children?
-  - `<TooltipText>`: text~, text_by?
+  - `<TooltipText>`: text~
 - `<Trace>` (shadcn_chat, trace): cls?, children?; cls[Width, MaxWidth, Grow, Shrink, Margin, Padding, Opacity]
-  - `<TraceLine>`: status~:TraceStatus, status_by?, on_press?, href?, href_by?, label~, label_by?, children?
+  - `<TraceLine>`: status~:TraceStatus, on_press?, href?, label~, children?
   - `<TraceIcon>`: children?
-  - `<TraceTitle>`: text~, text_by?
-  - `<TraceDescription>`: text~, text_by?, cls?; cls[Mono, Ink, Opacity]
-  - `<TraceCollapsible>`: open?, open_by?, default_open~, on_open_change~, disabled~, disabled_by?, children?
-  - `<TraceCollapsibleTrigger>`: label~, label_by?, children?
+  - `<TraceTitle>`: text~
+  - `<TraceDescription>`: text~, cls?; cls[Mono, Ink, Opacity]
+  - `<TraceCollapsible>`: open?, default_open~, on_open_change~, disabled~, children?
+  - `<TraceCollapsibleTrigger>`: label~, children?
   - `<TraceCollapsibleContent>`: children?
 - Typography (`typography`): Styles for headings, paragraphs, lists, etc.

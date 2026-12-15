@@ -339,17 +339,16 @@ fn kids(children : Option[(view::View) -> Unit]) -> (view::View) -> Unit {
   }
 }
 
-/// `<Dialog open_by=>{…} on_open_change={…}>…</Dialog>` (or `default_open`).
+/// `<Dialog open=>{…} on_open_change={…}>…</Dialog>` (or `default_open`).
 pub fn Dialog(
   parent : view::View,
-  open? : Bool,
-  open_by? : () -> Bool,
+  into open? : view::Live[Bool],
   default_open~ : Bool = false,
   on_open_change~ : (Bool) -> Unit = fn(_o : Bool) -> Unit { () },
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  dialog_node(parent, kids(children), open_by?=shadcn_parts::opt_getter(open, open_by), default_open=default_open, on_open_change=on_open_change, loc=loc)
+  dialog_node(parent, kids(children), open_by?=shadcn_parts::opt_live_getter(open), default_open=default_open, on_open_change=on_open_change, loc=loc)
 }
 
 /// `<DialogTrigger as_child><Button label="Edit profile" variant={.Outline} /></DialogTrigger>` (the Button opens the
@@ -359,23 +358,13 @@ pub fn DialogTrigger(
   parent : view::View,
   as_child~ : Bool = false,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = .Outline,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(.Outline),
   size~ : shadcn_actions::ButtonSize = .Default,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
-  let m = trigger_made(children, as_child, label, label_by, variant_getter(variant, variant_by), size)
+  let m = trigger_made(children, as_child, label, variant.to_getter(), size)
   dialog_trigger_node(parent, m.content, as_child=m.as_child, label=m.label, loc=loc)
-}
-
-/// A Button variant said as a value or followed (`variant_by`).
-fn variant_getter(v : shadcn_actions::ButtonVariant, by : Option[() -> shadcn_actions::ButtonVariant]) -> () -> shadcn_actions::ButtonVariant {
-  match by {
-    Some(f) => f
-    None => fn() -> shadcn_actions::ButtonVariant { v }
-  }
 }
 
 /// What a trigger or close tag of this category makes (`shadcn_parts::tag_made`), its shorthand a Button of
@@ -384,12 +373,11 @@ fn trigger_made(
   children : Option[(view::View) -> Unit],
   as_child : Bool,
   label : view::Live[String],
-  label_by : Option[() -> String],
   variant : () -> shadcn_actions::ButtonVariant,
   size : shadcn_actions::ButtonSize,
   fallback~ : String = "",
 ) -> shadcn_parts::TagMade {
-  shadcn_parts::tag_made(children, as_child, label, label_by, fn(p : view::View, name : () -> String) -> Unit {
+  shadcn_parts::tag_made(children, as_child, label, fn(p : view::View, name : () -> String) -> Unit {
     shadcn_actions::button_node(p, name, fn() -> Unit { () }, variant=variant, size=size)
     ()
   }, fallback=fallback)
@@ -407,20 +395,18 @@ pub fn DialogHeader(parent : view::View, children? : (view::View) -> Unit, loc~ 
 }
 
 /// `<DialogTitle text="Edit profile" />`
-pub fn DialogTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), text_by? : () -> String, loc~ : String = "") -> view::View {
-  dialog_title_node(parent, shadcn_parts::live_getter(text, text_by), loc=loc)
+pub fn DialogTitle(parent : view::View, into text~ : view::Live[String] = .Is(""), loc~ : String = "") -> view::View {
+  dialog_title_node(parent, text.to_getter(), loc=loc)
 }
 
 /// `<DialogDescription text="Make changes to your profile here." />`
 pub fn DialogDescription(
   parent : view::View,
   into text~ : view::Live[String] = .Is(""),
-  text_by? : () -> String,
-  pieces? : Array[shadcn_parts::WordsPiece],
-  pieces_by? : () -> Array[shadcn_parts::WordsPiece],
+  into pieces? : view::Live[Array[shadcn_parts::WordsPiece]],
   loc~ : String = "",
 ) -> view::View {
-  dialog_description_node(parent, shadcn_parts::live_getter(text, text_by), pieces?=shadcn_parts::opt_getter(pieces, pieces_by), loc=loc)
+  dialog_description_node(parent, text.to_getter(), pieces?=shadcn_parts::opt_live_getter(pieces), loc=loc)
 }
 
 /// `<DialogFooter>…</DialogFooter>`
@@ -434,9 +420,7 @@ pub fn DialogClose(
   parent : view::View,
   as_child~ : Bool = false,
   into label~ : view::Live[String] = .Is(""),
-  label_by? : () -> String,
-  variant~ : shadcn_actions::ButtonVariant = .Outline,
-  variant_by? : () -> shadcn_actions::ButtonVariant,
+  into variant~ : view::Live[shadcn_actions::ButtonVariant] = .Is(.Outline),
   on_press~ : () -> Unit = fn() -> Unit { () },
   children? : (view::View) -> Unit,
   loc~ : String = "",
@@ -444,6 +428,6 @@ pub fn DialogClose(
   // `on_press` is the slot's, run as the close is pressed (after the leaf's own), before the dialog closes. The
   // shorthand's Button ("Close" where no words are said) is the leaf; a close of its own control is read out by its
   // `label`, else by the words of what it holds.
-  let m = trigger_made(children, as_child, label, label_by, variant_getter(variant, variant_by), .Default, fallback="Close")
+  let m = trigger_made(children, as_child, label, variant.to_getter(), .Default, fallback="Close")
   dialog_close_node(parent, m.content, as_child=m.as_child, label=m.label, on_press=on_press, loc=loc)
 }

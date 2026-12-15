@@ -3,7 +3,7 @@ test "a_tree_of_hundreds_reading_the_theme_turns_dark_at_once" {
   // which the Tester's fan-out audit (on by default: 64) lets through. Without `broadcast` it stops the frame.
   let dark = signals::signal(false)
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
-    ShadcnProvider(root, mode_by=fn() -> ShadcnMode { if dark.get() { .Dark } else { .Light } }, ground=true, children=fn(p : view::View) -> Unit {
+    ShadcnProvider(root, mode=fn() -> ShadcnMode { if dark.get() { .Dark } else { .Light } }, ground=true, children=fn(p : view::View) -> Unit {
       for _i in 0..<300 {
         p.box(fn(b : view::View) -> Unit { b.height(1.0).ground(fn() -> Int64 { tokens(b).palette.background }) })
       }
@@ -73,7 +73,7 @@ test "theme_transition_cross_fades_all_blocks_in_sync_at_60fps" {
   let host : Array[view::View] = []
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     host.push(root)
-    ShadcnProvider(root, mode_by=fn() -> ShadcnMode { mode.get() }, ground=true, children=fn(p : view::View) -> Unit {
+    ShadcnProvider(root, mode=fn() -> ShadcnMode { mode.get() }, ground=true, children=fn(p : view::View) -> Unit {
       // Two separate blocks reading the theme palette: both must transition in lockstep.
       p.box(fn(a : view::View) -> Unit {
         a.width(Some(100.0)).height(Some(40.0)).ground(fn() -> Int64 { tokens(a).palette.card })
@@ -125,7 +125,7 @@ test "theme_transition_is_instant_when_reduced_motion_or_outside_transition" {
   let host1 : Array[view::View] = []
   let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
     host1.push(root)
-    ShadcnProvider(root, mode_by=fn() -> ShadcnMode { mode1.get() }, reduced_motion=true, children=fn(p : view::View) -> Unit {
+    ShadcnProvider(root, mode=fn() -> ShadcnMode { mode1.get() }, reduced_motion=true, children=fn(p : view::View) -> Unit {
       p.box(fn(b : view::View) -> Unit {
         b.width(Some(80.0)).height(Some(30.0)).ground(fn() -> Int64 { tokens(b).palette.card })
       })
@@ -143,7 +143,7 @@ test "theme_transition_is_instant_when_reduced_motion_or_outside_transition" {
   // 2. outside view::transition -> 1 frame instant
   let mode2 = signals::signal(ShadcnMode::Dark)
   let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
-    ShadcnProvider(root, mode_by=fn() -> ShadcnMode { mode2.get() }, children=fn(p : view::View) -> Unit {
+    ShadcnProvider(root, mode=fn() -> ShadcnMode { mode2.get() }, children=fn(p : view::View) -> Unit {
       p.box(fn(b : view::View) -> Unit {
         b.width(Some(80.0)).height(Some(30.0)).ground(fn() -> Int64 { tokens(b).palette.card })
       })
@@ -169,7 +169,7 @@ test "provider_fill_and_desktop_circular_corners_defaults" {
     ShadcnProvider(root, style=Desktop, fill=true, ground=true, children=fn(p : view::View) -> Unit {
       desk_child.push(p.box(fn(b : view::View) -> Unit { b.width(Some(20.0)).height(Some(20.0)) }))
       desk_radius.push(tokens_now(p).radius)
-      ShadcnProvider(p, style_by=fn() -> ShadcnStyle { Desktop }, children=fn(inner : view::View) -> Unit {
+      ShadcnProvider(p, style=fn() -> ShadcnStyle { Desktop }, children=fn(inner : view::View) -> Unit {
         desk_by_child.push(inner.box(fn(b : view::View) -> Unit { b.width(Some(10.0)).height(Some(10.0)) }))
       })
       ShadcnProvider(p, style=Desktop, circular_corners=false, children=fn(inner : view::View) -> Unit {
@@ -206,8 +206,8 @@ test "provider_circular_corners_priority_matches_effective_style" {
         nested_nova.push(inner.box(fn(b : view::View) -> Unit { b.width(Some(10.0)).height(Some(10.0)) }))
       })
     })
-    // style=Desktop + style_by=Nova -> effective style is Nova, so circular_corners is false.
-    ShadcnProvider(root, style=Desktop, style_by=fn() -> ShadcnStyle { Nova }, children=fn(p : view::View) -> Unit {
+    // style=fn() -> ShadcnStyle { Nova } -> effective style is Nova, so circular_corners is false.
+    ShadcnProvider(root, style=fn() -> ShadcnStyle { Nova }, children=fn(p : view::View) -> Unit {
       style_by_wins.push(p.box(fn(b : view::View) -> Unit { b.width(Some(10.0)).height(Some(10.0)) }))
     })
     // Nova parent with explicit circular_corners=true: same-style Nova children preserve inherited true.
@@ -309,8 +309,8 @@ test "pure_inheriting_child_reduced_motion_toggle_does_not_jump_backwards" {
   let light_p = ShadcnTokens::new(mode=Light).palette.primary
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     host.push(root)
-    ShadcnProvider(root, mode_by=fn() -> ShadcnMode { mode.get() }, children=fn(outer : view::View) -> Unit {
-      ShadcnProvider(outer, reduced_motion_by=fn() -> Bool { child_reduced.get() }, children=fn(inner : view::View) -> Unit {
+    ShadcnProvider(root, mode=fn() -> ShadcnMode { mode.get() }, children=fn(outer : view::View) -> Unit {
+      ShadcnProvider(outer, reduced_motion=fn() -> Bool { child_reduced.get() }, children=fn(inner : view::View) -> Unit {
         inner.box(fn(b : view::View) -> Unit {
           b.width(Some(40.0)).height(Some(12.0)).ground(fn() -> Int64 { tokens(b).palette.primary })
         })

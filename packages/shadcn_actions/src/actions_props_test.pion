@@ -1,5 +1,5 @@
 // Every prop of the toggles' and the button group's tags reaches what it says, given as a value and as a getter
-// (`x_by`, changed and read again); and the branches of their looks a picture would show.
+// (`prop=>{...}`, changed and read again); and the branches of their looks a picture would show.
 
 import "lucide"
 import "shadcn_parts"
@@ -47,7 +47,7 @@ test "toggle_props_and_branches" {
     <shadcn_tokens::ShadcnProvider in={root} ground>
       <ui::Col pad={24.0} gap={16.0}>
         <Muted>
-          <Toggle label_by=>{ name.get() } text_by=>{ words.get() } invalid_by=>{ bad.get() } variant_by=>{ if outline.get() { .Outline } else { .Default } } />
+          <Toggle label=>{ name.get() } text=>{ words.get() } invalid=>{ bad.get() } variant=>{ if outline.get() { .Outline } else { .Default } } />
         </Muted>
         <Toggle label="Held" text="Held" pressed />
         <ui::Row><Toggle label="Empty" /></ui::Row>
@@ -118,7 +118,7 @@ test "toggle_group_props_and_branches" {
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     <shadcn_tokens::ShadcnProvider in={root} ground>
       <ui::Col pad={24.0} gap={16.0} width={400.0}>
-        <ToggleGroup label_by=>{ gname.get() } value_by=>{ picked.get() } variant_by=>{ if outline.get() { .Outline } else { .Default } }>
+        <ToggleGroup label=>{ gname.get() } value=>{ picked.get() } variant=>{ if outline.get() { .Outline } else { .Default } }>
           <ToggleGroupItem value="a" text="A" />
           <ToggleGroupItem value="b" text="B" />
         </ToggleGroup>
@@ -127,7 +127,7 @@ test "toggle_group_props_and_branches" {
           <ToggleGroupItem value="y" text="Y" />
         </ToggleGroup>
         <ToggleGroup label="Items">
-          <ToggleGroupItem value="i" label_by=>{ iname.get() } text_by=>{ itext.get() } disabled_by=>{ ioff.get() } invalid_by=>{ ibad.get() } variant_by=>{ if iout.get() { .Outline } else { .Default } } />
+          <ToggleGroupItem value="i" label=>{ iname.get() } text=>{ itext.get() } disabled=>{ ioff.get() } invalid=>{ ibad.get() } variant=>{ if iout.get() { .Outline } else { .Default } } />
           <ToggleGroupItem value="j" text="Bad" variant={.Outline} invalid />
           <ToggleGroupItem value="k" label="Holder"><lucide::Star /></ToggleGroupItem>
         </ToggleGroup>
@@ -169,8 +169,8 @@ test "button_group_props_and_branches" {
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {
     <shadcn_tokens::ShadcnProvider in={root} ground>
       <ui::Col pad={24.0} gap={16.0}>
-        <ButtonGroup label_by=>{ gname.get() }>
-          <ButtonGroupText text_by=>{ txt.get() } />
+        <ButtonGroup label=>{ gname.get() }>
+          <ButtonGroupText text=>{ txt.get() } />
           <Button label="Go" variant={.Outline} />
         </ButtonGroup>
         <ButtonGroup label="Last">
@@ -238,5 +238,31 @@ test "a_seams_shared_edge_is_drawn_once_and_a_focused_part_rings_whole" {
   t.frame()
   debug_assert(t.focus_said().contains("Left") && view::array_any(t.drawn(), fn(d : view::Drawn) -> Bool { d.ring.0 == 3.0 && d.x == left.x && d.w == left.w }), "focused: its ring round its whole box")
   debug_assert(right.x == left.x + left.w, "abutting")
+  t.dispose()
+}
+
+test "button_live_variant_static_signal_and_getter" {
+  let sig = signals::signal(ButtonVariant::Outline)
+  let on = signals::signal(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <ui::Row pad={24.0} gap={8.0}>
+        <Button label="Static" variant={.Outline} />
+        <Button label="Signal" variant={sig} />
+        <Button label="Getter" variant=>{ if on.get() { .Destructive } else { .Outline } } />
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  debug_assert(words_ink(t, "Static") == p.foreground, "static outline")
+  debug_assert(words_ink(t, "Signal") == p.foreground, "signal initial outline")
+  debug_assert(words_ink(t, "Getter") == p.foreground, "getter initial outline")
+  shadcn_parts::assert_craft(t, "button live variant rest")
+  sig.set(.Destructive)
+  on.set(true)
+  shadcn_parts::run_ms(t, 400.0)
+  debug_assert(words_ink(t, "Signal") == p.destructive, "signal updated to destructive")
+  debug_assert(words_ink(t, "Getter") == p.destructive, "getter updated to destructive")
+  shadcn_parts::assert_craft(t, "button live variant switched")
   t.dispose()
 }
