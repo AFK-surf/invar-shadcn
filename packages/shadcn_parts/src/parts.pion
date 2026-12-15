@@ -461,56 +461,97 @@ pub fn press_nudge(v : view::View, live : () -> Bool, pressed? : () -> Bool, plu
   })
 }
 
-/// What `target` says, eased to over `ms` on Tailwind's curve as it changes (`transition-*`), there at once where
-/// motion is reduced; `mix(a, b, k)` a share `k` of the way from `a` to `b`. Where it eases from and to are signals, so
-/// a change is a change to what reads it whether the way moves or not.
-fn eases_by[T : Eq](v : view::View, target : () -> T, ms : Double, mix : (T, T, Double) -> T) -> () -> T {
-  let from = signals::signal(signals::untracked(target))
-  let to = signals::signal(signals::untracked(target))
+#derive(Eq)
+struct ColourState {
+  colour : Int64
+  tokens : shadcn_tokens::ShadcnTokens
+}
+
+#derive(Eq)
+struct NumState {
+  value : Double
+  reduced : Bool
+}
+
+/// A colour that eases to what `target` says over `ms` (the style's `control_ms`) on Tailwind's curve for local
+/// interactive state changes (hover, focus, checked), while following any theme change (mode, style, palette,
+/// custom scale, same-node rebind, or direct `theme_ctx` override) and `reduced_motion` immediately so components stay
+/// locked to the active theme with zero double-easing or mid-switch contrast collapse.
+pub fn eases_colour(v : view::View, target : () -> Int64, ms~ : Double) -> () -> Int64 {
+  let c0 = signals::untracked(target)
+  let t0 = shadcn_tokens::tokens_now(v)
+  let from = signals::signal(c0)
+  let to = signals::signal(c0)
+  let last_c = signals::ref_new(c0)
+  let last_t = signals::ref_new(t0)
   let way = motion::NodeWay::new(1.0)
   v.reacts(
-    target,
-    fn(c : T) -> Unit {
-      from.set(mix(from.get(), to.get(), clamp01(way.shown(v))))
-      to.set(c)
-      if shadcn_tokens::tokens_now(v).reduced_motion {
+    fn() -> ColourState {
+      ColourState::{ colour: target(), tokens: shadcn_tokens::tokens(v) }
+    },
+    fn(st : ColourState) -> Unit {
+      if st.colour == last_c.v {
+        last_t.v = st.tokens
+        if st.tokens.reduced_motion {
+          from.set(st.colour)
+          to.set(st.colour)
+          way.put(1.0)
+        }
+      } else if !shadcn_tokens::same_tokens(st.tokens, last_t.v) || st.tokens.reduced_motion {
+        last_c.v = st.colour
+        last_t.v = st.tokens
+        from.set(st.colour)
+        to.set(st.colour)
         way.put(1.0)
       } else {
+        from.set(shadcn_tokens::mix_colour(from.get(), to.get(), clamp01(way.shown(v))))
+        to.set(st.colour)
+        last_c.v = st.colour
         way.put(0.0)
         way.go(v, 1.0, motion::tween_to(duration=ms, ease=shadcn_tokens::ease_tailwind))
       }
     },
     at_start=false,
   )
-  fn() -> T {
+  fn() -> Int64 {
     let k = clamp01(way.shown(v))
-    if k >= 1.0 { to.get() } else { mix(from.get(), to.get(), k) }
+    if k >= 1.0 { to.get() } else { shadcn_tokens::mix_colour(from.get(), to.get(), k) }
   }
 }
 
-// CSS Color 4, interpolating with alpha. Weight RGB by each colour's share
-// of the resulting alpha, keeping the existing channel space and rounding.
-fn mix_colour(a : Int64, b : Int64, k : Double) -> Int64 {
-  if k <= 0.0 { return a }
-  if k >= 1.0 { return b }
-  let aa = (a & 0xFFL).to_double()
-  let ab = (b & 0xFFL).to_double()
-  if aa == ab { return ui::blend(a, b, k) }
-  let alpha = aa * (1.0 - k) + ab * k
-  let rgb = ui::blend(a, b, ab * k / alpha)
-  (rgb & 0xFFFFFF00L) | alpha.round().to_int64()
-}
-
-/// A colour that eases to what `target` says over `ms` (the style's `control_ms`) on Tailwind's curve as it changes
-/// (`transition-colors`), there at once where motion is reduced.
-pub fn eases_colour(v : view::View, target : () -> Int64, ms~ : Double) -> () -> Int64 {
-  eases_by(v, target, ms, mix_colour)
-}
-
 /// A number that eases to what `target` says over `ms` on Tailwind's curve as it changes (`transition-*` of a size, an
-/// offset, an opacity), there at once where motion is reduced.
+/// offset, an opacity), there at once where motion is reduced (including when `reduced_motion` turns on mid-flight).
 pub fn eases(v : view::View, target : () -> Double, ms~ : Double) -> () -> Double {
-  eases_by(v, target, ms, fn(a : Double, b : Double, k : Double) -> Double { a + (b - a) * k })
+  let v0 = signals::untracked(target)
+  let from = signals::signal(v0)
+  let to = signals::signal(v0)
+  let last_v = signals::ref_new(v0)
+  let way = motion::NodeWay::new(1.0)
+  v.reacts(
+    fn() -> NumState {
+      NumState::{ value: target(), reduced: shadcn_tokens::tokens(v).reduced_motion }
+    },
+    fn(st : NumState) -> Unit {
+      if st.reduced {
+        last_v.v = st.value
+        from.set(st.value)
+        to.set(st.value)
+        way.put(1.0)
+      } else if st.value != last_v.v {
+        let cur = from.get() + (to.get() - from.get()) * clamp01(way.shown(v))
+        from.set(cur)
+        to.set(st.value)
+        last_v.v = st.value
+        way.put(0.0)
+        way.go(v, 1.0, motion::tween_to(duration=ms, ease=shadcn_tokens::ease_tailwind))
+      }
+    },
+    at_start=false,
+  )
+  fn() -> Double {
+    let k = clamp01(way.shown(v))
+    if k >= 1.0 { to.get() } else { from.get() + (to.get() - from.get()) * k }
+  }
 }
 
 /// How far in an overlay is (0 gone, 1 there) as `v` is made and as it leaves (`View::show`'s `leave`): over `ms` on
@@ -618,7 +659,7 @@ pub fn float_layer(owner : view::View, make : (view::View) -> Unit) -> Unit {
   owner.tree.root().box(fn(layer : view::View) -> Unit {
     layer.over(true).stacked(1).points(false)
     layer.circular_corners(owner.corners_circular())
-    shadcn_tokens::provide_tokens(layer, tokens_by=fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(owner) })
+    shadcn_tokens::mirror_tokens(layer, owner)
     layer.dir(fn() -> Option[view::Direction] { Some(owner.dir_now()) })
     layer.words_face(fn() -> Option[Int] { owner.words_face_now() })
     if sans_face_of(owner) is Some(face) {

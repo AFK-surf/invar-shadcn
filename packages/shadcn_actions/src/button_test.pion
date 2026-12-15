@@ -1,3 +1,4 @@
+import "color"
 import "lucide"
 import "shadcn_parts"
 import "shadcn_tokens"
@@ -408,4 +409,74 @@ fn held_down_by(t : ui::Tester, label : String) -> Double {
   t.touch(3, d.x + d.w * 0.5, d.y + d.h * 0.5)
   shadcn_parts::run_ms(t, 100.0)
   held.y - d.y
+}
+
+test "desktop_button_solid_destructive_no_press_nudge_and_craft" {
+  for dark in [false, true] {
+    let mode = if dark { shadcn_tokens::ShadcnMode::Dark } else { shadcn_tokens::ShadcnMode::Light }
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={mode} style={.Desktop} ground>
+        <ui::Row pad={24.0} gap={8.0}>
+          <Button label="Save" />
+          <Button label="Delete" variant={.Destructive} />
+        </ui::Row>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    shadcn_parts::assert_craft(t, "desktop button dark=\{dark}")
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=mode, style=.Desktop)
+    let p = tk.palette
+    let b = tk.scale.actions.button
+    let save = shadcn_parts::need(t, "Save")
+    debug_assert(save.radius == 6.0, "desktop button radius is 6.0: \{save.radius}")
+    // Desktop press_dy == 0.0: holding the button does not nudge it down.
+    debug_assert(held_down_by(t, "Save") == 0.0, "desktop button does not nudge on press")
+    // Desktop Destructive: solid red ground with light ink.
+    let del = shadcn_parts::need(t, "Delete")
+    let solid = match b.destructive_solid {
+      Some(s) => s
+      None => {
+        debug_assert(false, "desktop must define destructive_solid")
+        shadcn_tokens::SolidDestructive::{ ground: 0L, hover: 0L, ink: 0L }
+      }
+    }
+    debug_assert(shadcn_parts::ground_in(t, del, solid.ground).is_some(), "desktop destructive solid ground")
+    let del_words = shadcn_parts::words_node(t, "Delete").unwrap_or(t.drawn()[0])
+    debug_assert(del_words.ink == solid.ink, "desktop destructive solid ink")
+    // Hover paint check directly via button_paint.
+    let hov = button_paint(tk, ButtonVariant::Destructive, true, false, false)
+    debug_assert(hov.ground == solid.hover && hov.ink == solid.ink, "desktop destructive hover paint")
+    t.dispose()
+  }
+}
+
+test "desktop_button_paint_meets_wcag_aa_across_surfaces_and_states" {
+  for mode in [shadcn_tokens::ShadcnMode::Light, shadcn_tokens::ShadcnMode::Dark] {
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=mode, style=.Desktop)
+    let p = tk.palette
+    let surfaces = [p.background, p.card, p.muted]
+    for variant in [
+      ButtonVariant::Default,
+      ButtonVariant::Secondary,
+      ButtonVariant::Outline,
+      ButtonVariant::Ghost,
+      ButtonVariant::Destructive,
+      ButtonVariant::Link,
+    ] {
+      for hovered in [false, true] {
+        for focused in [false, true] {
+          let bp = button_paint(tk, variant, hovered, focused, false)
+          for surf in surfaces {
+            let eff_bg = color::over_rgba(surf, bp.ground)
+            let eff_fg = color::over_rgba(eff_bg, bp.ink)
+            let text_cr = color::contrast_ratio(eff_fg, eff_bg)
+            debug_assert(text_cr >= 4.5, "Desktop button text contrast >= 4.5 (dark=\{tk.dark()} hov=\{hovered} foc=\{focused}): \{text_cr}")
+            if variant == ButtonVariant::Destructive && (surf == p.background || surf == p.card || !tk.dark()) {
+              let non_text_cr = color::contrast_ratio(eff_bg, surf)
+              debug_assert(non_text_cr >= 3.0, "Desktop destructive non-text contrast >= 3.0 (dark=\{tk.dark()} hov=\{hovered}): \{non_text_cr}")
+            }
+          }
+        }
+      }
+    }
+  }
 }

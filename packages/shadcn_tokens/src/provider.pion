@@ -1,14 +1,25 @@
 // The shadcn theme context (an invar `ui::Context[ShadcnTokens]`) and its provider: one token set per subtree, nested
 // providers overriding only what they say (a dark card on a light page, a page in another style).
+//
+// Two contexts separate the logical target (`target_ctx`, never interpolated) from the displayed tokens (`theme_ctx`,
+// carrying the live cross-faded palette during `view::transition`). Nested providers resolve overrides from
+// `target_ctx` whenever its provider's own `own_shown` closure still matches `theme_ctx` (falling back to `theme_ctx`
+// when a caller wrote `theme_ctx.provide_is` / `provide_by` directly), while pure-inheritance providers reuse their
+// parent's displayed palette without starting a second transition.
 
+import "collections"
 import "lucide"
+import "motion"
 import "signals"
 import "ui"
 import "view"
 
-/// Whether two token sets are the same: their names and every colour and measure, so a set of the app's own
-/// (`tokens_by`) that changes only its scale is still told.
+/// Whether two token sets are the same: O(1) pointer short-circuit, then their names and every colour and measure, so
+/// a set of the app's own (`tokens_by`) that changes only its scale is still told.
 pub fn same_tokens(a : ShadcnTokens, b : ShadcnTokens) -> Bool {
+  if physical_equal(a, b) {
+    return true
+  }
   a.mode == b.mode &&
   a.base_color == b.base_color &&
   a.style == b.style &&
@@ -26,9 +37,98 @@ fn default_tokens() -> ShadcnTokens {
   default_set
 }
 
+fn same_target_entry(a : Option[(ShadcnTokens, () -> ShadcnTokens)], b : Option[(ShadcnTokens, () -> ShadcnTokens)]) -> Bool {
+  match (a, b) {
+    (None, None) => true
+    (Some((ta, fa)), Some((tb, fb))) => same_tokens(ta, tb) && physical_equal(fa, fb)
+    _ => false
+  }
+}
+
+// Logical target tokens paired with the owning provider's own displayed-token closure (`own_shown`), so nested
+// providers read the uninterpolated target when `provide_tokens` still owns `theme_ctx`, and fall back to `theme_ctx`
+// whenever a caller overrode `theme_ctx` directly (even on the same node).
+let target_ctx : ui::Context[Option[(ShadcnTokens, () -> ShadcnTokens)]] = ui::Context::new(
+  fn() -> Option[(ShadcnTokens, () -> ShadcnTokens)] { None },
+  same=same_target_entry,
+  broadcast=true,
+)
+
 /// The tokens every shadcn component reads; where nothing provides them, light, neutral, Nova. A theme for a whole
 /// subtree (`broadcast`): its change (light to dark) is meant to reach every part that reads it at once.
 pub let theme_ctx : ui::Context[ShadcnTokens] = ui::Context::new(default_tokens, same=same_tokens, broadcast=true)
+
+fn resolve_target(v : view::View) -> ShadcnTokens {
+  let shown = theme_ctx.get(v)
+  match target_ctx.get(v) {
+    Some((tgt, owner_shown)) if same_tokens(shown, owner_shown()) => tgt
+    _ => shown
+  }
+}
+
+// Active palette-transition stop slots keyed by (tree_id, node_id). Each node registers at most one `v.owns`
+// cleanup callback; subsequent rebinds on the same node stop the prior subscription and replace the slot in place.
+let anim_stops : collections::OrderedMap[Int, collections::OrderedMap[view::NodeId, signals::Ref[() -> Unit]]] = collections::ordered_map_new()
+
+fn stop_anim(v : view::View) -> Unit {
+  let tid = v.tree_id()
+  match anim_stops.get(tid) {
+    Some(m) =>
+    match m.get(v.id()) {
+      Some(slot) => {
+        let stop = slot.v
+        slot.v = fn() -> Unit { () }
+        stop()
+      }
+      None => ()
+    }
+    None => ()
+  }
+}
+
+fn register_anim(v : view::View, stop : () -> Unit) -> Unit {
+  let tid = v.tree_id()
+  let nid = v.id()
+  let m = match anim_stops.get(tid) {
+    Some(existing) => existing
+    None => {
+      let fresh : collections::OrderedMap[view::NodeId, signals::Ref[() -> Unit]] = collections::ordered_map_new()
+      anim_stops.set(tid, fresh)
+      fresh
+    }
+  }
+  match m.get(nid) {
+    Some(slot) => {
+      let prev = slot.v
+      slot.v = stop
+      prev()
+    }
+    None => {
+      let slot = signals::ref_new(stop)
+      m.set(nid, slot)
+      v.owns(fn() -> Unit {
+        let cur = slot.v
+        slot.v = fn() -> Unit { () }
+        match anim_stops.get(tid) {
+          Some(tbl) => {
+            tbl.remove(nid)
+            if tbl.is_empty() {
+              anim_stops.remove(tid)
+            }
+          }
+          None => ()
+        }
+        cur()
+      })
+    }
+  }
+}
+
+#derive(Eq)
+struct ThemeWatch {
+  palette : ShadcnPalette
+  reduced : Bool
+}
 
 /// The tokens `v` draws with now (followed inside bindings).
 pub fn tokens(v : view::View) -> ShadcnTokens {
@@ -50,6 +150,20 @@ pub fn scale(v : view::View) -> ShadcnScale {
   theme_ctx.get(v).scale
 }
 
+/// Mirror both logical target and displayed tokens from `owner` onto a floating `layer` with zero extra animation
+/// state, so controls and nested providers inside overlays stay in lockstep with `owner`.
+pub fn mirror_tokens(layer : view::View, owner : view::View) -> Unit {
+  if !layer.alive() {
+    return ()
+  }
+  stop_anim(layer)
+  let shown_from_owner = fn() -> ShadcnTokens { theme_ctx.get(owner) }
+  theme_ctx.provide_by(layer, shown_from_owner)
+  target_ctx.provide_by(layer, fn() -> Option[(ShadcnTokens, () -> ShadcnTokens)] {
+    Some((resolve_target(owner), shown_from_owner))
+  })
+}
+
 fn pick[T](given : Option[T], by : Option[() -> T]) -> Option[() -> T] {
   match by {
     Some(f) => Some(f)
@@ -63,6 +177,9 @@ fn pick[T](given : Option[T], by : Option[() -> T]) -> Option[() -> T] {
 
 /// Provide tokens to `v`'s subtree: what is said overrides, what is not is inherited from `v`'s nearest provider
 /// above (or the default). `scale_by` swaps the style's measures for the app's own; `tokens_by` replaces the whole set.
+/// `theme_ms`: optional duration in ms to cross-fade palette changes under `view::transition` (defaults to `150.0` when
+/// this provider sets `mode`, `base_color`, or `tokens_by`; omitted on a pure-inheritance provider reuses the parent's
+/// displayed palette without starting a second animation).
 pub fn provide_tokens(
   v : view::View,
   mode? : () -> ShadcnMode,
@@ -71,26 +188,31 @@ pub fn provide_tokens(
   reduced_motion? : () -> Bool,
   scale_by? : () -> ShadcnScale,
   tokens_by? : () -> ShadcnTokens,
+  theme_ms? : Double,
 ) -> Unit {
-  let above = fn() -> ShadcnTokens {
+  if !v.alive() {
+    return ()
+  }
+  stop_anim(v)
+  let above_target = fn() -> ShadcnTokens {
     match v.parent() {
-      Some(p) => theme_ctx.get(p)
       None => default_tokens()
+      Some(p) => resolve_target(p)
     }
   }
-  let made = fn() -> ShadcnTokens {
+  let local_target = fn() -> ShadcnTokens {
     match tokens_by {
       Some(f) => f()
       None => {
-        // What is said here changes what it says, and only that: the rest is the provider's above as it is (its
+        // What is said here changes what it says, and only that: the rest is the logical target above as it is (its
         // `tokens_by` palette and radius included). A mode or base colour said here takes that theme's palette; a
-        // style said here takes its own scale.
-        let mut t = above()
+        // style said here takes its own scale (and its radius when switching to another style).
+        let mut t = above_target()
         match base_color {
           Some(f) => {
             let bc = f()
             if bc != t.base_color {
-              let fresh = ShadcnTokens::new(mode=t.mode, base_color=bc)
+              let fresh = ShadcnTokens::new(mode=t.mode, base_color=bc, style=t.style)
               t = { ..t, base_color: bc, palette: fresh.palette, radius: fresh.radius }
             }
           }
@@ -108,7 +230,11 @@ pub fn provide_tokens(
         match style {
           Some(f) => {
             let st = f()
-            t = { ..t, style: st, scale: ShadcnScale::of(st) }
+            if st != t.style {
+              t = { ..t, style: st, scale: ShadcnScale::of(st), radius: radius_of_style(st, t.base_color) }
+            } else {
+              t = { ..t, style: st, scale: ShadcnScale::of(st) }
+            }
           }
           None => ()
         }
@@ -123,13 +249,104 @@ pub fn provide_tokens(
       }
     }
   }
-  theme_ctx.provide_by(v, made)
+  let own_shown_ref : signals::Ref[() -> ShadcnTokens] = signals::ref_new(local_target)
+  let read_own_shown = fn() -> ShadcnTokens { (own_shown_ref.v)() }
+  target_ctx.provide_by(v, fn() -> Option[(ShadcnTokens, () -> ShadcnTokens)] {
+    Some((local_target(), read_own_shown))
+  })
+  let own_target = fn() -> ShadcnTokens {
+    match target_ctx.get(v) {
+      Some((t, _)) => t
+      None => default_tokens()
+    }
+  }
+  let owns_palette = tokens_by is Some(_) || mode is Some(_) || base_color is Some(_) || theme_ms is Some(_)
+  let own_shown : () -> ShadcnTokens = if !owns_palette {
+    let pinned : signals::Ref[Option[ShadcnPalette]] = signals::ref_new(None)
+    fn() -> ShadcnTokens {
+      let tgt = own_target()
+      if tgt.reduced_motion {
+        pinned.v = Some(tgt.palette)
+        tgt
+      } else {
+        match pinned.v {
+          Some(p) if p == tgt.palette => tgt
+          _ => {
+            pinned.v = None
+            let pal = match v.parent() {
+              Some(p) => theme_ctx.get(p).palette
+              None => default_tokens().palette
+            }
+            { ..tgt, palette: pal }
+          }
+        }
+      }
+    }
+  } else {
+    let ms = theme_ms.unwrap_or(150.0)
+    if ms <= 0.0 {
+      own_target
+    } else {
+      let initial = signals::untracked(local_target).palette
+      let from_pal = signals::signal(initial)
+      let to_pal = signals::signal(initial)
+      let last_pal = signals::ref_new(initial)
+      let way = motion::NodeWay::new(1.0)
+      let clamp = fn(x : Double) -> Double { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
+      let stop_react = v.reacts_while(
+        fn() -> ThemeWatch {
+          let tgt = own_target()
+          ThemeWatch::{ palette: tgt.palette, reduced: tgt.reduced_motion }
+        },
+        fn(st : ThemeWatch) -> Unit {
+          if st.reduced {
+            last_pal.v = st.palette
+            from_pal.set(st.palette)
+            to_pal.set(st.palette)
+            way.put(1.0)
+          } else if st.palette != last_pal.v {
+            last_pal.v = st.palette
+            if !v.allows_transition() {
+              from_pal.set(st.palette)
+              to_pal.set(st.palette)
+              way.put(1.0)
+            } else {
+              let cur = lerp_palette(from_pal.get(), to_pal.get(), clamp(way.shown(v)))
+              from_pal.set(cur)
+              to_pal.set(st.palette)
+              way.put(0.0)
+              way.go(v, 1.0, motion::tween_to(duration=ms, ease=ease_tailwind))
+            }
+          }
+        },
+        at_start=false,
+      )
+      register_anim(v, fn() -> Unit {
+        stop_react()
+        way.put(1.0)
+      })
+      fn() -> ShadcnTokens {
+        let tgt = own_target()
+        let k = clamp(way.shown(v))
+        if k >= 1.0 {
+          tgt
+        } else {
+          { ..tgt, palette: lerp_palette(from_pal.get(), to_pal.get(), k) }
+        }
+      }
+    }
+  }
+  own_shown_ref.v = own_shown
+  theme_ctx.provide_by(v, own_shown)
 }
 
 /// `<ShadcnProvider mode={.Dark} ground>…</ShadcnProvider>`: a box whose subtree reads these tokens. `ground`: paint
 /// the subtree's background and set its default ink to the foreground (shadcn's `bg-background text-foreground`).
-/// `circular_corners`: opt into CSS circular-arc corners (`View::circular_corners`) for this subtree (omitted: inherit
-/// from parent, smooth corners by default).
+/// `circular_corners`: opt into CSS circular-arc corners (`View::circular_corners`) for this subtree (omitted: when
+/// this provider changes the effective style relative to its parent, sets circular arcs for `Desktop` and smooth
+/// corners for `Nova`, otherwise inherits from parent; inherited by descendants at creation time — switching
+/// `style_by` dynamically does not retroactively alter already-mounted children). `fill`: fill the available space
+/// (`View::fill`). `theme_ms`: optional palette cross-fade duration under `view::transition`.
 pub fn ShadcnProvider(
   parent : view::View,
   mode? : ShadcnMode,
@@ -146,16 +363,19 @@ pub fn ShadcnProvider(
   tokens_by? : () -> ShadcnTokens,
   circular_corners? : Bool,
   ground~ : Bool = false,
+  fill~ : Bool = false,
+  theme_ms? : Double,
   children? : (view::View) -> Unit,
   loc~ : String = "",
 ) -> view::View {
   parent.box(loc=loc, fn(b : view::View) -> Unit {
-    match circular_corners {
-      Some(on) => {
-        b.circular_corners(on)
-        ()
-      }
-      None => ()
+    if fill {
+      b.fill()
+      ()
+    }
+    let parent_style = match b.parent() {
+      Some(p) => tokens_now(p).style
+      None => default_tokens().style
     }
     provide_tokens(
       b,
@@ -165,7 +385,21 @@ pub fn ShadcnProvider(
       reduced_motion?=pick(reduced_motion, reduced_motion_by),
       scale_by?=pick(scale, scale_by),
       tokens_by?=pick(tokens, tokens_by),
+      theme_ms?=theme_ms,
     )
+    match circular_corners {
+      Some(on) => {
+        b.circular_corners(on)
+        ()
+      }
+      None => {
+        let eff_style = tokens_now(b).style
+        if eff_style != parent_style {
+          b.circular_corners(eff_style == ShadcnStyle::Desktop)
+          ()
+        }
+      }
+    }
     if ground {
       b.ground(fn() -> Int64 { theme_ctx.get(b).palette.background }).ink(fn() -> Int64 { theme_ctx.get(b).palette.foreground })
     }

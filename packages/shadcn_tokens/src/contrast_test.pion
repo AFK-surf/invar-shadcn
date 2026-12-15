@@ -1,0 +1,73 @@
+// WCAG 2.1 contrast gate for the Desktop preset (light and dark) and regression checks for Nova defaults.
+
+import "color"
+
+test "desktop_preset_meets_wcag_aa_contrast_light_and_dark" {
+  for mode in [ShadcnMode::Light, ShadcnMode::Dark] {
+    let t = ShadcnTokens::new(mode=mode, style=ShadcnStyle::Desktop)
+    let p = t.palette
+    let fg_bg = color::contrast_ratio(p.foreground, p.background)
+    let fg_card = color::contrast_ratio(p.foreground, p.card)
+    let muted_bg = color::contrast_ratio(p.muted_foreground, p.background)
+    let muted_card = color::contrast_ratio(p.muted_foreground, p.card)
+    let pri_btn = color::contrast_ratio(p.primary_foreground, p.primary)
+    debug_assert(fg_bg >= 4.5, "foreground on background >= 4.5: \{fg_bg}")
+    debug_assert(fg_card >= 4.5, "foreground on card >= 4.5: \{fg_card}")
+    debug_assert(muted_bg >= 4.5, "muted_foreground on background >= 4.5: \{muted_bg}")
+    debug_assert(muted_card >= 4.5, "muted_foreground on card >= 4.5: \{muted_card}")
+    debug_assert(pri_btn >= 4.5, "primary button text >= 4.5: \{pri_btn}")
+    match t.scale.actions.button.destructive_solid {
+      Some(s) => {
+        let rest_text = color::contrast_ratio(s.ink, s.ground)
+        let hover_text = color::contrast_ratio(s.ink, s.hover)
+        debug_assert(rest_text >= 4.5, "desktop destructive rest text >= 4.5: \{rest_text}")
+        debug_assert(hover_text >= 4.5, "desktop destructive hover text >= 4.5: \{hover_text}")
+        for surface in [p.background, p.card] {
+          let rest_surf = color::contrast_ratio(s.ground, surface)
+          let hover_surf = color::contrast_ratio(s.hover, surface)
+          debug_assert(rest_surf >= 3.0, "desktop destructive rest on surface >= 3.0: \{rest_surf}")
+          debug_assert(hover_surf >= 3.0, "desktop destructive hover on surface >= 3.0: \{hover_surf}")
+        }
+        if !t.dark() {
+          debug_assert(color::contrast_ratio(s.ground, p.muted) >= 3.0, "light muted rest >= 3.0")
+          debug_assert(color::contrast_ratio(s.hover, p.muted) >= 3.0, "light muted hover >= 3.0")
+        }
+      }
+      None => debug_assert(false, "desktop must define destructive_solid")
+    }
+  }
+}
+
+test "desktop_style_values_and_nova_untouched" {
+  debug_assert(ShadcnStyle::Nova.name() == "nova", "nova name")
+  debug_assert(ShadcnStyle::Desktop.name() == "desktop", "desktop name")
+  let nova = ShadcnTokens::new(style=Nova)
+  let desk = ShadcnTokens::new(style=Desktop)
+  // Nova original values are untouched.
+  debug_assert(nova.radius == 10.0, "nova radius")
+  debug_assert(nova.scale.press_dy == 1.0, "nova press_dy")
+  debug_assert(nova.scale.actions.button.destructive_solid is None, "nova destructive is translucent tint")
+  debug_assert(nova.scale.surfaces.badge.radius == Radius::of(2.6), "nova badge radius")
+  debug_assert(nova.scale.surfaces.badge.destructive_ink_mix == 0.0, "nova badge destructive ink mix")
+  debug_assert(nova.scale.surfaces.badge.hover_muted_ink, "nova badge hover muted ink")
+  debug_assert(nova.scale.surfaces.card.radius == Radius::of(1.4), "nova card radius")
+  debug_assert(nova.scale.surfaces.empty.radius == Radius::of(1.4), "nova empty radius")
+  debug_assert(nova.scale.surfaces.progress.track_alpha is None, "nova progress track uses muted")
+  debug_assert(nova.scale.overlays.dialog.overlay_alpha == 0.1, "nova dialog overlay alpha")
+  debug_assert(nova.scale.overlays.dialog.radius == Radius::of(1.4), "nova dialog radius")
+  // Desktop preset values.
+  debug_assert(desk.radius == 6.0, "desktop radius")
+  debug_assert(desk.scale.press_dy == 0.0, "desktop press_dy")
+  debug_assert(
+    desk.scale.actions.button.destructive_solid == Some(SolidDestructive::{ ground: 0xDC2626FFL, hover: 0xC81E1EFFL, ink: 0xFFFFFFFFL }),
+    "desktop destructive solid",
+  )
+  debug_assert(desk.scale.surfaces.badge.radius == Radius::capped(0.85, 5.0), "desktop badge radius")
+  debug_assert(desk.scale.surfaces.badge.destructive_ink_mix == 0.35, "desktop badge destructive ink mix")
+  debug_assert(!desk.scale.surfaces.badge.hover_muted_ink, "desktop badge keeps foreground on hover")
+  debug_assert(desk.scale.surfaces.card.radius == Radius::capped(1.35, 8.0), "desktop card radius")
+  debug_assert(desk.scale.surfaces.empty.radius == Radius::capped(1.35, 8.0), "desktop empty radius")
+  debug_assert(desk.scale.surfaces.progress.track_alpha == Some((0.10, 0.14)), "desktop progress track alpha")
+  debug_assert(desk.scale.overlays.dialog.overlay_alpha == 0.50, "desktop dialog overlay alpha")
+  debug_assert(desk.scale.overlays.dialog.radius == Radius::capped(1.67, 10.0), "desktop dialog radius")
+}

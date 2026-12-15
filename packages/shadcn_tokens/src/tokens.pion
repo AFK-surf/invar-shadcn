@@ -35,12 +35,22 @@ pub fn ShadcnBaseColor::name(self : ShadcnBaseColor) -> String {
 #derive(Eq)
 pub enum ShadcnStyle {
   Nova
+  Desktop
 }
 
-/// The style's name as shadcn writes it (`"nova"`).
+/// The style's name as shadcn writes it (`"nova"`, `"desktop"`).
 pub fn ShadcnStyle::name(self : ShadcnStyle) -> String {
   match self {
     Nova => "nova"
+    Desktop => "desktop"
+  }
+}
+
+/// The theme's `--radius` for `style` on `base` in points.
+pub fn radius_of_style(style : ShadcnStyle, base : ShadcnBaseColor) -> Double {
+  match style {
+    Nova => radius_of(base)
+    Desktop => 6.0
   }
 }
 
@@ -159,6 +169,7 @@ pub struct ShadcnScale {
 pub fn ShadcnScale::of(style : ShadcnStyle) -> ShadcnScale {
   let common = match style {
     Nova => nova_common()
+    Desktop => { ..nova_common(), press_dy: 0.0 }
   }
   {
     ..common,
@@ -231,6 +242,7 @@ pub let ease_css : (Double) -> Double = motion::cubic_bezier(0.25, 0.1, 0.25, 1.
 pub let ease_tailwind : (Double) -> Double = motion::cubic_bezier(0.4, 0.0, 0.2, 1.0)
 
 /// Everything a component reads to draw itself.
+#derive(Eq)
 pub struct ShadcnTokens {
   pub mode : ShadcnMode
   pub base_color : ShadcnBaseColor
@@ -256,7 +268,7 @@ pub fn ShadcnTokens::new(
     style,
     palette: palette_of(mode, base_color),
     scale: ShadcnScale::of(style),
-    radius: radius_of(base_color),
+    radius: radius_of_style(style, base_color),
     reduced_motion,
   }
 }
@@ -294,6 +306,57 @@ pub fn ShadcnTokens::pick[T](self : ShadcnTokens, pair : (T, T)) -> T {
 /// `c` at `k` of its alpha: Tailwind's `bg-x/k` (`color-mix(in oklab, x k%, transparent)`).
 pub fn alpha(c : Int64, k : Double) -> Int64 {
   color::fade_alpha(c, k)
+}
+
+/// CSS Color 4 alpha-weighted sRGB interpolation from `a` toward `b` by `k` (0..1).
+pub fn mix_colour(a : Int64, b : Int64, k : Double) -> Int64 {
+  if k <= 0.0 { return a }
+  if k >= 1.0 { return b }
+  let aa = (a & 0xFFL).to_double()
+  let ab = (b & 0xFFL).to_double()
+  if aa == ab { return ui::blend(a, b, k) }
+  let a_out = aa * (1.0 - k) + ab * k
+  let rgb = ui::blend(a, b, ab * k / a_out)
+  (rgb & 0xFFFFFF00L) | a_out.round().to_int64()
+}
+
+/// Interpolate every colour of `a` toward `b` by `k` (0..1) using alpha-weighted sRGB blending.
+pub fn lerp_palette(a : ShadcnPalette, b : ShadcnPalette, k : Double) -> ShadcnPalette {
+  if k <= 0.0 { return a }
+  if k >= 1.0 { return b }
+  ShadcnPalette::{
+    background: mix_colour(a.background, b.background, k),
+    foreground: mix_colour(a.foreground, b.foreground, k),
+    card: mix_colour(a.card, b.card, k),
+    card_foreground: mix_colour(a.card_foreground, b.card_foreground, k),
+    popover: mix_colour(a.popover, b.popover, k),
+    popover_foreground: mix_colour(a.popover_foreground, b.popover_foreground, k),
+    primary: mix_colour(a.primary, b.primary, k),
+    primary_foreground: mix_colour(a.primary_foreground, b.primary_foreground, k),
+    secondary: mix_colour(a.secondary, b.secondary, k),
+    secondary_foreground: mix_colour(a.secondary_foreground, b.secondary_foreground, k),
+    muted: mix_colour(a.muted, b.muted, k),
+    muted_foreground: mix_colour(a.muted_foreground, b.muted_foreground, k),
+    accent: mix_colour(a.accent, b.accent, k),
+    accent_foreground: mix_colour(a.accent_foreground, b.accent_foreground, k),
+    destructive: mix_colour(a.destructive, b.destructive, k),
+    border: mix_colour(a.border, b.border, k),
+    input: mix_colour(a.input, b.input, k),
+    ring: mix_colour(a.ring, b.ring, k),
+    chart_1: mix_colour(a.chart_1, b.chart_1, k),
+    chart_2: mix_colour(a.chart_2, b.chart_2, k),
+    chart_3: mix_colour(a.chart_3, b.chart_3, k),
+    chart_4: mix_colour(a.chart_4, b.chart_4, k),
+    chart_5: mix_colour(a.chart_5, b.chart_5, k),
+    sidebar: mix_colour(a.sidebar, b.sidebar, k),
+    sidebar_foreground: mix_colour(a.sidebar_foreground, b.sidebar_foreground, k),
+    sidebar_primary: mix_colour(a.sidebar_primary, b.sidebar_primary, k),
+    sidebar_primary_foreground: mix_colour(a.sidebar_primary_foreground, b.sidebar_primary_foreground, k),
+    sidebar_accent: mix_colour(a.sidebar_accent, b.sidebar_accent, k),
+    sidebar_accent_foreground: mix_colour(a.sidebar_accent_foreground, b.sidebar_accent_foreground, k),
+    sidebar_border: mix_colour(a.sidebar_border, b.sidebar_border, k),
+    sidebar_ring: mix_colour(a.sidebar_ring, b.sidebar_ring, k),
+  }
 }
 
 /// `a` mixed toward `b` by `t` in OKLCH (`color-mix(in oklch, a, b t%)`).

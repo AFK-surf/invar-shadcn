@@ -5,6 +5,7 @@ import "shadcn_actions"
 import "shadcn_parts"
 import "shadcn_tokens"
 import "signals"
+import "tw"
 import "ui"
 import "view"
 
@@ -202,5 +203,88 @@ test "badge_direct_child_spinner_beats_explicit_size_and_nested_keeps_default" {
   }
   debug_assert(widths.length() == 2, "two spinners")
   debug_assert(widths[0] == 12.0 && widths[1] == 16.0, "direct explicit=\{widths[0]}, nested default=\{widths[1]}")
+  t.dispose()
+}
+
+test "progress_cls_desktop_track_and_zero_percent_hidden" {
+  for dark in [false, true] {
+    let mode = if dark { shadcn_tokens::ShadcnMode::Dark } else { shadcn_tokens::ShadcnMode::Light }
+    let v = signals::signal(Some(0.0))
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={mode} style={.Desktop} ground>
+        <ui::Col pad={24.0} gap={12.0} width={300.0}>
+          <Progress value_by=>{ v.get() } label="Desktop bar" />
+          <Progress
+            value={50.0}
+            label="Styled bar"
+            cls={[tw::h(2.0), tw::w_px(120.0), tw::rounded_sm, tw::bg(tw::amber_50), tw::text(tw::green_700)]}
+          />
+        </ui::Col>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    shadcn_parts::assert_craft(t, "progress desktop+cls dark=\{dark}")
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=mode, style=.Desktop)
+    let want_track = shadcn_tokens::alpha(tk.palette.foreground, if dark { 0.14 } else { 0.10 })
+    let desk_tracks = all_grounded(t, want_track)
+    debug_assert(desk_tracks.length() == 1 && desk_tracks[0].h == 4.0, "desktop track uses foreground alpha")
+    // At 0%: fill has group_alpha == 0.0 (no GPU instance). Non-zero tiny values (0.4%, 0.49%, 0.5%, 1.0%) all draw!
+    let ninst0 = t.scene().ninst
+    for pct in [0.4, 0.49, 0.5, 1.0] {
+      v.set(Some(pct))
+      shadcn_parts::run_ms(t, 300.0)
+      debug_assert(t.scene().ninst > ninst0, "non-zero progress \{pct}% must draw indicator")
+    }
+    // Back to 0%: indicator disappears again.
+    v.set(Some(0.0))
+    shadcn_parts::run_ms(t, 300.0)
+    debug_assert(t.scene().ninst == ninst0, "returning to 0% hides indicator again")
+    // Move to 50% and settle: fill becomes visible at 126pt wide and emits its GPU instance.
+    v.set(Some(50.0))
+    shadcn_parts::run_ms(t, 300.0)
+    let fills50 = all_grounded(t, tk.palette.primary)
+    debug_assert(fills50.length() == 1 && fills50[0].w == 126.0, "50% progress indicator is 126pt wide")
+    debug_assert(t.scene().ninst > ninst0, "50% progress indicator emits a GPU instance")
+    // Styled progress bar via cls: height 8, width 120, amber track, green fill (60 wide), rounded-sm (3.6pt in Desktop).
+    let styled_tracks = all_grounded(t, tw::amber_50)
+    let styled_fills = all_grounded(t, tw::green_700)
+    debug_assert(styled_tracks.length() == 1 && styled_tracks[0].w == 120.0 && styled_tracks[0].h == 8.0, "cls track size and ground")
+    debug_assert((styled_tracks[0].radius - 3.6).abs() < 0.01, "cls explicit rounded-sm radius: \{styled_tracks[0].radius}")
+    debug_assert(styled_fills.length() == 1 && styled_fills[0].w == 60.0, "cls fill ground and 50% width")
+    t.dispose()
+  }
+}
+
+test "progress_1000pt_boundary_and_custom_height_radius" {
+  let v = signals::signal(Some(0.0))
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} reduced_motion>
+      <ui::Col width={1000.0} gap={8.0}>
+        <Progress value_by=>{ v.get() } label="Wide" />
+        <Progress value={50.0} label="Tall" cls={[tw::h(2.0)]} />
+        <ui::Col height={12.0} width={100.0}>
+          <Progress value={50.0} label="Share" cls={[{ ..tw::none, height: Some(tw::Len::Share(1.0)) }]} />
+        </ui::Col>
+      </ui::Col>
+    </shadcn_tokens::ShadcnProvider>
+  }, w=1040.0)
+  let base_ninst = t.scene().ninst
+  let p = shadcn_tokens::ShadcnTokens::new().palette
+  for pct in [0.4, 0.49, 0.5, 1.0] {
+    v.set(Some(pct))
+    t.frame()
+    debug_assert(t.scene().ninst == base_ninst + 1, "1000pt track at \{pct}% adds indicator instance")
+    let wide_fills = all_grounded(t, p.primary)
+    let want_w = pct * 10.0
+    let mut matched = false
+    for f in wide_fills {
+      if (f.w - want_w).abs() < 0.2 { matched = true }
+    }
+    debug_assert(matched, "1000pt track at \{pct}% has width \{want_w}")
+  }
+  // Custom h-2 (8pt) without explicit radius gets pill radius 4.0; Share h-full gets full-pill sentinel 9999.0.
+  let tall = shadcn_parts::need(t, "Tall", role=view::Role::ProgressBar)
+  let share = shadcn_parts::need(t, "Share", role=view::Role::ProgressBar)
+  debug_assert(tall.h == 8.0 && tall.radius == 4.0, "h-2 progress pill radius: h=\{tall.h} r=\{tall.radius}")
+  debug_assert(share.h == 12.0 && share.radius >= 6.0, "h-full share progress full-pill radius: h=\{share.h} r=\{share.radius}")
   t.dispose()
 }

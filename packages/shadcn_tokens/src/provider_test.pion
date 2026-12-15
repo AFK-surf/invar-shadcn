@@ -67,3 +67,284 @@ test "circular_corners defaults to false, propagates through show and lives_with
   debug_assert(!nested_false[0].corners_circular(), "nested ShadcnProvider circular_corners=false overrides to smooth")
   t.dispose()
 }
+
+test "theme_transition_cross_fades_all_blocks_in_sync_at_60fps" {
+  let mode = signals::signal(ShadcnMode::Dark)
+  let host : Array[view::View] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    host.push(root)
+    ShadcnProvider(root, mode_by=fn() -> ShadcnMode { mode.get() }, ground=true, children=fn(p : view::View) -> Unit {
+      // Two separate blocks reading the theme palette: both must transition in lockstep.
+      p.box(fn(a : view::View) -> Unit {
+        a.width(Some(100.0)).height(Some(40.0)).ground(fn() -> Int64 { tokens(a).palette.card })
+      })
+      p.box(fn(b : view::View) -> Unit {
+        b.width(Some(100.0)).height(Some(20.0)).ground(fn() -> Int64 { tokens(b).palette.card })
+      })
+    })
+  })
+  t.frame()
+  let dark_card = ShadcnTokens::new(mode=Dark).palette.card
+  let light_card = ShadcnTokens::new(mode=Light).palette.card
+  let ground_of_h = fn(h : Double) -> Int64 {
+    for d in t.drawn() {
+      if d.w == 100.0 && d.h == h { return d.ground }
+    }
+    0L
+  }
+  debug_assert(ground_of_h(40.0) == dark_card && ground_of_h(20.0) == dark_card, "starts in dark")
+  view::transition(within=host[0], fn() { mode.set(ShadcnMode::Light) })
+  // Advance 3 frames (48 ms) and 6 frames (96 ms): both blocks must be mid-transition and identical.
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  let a48 = ground_of_h(40.0)
+  let b48 = ground_of_h(20.0)
+  debug_assert(a48 == b48, "48ms: static and dynamic blocks match (\{a48} vs \{b48})")
+  debug_assert(a48 != dark_card && a48 != light_card, "48ms: strictly mid-transition (\{a48})")
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  let a96 = ground_of_h(40.0)
+  let b96 = ground_of_h(20.0)
+  debug_assert(a96 == b96, "96ms: static and dynamic blocks match (\{a96} vs \{b96})")
+  debug_assert(a96 != dark_card && a96 != light_card, "96ms: strictly mid-transition (\{a96})")
+  debug_assert(((a96 >> 24) & 0xFFL) > ((a48 >> 24) & 0xFFL), "96ms is brighter than 48ms")
+  // Complete past 150 ms: settles cleanly on light.
+  for _i in 0..<5 {
+    t.frame(ms=16.0)
+  }
+  debug_assert(ground_of_h(40.0) == light_card && ground_of_h(20.0) == light_card, "settled on light after 150ms")
+  t.dispose()
+}
+
+test "theme_transition_is_instant_when_reduced_motion_or_outside_transition" {
+  let light_card = ShadcnTokens::new(mode=Light).palette.card
+  // 1. reduced_motion = true inside view::transition -> 1 frame instant
+  let mode1 = signals::signal(ShadcnMode::Dark)
+  let host1 : Array[view::View] = []
+  let t1 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    host1.push(root)
+    ShadcnProvider(root, mode_by=fn() -> ShadcnMode { mode1.get() }, reduced_motion=true, children=fn(p : view::View) -> Unit {
+      p.box(fn(b : view::View) -> Unit {
+        b.width(Some(80.0)).height(Some(30.0)).ground(fn() -> Int64 { tokens(b).palette.card })
+      })
+    })
+  })
+  t1.frame()
+  view::transition(within=host1[0], fn() { mode1.set(ShadcnMode::Light) })
+  t1.frame(ms=16.0)
+  let mut g1 = 0L
+  for d in t1.drawn() {
+    if d.w == 80.0 && d.h == 30.0 { g1 = d.ground }
+  }
+  debug_assert(g1 == light_card, "reduced_motion jumps in 1 frame: \{g1}")
+  t1.dispose()
+  // 2. outside view::transition -> 1 frame instant
+  let mode2 = signals::signal(ShadcnMode::Dark)
+  let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+    ShadcnProvider(root, mode_by=fn() -> ShadcnMode { mode2.get() }, children=fn(p : view::View) -> Unit {
+      p.box(fn(b : view::View) -> Unit {
+        b.width(Some(80.0)).height(Some(30.0)).ground(fn() -> Int64 { tokens(b).palette.card })
+      })
+    })
+  })
+  t2.frame()
+  mode2.set(ShadcnMode::Light)
+  t2.frame(ms=16.0)
+  let mut g2 = 0L
+  for d in t2.drawn() {
+    if d.w == 80.0 && d.h == 30.0 { g2 = d.ground }
+  }
+  debug_assert(g2 == light_card, "outside view::transition jumps in 1 frame: \{g2}")
+  t2.dispose()
+}
+
+test "provider_fill_and_desktop_circular_corners_defaults" {
+  let desk_child : Array[view::View] = []
+  let desk_by_child : Array[view::View] = []
+  let desk_smooth : Array[view::View] = []
+  let desk_radius : Array[Double] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    ShadcnProvider(root, style=Desktop, fill=true, ground=true, children=fn(p : view::View) -> Unit {
+      desk_child.push(p.box(fn(b : view::View) -> Unit { b.width(Some(20.0)).height(Some(20.0)) }))
+      desk_radius.push(tokens_now(p).radius)
+      ShadcnProvider(p, style_by=fn() -> ShadcnStyle { Desktop }, children=fn(inner : view::View) -> Unit {
+        desk_by_child.push(inner.box(fn(b : view::View) -> Unit { b.width(Some(10.0)).height(Some(10.0)) }))
+      })
+      ShadcnProvider(p, style=Desktop, circular_corners=false, children=fn(inner : view::View) -> Unit {
+        desk_smooth.push(inner.box(fn(b : view::View) -> Unit { b.width(Some(10.0)).height(Some(10.0)) }))
+      })
+    })
+  }, w=400.0, h=300.0)
+  t.frame()
+  let bg = ShadcnTokens::new(style=Desktop).palette.background
+  let mut filled = false
+  for d in t.drawn() {
+    if d.ground == bg && d.w == 400.0 && d.h == 300.0 { filled = true }
+  }
+  debug_assert(filled, "fill=true fills the 400x300 container")
+  debug_assert(desk_radius[0] == 6.0, "Desktop style sets radius to 6.0")
+  debug_assert(desk_child[0].corners_circular(), "style=Desktop enables circular_corners by default")
+  debug_assert(desk_by_child[0].corners_circular(), "style_by=Desktop enables circular_corners by default")
+  debug_assert(!desk_smooth[0].corners_circular(), "explicit circular_corners=false overrides Desktop default")
+  t.dispose()
+}
+
+test "provider_circular_corners_priority_matches_effective_style" {
+  let tok_desk : Array[view::View] = []
+  let style_by_wins : Array[view::View] = []
+  let nested_nova : Array[view::View] = []
+  let nova_circ_style : Array[view::View] = []
+  let nova_circ_tokens : Array[view::View] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    // Direct `tokens` with Desktop style enables circular corners.
+    ShadcnProvider(root, tokens=ShadcnTokens::new(style=Desktop), children=fn(p : view::View) -> Unit {
+      tok_desk.push(p.box(fn(b : view::View) -> Unit { b.width(Some(10.0)).height(Some(10.0)) }))
+      // Nested explicit Nova inside Desktop resets circular_corners to false.
+      ShadcnProvider(p, style=Nova, children=fn(inner : view::View) -> Unit {
+        nested_nova.push(inner.box(fn(b : view::View) -> Unit { b.width(Some(10.0)).height(Some(10.0)) }))
+      })
+    })
+    // style=Desktop + style_by=Nova -> effective style is Nova, so circular_corners is false.
+    ShadcnProvider(root, style=Desktop, style_by=fn() -> ShadcnStyle { Nova }, children=fn(p : view::View) -> Unit {
+      style_by_wins.push(p.box(fn(b : view::View) -> Unit { b.width(Some(10.0)).height(Some(10.0)) }))
+    })
+    // Nova parent with explicit circular_corners=true: same-style Nova children preserve inherited true.
+    ShadcnProvider(root, circular_corners=true, children=fn(p : view::View) -> Unit {
+      ShadcnProvider(p, style=Nova, children=fn(inner : view::View) -> Unit {
+        nova_circ_style.push(inner.box(fn(b : view::View) -> Unit { b.width(Some(10.0)).height(Some(10.0)) }))
+      })
+      ShadcnProvider(p, tokens=ShadcnTokens::new(), children=fn(inner : view::View) -> Unit {
+        nova_circ_tokens.push(inner.box(fn(b : view::View) -> Unit { b.width(Some(10.0)).height(Some(10.0)) }))
+      })
+    })
+  })
+  t.frame()
+  debug_assert(tok_desk[0].corners_circular(), "tokens=Desktop enables circular_corners")
+  debug_assert(!nested_nova[0].corners_circular(), "nested style=Nova inside Desktop restores smooth corners")
+  debug_assert(!style_by_wins[0].corners_circular(), "style_by=Nova overrides style=Desktop for circular_corners")
+  debug_assert(nova_circ_style[0].corners_circular(), "same-style Nova child preserves inherited circular_corners=true")
+  debug_assert(nova_circ_tokens[0].corners_circular(), "same-style Nova tokens child preserves inherited circular_corners=true")
+  t.dispose()
+}
+
+test "provide_tokens_rebind_on_same_node_stops_old_subscription" {
+  let old_mode = signals::signal(ShadcnMode::Light)
+  let new_mode = signals::signal(ShadcnMode::Dark)
+  let old_reads = signals::ref_new(0)
+  let node_ref : Array[view::View] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(v : view::View) -> Unit {
+      node_ref.push(v)
+      provide_tokens(v, mode=fn() -> ShadcnMode {
+        old_reads.v = old_reads.v + 1
+        old_mode.get()
+      })
+      provide_tokens(v, mode=fn() -> ShadcnMode { new_mode.get() })
+      v.box(fn(c : view::View) -> Unit {
+        c.width(Some(20.0)).height(Some(20.0)).ground(fn() -> Int64 { tokens(c).palette.background })
+      })
+    })
+  })
+  t.frame()
+  let after_init = old_reads.v
+  let owned_before = node_ref[0].owned_count()
+  for _i in 0..<50 {
+    provide_tokens(node_ref[0], mode=fn() -> ShadcnMode { new_mode.get() })
+  }
+  let owned_after = node_ref[0].owned_count()
+  debug_assert(owned_after == owned_before, "50 rebinds keep owned_count constant: \{owned_before} vs \{owned_after}")
+  old_mode.set(ShadcnMode::Dark)
+  t.frame()
+  old_mode.set(ShadcnMode::Light)
+  t.frame()
+  debug_assert(old_reads.v == after_init, "old mode getter must not be called after rebind: \{old_reads.v} vs \{after_init}")
+  let dead = node_ref[0]
+  t.dispose()
+  // Calling provide_tokens on a disposed node must be a no-op and leave no anim_stops entry.
+  provide_tokens(dead, mode=fn() -> ShadcnMode { ShadcnMode::Dark })
+  debug_assert(anim_stops.get(dead.tree_id()) is None, "disposed node must not insert into anim_stops")
+}
+
+test "direct_theme_ctx_provide_is_keeps_empty_child_provider_and_mirror_consistent" {
+  let dark = ShadcnTokens::new(mode=Dark)
+  let child_dark = signals::ref_new(false)
+  let mirror_dark = signals::ref_new(false)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(p : view::View) -> Unit {
+      theme_ctx.provide_is(p, dark)
+      ShadcnProvider(p, ground=true, children=fn(inner : view::View) -> Unit {
+        child_dark.v = tokens_now(inner).dark()
+        inner.box(fn(b : view::View) -> Unit {
+          b.width(Some(32.0)).height(Some(12.0)).ground(fn() -> Int64 { tokens(b).palette.background })
+        })
+        root.box(fn(layer : view::View) -> Unit {
+          mirror_tokens(layer, inner)
+          mirror_dark.v = tokens_now(layer).dark()
+          layer.box(fn(lb : view::View) -> Unit {
+            lb.width(Some(36.0)).height(Some(12.0)).ground(fn() -> Int64 { tokens(lb).palette.background })
+          })
+        })
+      })
+    })
+  })
+  t.frame()
+  let mut child_bg = 0L
+  let mut layer_bg = 0L
+  for d in t.drawn() {
+    if d.w == 32.0 && d.h == 12.0 { child_bg = d.ground }
+    if d.w == 36.0 && d.h == 12.0 { layer_bg = d.ground }
+  }
+  debug_assert(child_dark.v && child_bg == dark.palette.background, "empty child provider sees direct theme_ctx Dark")
+  debug_assert(mirror_dark.v && layer_bg == dark.palette.background, "mirror_tokens sees direct theme_ctx Dark")
+  t.dispose()
+}
+
+test "pure_inheriting_child_reduced_motion_toggle_does_not_jump_backwards" {
+  let mode = signals::signal(ShadcnMode::Dark)
+  let child_reduced = signals::signal(false)
+  let host : Array[view::View] = []
+  let dark_p = ShadcnTokens::new(mode=Dark).palette.primary
+  let light_p = ShadcnTokens::new(mode=Light).palette.primary
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    host.push(root)
+    ShadcnProvider(root, mode_by=fn() -> ShadcnMode { mode.get() }, children=fn(outer : view::View) -> Unit {
+      ShadcnProvider(outer, reduced_motion_by=fn() -> Bool { child_reduced.get() }, children=fn(inner : view::View) -> Unit {
+        inner.box(fn(b : view::View) -> Unit {
+          b.width(Some(40.0)).height(Some(12.0)).ground(fn() -> Int64 { tokens(b).palette.primary })
+        })
+      })
+    })
+  })
+  t.frame()
+  let ground = fn() -> Int64 {
+    for d in t.drawn() {
+      if d.w == 40.0 && d.h == 12.0 { return d.ground }
+    }
+    0L
+  }
+  view::transition(within=host[0], fn() { mode.set(ShadcnMode::Light) })
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  // At 48ms: enable child reduced_motion -> snaps to Light target.
+  child_reduced.set(true)
+  t.frame(ms=16.0)
+  debug_assert(ground() == light_p, "child reduced_motion snaps to Light target")
+  // At 64ms (while parent is still transitioning): disable child reduced_motion -> must NOT jump back to parent mid-frame!
+  child_reduced.set(false)
+  t.frame(ms=16.0)
+  debug_assert(ground() == light_p, "disabling child reduced_motion does not jump backwards to parent mid-frame")
+  // Let parent finish, then trigger a new transition back to Dark: child resumes following parent.
+  for _i in 0..<8 {
+    t.frame(ms=16.0)
+  }
+  view::transition(within=host[0], fn() { mode.set(ShadcnMode::Dark) })
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  let mid_back = ground()
+  debug_assert(mid_back != light_p && mid_back != dark_p, "child resumes following parent on next transition")
+  t.dispose()
+}

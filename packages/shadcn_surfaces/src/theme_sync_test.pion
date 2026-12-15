@@ -1,0 +1,367 @@
+// Real-component 60fps theme transition synchronization tests (Button, Badge, direct Box, float_layer, nested
+// providers, mid-flight reduced_motion & reversal, Ghost button hover after theme switch) and Desktop Badge WCAG gate.
+
+import "color"
+import "shadcn_actions"
+import "shadcn_parts"
+import "shadcn_tokens"
+import "signals"
+import "ui"
+import "view"
+
+fn rect_ground(t : ui::Tester, w : Double, h : Double) -> Int64 {
+  for d in t.drawn() {
+    if (d.w - w).abs() < 0.5 && (d.h - h).abs() < 0.5 && d.ground != 0L {
+      return d.ground
+    }
+  }
+  0L
+}
+
+fn button_fill_ground(t : ui::Tester, label : String) -> Int64 {
+  let d = shadcn_parts::need(t, label)
+  let mut found = 0L
+  for e in t.drawn() {
+    if e.ground != 0L && (e.w - (d.w - 2.0)).abs() < 0.5 && (e.h - (d.h - 2.0)).abs() < 0.5 && (e.x - (d.x + 1.0)).abs() < 0.5 && (e.y - (d.y + 1.0)).abs() < 0.5 {
+      found = e.ground
+    }
+  }
+  found
+}
+
+fn badge_ground(t : ui::Tester, text : String) -> Int64 {
+  match t.drawn_by_name(text, role=view::Role::Text) {
+    Some(d) => d.ground
+    None => 0L
+  }
+}
+
+test "real_components_sync_frame_by_frame_across_causal_instant_nested_and_float_layer" {
+  let dark_primary = shadcn_tokens::ShadcnTokens::new(mode=.Dark).palette.primary
+  let light_primary = shadcn_tokens::ShadcnTokens::new(mode=.Light).palette.primary
+  // Bidirectional causal transition: Dark -> Light and Light -> Dark.
+  for start_dark in [true, false] {
+    let mode2 = signals::signal(if start_dark { shadcn_tokens::ShadcnMode::Dark } else { shadcn_tokens::ShadcnMode::Light })
+    let host2 : Array[view::View] = []
+    let t2 = ui::Tester::tree(fn(root : view::View) -> Unit {
+      host2.push(root)
+      shadcn_tokens::ShadcnProvider(root, mode_by=fn() -> shadcn_tokens::ShadcnMode { mode2.get() }, ground=true, children=fn(p : view::View) -> Unit {
+        <ui::Col in={p} pad={16.0} gap={12.0}>
+          <shadcn_actions::Button label="PrimaryBtn" />
+          <Badge text="PrimaryBadge" />
+        </ui::Col>
+        // Direct box reading primary (44x14).
+        p.box(fn(b : view::View) -> Unit {
+          b.width(Some(44.0)).height(Some(14.0)).ground(fn() -> Int64 { shadcn_tokens::tokens(b).palette.primary })
+        })
+        // Floating layer mirroring tokens (52x14).
+        shadcn_parts::float_layer(p, fn(layer : view::View) -> Unit {
+          layer.box(fn(fb : view::View) -> Unit {
+            fb.width(Some(52.0)).height(Some(14.0)).ground(fn() -> Int64 { shadcn_tokens::tokens(fb).palette.primary })
+          })
+          ()
+        })
+        // Fixed Light nested subtree (60x14): must NEVER flash dark during parent transition!
+        shadcn_tokens::ShadcnProvider(p, mode=.Light, children=fn(fixed : view::View) -> Unit {
+          fixed.box(fn(lb : view::View) -> Unit {
+            lb.width(Some(60.0)).height(Some(14.0)).ground(fn() -> Int64 { shadcn_tokens::tokens(lb).palette.primary })
+          })
+          ()
+        })
+      })
+    })
+    t2.frame()
+    let origin = if start_dark { dark_primary } else { light_primary }
+    let dest = if start_dark { light_primary } else { dark_primary }
+    view::transition(within=host2[0], fn() {
+      mode2.set(if start_dark { shadcn_tokens::ShadcnMode::Light } else { shadcn_tokens::ShadcnMode::Dark })
+    })
+    let mut saw_mid = false
+    for frame in 1..=10 {
+      t2.frame(ms=16.0)
+      let g_btn = button_fill_ground(t2, "PrimaryBtn")
+      let g_badge = badge_ground(t2, "PrimaryBadge")
+      let g_box = rect_ground(t2, 44.0, 14.0)
+      let g_float = rect_ground(t2, 52.0, 14.0)
+      let g_fixed = rect_ground(t2, 60.0, 14.0)
+      debug_assert(g_btn == g_box, "frame \{frame}: Button (\{g_btn}) matches direct Box (\{g_box})")
+      debug_assert(g_badge == g_box, "frame \{frame}: Badge (\{g_badge}) matches direct Box (\{g_box})")
+      debug_assert(g_float == g_box, "frame \{frame}: float_layer (\{g_float}) matches direct Box (\{g_box})")
+      debug_assert(g_fixed == light_primary, "frame \{frame}: fixed Light subtree never flashes (\{g_fixed})")
+      if g_box != origin && g_box != dest {
+        saw_mid = true
+      }
+      // Verify settled endpoint contrast once the 150ms transition completes (frame 10 = 160ms).
+      if frame == 10 {
+        let btn_words = shadcn_parts::words_node(t2, "PrimaryBtn").unwrap_or(t2.drawn()[0])
+        let cr = color::contrast_ratio(btn_words.ink, g_btn)
+        debug_assert(g_box == dest && g_btn == dest && g_badge == dest && g_float == dest, "settled at 160ms")
+        debug_assert(cr >= 4.5, "settled endpoint button contrast >= 4.5: \{cr}")
+      }
+    }
+    debug_assert(saw_mid, "causal transition had mid-transition frames")
+    // Non-causal instant switch back: frame 1 all 4 components land immediately with 0 trailing.
+    mode2.set(if start_dark { shadcn_tokens::ShadcnMode::Dark } else { shadcn_tokens::ShadcnMode::Light })
+    t2.frame(ms=16.0)
+    debug_assert(button_fill_ground(t2, "PrimaryBtn") == origin, "instant switch: Button lands in 1 frame")
+    debug_assert(badge_ground(t2, "PrimaryBadge") == origin, "instant switch: Badge lands in 1 frame")
+    debug_assert(rect_ground(t2, 44.0, 14.0) == origin, "instant switch: Box lands in 1 frame")
+    debug_assert(rect_ground(t2, 52.0, 14.0) == origin, "instant switch: float_layer lands in 1 frame")
+    t2.dispose()
+  }
+}
+
+test "same_mode_style_by_switch_snaps_destructive_button_and_keeps_hover_easing" {
+  for mode in [shadcn_tokens::ShadcnMode::Light, shadcn_tokens::ShadcnMode::Dark] {
+    let style = signals::signal(shadcn_tokens::ShadcnStyle::Nova)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      <shadcn_tokens::ShadcnProvider in={root} mode={mode} style_by=>{ style.get() } ground>
+        <ui::Row pad={24.0}>
+          <shadcn_actions::Button label="Danger" variant={.Destructive} />
+        </ui::Row>
+      </shadcn_tokens::ShadcnProvider>
+    })
+    t.frame()
+    let desk_tk = shadcn_tokens::ShadcnTokens::new(mode=mode, style=.Desktop)
+    let nova_tk = shadcn_tokens::ShadcnTokens::new(mode=mode, style=.Nova)
+    let desk_rest = shadcn_actions::button_paint(desk_tk, shadcn_actions::ButtonVariant::Destructive, false, false, false)
+    let desk_hov = shadcn_actions::button_paint(desk_tk, shadcn_actions::ButtonVariant::Destructive, true, false, false)
+    let nova_rest = shadcn_actions::button_paint(nova_tk, shadcn_actions::ButtonVariant::Destructive, false, false, false)
+    // Nova -> Desktop (same mode, same palette): frame 1 both fill and ink equal Desktop target immediately.
+    style.set(shadcn_tokens::ShadcnStyle::Desktop)
+    t.frame(ms=16.0)
+    let g1 = button_fill_ground(t, "Danger")
+    let w1 = shadcn_parts::words_node(t, "Danger").unwrap_or(t.drawn()[0])
+    debug_assert(g1 == desk_rest.ground && w1.ink == desk_rest.ink, "Nova->Desktop frame 1 snaps fill and ink")
+    // Desktop -> Nova (same mode, same palette): frame 1 both fill and ink equal Nova target immediately.
+    style.set(shadcn_tokens::ShadcnStyle::Nova)
+    t.frame(ms=16.0)
+    let g2 = button_fill_ground(t, "Danger")
+    let w2 = shadcn_parts::words_node(t, "Danger").unwrap_or(t.drawn()[0])
+    debug_assert(g2 == nova_rest.ground && w2.ink == nova_rest.ink, "Desktop->Nova frame 1 snaps fill and ink")
+    // Switch back to Desktop, then hover: interactive hover still eases over 150ms.
+    style.set(shadcn_tokens::ShadcnStyle::Desktop)
+    t.frame(ms=16.0)
+    let d = shadcn_parts::need(t, "Danger")
+    t.move_to(d.x + d.w * 0.5, d.y + d.h * 0.5)
+    t.frame(ms=16.0)
+    let gh16 = button_fill_ground(t, "Danger")
+    debug_assert(gh16 != desk_rest.ground && gh16 != desk_hov.ground, "hover after style switch still eases at 16ms")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(button_fill_ground(t, "Danger") == desk_hov.ground, "hover settles on Desktop hover ground")
+    t.dispose()
+  }
+}
+
+test "outer_theme_ms_zero_keeps_pure_inheriting_child_and_button_instant" {
+  let mode = signals::signal(shadcn_tokens::ShadcnMode::Dark)
+  let host : Array[view::View] = []
+  let light_primary = shadcn_tokens::ShadcnTokens::new(mode=.Light).palette.primary
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    host.push(root)
+    shadcn_tokens::ShadcnProvider(root, mode_by=fn() -> shadcn_tokens::ShadcnMode { mode.get() }, theme_ms=0.0, children=fn(outer : view::View) -> Unit {
+      // Pure-inheriting nested provider (only sets style, no mode/theme_ms).
+      shadcn_tokens::ShadcnProvider(outer, style=.Desktop, children=fn(inner : view::View) -> Unit {
+        <shadcn_actions::Button in={inner} label="InnerBtn" />
+        inner.box(fn(b : view::View) -> Unit {
+          b.width(Some(44.0)).height(Some(14.0)).ground(fn() -> Int64 { shadcn_tokens::tokens(b).palette.primary })
+        })
+        ()
+      })
+      ()
+    })
+  })
+  t.frame()
+  view::transition(within=host[0], fn() { mode.set(shadcn_tokens::ShadcnMode::Light) })
+  t.frame(ms=16.0)
+  debug_assert(rect_ground(t, 44.0, 14.0) == light_primary, "pure-inheriting child stays instant when outer theme_ms=0")
+  debug_assert(button_fill_ground(t, "InnerBtn") == light_primary, "Button inside pure-inheriting child stays instant")
+  t.dispose()
+}
+
+test "mid_flight_reduced_motion_and_reversal_stay_locked" {
+  let dark_primary = shadcn_tokens::ShadcnTokens::new(mode=.Dark).palette.primary
+  let light_primary = shadcn_tokens::ShadcnTokens::new(mode=.Light).palette.primary
+  // 1. Mid-flight reduced_motion = true at 48ms snaps immediately at 64ms; turning it off does not replay.
+  let mode = signals::signal(shadcn_tokens::ShadcnMode::Dark)
+  let reduced = signals::signal(false)
+  let host : Array[view::View] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    host.push(root)
+    shadcn_tokens::ShadcnProvider(
+      root,
+      mode_by=fn() -> shadcn_tokens::ShadcnMode { mode.get() },
+      reduced_motion_by=fn() -> Bool { reduced.get() },
+      children=fn(p : view::View) -> Unit {
+        <shadcn_actions::Button in={p} label="MidBtn" />
+        p.box(fn(b : view::View) -> Unit {
+          b.width(Some(44.0)).height(Some(14.0)).ground(fn() -> Int64 { shadcn_tokens::tokens(b).palette.primary })
+        })
+        ()
+      },
+    )
+  })
+  t.frame()
+  view::transition(within=host[0], fn() { mode.set(shadcn_tokens::ShadcnMode::Light) })
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  let g48 = rect_ground(t, 44.0, 14.0)
+  debug_assert(g48 != dark_primary && g48 != light_primary, "mid-flight at 48ms")
+  reduced.set(true)
+  t.frame(ms=16.0)
+  debug_assert(rect_ground(t, 44.0, 14.0) == light_primary, "reduced_motion mid-flight snaps box to target")
+  debug_assert(button_fill_ground(t, "MidBtn") == light_primary, "reduced_motion mid-flight snaps Button to target")
+  // Turning reduced_motion back off must NOT replay the transition.
+  reduced.set(false)
+  t.frame(ms=16.0)
+  debug_assert(rect_ground(t, 44.0, 14.0) == light_primary, "disabling reduced_motion does not replay")
+  // 2. Mid-flight reversal at 48ms: outer and Button reverse in lockstep back to Light.
+  view::transition(within=host[0], fn() { mode.set(shadcn_tokens::ShadcnMode::Dark) })
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  let rev_start = rect_ground(t, 44.0, 14.0)
+  debug_assert(button_fill_ground(t, "MidBtn") == rev_start, "locked before reversal")
+  view::transition(within=host[0], fn() { mode.set(shadcn_tokens::ShadcnMode::Light) })
+  for _i in 0..<10 {
+    t.frame(ms=16.0)
+    debug_assert(button_fill_ground(t, "MidBtn") == rect_ground(t, 44.0, 14.0), "locked during reversal")
+  }
+  debug_assert(rect_ground(t, 44.0, 14.0) == light_primary, "reversal settled back to Light")
+  t.dispose()
+}
+
+test "ghost_button_hover_still_eases_after_theme_switch" {
+  let mode = signals::signal(shadcn_tokens::ShadcnMode::Light)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} mode_by=>{ mode.get() } ground>
+      <ui::Row pad={24.0}>
+        <shadcn_actions::Button label="GhostBtn" variant={.Ghost} />
+      </ui::Row>
+    </shadcn_tokens::ShadcnProvider>
+  })
+  t.frame()
+  // Switch theme (Ghost resting ground stays 0L across both themes).
+  mode.set(shadcn_tokens::ShadcnMode::Dark)
+  t.frame(ms=16.0)
+  let d = shadcn_parts::need(t, "GhostBtn")
+  let dark_hover = shadcn_tokens::alpha(shadcn_tokens::ShadcnTokens::new(mode=.Dark).palette.muted, 0.5)
+  // Now hover GhostBtn: it must ease over 150ms, not jump in 1 frame.
+  t.move_to(d.x + d.w * 0.5, d.y + d.h * 0.5)
+  t.frame(ms=16.0)
+  let g16 = button_fill_ground(t, "GhostBtn")
+  debug_assert(g16 != 0L && g16 != dark_hover, "Ghost hover eases mid-way at 16ms: \{g16} vs \{dark_hover}")
+  shadcn_parts::run_ms(t, 200.0)
+  debug_assert(button_fill_ground(t, "GhostBtn") == dark_hover, "Ghost hover settles on dark muted/50")
+  t.dispose()
+}
+
+test "desktop_badge_paint_meets_wcag_aa_across_surfaces_and_states" {
+  for mode in [shadcn_tokens::ShadcnMode::Light, shadcn_tokens::ShadcnMode::Dark] {
+    let tk = shadcn_tokens::ShadcnTokens::new(mode=mode, style=.Desktop)
+    let p = tk.palette
+    let surfaces = [p.background, p.card, p.muted]
+    for variant in [
+      BadgeVariant::Default,
+      BadgeVariant::Secondary,
+      BadgeVariant::Destructive,
+      BadgeVariant::Outline,
+      BadgeVariant::Ghost,
+      BadgeVariant::Link,
+    ] {
+      for hovered in [false, true] {
+        for link in [false, true] {
+          for focused in [false, true] {
+            let bp = badge_paint(tk, variant, hovered, link, focused)
+            for surf in surfaces {
+              let eff_bg = color::over_rgba(surf, bp.ground)
+              let eff_fg = color::over_rgba(eff_bg, bp.ink)
+              let cr = color::contrast_ratio(eff_fg, eff_bg)
+              debug_assert(cr >= 4.5, "Desktop badge text contrast >= 4.5 (dark=\{tk.dark()} hov=\{hovered} link=\{link} foc=\{focused}): \{cr}")
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+test "same_node_rebind_and_raw_theme_ctx_scale_switch_snap_and_keep_hover_easing" {
+  let a = shadcn_tokens::ShadcnTokens::new(style=.Desktop)
+  let s = a.scale
+  let alt = {
+    ..s,
+    actions: {
+      ..s.actions,
+      button: {
+        ..s.actions.button,
+        destructive_solid: Some(shadcn_tokens::SolidDestructive::{ ground: 0xFAFAFAFFL, hover: 0xDDDDDDFFL, ink: 0x171717FFL }),
+      },
+    },
+  }
+  let b = a.with_scale(alt)
+  // Case 0: same-node rebind of provide_tokens(tokens_by=...) inside view::transition.
+  // Case 1: direct public theme_ctx.provide_by switching custom scale.
+  for raw_ctx in [false, true] {
+    let nodes : Array[view::View] = []
+    let sw = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+      nodes.push(root)
+      if raw_ctx {
+        shadcn_tokens::theme_ctx.provide_by(root, fn() -> shadcn_tokens::ShadcnTokens { if sw.get() { a } else { b } })
+      } else {
+        shadcn_tokens::provide_tokens(root, tokens_by=fn() -> shadcn_tokens::ShadcnTokens { b })
+      }
+      <ui::Row in={root} pad={24.0}>
+        <shadcn_actions::Button label="Delete" variant={.Destructive} />
+      </ui::Row>
+    })
+    t.frame()
+    if raw_ctx {
+      sw.set(true)
+    } else {
+      view::transition(within=nodes[0], fn() {
+        shadcn_tokens::provide_tokens(nodes[0], tokens_by=fn() -> shadcn_tokens::ShadcnTokens { a })
+      })
+    }
+    t.frame(ms=16.0)
+    let g1 = button_fill_ground(t, "Delete")
+    let w1 = shadcn_parts::words_node(t, "Delete").unwrap_or(t.drawn()[0])
+    debug_assert(g1 == 0xDC2626FFL && w1.ink == 0xFFFFFFFFL, "theme scale switch must apply ink and ground together (raw=\{raw_ctx}): cr=\{color::contrast_ratio(w1.ink, g1)}")
+    // After the theme switch, hovering the button must still ease over 150ms.
+    let d = shadcn_parts::need(t, "Delete")
+    t.move_to(d.x + d.w * 0.5, d.y + d.h * 0.5)
+    t.frame(ms=16.0)
+    let gh16 = button_fill_ground(t, "Delete")
+    debug_assert(gh16 != 0xDC2626FFL && gh16 != 0xC81E1EFFL, "hover after scale switch still eases at 16ms (raw=\{raw_ctx})")
+    shadcn_parts::run_ms(t, 200.0)
+    debug_assert(button_fill_ground(t, "Delete") == 0xC81E1EFFL, "hover settles on #C81E1E (raw=\{raw_ctx})")
+    t.dispose()
+  }
+}
+
+test "same_node_direct_theme_ctx_override_keeps_child_providers_and_float_layer_consistent" {
+  let nodes : Array[view::View] = []
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    root.box(fn(p : view::View) -> Unit {
+      shadcn_tokens::provide_tokens(p, mode=fn() -> shadcn_tokens::ShadcnMode { shadcn_tokens::ShadcnMode::Light })
+      shadcn_tokens::theme_ctx.provide_is(p, shadcn_tokens::ShadcnTokens::new(mode=.Dark))
+      nodes.push(p)
+      shadcn_tokens::ShadcnProvider(p, children=fn(v : view::View) -> Unit { nodes.push(v) })
+      shadcn_tokens::ShadcnProvider(p, mode=.Light, children=fn(v : view::View) -> Unit { nodes.push(v) })
+      shadcn_parts::float_layer(p, fn(l : view::View) -> Unit {
+        shadcn_tokens::ShadcnProvider(l, children=fn(v : view::View) -> Unit { nodes.push(v) })
+      })
+    })
+  })
+  t.frame()
+  debug_assert(nodes.length() == 4, "collected parent, empty child, explicit light child, and float_layer child")
+  for i in 0..<nodes.length() {
+    let z = shadcn_tokens::tokens_now(nodes[i])
+    let want_dark = i != 2
+    debug_assert(z.dark() == want_dark, "node \{i} dark=\{z.dark()}, expected \{want_dark}")
+    debug_assert(z.dark() == (z.palette.background == 0x0A0A0AFFL), "node \{i} mode and palette must agree after direct override")
+  }
+  t.dispose()
+}

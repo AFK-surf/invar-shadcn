@@ -6,20 +6,56 @@
 import "headless"
 import "shadcn_parts"
 import "shadcn_tokens"
+import "tw"
 import "view"
 
+/// What a progress bar's `cls` may say: its height, radius, track colour (`bg-*`), indicator colour (`text-*`) and width.
+let progress_takes : Array[tw::Field] = [
+  tw::Field::Height, tw::Field::Radius, tw::Field::Ground, tw::Field::Ink, tw::Field::Width,
+]
+
 /// A progress bar in `parent` at `value` of `max` (100 unless said); none: not known.
-pub fn progress_node(parent : view::View, value : () -> Option[Double], max~ : Double = 100.0, label~ : () -> String = fn() -> String { "" }, loc~ : String = "") -> view::View {
+pub fn progress_node(parent : view::View, value : () -> Option[Double], max~ : Double = 100.0, label~ : () -> String = fn() -> String { "" }, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
   headless::progress(parent, value, fn(track : view::View, p : headless::Progress) -> Unit {
     let t = fn() -> shadcn_tokens::ShadcnTokens { shadcn_tokens::tokens(track) }
+    let said = shadcn_parts::take_cls(track, "Progress", cls, progress_takes)
+    let height = fn() -> Double {
+      match said {
+        Some(c) if c.height is Some(tw::Len::Pt(h)) => h
+        _ => t().scale.surfaces.progress.height
+      }
+    }
+    let track_ground = fn() -> Int64 {
+      let tk = t()
+      match tk.scale.surfaces.progress.track_alpha {
+        Some(pair) => shadcn_tokens::alpha(tk.palette.foreground, tk.pick(pair))
+        None => tk.palette.muted
+      }
+    }
+    track.row(true).shrink(0.0).clips(true)
+    match said {
+      Some(c) if c.width is Some(_) => { ..tw::none, width: c.width }.apply_box(track)
+      _ => {
+        track.fills_across(true)
+        ()
+      }
+    }
+    match said {
+      Some(c) if c.height is Some(tw::Len::Share(_)) => { ..tw::none, height: c.height }.apply_box(track)
+      _ => {
+        track.height(fn() -> Option[Double] { Some(height()) })
+        ()
+      }
+    }
+    let default_radius = fn() -> Double {
+      match said {
+        Some(c) if c.height is Some(tw::Len::Share(_)) => 9999.0
+        _ => height() * 0.5
+      }
+    }
     track
-    .row(true)
-    .shrink(0.0)
-    .fills_across(true)
-    .clips(true)
-    .height(fn() -> Option[Double] { Some(t().scale.surfaces.progress.height) })
-    .radius(fn() -> Double { t().scale.surfaces.progress.height * 0.5 })
-    .ground(fn() -> Int64 { t().palette.muted })
+    .radius(shadcn_parts::cls_radius(track, said, default_radius))
+    .ground(shadcn_parts::colour_over(track, said, shadcn_parts::ground_of, track_ground))
     // `transition-all` of the indicator's offset: 150 ms on Tailwind's curve, at once where motion is reduced.
     let shown = shadcn_parts::eases(track, fn() -> Double { p.part() }, ms=shadcn_tokens::tokens_now(track).scale.surfaces.progress.move_ms)
     track.box(fn(fill : view::View) -> Unit {
@@ -27,16 +63,17 @@ pub fn progress_node(parent : view::View, value : () -> Option[Double], max~ : D
       .points(false)
       .fills_across(true)
       .width_share(fn() -> Double { shadcn_parts::clamp01(shown()) })
-      .ground(fn() -> Int64 { t().palette.primary })
+      .ground(shadcn_parts::colour_over(track, said, shadcn_parts::ink_of, fn() -> Int64 { t().palette.primary }))
+      .group_alpha(fn() -> Double { if shown() <= 0.0 { 0.0 } else { 1.0 } })
     })
   }, max=max, label=label, loc=loc)
 }
 
 /// `<Progress value={66.0} />`, `<Progress value_by=>{ done.get() } />`; `max` 100 unless said.
-pub fn Progress(parent : view::View, value? : Double, value_by? : () -> Option[Double], max~ : Double = 100.0, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, loc~ : String = "") -> view::View {
+pub fn Progress(parent : view::View, value? : Double, value_by? : () -> Option[Double], max~ : Double = 100.0, into label~ : view::Live[String] = .Is(""), label_by? : () -> String, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
   let v = match value_by {
     Some(f) => f
     None => fn() -> Option[Double] { value }
   }
-  progress_node(parent, v, max=max, label=shadcn_parts::live_getter(label, label_by), loc=loc)
+  progress_node(parent, v, max=max, label=shadcn_parts::live_getter(label, label_by), cls?=cls, loc=loc)
 }

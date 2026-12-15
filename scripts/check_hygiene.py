@@ -114,6 +114,7 @@ PATH_DATA = ("packages/lucide/upstream/icons.json", "packages/lucide/src/icons_g
 # A new person is added here, in the pull request of their first commit.
 PEOPLE = {
     "26162189+zuozijian@users.noreply.github.com",
+    "584378+pengx17@users.noreply.github.com",
 }
 CO_AUTHOR = re.compile(r"^co-authored-by:\s*(.*?)\s*<([^>]*)>\s*$", re.I | re.M)
 
