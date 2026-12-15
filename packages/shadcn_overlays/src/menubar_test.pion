@@ -514,3 +514,49 @@ test "menubar: cls sets width without breaking defaults or accepting unsupported
   debug_assert(!shadcn_parts::take_trigger_faults().is_empty(), "unsupported cls field reported on Menubar")
   t_bad.dispose()
 }
+
+test "menubar_fast_switch_then_close_never_revives_superseded_menu" {
+  // Cover 4 paths: (single switch File -> View | round-trip File -> View -> File) x (Escape | outside click).
+  for round_trip in [false, true] {
+    for by_escape in [true, false] {
+      let chosen : signals::Ref[Array[String]] = signals::ref_new([])
+      let t = ui::Tester::tree(fn(root : view::View) -> Unit { app_bar(root, false, chosen, signals::signal(false)) }, w=1024.0, h=768.0)
+      t.click(view::Role::MenuItem, label="File")
+      for _i in 0..<14 {
+        t.frame(ms=16.0)
+      }
+      // Switch to View while File is open; advance only 3 frames so File is still inside its leave window.
+      let view_trig = trigger_of(t, "View")
+      t.move_to(view_trig.x + view_trig.w / 2.0, view_trig.y + view_trig.h / 2.0)
+      for _i in 0..<3 {
+        t.frame(ms=16.0)
+        debug_assert(t.words_over_now().is_empty(), "no words_over switching to View")
+      }
+      if round_trip {
+        let file_trig = trigger_of(t, "File")
+        t.move_to(file_trig.x + file_trig.w / 2.0, file_trig.y + file_trig.h / 2.0)
+        for _i in 0..<3 {
+          t.frame(ms=16.0)
+          debug_assert(t.words_over_now().is_empty(), "no words_over switching back to File")
+        }
+      }
+      // Close the bar immediately while superseded menu is still leaving.
+      if by_escape {
+        t.key(ui::key_escape)
+      } else {
+        t.press_at(900.0, 600.0)
+      }
+      for _i in 0..<14 {
+        t.frame(ms=16.0)
+        debug_assert(t.words_over_now().is_empty(), "no words_over closing after fast switch (round_trip=\{round_trip}, by_escape=\{by_escape})")
+      }
+      debug_assert(bar_menu(t).is_none(), "bar menu closed after fast switch")
+      if by_escape {
+        let expected = if round_trip { "File" } else { "View" }
+        debug_assert(has_keys(t) == expected, "focus returned to \{expected}: got \{has_keys(t)}")
+      }
+      debug_assert(chosen.v.is_empty(), "superseded menu did not fire items")
+      t.dispose()
+    }
+  }
+}

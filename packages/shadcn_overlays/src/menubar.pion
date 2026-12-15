@@ -17,9 +17,17 @@ import "view"
 struct BarInfo {
   bar : signals::Ref[Option[headless::Menubar[Int]]]
   active : signals::Signal[Option[Int]]
+  last_active : signals::Signal[Option[Int]]
   next : signals::Ref[Int]
   // (each menu's trigger as it is there, in the bar's order: ← → in an open menu go to its neighbour)
   menus : shadcn_parts::Registry[BarMenu]
+}
+
+fn BarInfo::set_active(self : BarInfo, k : Option[Int]) -> Unit {
+  if k is Some(_) {
+    self.last_active.set(k)
+  }
+  self.active.set(k)
 }
 
 /// A menu in the bar: its key, whether its trigger is disabled, and whether the keys opened it.
@@ -65,8 +73,8 @@ let bar_menu_ctx : ui::Context[Option[BarMenuInfo]] = ui::Context::new(fn() -> O
 let menubar_takes : Array[tw::Field] = [tw::Field::Width, tw::Field::MaxWidth]
 
 pub fn menubar_node(parent : view::View, content : (view::View) -> Unit, label~ : () -> String = fn() -> String { "" }, cls? : Array[tw::Style], loc~ : String = "") -> view::View {
-  let info = BarInfo::{ bar: signals::ref_new(None), active: signals::signal(None), next: signals::ref_new(0), menus: shadcn_parts::Registry::new() }
-  headless::menubar(parent, label, fn() -> Option[Int] { info.active.get() }, fn(k : Option[Int]) -> Unit { info.active.set(k) }, fn(
+  let info = BarInfo::{ bar: signals::ref_new(None), active: signals::signal(None), last_active: signals::signal(None), next: signals::ref_new(0), menus: shadcn_parts::Registry::new() }
+  headless::menubar(parent, label, fn() -> Option[Int] { info.active.get() }, fn(k : Option[Int]) -> Unit { info.set_active(k) }, fn(
     v : view::View,
     mb : headless::Menubar[Int],
   ) -> Unit {
@@ -189,7 +197,7 @@ pub fn menubar_content_node(
       let entering = fn() -> Bool { !host.leaving() }
       let close = fn() -> Unit {
         if info.active.untracked() == Some(menu.key) {
-          info.active.set(None)
+          info.set_active(None)
         }
       }
       host.over(true).points(false)
@@ -239,7 +247,9 @@ pub fn menubar_content_node(
             },
             fn() -> Option[Double] { width },
             fn() -> shadcn_tokens::Shadow { sc().shadow[0] },
-            shown,
+            // Only the most recently opened menu renders and fades out; any sibling superseded by switching
+            // stays hidden until unmounted or reopened.
+            fn() -> Double { if info.last_active.get() == Some(menu.key) { shown() } else { 0.0 } },
             fn() -> (Double, Double) { if entering() { slide_from(place, side, sc().motion.slide, shown()) } else { (0.0, 0.0) } },
             keys_first=fn() -> Bool { menu.by_keys.v },
             kind=Bar,
@@ -276,7 +286,7 @@ pub fn menubar_content_node(
         while i != at {
           if !(menus[i].off)() {
             menus[i].by_keys.v = true
-            info.active.set(Some(menus[i].key))
+            info.set_active(Some(menus[i].key))
             return true
           }
           i = (i + step) % menus.length()
