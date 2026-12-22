@@ -113,6 +113,7 @@ PATH_DATA = ("packages/lucide/upstream/icons.json", "packages/lucide/src/icons_g
 # them: never guessed from a name (a bot can be called anything). A merge by rebase keeps them (AGENTS.md section 3).
 # A new person is added here, in the pull request of their first commit.
 PEOPLE = {
+    "17165520+zzj3720@users.noreply.github.com",
     "26162189+zuozijian@users.noreply.github.com",
     "584378+pengx17@users.noreply.github.com",
 }
