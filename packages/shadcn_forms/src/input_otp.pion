@@ -163,8 +163,9 @@ pub fn input_otp_node(
     .group_alpha(fn() -> Double { if off() { t().scale.disabled_alpha } else { 1.0 } })
     // The field the words go through, over the slots, in no ink.
     v.box(fn(under : view::View) -> Unit {
-      // (drawn not at all: what it holds is shown by the slots; it keeps the keys, the input method and its room)
-      under.over(true, edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).clips(true).group_alpha(0.0)
+      // (nothing of it shows: what it holds is shown by the slots; it keeps the keys, the presses, the input method and
+      // its room)
+      under.over(true, edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).clips(true)
       let typed = ui::field(
         under,
         field,
@@ -201,13 +202,23 @@ pub fn input_otp_node(
           }
         },
         colors_by=fn() -> (Int64, Int64, Int64) { (0L, 0L, 0L) },
+        sel_color=fn() -> Int64 { 0L },
       )
       typed
       .fills_across(true)
       .grow(1.0)
       .presses(fn() -> Bool { !off() })
       .focusable(fn() -> Bool { !off() }, keys=0)
-      v.reacts(fn() -> Bool { field.focused() }, fn(f : Bool) -> Unit { o.set_focused(f) })
+      v.reacts(fn() -> Bool { field.focused() }, fn(f : Bool) -> Unit {
+        // (come to by Tab a field picks all its words; a code goes on being typed at its end)
+        let n = field.text().length()
+        if f && n > 0 && field.selection() == (0, n) {
+          field.pick(n, n)
+        }
+        o.set_focused(f)
+      })
+      // The slot its caret is at, whatever moved it (the arrows, Home and End too).
+      v.reacts(fn() -> (Int, Int) { field.selection() }, fn(at : (Int, Int)) -> Unit { o.set_selection(at.0, at.1) }, at_start=false)
     })
     // The caller's value, followed.
     match value_by {

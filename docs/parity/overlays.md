@@ -69,9 +69,6 @@ together (`align-items: center`), as the reference draws it; the first-line rule
 - **Command's empty part** shows while something is written and nothing is left. cmdk shows it too for a palette with
   no choices at all and nothing written; here such a palette shows nothing, since as a palette is made its choices
   say themselves after its empty part, which would otherwise show for a frame.
-- **AlertDialog's description** wraps greedily where the browser's `text-wrap: pretty` (`md:text-pretty`) keeps a short
-  word from a line of its own: the basic alert's last line is "servers." where the reference's is "our servers."
-  (`docs/invar-gaps.md`).
 - **Combobox's highlight and placement** go to the first match as something is written, as base-ui's `autoHighlight`
   does (`headless::Selector` has no switch for it yet, `docs/invar-gaps.md`: `INK COLOUR light combobox/basic-open`,
   `INK COLOUR dark combobox/basic-open`), and `combobox/groups-open` opens below its trigger on the parity stage where
@@ -80,9 +77,7 @@ together (`align-items: center`), as the reference draws it; the first-line rule
 - **Command's inline empty state** (`INK light command/inline-empty`, 0.53×): sub-pixel glyph antialiasing on the
   muted `"No results found."` copy in light mode (dark passes with 0 alarms).
 - **A chip taken out** from among others: the chips after it move along at once, as the browser moves them (the
-  value's `each` is `at_once`). Invar's steadiness check does not yet mark an `at_once` change along a row as at once
-  (an upstream ticket; `docs/invar-gaps.md`), so the test takes out the last chip (its ✕) and uses Backspace until that
-  is fixed; then it takes one out from among the others.
+  value's `each` is `at_once`).
 
 ## Interactive documentation previews
 
