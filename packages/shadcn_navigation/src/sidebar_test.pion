@@ -626,6 +626,40 @@ test "sidebar_focus_ring_and_input_dark_ground" {
   }
 }
 
+test "sidebar_menu_action_shows_while_the_pointer_is_over_its_item" {
+  let hits = signals::ref_new(0)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit {
+    <shadcn_tokens::ShadcnProvider in={root} ground>
+      <SidebarProvider>
+        <Sidebar>
+          <SidebarContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton label="Home" />
+                <SidebarMenuAction label="More" show_on_hover on_press={fn() -> Unit { hits.v = hits.v + 1 }}>
+                  <lucide::Plus />
+                </SidebarMenuAction>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarContent>
+        </Sidebar>
+      </SidebarProvider>
+    </shadcn_tokens::ShadcnProvider>
+    ()
+  }, w=900.0, h=680.0)
+  t.frame()
+  let more = fn() -> Double { shadcn_parts::group_alpha_over(t, shadcn_parts::need(t, "More")) }
+  debug_assert(more() == 0.0, "not shown away from it: \{more()}")
+  // Over the item's button, which takes the pointer in the item: the item is hovered all the same (`group-hover`).
+  let (x, y, _, h) = t.get(view::Role::Button, label="Home").rect
+  t.move_to(x + 20.0, y + h / 2.0)
+  shadcn_parts::run_ms(t, 100.0)
+  debug_assert(more() == 1.0, "shown over its item: \{more()}")
+  t.click(view::Role::Button, label="More")
+  debug_assert(hits.v == 1, "and pressed: \{hits.v}")
+  t.dispose()
+}
+
 test "sidebar_mobile_sheet_context_shortcut_rail_and_hover_action" {
   let inside : signals::Ref[Option[SidebarInfo]] = signals::ref_new(None)
   let t = ui::Tester::tree(fn(root : view::View) -> Unit {

@@ -1756,6 +1756,7 @@ def check_snippets():
             m = re.match(r"^([a-z_]+)\s*=\s*(.+)$", line.strip())
             if m:
                 ws_deps[m.group(1)] = m.group(2)
+    native = re.search(r"^\[native\]\n(?:(?!\[).*\n?)*", ws_toml, re.M)
     found, errs = example_sources()
     if errs:
         for e in errs:
@@ -1792,6 +1793,8 @@ def check_snippets():
             f"view = {ws_deps['view']}",
             f"ui = {ws_deps['ui']}",
             "",
+            # only the root's [native] counts: the snippets' own root allows what this workspace's allows
+            native.group(0) if native else "",
         ]
         with open(os.path.join(tmp, "pion.toml"), "w", encoding="utf-8") as f:
             f.write("\n".join(ws_lines))
